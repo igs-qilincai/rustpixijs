@@ -1,0 +1,57 @@
+# rpixi
+
+A 2D engine written in Rust that follows the architecture and API semantics of
+[PixiJS](https://github.com/pixijs/pixijs) 8.24.0. It targets desktop and the web equally, through
+[wgpu](https://github.com/gfx-rs/wgpu): Metal, Vulkan and DirectX 12 on desktop, WebGPU and WebGL2 in the browser.
+
+This is a technical experiment. It is not a drop-in replacement for PixiJS in JavaScript projects, and
+it is not published to crates.io.
+
+## Status
+
+Early development; nothing is drawn on screen yet.
+
+- Done: math, shapes, bounds and colors, with unit tests partly ported from PixiJS.
+- Not started: scene graph, rendering, text, assets, events and Spine. Their modules are empty.
+
+There are no performance results yet. A benchmark against PixiJS is planned as the last step.
+[PLAN.md](PLAN.md) (in Traditional Chinese) has the full scope and milestones.
+
+## Crates
+
+| Path | Purpose |
+|---|---|
+| `crates/rpixi-core` | Renderer-independent foundation: math, colors, shapes, scene graph, hit testing |
+| `crates/rpixi-render` | wgpu renderer |
+| `crates/rpixi-text` | Text layout and fonts |
+| `crates/rpixi-spine` | Optional Spine integration, not used by the other crates |
+| `crates/rpixi` | Main crate: application, assets, events |
+| `tests/visual` | Image comparison against the PixiJS visual tests |
+| `examples/spike` | Backend experiment |
+
+## Build and check
+
+Install [rustup](https://rustup.rs). It reads the toolchain version and the WebAssembly target from
+`rust-toolchain.toml`.
+
+```sh
+cargo build --workspace
+scripts/check.sh    # formatting, lints, tests and WebAssembly builds
+```
+
+Maintainers run `scripts/install-hooks.sh` once per clone. The pre-push hook then runs
+`scripts/prepush-check.sh`, which needs Node 24, macOS and a private `info/denylist.txt` in the git directory.
+
+## License
+
+The source is public, but the project as a whole has no open-source license.
+
+- **Original code and documentation:** all rights reserved. No permission to use, copy, modify or
+  distribute them has been granted yet.
+- **Parts ported from other projects:** covered by their original licenses. See
+  [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md); ported files name their source in their first lines.
+- **`crates/rpixi-spine`:** additionally subject to the
+  [Spine Runtimes License](https://esotericsoftware.com/spine-runtimes-license). Every developer who uses
+  this crate needs their own [Spine Editor](https://esotericsoftware.com/spine-purchase) license.
+
+rpixi is not affiliated with or endorsed by the PixiJS project or Esoteric Software.
