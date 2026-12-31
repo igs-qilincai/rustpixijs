@@ -77,8 +77,8 @@ needs = "Sprite sizing, KTX1 loader, BC3 compressed texture with mipmaps"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
-strict = { tolerance = 8, max_diff = 100 }
-unnoticed = { shapes = 22, largest = 9 }
+unnoticed = { shapes = 22, blocks = 1, largest = 104 }
+reason = "The reference is the picture of dds, which is another file, so the limits are not tighter than the default."
 note = "Asset test.bc3.mipmap.ktx, 128x128. Needs TEXTURE_COMPRESSION_BC."
 
 [[scene]]
@@ -302,6 +302,8 @@ backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
 strict = { tolerance = 8, max_diff = 100 }
+reason = "The reference shows the blur of older versions. 8.24.0 draws the scene differently by default, but matches the reference with `legacy: true`."
+note = "Port the BlurFilter with legacy: true, which the upstream source does not set."
 
 [[scene]]
 id = "blend-mode-add-erase-alpha"
@@ -359,6 +361,9 @@ needs = "Sprite, RenderGroup, Graphics, overlay/screen/exclusion blend modes"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
+strict = { tolerance = 16, max_diff = 250 }
+unnoticed = { blocks = 4, largest = 192 }
+reason = "The reference applies overlay before it samples the sprite, 8.24.0 the other way round, which changes 210 pixels."
 note = "Renderer option useBackBuffer: true. Despite its name the scene uses isRenderGroup, not cacheAsTexture. It does not import advanced-blend-modes itself, but the reference has them active."
 
 [[scene]]
@@ -408,7 +413,9 @@ needs = "Sprite, webp loading, custom filter (vertex + fragment) with resolution
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
-strict = { tolerance = 8, max_diff = 100 }
+strict = { tolerance = 32, max_diff = 100 }
+unnoticed = { blocks = 20, largest = 331 }
+reason = "The reference shows the filter at resolution 1, while the source asks for 2, which is what 8.24.0 draws."
 note = "webp asset (chessboard.webp). Shader source in circle.wgsl next to the scene. The filter centre depends on the clipped frame."
 
 [[scene]]
@@ -1016,6 +1023,8 @@ needs = "texture frame with orig and groupD8 rotate 2, Sprite, Graphics texture 
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
+strict = { tolerance = 32, max_diff = 100 }
+reason = "Canvas 2D antialiases the diagonal line of the test texture differently on every machine."
 note = "test textures are drawn with Canvas 2D: rects plus one antialiased diagonal 3-px line, and a 90-degree rotated copy; reproduce as raw RGBA. All three images must look the same"
 
 [[scene]]
@@ -1618,7 +1627,7 @@ needs = "Graphics, SVG parsing, SVG export (graphicsContextToSvg)"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
-unnoticed = { shapes = 6, largest = 36 }
+strict = { tolerance = 8, max_diff = 8 }
 note = "exported holes come back as evenodd subpaths, so the parser needs them as well"
 
 [[scene]]
@@ -2117,8 +2126,7 @@ needs = "Sprite, spritesheet JSON"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
-strict = { tolerance = 8, max_diff = 100 }
-unnoticed = { shapes = 1, largest = 51 }
+strict = { tolerance = 8, max_diff = 40 }
 note = "Assets are in tests/utils/assets/spritesheet."
 
 [[scene]]
@@ -2917,7 +2925,7 @@ needs = "antialiased RenderTexture, Graphics, AlphaFilter inside a stencil mask"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
-note = "renderAsTileBased only forces a Pixi-internal MSAA restore path: render normally. The stencil must survive the filter's pop-back."
+note = "renderAsTileBased only forces a Pixi-internal MSAA restore path: render normally. The stencil must survive the filter's pop-back. Keep the samples of the target: PixiJS discards them on tile-based GPUs, which puts its own WebGPU picture 132 pixels off (Apple M4), while WebGL2 matches exactly."
 
 [[scene]]
 id = "multiple-render-targets"
@@ -2951,7 +2959,8 @@ needs = "image loading, Sprite, alphaMode premultiplied-alpha"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
-unnoticed = { shapes = 7, largest = 41 }
+strict = { tolerance = 8, max_diff = 30 }
+unnoticed = { shapes = 6, largest = 5 }
 note = "The PNG already holds premultiplied data: do not premultiply on upload."
 
 [[scene]]

@@ -92,6 +92,16 @@ An empty picture proves nothing. A scene that shows nothing on purpose needs `co
 to define `.control(..)`, the same scene with the property under test reversed. Its picture has to
 differ in at least that many pixels, which proves that the content could have been drawn.
 
+Limits are calibrated with what PixiJS 8.24.0 really draws, not only by comparing the two upstream
+pictures with each other: some of them were made by older versions or on other machines. When you set a
+limit, run the upstream scene in Chrome and judge its output with it. If the original fails, either the
+limit is wrong or the entry has to explain the difference. Do not commit that output. The first run of all
+scenes led to the exceptions under `CALIBRATED` in `tests/reference.rs`.
+
+The default tolerance is still generous. A whole picture that is off by 16 levels passes, and so do most
+scenes of plain colors that are moved by one pixel. Once W1.5 has connected the renderer, evaluate
+lowering it to about 4.
+
 Never raise a limit to make a scene pass. Leaving out scenes or backends, raising limits and replacing
 references also requires a change in `tests/reference.rs`, so that nobody does it in passing.
 
