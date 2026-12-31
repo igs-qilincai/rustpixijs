@@ -27,7 +27,7 @@ Nothing in `rpixi-core` names a type of wgpu. Nothing requires `Send`.
 
 ```text
 onRender            callbacks get &mut Scene and the time since the last frame
-maintain            every shared resource may move or drop its content, once
+maintain            every shared resource may move or drop its content, once per update
 collect             new versions, notifiers and texture sizes mark the views that depend on them
 prepare(&mut self)  layout or pose, bounds, placing children      changed views, parents first
 inherit             transforms, tint, alpha, blend modes          all nodes, no view involved
@@ -48,6 +48,9 @@ Renderer::render    reads InstructionSet::pending, uploads what is new, divides 
 - **Queries** (`local_bounds`, `view_contains`) collect changes and run `prepare` for the parents, the node and
   everything below it. They report with the next frame.
 - **Callbacks:** a node that gets its first `onRender` during that step runs it from the next frame on.
+- **Several canvases:** an application that shows several roots calls `Scene::update` for each of them, so all steps,
+  including `maintain`, run several times per displayed frame. Resources cannot count frames in `maintain`. What is
+  freed after a while has to go by time.
 
 ## Who may change what
 
@@ -89,10 +92,16 @@ Renderer::render    reads InstructionSet::pending, uploads what is new, divides 
 - **Changes** are found by revisions, not by flags that someone resets. Several renderers can draw one scene, and a
   renderer that missed a frame, or replaces one that lost its device, reads everything. Revisions are unique in the
   process, so data of another scene or library under the same id is recognized as new.
-- **Vertex formats:** the default vertex has 24 bytes: position, texture coordinates, premultiplied color, texture index and
+- **Vertex formats:** the default vertex has 24 bytes: position, texture coordinates, straight color, texture index and
   rounding. A `BatchMaterial` defines another one with its shader and packs the vertices itself, from the element and
   its `extras`. This covers the second color of Spine and the lines of graphics-smooth, whose attributes are partly
   positions and partly directions.
+- **Transforms of render groups** lead to the closest cached group, or else to the root group. The transform of the root
+  itself leads to the target, and `RenderOptions::transform` replaces it as in PixiJS. Several renderers can therefore
+  show different parts of the same frame. Views still see the transform of the root in their world transform.
+- **Cached groups** keep their texture and its bounds until the application asks for a new one with
+  `Scene::update_cache` or `Scene::set_cache`. Changes of the content alone do not show, as in PixiJS. The scene still
+  keeps instructions and `RenderGroup::bounds` up to date, so that every renderer can draw the texture at any time.
 - **Lost devices:** the texture library keeps the pixels of all textures except those that only exist on the GPU. A new
   renderer uploads them when it first draws them. Render targets have to be drawn again.
 
@@ -163,6 +172,38 @@ computed once), `mesh.rs` (batched, and with its own shader through a pipe), `pa
 changes in every frame), `effects.rs` (masks, filters, color masks, cached groups), `materials.rs` (two colors, smooth lines).
 `Sprite` is real code in `scene/sprite.rs`.
 
+## Differences to PixiJS
+
+Approved deviations in behavior are in `DEVIATIONS.md`. The interface itself also differs in this point:
+
+- Adding a child to a node whose view does not accept children returns `SceneError::NoChildrenAllowed`. PixiJS only
+  logs a deprecation warning and adds it.
+
+## The renderer
+
+`rpixi-render/src/registry.rs` belongs to line (b), which may change all of it. Other lines only write pipes, filters
+and materials against it, from W3 on. The signatures are complete as far as known:
+
+- **Textures:** `PipeContext::texture` returns the view and the sampler for a `TextureId`, `PipeContext::scratch` a
+  texture for intermediate results. Line (b) implements `TextureProvider` for both, or replaces the trait with its own
+  type; the methods of `PipeContext` should stay.
+- **Coordinates:** `CustomItem::transform` followed by `TargetInfo::projection` leads from the coordinates of a node to
+  clip space. The first contains `RenderOptions::transform`, the second the offset of textures that only hold a part,
+  such as the inputs of filters and the textures of cached groups.
+- **Filters:** `FilterPass` has the backdrop, the area that the input covers and the size of the whole frame.
+  `FilterPass::begin` takes care of clearing and of the masks around the filter.
+
+Still open, by W2.5 at the latest: a filter cannot follow a node, as the displacement filter of PixiJS does with its
+sprite. It needs the transform of that node, which the scene has to pass on through `Filter`.
+
+The trait `Renderer` only has what an application needs from every renderer. Line (b) adds the following to its own
+type:
+
+- **Reading back** an existing texture. Like `capture`, it returns straight alpha. Textures with `AlphaMode::Straight`
+  are not divided by alpha again.
+- **Resizing** the window or canvas, with its resolution.
+- **Textures of other GPU code** that are bound to a `TextureId` of the library.
+
 ## Work lines of W2
 
 Each line needs only the frozen types and the test tools in `interface/testing`, not the results of the others.
@@ -180,7 +221,7 @@ mistakes that only show up on a GPU.
 `Scene` is the smallest version that keeps the contracts. Line (a) replaces what is inside of it, for instance the walk
 over the whole tree in every frame. The methods the contract tests use stay. Still missing: render layers, sorting,
 culling, hit testing, notifications for the application, masks that belong to another render group, and a limit for
-the nesting of nodes, because `emit` is recursive.
+the nesting of nodes (`SceneError::TooDeep`), because `emit` is recursive.
 
 ## What is final
 
