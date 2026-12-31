@@ -106,6 +106,11 @@ fill a grid of √N × √N cells, row by row. The node of a cell is outside the
 first copy gets input, with the coordinates scaled the same way. Demos with `enlarge = "canvas"` run once, on a canvas
 with N times the pixels.
 
+Not every N works. PixiJS reserves a fixed amount for the uniforms of a frame on WebGPU, and filters use it up
+(`ubo batch got too big`): `gsap_physics` fails from 16 copies on, 6 demos do at 64 and 19 at 256. The page of
+`rendering_render-group`, with 100,000 sprites per copy, crashes at 64 on both backends. On WebGL 2, `gsap_physics`
+and `container_blend-modes_comparison` do not reach their last shot within three minutes at 256.
+
 ## Comparison
 
 R-GPU is compared with P-GPU, R-GL with P-GL, and R-N with P-GPU. Where P-GPU is `unsupported`, P-GL takes its place.
