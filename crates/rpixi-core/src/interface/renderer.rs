@@ -62,7 +62,8 @@ pub enum RenderTarget {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RenderOptions {
     pub target: RenderTarget,
-    /// Straight red, green, blue and alpha. `None` draws on top of what is there.
+    /// Straight red, green, blue and alpha. `None` draws on top of what is there. That is transparent in a target
+    /// that nothing was drawn into yet, also after it got another size.
     pub clear: Option<[f32; 4]>,
     /// Replaces the transform of the root, for drawing only a part of the scene. `None` keeps it. Views still
     /// see the one of the root in their world transform.
@@ -128,6 +129,9 @@ pub enum RenderError {
 pub type LocalFuture<'a, T> = Pin<Box<dyn Future<Output = T> + 'a>>;
 
 /// Draws scenes.
+///
+/// One displayed frame can take any number of calls of [`Renderer::render`] and [`Renderer::capture`], with other
+/// roots and targets each time, also from event handlers. They take effect in the order of the calls.
 pub trait Renderer {
     fn info(&self) -> &RendererInfo;
 
@@ -144,13 +148,18 @@ pub trait Renderer {
     /// kept, because its groups can be temporary.
     fn upload(&mut self, frame: &mut RenderFrame<'_>) -> Result<(), RenderError>;
 
-    /// Draws into an image instead of a target. The scene can change while the image is on its way.
-    fn capture<'a>(
-        &'a mut self,
+    /// Draws into an image instead of a target.
+    ///
+    /// Everything is sent to the GPU before this returns, so the image shows the frame as it is now. The future only
+    /// waits for the pixels. It borrows nothing: until it is ready, the scene can change and the renderer can go on
+    /// drawing. If the device is lost or the renderer is destroyed in the meantime, it ends with an error.
+    fn capture(
+        &mut self,
         frame: &mut RenderFrame<'_>,
         options: &CaptureOptions,
-    ) -> LocalFuture<'a, Result<CapturedImage, RenderError>>;
+    ) -> LocalFuture<'static, Result<CapturedImage, RenderError>>;
 
-    /// Frees everything on the GPU. Calling it again does nothing, the other methods fail afterwards.
+    /// Frees everything on the GPU. Calling it again does nothing, the other methods fail afterwards, and so do
+    /// captures that are not ready yet.
     fn destroy(&mut self);
 }

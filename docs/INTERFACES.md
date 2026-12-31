@@ -121,6 +121,13 @@ Renderer::render    reads InstructionSet::pending, uploads what is new, divides 
 - **Cached groups** keep their texture and its bounds until the application asks for a new one with
   `Scene::update_cache` or `Scene::set_cache`. Changes of the content alone do not show, as in PixiJS. The scene still
   keeps instructions and `RenderGroup::bounds` up to date, so that every renderer can draw the texture at any time.
+- **Several calls per frame:** `Renderer::render` and `Renderer::capture` can be called any number of times for one
+  displayed frame, with other roots and targets each time, also from event handlers and tickers. They take effect in the
+  order of the calls. A renderer only forgets a group that is no longer in `RenderGroups`, not one that a call left out.
+- **Capturing** sends everything to the GPU before it returns, so the image shows the frame as it is at that moment. The
+  future borrows neither renderer nor scene, and both can go on. It ends with an error if the device is lost or the
+  renderer is destroyed first.
+- **New targets** are transparent, so drawing with `clear: None` into one that nothing was drawn into yet is defined.
 - **Lost devices:** the texture library keeps the pixels of all textures except those that only exist on the GPU. A new
   renderer uploads them when it first draws them. Render targets have to be drawn again.
 

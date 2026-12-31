@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt::Debug;
 use std::rc::Rc;
@@ -246,14 +247,32 @@ struct MirroredTexture {
     levels: Vec<Vec<u8>>,
 }
 
+/// Whether a renderer can still be used. Captures that are not ready yet look at it too.
+#[derive(Debug, Default)]
+struct Condition {
+    lost: Option<String>,
+    destroyed: bool,
+}
+
+impl Condition {
+    fn check(&self) -> Result<(), RenderError> {
+        if self.destroyed {
+            return Err(RenderError::Destroyed);
+        }
+        match &self.lost {
+            Some(reason) => Err(RenderError::Lost(reason.clone())),
+            None => Ok(()),
+        }
+    }
+}
+
 /// A renderer that draws nothing and writes down what it is told.
 ///
 /// Like a real renderer, it keeps copies of instructions and textures and only reads again what is listed as
 /// changed. If its copy then differs from the original, a change was not listed and rendering fails.
 pub struct RecordingRenderer {
     info: RendererInfo,
-    lost: Option<String>,
-    destroyed: bool,
+    condition: Rc<RefCell<Condition>>,
     groups: HashMap<RenderGroupId, Mirror>,
     caches: HashMap<RenderGroupId, CacheTexture>,
     textures: HashMap<TextureId, MirroredTexture>,
@@ -271,8 +290,7 @@ impl Default for RecordingRenderer {
                 skipped: Vec::new(),
                 max_texture_size: 2048,
             },
-            lost: None,
-            destroyed: false,
+            condition: Rc::default(),
             groups: HashMap::new(),
             caches: HashMap::new(),
             textures: HashMap::new(),
@@ -298,17 +316,11 @@ impl RecordingRenderer {
 
     /// Behaves from now on as if the device was lost.
     pub fn lose(&mut self, reason: &str) {
-        self.lost = Some(reason.to_owned());
+        self.condition.borrow_mut().lost = Some(reason.to_owned());
     }
 
     fn check_usable(&self) -> Result<(), RenderError> {
-        if self.destroyed {
-            return Err(RenderError::Destroyed);
-        }
-        match &self.lost {
-            Some(reason) => Err(RenderError::Lost(reason.clone())),
-            None => Ok(()),
-        }
+        self.condition.borrow().check()
     }
 
     fn release_textures(&mut self, library: &TextureLibrary) {
@@ -621,7 +633,7 @@ impl Renderer for RecordingRenderer {
     }
 
     fn lost(&self) -> Option<String> {
-        self.lost.clone()
+        self.condition.borrow().lost.clone()
     }
 
     fn render(
@@ -659,17 +671,23 @@ impl Renderer for RecordingRenderer {
     }
 
     /// Returns an image filled with the clear color.
-    fn capture<'a>(
-        &'a mut self,
+    fn capture(
+        &mut self,
         frame: &mut RenderFrame<'_>,
         options: &CaptureOptions,
-    ) -> LocalFuture<'a, Result<CapturedImage, RenderError>> {
+    ) -> LocalFuture<'static, Result<CapturedImage, RenderError>> {
         let result = self.capture_now(frame, options);
-        Box::pin(std::future::ready(result))
+        let condition = Rc::downgrade(&self.condition);
+        Box::pin(async move {
+            let image = result?;
+            let condition = condition.upgrade().ok_or(RenderError::Destroyed)?;
+            condition.borrow().check()?;
+            Ok(image)
+        })
     }
 
     fn destroy(&mut self) {
-        self.destroyed = true;
+        self.condition.borrow_mut().destroyed = true;
         self.groups.clear();
         self.caches.clear();
         self.textures.clear();

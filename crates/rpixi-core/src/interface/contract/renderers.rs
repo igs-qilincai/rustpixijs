@@ -194,6 +194,52 @@ fn capturing_reports_what_went_wrong() {
 }
 
 #[test]
+fn a_capture_does_not_hold_up_the_renderer() {
+    let (mut stage, node, _) = textured_stage();
+    stage.frame();
+    let options = CaptureOptions {
+        width: 1,
+        height: 1,
+        clear: [0.0; 4],
+        transform: None,
+        antialias: false,
+        timeout: Duration::from_secs(1),
+    };
+    let start = |stage: &mut Stage| {
+        let mut frame = stage.scene.render_frame().unwrap();
+        stage.renderer.capture(&mut frame, &options)
+    };
+
+    let first = start(&mut stage);
+    stage.scene.view_mut::<Puppet>(node).unwrap().parts[0].x = 1.0;
+    stage.frame();
+    assert_eq!(stage.renderer.recording().changed_elements, 1);
+    let second = start(&mut stage);
+    for image in [second, first] {
+        assert_eq!(super::paper::block_on(image).unwrap().pixels, [0; 4]);
+    }
+
+    let waiting = start(&mut stage);
+    stage.renderer.lose("unplugged");
+    assert_eq!(
+        super::paper::block_on(waiting),
+        Err(RenderError::Lost("unplugged".into()))
+    );
+
+    stage.renderer = RecordingRenderer::new();
+    let waiting = start(&mut stage);
+    stage.renderer.destroy();
+    let dropped = {
+        stage.renderer = RecordingRenderer::new();
+        start(&mut stage)
+    };
+    stage.renderer = RecordingRenderer::new();
+    for image in [waiting, dropped] {
+        assert_eq!(super::paper::block_on(image), Err(RenderError::Destroyed));
+    }
+}
+
+#[test]
 fn only_targets_can_be_drawn_into() {
     let (mut stage, node, texture) = textured_stage();
     let descriptor = TextureDescriptor::new(4, 4);
