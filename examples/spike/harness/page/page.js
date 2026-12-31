@@ -15,6 +15,44 @@ for (const [type, name] of [
     };
 }
 
+/** The device that was requested last. */
+let device;
+if (globalThis.GPUAdapter) {
+    const original = GPUAdapter.prototype.requestDevice;
+    GPUAdapter.prototype.requestDevice = async function (...args) {
+        device = await original.apply(this, args);
+        return device;
+    };
+}
+
+const { port1, port2 } = new MessageChannel();
+port1.start();
+let nextTask;
+
+/** Resolves in another task, sooner than a timer would. Everyone who waits shares a message, so there is only one. */
+function task() {
+    nextTask ??= new Promise((resolve) => {
+        const arrived = () => {
+            nextTask = undefined;
+            resolve();
+        };
+        port1.addEventListener('message', arrived, { once: true });
+        port2.postMessage(null);
+    });
+    return nextTask;
+}
+
+/** Resolves once the GPU has done everything that was submitted so far. */
+async function finished(canvas, backend) {
+    if (backend === 'webgpu') return device.queue.onSubmittedWorkDone();
+    const context = canvas.getContext('webgl2');
+    const sync = context.fenceSync(context.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    context.flush();
+    // Its status only changes between tasks.
+    while (context.getSyncParameter(sync, context.SYNC_STATUS) !== context.SIGNALED) await task();
+    context.deleteSync(sync);
+}
+
 function newCanvas() {
     const canvas = document.createElement('canvas');
     document.body.replaceChildren(canvas);

@@ -31,22 +31,27 @@ Largest difference per channel, on a scale of 0 to 255:
 
 ## Speed
 
-CPU time of one frame with 100,000 sprites in milliseconds, median of 200 frames:
+Milliseconds per frame with 100,000 sprites, unless the case says otherwise. The first number is the CPU time of the
+renderer, the median of 200 frames. The second is what a frame takes in total, including the GPU, if 60 of them follow
+each other as fast as possible:
 
 | Case | Metal | WebGPU | WebGL2 | Draw calls | Uploaded bytes |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| nothing changes | 0.048 | 0.10 | 0.18 | 1 | 0 |
-| nothing changes, 16 textures | 0.067 | 0.10 | 0.19 | 1 | 0 |
-| nothing changes, 64 textures in turn | 4.96 | 0.53 | 21.9 | 6,250 | 0 |
-| the whole group moves | 0.053 | 0.10 | 0.19 | 1 | 128 |
-| 1 % move | 0.83 | 0.67 | 0.94 | 1 | 256,000 |
-| all move | 3.38 | 4.08 | 4.49 | 1 | 9,600,000 |
-| all move, 64 textures in turn | 8.19 | 4.50 | 28.0 | 6,250 | 9,600,000 |
-| 1 % get another of 64 textures | 6.73 | 2.98 | 30.4 | 6,188 | 256,000 |
-| the instructions are written again | 8.12 | 10.3 | 12.2 | 1 | 12,000,000 |
+| nothing changes | 0.013 / 0.3 | 0.035 / 0.47 | 0.07 / 0.7 | 1 | 0 |
+| nothing changes, 16 textures | 0.017 / 0.37 | 0.035 / 0.7 | 0.075 / 0.75 | 1 | 0 |
+| nothing changes, 64 textures in turn | 3.95 / 4.07 | 0.46 / 4.26 | 16.8 / 17.0 | 6,250 | 0 |
+| nothing changes, 10,000 sprites with two blend modes in turn | 2.04 / 3.55 | 0.88 / 3.96 | 9.79 / 9.77 | 10,000 | 0 |
+| nothing changes, 10,000 sprites, 2 textures per batch | 0.99 / 1.75 | 0.46 / 1.96 | 4.96 / 5.07 | 5,000 | 0 |
+| nothing changes, 1,000 render groups | 0.47 / 0.69 | 0.66 / 1.03 | 1.70 / 1.50 | 1,000 | 0 |
+| the whole group moves | 0.028 / 0.19 | 0.035 / 0.49 | 0.075 / 0.63 | 1 | 128 |
+| 1 % move | 0.46 / 0.5 | 0.4 / 0.8 | 0.61 / 0.89 | 1 | 256,000 |
+| all move | 2.73 / 3.27 | 4.08 / 4.86 | 4.24 / 4.71 | 1 | 9,600,000 |
+| all move, 64 textures in turn | 6.78 / 7.41 | 4.55 / 5.45 | 20.6 / 21.3 | 6,250 | 9,600,000 |
+| 1 % get another of 64 textures | 5.37 / 5.55 | 2.77 / 4.70 | 19.3 / 19.8 | 6,188 | 256,000 |
+| the instructions are written again | 6.58 / 10.3 | 10.0 / 12.9 | 9.75 / 12.7 | 1 | 12,000,000 |
 
-This is the renderer alone, without the scene that writes the instructions. The machine had other work, so a quiet one
-is faster. A batch has at most 16 textures, which is why 64 textures in turn need so many draw calls.
+This is the renderer alone, without the scene that writes the instructions. A batch has at most 16 textures and one blend
+mode, which is why some cases need so many draw calls. The browser builds are optimized for size (opt-level z).
 
 ## Size
 

@@ -79,24 +79,52 @@ async fn measure(sprites: usize, frames: usize) -> Result<(), Error> {
                 times.push(start.elapsed().as_secs_f64() * 1000.0);
             }
             // The next frame does not have to wait for the GPU then.
-            renderer.gpu().device().poll(wgpu::PollType::Wait {
-                submission_index: None,
-                timeout: Some(Duration::from_secs(10)),
-            })?;
+            wait_for(&renderer, None)?;
         }
         let (median, slow) = bench::summary(&mut times);
+        let whole = frame_time(&mut bench, &mut renderer)?;
         print_json(&[
             ("case", case.name.to_owned()),
-            ("sprites", sprites.to_string()),
+            ("sprites", bench.sprites().to_string()),
             ("firstMs", format!("{first:.2}")),
             ("medianMs", format!("{median:.3}")),
             ("p95Ms", format!("{slow:.3}")),
+            ("frameMs", format!("{whole:.3}")),
             ("drawCalls", stats.draw_calls.to_string()),
             ("bufferUploads", stats.buffer_uploads.to_string()),
             ("uploadedBytes", stats.uploaded_bytes.to_string()),
         ]);
     }
     Ok(())
+}
+
+/// Waits for a submission, or for all of them.
+fn wait_for(
+    renderer: &WgpuRenderer,
+    submission: Option<wgpu::SubmissionIndex>,
+) -> Result<(), Error> {
+    renderer.gpu().device().poll(wgpu::PollType::Wait {
+        submission_index: submission,
+        timeout: Some(Duration::from_secs(10)),
+    })?;
+    Ok(())
+}
+
+/// Milliseconds per frame, including the GPU, while two more frames are under way.
+fn frame_time(bench: &mut Bench, renderer: &mut WgpuRenderer) -> Result<f64, Error> {
+    const FRAMES: usize = 60;
+    let mut under_way = [None, None];
+    let start = Instant::now();
+    for frame in 0..FRAMES {
+        bench.change()?;
+        bench.render(renderer)?;
+        let submission = renderer.gpu().queue().submit([]);
+        if let Some(earlier) = std::mem::replace(&mut under_way[frame % 2], submission) {
+            wait_for(renderer, Some(earlier))?;
+        }
+    }
+    wait_for(renderer, None)?;
+    Ok(start.elapsed().as_secs_f64() * 1000.0 / FRAMES as f64)
 }
 
 async fn probe() -> Result<(), Error> {

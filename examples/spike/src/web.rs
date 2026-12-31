@@ -139,6 +139,12 @@ impl BenchRun {
         Ok(Self { bench })
     }
 
+    /// How many sprites the case shows.
+    #[wasm_bindgen(getter)]
+    pub fn sprites(&self) -> usize {
+        self.bench.sprites()
+    }
+
     pub fn change(&mut self) -> Result<(), JsError> {
         self.bench.change().map_err(to_js)
     }
