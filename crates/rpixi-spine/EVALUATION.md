@@ -241,7 +241,12 @@ animation of the examples was played at 60 frames per second through the adapter
 | same slots, but other indices, because of clipping | 98 (0.4%) |
 | only positions, colors or texture coordinates | the rest, 98% |
 
-With clipping, one animation can rebuild most of the time: 90 of 159 frames in `coin-pro`.
+With clipping, one animation can rebuild most of the time: 90 of 159 frames in `coin-pro`. The first row also counts frames
+in which only the page changes, which does not need a rebuild.
+
+The order of a frame is fixed in section 3 of the plan: `onRender`, `prepare`, transforms, `validate`, then `emit` or
+`update`. `Spine::update` with the time of the frame belongs into the first step, because `prepare` may run several times and
+does not advance time.
 
 To decide first: **whether views must be `Send`**. `Spine` is `Send` and `Sync`, so it can live with either answer, but the
 bound applies to every view an application writes, and on the web those may hold JavaScript objects, which are not `Send`.
@@ -249,26 +254,27 @@ Adding the bound later breaks such views.
 
 Needed for the first version:
 
-1. **`validate` needs `&mut self`.** Clipping changes vertex and index counts, so finding out whether the structure changed
-   already computes all meshes. `emit` and `update` must be able to reuse them.
+1. **`prepare` and `validate` need `&mut self`.** Clipping changes vertex and index counts, so finding out whether the
+   structure changed already computes all meshes, and so do the bounds. Later steps must be able to reuse them.
 2. **Every changed view is validated before it is updated**, in every frame, as a rule callers can rely on.
    `SpinePipe.updateRenderable` can run without it, validates again and may then ask for a rebuild in the middle of an
    update. With the rule, `update` never has to report anything.
 3. **One view emits many elements**, each with its own texture, blend mode, color and geometry, and `update` has to address
    each of them again. A key chosen by the view, here the slot index, is enough.
-4. **`update` changes positions, texture coordinates and colors**, and the texture if the current batch already has it or has
-   room for it. Sequences switch pages without changing the structure. Other indices mean a rebuild.
+4. **`update` changes positions, texture coordinates, colors and the texture.** Sequences switch pages without changing the
+   structure. If the new page does not fit into the batch, the renderer divides the batches again without another `emit`.
+   Other indices or another number of vertices mean a rebuild.
 5. **Elements are in local coordinates.** The batcher applies the node's transform and multiplies its tint and alpha, so that
    moving a skeleton does not touch its vertices. The `roundPixels` setting has to get through as well.
 6. **A material with a second color per vertex.** `SpinePipe` uses it for the whole skeleton if any slot has a dark color, which
    avoids splitting batches. Light and dark colors are passed without premultiplication.
-7. **Indices are `u32`** in the adapter, or the batcher converts them. Meshes are borrowed for the duration of a call, so
-   elements should accept slices rather than own their data.
+7. **Indices are `u32`.** Meshes are borrowed for the duration of a call, so elements should accept slices rather than own
+   their data.
 8. **A child subtree between two elements.** `emit` names a child node, which is then collected at that place and not again
    with the other children. Slot objects need this.
-9. **`bounds` and `contains_point` take `&mut self`.** Computing them needs working memory. The alternative, values cached in
-   every `update`, costs time in every frame even if nobody asks. The view also has to be able to mark its bounds as changed,
-   because animation changes them without any change to the node.
+9. **`bounds` and `contains_point` take `&self` and read what `prepare` cached**, because computing them needs working memory.
+   Animation changes them without any change to the node, so advancing a skeleton has to mark the view as changed.
+   `Spine::hit_test` still does both and has to be split into an update for `prepare` and a query.
 10. **Access to the concrete type.** Applications call `play` and `drain_events` on the view in the scene, so a `Custom` node
     needs a typed accessor that also marks the view as changed.
 11. **`onRender` passes the time since the last frame**, because that is where a skeleton is advanced when the application does
@@ -276,15 +282,15 @@ Needed for the first version:
 12. **Textures know whether their file is premultiplied**, given per atlas page, so that uploading does not premultiply twice.
     Pages also ask for separate filters for shrinking and enlarging, mipmaps and repetition per axis.
 
-Can be added later without changing the above:
+Only needed for slot objects, physics and cleaning up, but part of the same interface:
 
-13. **The view places the children from point 8.** Every frame it sets their transform from the bone, their alpha from the slot
-    and whether they are visible, before world transforms are computed. Until then the application can do so in `onRender`.
-14. **A mask around such a child.** Clipping attachments also clip slot objects. `emit` needs to push and pop a mask given as a
-    polygon.
-15. **The node's world transform**, readable before the pose is computed. Physics can follow the movement of the display
+13. **The view places the children from point 8.** In `prepare` it sets their transform from the bone, their alpha from the slot
+    and whether they are visible, before world transforms are computed.
+14. **A mask around such a child.** Clipping attachments also clip slot objects. `emit` begins and ends a section that is
+    masked by a polygon.
+15. **The node's world transform**, which the context of `prepare` provides. Physics can follow the movement of the display
     object.
-16. **A notification when the node is destroyed** or leaves the scene, to release data kept per view.
+16. **A notification when the node leaves the scene** or is deleted, to release data kept per view.
 
 ## Running it again
 
