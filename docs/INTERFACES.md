@@ -97,8 +97,8 @@ Renderer::render    reads InstructionSet::pending, uploads what is new, divides 
   `RenderLayer` is the only kind of node that refuses them.
 - **Masks:** a `Sprite` as an alpha mask works with its texture alone. It masks even if it is not renderable, culled or
   in a hidden container, and its tint, its alpha and its children do not count. All other masks consist of what can be
-  seen of them. If a mask is hidden itself with `Scene::set_visible`, a sprite does not mask at all, or cuts out its area if
-  the mask is inverse.
+  seen of them. If a mask is hidden itself with `Scene::set_visible`, a sprite does not mask at all, or cuts out its
+  area if the mask is inverse.
 - **Sections** are nested. The core opens those for color masks, masks and filters around a node. Views can open
   polygon masks and isolated sections. Children cannot be inside of an isolated section, because its elements are drawn
   without the alpha of the node.
