@@ -10,8 +10,8 @@ workspace = true
 
 [features]
 default = ["webgpu", "webgl"]
-webgpu = ["rpixi-render/webgpu"]
-webgl = ["rpixi-render/webgl"]
+webgpu = ["rpixi/webgpu", "rpixi-render/webgpu"]
+webgl = ["rpixi/webgl", "rpixi-render/webgl"]
 
 [[bin]]
 name = "visual"
@@ -20,8 +20,12 @@ path = "src/main.rs"
 [dependencies]
 image.workspace = true
 log.workspace = true
+# Declared ahead of the scenes that use them, so that work lines do not have to edit this file.
+rpixi.workspace = true
 rpixi-core.workspace = true
 rpixi-render.workspace = true
+rpixi-spine.workspace = true
+rpixi-text.workspace = true
 serde.workspace = true
 serde_json = "=1.0.158"
 thiserror.workspace = true
