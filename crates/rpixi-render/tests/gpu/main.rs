@@ -9,3 +9,4 @@ mod browser;
 mod calls;
 mod harness;
 mod loss;
+mod shaders;

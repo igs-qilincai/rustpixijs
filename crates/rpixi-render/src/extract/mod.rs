@@ -1,7 +1,10 @@
 //! Reading pixels back from the GPU.
 
+use std::future::poll_fn;
+use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::task::Poll;
 use std::time::Duration;
 
 use rpixi_core::interface::{CapturedImage, RenderError};
@@ -48,7 +51,11 @@ pub(crate) struct Readback {
     stride: u32,
     swap_red_blue: bool,
     premultiplied: bool,
+    failure: Option<Failure>,
 }
+
+/// Tells later whether the GPU rejected something.
+pub(crate) type Failure = Pin<Box<dyn Future<Output = Option<wgpu::Error>>>>;
 
 /// Fails for formats that are no 8-bit colors.
 pub(crate) fn check_format(format: wgpu::TextureFormat) -> Result<(), RenderError> {
@@ -119,7 +126,16 @@ impl Readback {
                 wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
             ),
             premultiplied,
+            failure: None,
         })
+    }
+
+    /// Lets the pixels fail together with the commands that make them. Browsers only report it later, and there would
+    /// just be an empty image.
+    #[must_use]
+    pub fn unless(mut self, failure: Failure) -> Self {
+        self.failure = Some(failure);
+        self
     }
 
     /// Asks for the pixels. The commands have to be submitted before.
@@ -137,7 +153,7 @@ impl Readback {
     }
 
     async fn finish(
-        self,
+        mut self,
         result: MapResult,
         timeout: Duration,
         clock: Rc<dyn Clock>,
@@ -146,14 +162,27 @@ impl Readback {
             return Err(RenderError::Timeout(timeout));
         }
         let start = clock.now_ms();
+        let mut is_mapped = false;
         loop {
             let mapped = result.lock().unwrap_or_else(PoisonError::into_inner).take();
             // The fences of a lost WebGL2 context are never signaled, so waiting would not end.
             self.gpu.check()?;
+            if let Some(failure) = &mut self.failure {
+                let answer = poll_fn(|context| Poll::Ready(failure.as_mut().poll(context))).await;
+                if let Poll::Ready(error) = answer {
+                    self.failure = None;
+                    if let Some(error) = error {
+                        return Err(RenderError::Gpu(error.to_string()));
+                    }
+                }
+            }
             match mapped {
-                Some(Ok(())) => return self.read(),
+                Some(Ok(())) => is_mapped = true,
                 Some(Err(error)) => return Err(RenderError::Gpu(error.to_string())),
                 None => {}
+            }
+            if is_mapped && self.failure.is_none() {
+                return self.read();
             }
             if clock.now_ms() - start > timeout.as_secs_f64() * 1000.0 {
                 return Err(RenderError::Timeout(timeout));
@@ -199,14 +228,12 @@ impl Drop for Readback {
 /// a millisecond at most, and one that blocks its thread needs nobody to wake it.
 #[cfg(not(target_arch = "wasm32"))]
 async fn give_way(gpu: &Gpu) {
-    use std::task::Poll;
-
     _ = gpu.device().poll(wgpu::PollType::Wait {
         submission_index: None,
         timeout: Some(Duration::from_millis(1)),
     });
     let mut waited = false;
-    std::future::poll_fn(|context| {
+    poll_fn(|context| {
         if std::mem::replace(&mut waited, true) {
             return Poll::Ready(());
         }

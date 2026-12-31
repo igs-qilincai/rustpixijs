@@ -254,7 +254,10 @@ impl WgpuRenderer {
                 result = result.and(done.map(|_| ()));
             }
         }
-        result.and(self.flush_pipes(frame, &begun))
+        result = result.and(self.flush_pipes(frame, &begun));
+        self.shaders
+            .flush(&self.gpu, &self.resources, &mut self.stats);
+        result
     }
 
     fn record_pass(

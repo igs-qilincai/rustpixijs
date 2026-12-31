@@ -366,10 +366,9 @@ impl WgpuRenderer {
         region: Option<TextureRegion>,
         timeout: Duration,
     ) -> LocalFuture<'static, Result<CapturedImage, RenderError>> {
-        match self.start_reading(library, id, region) {
-            Ok(readback) => Box::pin(readback.start(timeout, Rc::clone(self.clock()))),
-            Err(error) => Box::pin(std::future::ready(Err(error))),
-        }
+        self.read_back(timeout, |renderer| {
+            renderer.start_reading(library, id, region)
+        })
     }
 
     /// Reads back what was drawn into the screen since it was last presented. Only possible while
@@ -381,8 +380,26 @@ impl WgpuRenderer {
         &mut self,
         timeout: Duration,
     ) -> LocalFuture<'static, Result<CapturedImage, RenderError>> {
-        match self.start_reading_screen() {
-            Ok(readback) => Box::pin(readback.start(timeout, Rc::clone(self.clock()))),
+        self.read_back(timeout, Self::start_reading_screen)
+    }
+
+    /// `start` submits the commands.
+    fn read_back(
+        &mut self,
+        timeout: Duration,
+        start: impl FnOnce(&mut Self) -> Result<Readback, RenderError>,
+    ) -> LocalFuture<'static, Result<CapturedImage, RenderError>> {
+        let scope = self
+            .gpu
+            .device()
+            .push_error_scope(wgpu::ErrorFilter::Validation);
+        let started = start(self);
+        let failure = Box::pin(scope.pop());
+        match started {
+            Ok(readback) => {
+                let clock = Rc::clone(self.resources.time().clock());
+                Box::pin(readback.unless(failure).start(timeout, clock))
+            }
             Err(error) => Box::pin(std::future::ready(Err(error))),
         }
     }
@@ -413,10 +430,6 @@ impl WgpuRenderer {
         self.gpu.queue().submit([encoder.finish()]);
         self.gpu.check_errors()?;
         Ok(readback)
-    }
-
-    fn clock(&self) -> &Rc<dyn Clock> {
-        self.resources.time().clock()
     }
 
     fn start_reading(
@@ -582,10 +595,9 @@ impl Renderer for WgpuRenderer {
         frame: &mut RenderFrame<'_>,
         options: &CaptureOptions,
     ) -> LocalFuture<'static, Result<CapturedImage, RenderError>> {
-        match self.start_capture(frame, options) {
-            Ok(readback) => Box::pin(readback.start(options.timeout, Rc::clone(self.clock()))),
-            Err(error) => Box::pin(std::future::ready(Err(error))),
-        }
+        self.read_back(options.timeout, |renderer| {
+            renderer.start_capture(frame, options)
+        })
     }
 
     fn destroy(&mut self) {
