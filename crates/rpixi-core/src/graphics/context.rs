@@ -166,12 +166,7 @@ impl State {
     /// Turns the current path into one for an instruction. The next path starts where this one ended.
     fn take_path(&mut self) -> Rc<GraphicsPath> {
         let mut taken = self.unused.pop().unwrap_or_default();
-        if Rc::get_mut(&mut taken).is_none() {
-            taken = Rc::default();
-        }
-        if let Some(taken) = Rc::get_mut(&mut taken) {
-            std::mem::swap(taken, &mut self.path);
-        }
+        std::mem::swap(Rc::make_mut(&mut taken), &mut self.path);
         self.start_next_path(taken.last_point());
         taken
     }

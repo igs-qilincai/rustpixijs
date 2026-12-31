@@ -279,3 +279,21 @@ fn lines_are_recorded() {
     ));
     assert_eq!(line_points(&context, 0), [0.0, 0.0, 0.0, 0.0, 10.0, 0.0]);
 }
+
+/// Contexts use the memory of old paths again.
+#[test]
+fn instructions_that_were_copied_do_not_change() {
+    let context = GraphicsContext::new();
+    context.rect(0.0, 0.0, 10.0, 10.0).fill("red");
+    let copy = context.instructions()[0].clone();
+    context.clear();
+    context.circle(5.0, 5.0, 2.0).fill("red");
+    let is_like = |instruction: &GraphicsInstruction, is_circle| {
+        let [first] = path(instruction).instructions() else {
+            return false;
+        };
+        matches!(first, PathInstruction::Circle { .. }) == is_circle
+    };
+    assert!(is_like(&context.instructions()[0], true));
+    assert!(is_like(&copy, false));
+}

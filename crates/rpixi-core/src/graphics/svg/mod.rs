@@ -91,8 +91,6 @@ fn to_number(text: &str) -> f64 {
 /// Finds numbers wherever they are.
 struct Numbers<'a> {
     text: &'a str,
-    /// Whether a sign can be a plus.
-    plus: bool,
     exponent: bool,
 }
 
@@ -101,7 +99,6 @@ impl<'a> Numbers<'a> {
     const fn new(text: &'a str) -> Self {
         Self {
             text,
-            plus: false,
             exponent: true,
         }
     }
@@ -116,11 +113,7 @@ impl<'a> Numbers<'a> {
             }
             index
         };
-        let has_sign = match bytes.first() {
-            Some(b'-') => true,
-            Some(b'+') => self.plus,
-            _ => false,
-        };
+        let has_sign = bytes.first() == Some(&b'-');
         let start = usize::from(has_sign);
         let mut end = skip_digits(start);
         if bytes.get(end) == Some(&b'.') && is_digit(end + 1) {

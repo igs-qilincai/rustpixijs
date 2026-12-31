@@ -8,6 +8,7 @@ use crate::bounds::Bounds;
 use crate::graphics::{GraphicsInstruction, GraphicsPath, PathInstruction};
 use crate::interface::{FillStyle, Gradient, GradientKind, Paint, StrokeStyle, TextureSpace};
 use crate::math::Point;
+use crate::shapes::Rectangle;
 
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
@@ -381,6 +382,12 @@ fn parts_start_with_a_relative_move() {
 }
 
 #[test]
+fn what_comes_before_the_first_move_is_a_part() {
+    let parts = subpaths("L 10 10 M 20 20 L 30 30");
+    assert_eq!(parts, ["L 10 10 ", "M 20 20 L 30 30"]);
+}
+
+#[test]
 fn there_are_no_empty_parts() {
     let parts = subpaths("M 10 10 L 20 20   M 30 30 L 40 40");
     assert_eq!(parts.len(), 2);
@@ -404,6 +411,19 @@ fn areas_with_decimal_coordinates() {
         estimated_area("M 0.5 0.5 L 10.5 0.5 L 10.5 10.5 L 0.5 10.5 Z"),
         100.0
     );
+}
+
+/// As upstream, exponents are numbers of their own here.
+#[test]
+fn areas_with_signs_and_exponents() {
+    assert_eq!(estimated_area("M +1 +2 L +4 +6"), 12.0);
+    assert_eq!(estimated_area("M 0 0 L 2e1 5"), 2.0);
+}
+
+#[test]
+fn exponents_can_have_a_sign() {
+    let expected = [[-150.0, -0.25], [20.0, 3.0]];
+    assert_eq!(points_of("M1.5e+2 2.5e-1L2E1 3e0"), expected);
 }
 
 #[test]
@@ -579,6 +599,22 @@ fn lines_are_not_filled() {
 }
 
 #[test]
+fn lines_have_a_start_and_an_end() {
+    let context = drawn(r#"<svg stroke="blue"><line x1="3" y1="4" x2="10" y2="20"/></svg>"#);
+    let instructions = context.instructions();
+    let [GraphicsInstruction::Stroke { path, .. }] = &instructions[..] else {
+        panic!("unexpected {instructions:?}");
+    };
+    assert!(matches!(
+        path.instructions(),
+        [
+            PathInstruction::MoveTo(Point { x: 3.0, y: 4.0 }),
+            PathInstruction::LineTo(Point { x: 10.0, y: 20.0 }),
+        ]
+    ));
+}
+
+#[test]
 fn opacity_is_the_alpha_of_fill_and_stroke() {
     let context = drawn(
         r#"<svg><rect width="9" height="9" fill="red" stroke="blue" fill-opacity="0.2" opacity="0.5"/></svg>"#,
@@ -664,4 +700,132 @@ fn many_radial_gradients_have_small_textures() {
     let gradients = gradients(&document).unwrap();
     let sizes = ["first", "last"].map(|id| gradients[id].options().texture_size);
     assert_eq!(sizes, [256, 32]);
+}
+
+#[test]
+fn curves_and_arcs_in_path_data_keep_all_their_numbers() {
+    let instructions = |data: &str| {
+        let path = GraphicsPath::from_svg(data).unwrap();
+        let numbers = path
+            .instructions()
+            .iter()
+            .map(|instruction| match instruction {
+                PathInstruction::MoveTo(point) => vec![point.x, point.y],
+                PathInstruction::BezierCurveTo {
+                    control1: a,
+                    control2: b,
+                    end,
+                    ..
+                } => vec![a.x, a.y, b.x, b.y, end.x, end.y],
+                PathInstruction::QuadraticCurveTo { control, end, .. } => {
+                    vec![control.x, control.y, end.x, end.y]
+                }
+                other => panic!("unexpected {other:?}"),
+            });
+        numbers.collect::<Vec<_>>()
+    };
+    assert_eq!(
+        instructions("M10 20C1 2 3 4 5 6c1 2 3 4 5 6"),
+        [
+            vec![10.0, 20.0],
+            vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+            vec![6.0, 8.0, 8.0, 10.0, 10.0, 12.0],
+        ]
+    );
+    // The first control point mirrors the last one.
+    assert_eq!(
+        instructions("M10 20C1 2 3 4 5 6s1 2 3 4S7 8 9 10")[2..],
+        [
+            vec![7.0, 8.0, 6.0, 8.0, 8.0, 10.0],
+            vec![10.0, 12.0, 7.0, 8.0, 9.0, 10.0],
+        ]
+    );
+    assert_eq!(
+        instructions("M10 20Q1 2 3 4q1 2 3 5")[1..],
+        [vec![1.0, 2.0, 3.0, 4.0], vec![4.0, 6.0, 6.0, 9.0]]
+    );
+
+    for (flags, expected) in [
+        ("0 0", [false, false]),
+        ("0 1", [false, true]),
+        ("1 0", [true, false]),
+        ("1 1", [true, true]),
+    ] {
+        let path = GraphicsPath::from_svg(&format!("M10 20a1 2 3 {flags} 4 5")).unwrap();
+        let PathInstruction::ArcToSvg {
+            radii,
+            rotation,
+            large_arc,
+            sweep,
+            end,
+        } = &path.instructions()[1]
+        else {
+            panic!("{:?}", path.instructions());
+        };
+        let numbers = [radii.x, radii.y, *rotation, end.x, end.y];
+        assert_eq!(numbers, [1.0, 2.0, 3.0, 14.0, 25.0]);
+        assert_eq!([*large_arc, *sweep], expected);
+    }
+}
+
+#[test]
+fn rectangles_can_have_round_corners() {
+    let radius = |attributes: &str| {
+        let context = drawn(&format!(
+            r#"<svg><rect x="1" y="2" width="30" height="40" {attributes}/></svg>"#
+        ));
+        let instructions = context.instructions();
+        let GraphicsInstruction::Fill { path, .. } = &instructions[0] else {
+            panic!("{instructions:?}");
+        };
+        let (rect, radius) = match &path.instructions()[0] {
+            PathInstruction::Rect { rect, .. } => (*rect, None),
+            PathInstruction::RoundRect { rect, .. } => (rect.bounds(), Some(rect.radius)),
+            other => panic!("unexpected {other:?}"),
+        };
+        assert_eq!(rect, Rectangle::new(1.0, 2.0, 30.0, 40.0));
+        radius
+    };
+    assert_eq!(radius(""), None);
+    assert_eq!(radius(r#"rx="5""#), Some(5.0));
+    assert_eq!(radius(r#"ry="6""#), Some(6.0));
+    assert_eq!(radius(r#"rx="5" ry="6""#), Some(5.0));
+    assert_eq!(radius(r#"rx="0" ry="6""#), Some(6.0));
+}
+
+#[test]
+fn nothing_is_painted_with_none() {
+    let kinds = |attributes: &str| {
+        let context = drawn(&format!(
+            r#"<svg><rect width="9" height="9" {attributes}/></svg>"#
+        ));
+        let instructions = context.instructions();
+        let kinds = instructions.iter().map(|instruction| match instruction {
+            GraphicsInstruction::Fill { .. } => "fill",
+            GraphicsInstruction::Stroke { .. } => "stroke",
+            GraphicsInstruction::Texture(_) => "texture",
+        });
+        kinds.collect::<Vec<_>>()
+    };
+    assert_eq!(kinds(r#"fill="none" stroke="red""#), ["stroke"]);
+    assert_eq!(kinds(r#"fill="red" stroke="none""#), ["fill"]);
+    assert_eq!(kinds(r#"fill="red" stroke="blue""#), ["fill", "stroke"]);
+}
+
+/// The last one replaces the others, as upstream.
+#[test]
+fn the_last_gradient_with_an_id_is_used() {
+    let gradient =
+        |color| format!(r#"<linearGradient id="a"><stop stop-color="{color}"/></linearGradient>"#);
+    let gradients = ["red", "lime", "blue"].map(gradient);
+    for (text, expected) in [
+        (gradients.concat(), [0.0, 0.0, 1.0, 1.0]),
+        (
+            format!("{}</defs><defs>{}", gradients[2], gradients[1]),
+            [0.0, 1.0, 0.0, 1.0],
+        ),
+    ] {
+        let gradient = definition("a", &text);
+        assert_eq!(gradient.stops()[0].color, expected);
+    }
 }

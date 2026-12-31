@@ -153,7 +153,6 @@ pub(super) fn subpaths(data: &str) -> Vec<&str> {
 pub(super) fn estimated_area(data: &str) -> f64 {
     let numbers = Numbers {
         text: data,
-        plus: true,
         exponent: false,
     };
     let numbers: Vec<_> = numbers.collect();

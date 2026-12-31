@@ -91,3 +91,31 @@ impl Affine {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
+
+    const FIRST: Affine = Affine::new(2.0, 3.0, 5.0, 7.0, 11.0, 13.0);
+    const SECOND: Affine = Affine::new(-1.0, 4.0, 6.0, -8.0, 9.0, 10.0);
+
+    #[test]
+    fn matrices_are_applied_one_after_the_other() {
+        let both = FIRST.then(&SECOND);
+        assert_eq!(both, Affine::new(16.0, -16.0, 37.0, -36.0, 76.0, -50.0));
+        let point = [3.0, -2.0];
+        assert_eq!(both.apply(point), SECOND.apply(FIRST.apply(point)));
+    }
+
+    #[test]
+    fn the_inverse_leads_back() {
+        for matrix in [FIRST, SECOND] {
+            // Without rounding, as the determinants are -1 and -16
+            assert_eq!(matrix.then(&matrix.inverse()), Affine::IDENTITY);
+            assert_eq!(matrix.inverse().then(&matrix), Affine::IDENTITY);
+        }
+    }
+}

@@ -281,6 +281,20 @@ fn strokes_can_be_a_style_with_a_gradient() {
     assert_gradient(&styled(&gradient, 0.5), &gradient, 0.5);
 }
 
+/// As upstream
+#[test]
+fn colors_of_a_style_do_not_change_its_gradient() {
+    let gradient = gradient(TextureSpace::Local);
+    let context = GraphicsContext::new();
+    context.rect(0.0, 0.0, 10.0, 10.0).fill(FillStyle {
+        color: [1.0, 0.0, 0.0],
+        paint: Paint::Gradient(Rc::clone(&gradient)),
+        ..FillStyle::default()
+    });
+    assert_eq!(context.fill_style().color, [1.0; 3]);
+    assert_gradient(&context.fill_style(), &gradient, 1.0);
+}
+
 #[test]
 fn a_gradient_is_only_drawn_once() {
     let mut library = TextureLibrary::default();
@@ -462,6 +476,28 @@ fn the_default_styles_can_be_changed() {
         .unwrap();
     assert_eq!(context.stroke_style().width, 7.0);
     assert_solid(&context.stroke_style().fill, 0xff0000, 0.5);
+
+    // A color in a style keeps the pattern of the default, but a color alone replaces it.
+    let pattern = pattern();
+    let default = FillStyle {
+        paint: Paint::Pattern(pattern.clone()),
+        ..FillStyle::default()
+    };
+    set_default_fill_style(default.clone());
+    set_default_stroke_style(StrokeStyle {
+        fill: default,
+        ..StrokeStyle::default()
+    });
+    for style in [
+        FillStyle::new("red", 1.0),
+        StrokeStyle::new(1.0, "red").fill,
+    ] {
+        assert_eq!(number(style.color), 0xff0000);
+        assert!(matches!(&style.paint, Paint::Pattern(used) if Rc::ptr_eq(used, &pattern)));
+    }
+    let context = GraphicsContext::new();
+    context.rect(0.0, 0.0, 1.0, 1.0).fill("red");
+    assert_solid(&context.fill_style(), 0xff0000, 1.0);
 
     set_default_fill_style(FillStyle::default());
     set_default_stroke_style(StrokeStyle::default());

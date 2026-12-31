@@ -195,3 +195,51 @@ fn the_edge_of_a_stretched_radial_gradient_is_mixed_with_the_background() {
     // radius 2.
     assert_eq!(pixel(0, 1), [46, 0, 209, 255]);
 }
+
+#[test]
+fn positions_in_a_radial_gradient_are_the_last_circles_through_a_point() {
+    let circles = |offset: Vertex, radius: f64, growth: f64| Circles {
+        start: [10.0, 20.0],
+        offset,
+        radius,
+        growth,
+    };
+    // Growing, shrinking, moving faster than growing, and moving at the same speed
+    for circles in [
+        circles([3.0, -4.0], 2.0, 10.0),
+        circles([3.0, -4.0], 12.0, -9.0),
+        circles([30.0, 40.0], 5.0, 7.0),
+        circles([3.0, 4.0], 2.0, 5.0),
+    ] {
+        let distance = |[x, y]: Vertex, time: f64| {
+            let center = [
+                10.0 + (circles.offset[0] * time),
+                20.0 + (circles.offset[1] * time),
+            ];
+            let radius = circles.radius + (circles.growth * time);
+            (radius >= 0.0).then(|| (x - center[0]).hypot(y - center[1]) - radius)
+        };
+        let mut found = 0;
+        for index in 0..100 {
+            let point = [
+                f64::from(index % 10) * 5.0 - 11.0,
+                f64::from(index / 10) * 6.0 - 7.0,
+            ];
+            let position = circles.position(point);
+            if let Some(time) = position {
+                found += 1;
+                assert!(distance(point, time).unwrap().abs() < 1.0e-9);
+            }
+            // The distance does not become zero again later.
+            let first = position.unwrap_or(-50.0) + 1.0e-6;
+            let later =
+                (0..2000).filter_map(|step| distance(point, first + (f64::from(step) * 0.05)));
+            let signs: Vec<_> = later.map(|distance| distance > 0.0).collect();
+            assert!(
+                signs.iter().all(|sign| *sign == signs[0]),
+                "{point:?} {position:?}"
+            );
+        }
+        assert!(found > 10);
+    }
+}

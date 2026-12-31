@@ -3,12 +3,12 @@
 
 use super::new_texture;
 use crate::graphics::build::{Batch, GraphicsGeometry, Run};
-use crate::graphics::{GraphicsContext, GraphicsPath, build_geometry_from_path};
+use crate::graphics::{GraphicsContext, GraphicsPath, RoundedPoint, build_geometry_from_path};
 use crate::interface::{
     Counters, FillStyle, LineCap, LineJoin, Paint, StrokeStyle, Texture, TextureDescriptor,
     TextureFrame, TextureLibrary, TextureSpace, Topology, WrapMode,
 };
-use crate::math::{GroupD8, Matrix};
+use crate::math::{GroupD8, Matrix, Point};
 use crate::shapes::Rectangle;
 
 #[cfg(target_arch = "wasm32")]
@@ -700,6 +700,8 @@ fn smooth_fills_have_a_strip_along_every_edge() {
         });
         assert_near(&smooth_vertices(&part), &expected);
         assert_eq!(part.indices, (0..30).collect::<Vec<_>>());
+        // They have no width, and the alignment without scaling.
+        assert!(part.extras.iter().all(|extras| extras[8..10] == [0.0, 0.5]));
     }
 }
 
@@ -871,4 +873,355 @@ fn shapes_without_a_size_are_skipped() {
     assert_eq!(counts(context.circle(130.0, 130.0, -2.0)), [2, 8]);
     assert_eq!(counts(context.ellipse(90.0, 90.0, 0.0, 15.0)), [2, 8]);
     assert_eq!(counts(context.ellipse(90.0, 90.0, 12.0, -15.0)), [2, 8]);
+}
+
+#[test]
+fn filled_shapes_have_their_transform() {
+    let matrix = Matrix::new(0.0, 2.0, -3.0, 0.0, 5.0, 7.0);
+    let draw: [fn(&GraphicsContext); 3] = [
+        |context| _ = context.rect(1.0, 2.0, 10.0, 20.0),
+        |context| _ = context.circle(1.0, 2.0, 3.0),
+        |context| _ = context.star(1.0, 2.0, 5, 10.0, 5.0, 0.0),
+    ];
+    for draw in draw {
+        for has_hole in [false, true] {
+            let part = |matrix: &Matrix| {
+                part(|context| {
+                    context.set_transform(*matrix);
+                    draw(context);
+                    context.fill("red");
+                    if has_hole {
+                        context.rect(1.0, 2.0, 1.0, 1.0).cut();
+                    }
+                })
+            };
+            let expected = part(&Matrix::IDENTITY).positions;
+            let expected = expected.iter().map(|[x, y]| {
+                let point = matrix.apply(Point::new(*x, *y));
+                [point.x, point.y]
+            });
+            let count = part(&matrix).positions.len() - if has_hole { 4 } else { 0 };
+            let expected: Vec<_> = expected.collect();
+            assert_near(&part(&matrix).positions[..count], &expected[..count]);
+        }
+    }
+}
+
+#[test]
+fn round_caps_are_half_circles_at_both_ends() {
+    let round = StrokeStyle {
+        cap: LineCap::Round,
+        ..StrokeStyle::new(4.0, "red")
+    };
+    let part = line(&[[0.0, 0.0], [10.0, 0.0]], &round);
+    let mut count = [0; 2];
+    for [x, y] in &part.positions {
+        if (0.0..=10.0).contains(x) {
+            continue;
+        }
+        let is_start = *x < 0.0;
+        let center = if is_start { 0.0 } else { 10.0 };
+        assert!(((x - center).hypot(*y) - 2.0).abs() < 1.0e-5);
+        count[usize::from(is_start)] += 1;
+    }
+    assert!(count[0] == count[1] && count[0] > 3);
+    // Two half circles as polygons are a bit smaller than a circle.
+    let caps = part.area() - 40.0;
+    assert!((12.0..12.566).contains(&caps), "{caps}");
+    let [least, most] = [f32::min, f32::max].map(|choose| {
+        part.positions
+            .iter()
+            .map(|point| point[0])
+            .reduce(choose)
+            .unwrap()
+    });
+    assert!((-2.0..-1.9).contains(&least) && (11.9..=12.0).contains(&most));
+}
+
+#[test]
+fn round_rectangles_can_have_square_corners() {
+    let part = part(|context| {
+        context.round_rect(10.0, 20.0, 30.0, 40.0, 0.0).fill("red");
+    });
+    assert_near(
+        &part.positions,
+        &[
+            [25.0, 40.0],
+            [40.0, 60.0],
+            [10.0, 60.0],
+            [10.0, 20.0],
+            [40.0, 20.0],
+        ],
+    );
+    assert_eq!(part.indices, [2, 0, 1, 3, 0, 2, 4, 0, 3, 1, 0, 4]);
+}
+
+#[test]
+fn smooth_textures_have_no_hole_of_the_shape_before() {
+    let mut library = TextureLibrary::default();
+    let texture = new_texture(&mut library, 4, 4);
+    let mut draw = |has_hole: bool| {
+        let context = GraphicsContext::new();
+        context.star(50.0, 50.0, 5, 40.0, 20.0, 0.0).fill("red");
+        if has_hole {
+            context.rect(45.0, 45.0, 5.0, 5.0).cut();
+        }
+        context.texture(&texture, 0xff_ffff, 0.0, 0.0, None, None);
+        let mut parts = parts_in(&context, true, &mut library);
+        parts.pop().unwrap()
+    };
+    let (expected, actual) = (draw(false), draw(true));
+    assert_eq!(actual.positions, expected.positions);
+    assert_eq!(actual.indices, expected.indices);
+    assert_eq!(actual.extras, expected.extras);
+}
+
+/// The number of vertices, the number of indices, and sums that also change with the order: of the numbers of the
+/// vertices, of the indices, and of the matrix to texture coordinates
+type Sums = (usize, usize, f64, f64, f64);
+
+fn sums(part: &Part, is_smooth: bool) -> Sums {
+    fn sum(rows: impl Iterator<Item = Vec<f64>>) -> f64 {
+        let rows = rows.zip((1..=7).cycle()).map(|(row, factor)| {
+            let row = row.iter().zip(1..);
+            row.map(|(value, column)| value * f64::from(column))
+                .sum::<f64>()
+                * f64::from(factor)
+        });
+        rows.sum()
+    }
+    let numbers = |values: &[f32]| values.iter().map(|value| f64::from(*value)).collect();
+    let vertices = if is_smooth {
+        let vertices = smooth_vertices(part).into_iter();
+        sum(vertices.map(|vertex| numbers(&vertex)))
+    } else {
+        let vertices = part.positions.iter().zip(&part.uvs);
+        sum(vertices.map(|([x, y], [u, v])| numbers(&[*x, *y, *u, *v])))
+    };
+    let matrix = part.extras.first().and_then(|extras| extras.get(10..));
+    (
+        part.positions.len(),
+        part.indices.len(),
+        vertices,
+        sum(part.indices.iter().map(|index| vec![f64::from(*index)])),
+        sum(matrix.map(numbers).into_iter()),
+    )
+}
+
+type Draw = fn(&GraphicsContext, &Texture);
+
+/// The sums come from PixiJS v8.24.0.
+#[test]
+fn many_kinds_of_shapes_have_the_vertices_of_upstream() {
+    let drawings: [(&str, Draw, [Sums; 2]); 12] = [
+        (
+            "a rectangle with round corners and a transform",
+            |context, _| {
+                context.scale(2.0, 3.0).translate(7.0, 5.0);
+                context.round_rect(10.0, 20.0, 30.0, 50.0, 8.0).fill("red");
+            },
+            [
+                (45, 132, 58408.540, 7917.0, 0.0),
+                (132, 132, 3338129.238, 34720.0, 0.0),
+            ],
+        ),
+        (
+            "a circle",
+            |context, _| {
+                context.circle(10.0, 20.0, 15.0).fill("red");
+            },
+            [
+                (53, 156, 10272.899, 10920.0, 0.0),
+                (156, 156, 2785053.373, 48204.0, 0.0),
+            ],
+        ),
+        (
+            "a line inside of an ellipse",
+            |context, _| {
+                context.ellipse(10.0, 20.0, 15.0, 8.0).stroke(StrokeStyle {
+                    alignment: 1.0,
+                    ..StrokeStyle::new(3.0, "red")
+                });
+            },
+            [
+                (100, 294, 19894.055, 58604.0, 0.0),
+                (192, 288, 2026502.715, 110020.0, 0.0),
+            ],
+        ),
+        (
+            "a polygon with the same points",
+            |context, _| {
+                let points = [
+                    0.0, 0.0, 0.0, 0.0, 10.0, 0.0, 10.0, 10.0, 5.0, 3.0, 5.0, 3.0, 0.0, 10.0, 0.0,
+                    0.0,
+                ];
+                context.poly(points, true).fill("red");
+            },
+            [(8, 9, 411.0, 98.0, 0.0), (39, 39, 629629.417, 2890.0, 0.0)],
+        ),
+        (
+            "a curved line",
+            |context, _| {
+                context.move_to(0.0, 0.0);
+                context.bezier_curve_to(10.0, 30.0, 40.0, 30.0, 50.0, 0.0, None);
+                context.stroke(joined(2.0, LineJoin::Round));
+            },
+            [
+                (132, 246, 28844.509, 64668.0, 0.0),
+                (148, 246, 1915205.491, 72183.0, 0.0),
+            ],
+        ),
+        (
+            "a closed line that ends where it starts",
+            |context, _| {
+                context.move_to(0.0, 0.0).line_to(20.0, 0.0);
+                context.line_to(20.0, 10.0).line_to(40.0, 10.0);
+                context.line_to(0.0, 0.0).close_path();
+                context.stroke(joined(4.0, LineJoin::Bevel));
+            },
+            [
+                (20, 42, 2202.679, 1664.0, 0.0),
+                (36, 60, 187550.0, 4098.0, 0.0),
+            ],
+        ),
+        (
+            "a line with square caps",
+            |context, _| {
+                context.move_to(1.0, 2.0).line_to(20.0, 0.0);
+                context.line_to(25.0, 12.0).stroke(StrokeStyle {
+                    cap: LineCap::Square,
+                    alignment: 0.0,
+                    ..joined(4.0, LineJoin::Round)
+                });
+            },
+            [
+                (40, 63, 3065.003, 5147.0, 0.0),
+                (13, 21, 453705.006, 520.0, 0.0),
+            ],
+        ),
+        (
+            "a texture with a transform",
+            |context, texture| {
+                context.rotate(0.5).scale(2.0, 3.0);
+                context.texture(texture, 0xff_ffff, 3.0, 5.0, Some(20.0), Some(10.0));
+            },
+            [
+                (4, 6, 1257.555, 39.0, 0.0),
+                (12, 12, 208808.324, 257.0, -3.3617),
+            ],
+        ),
+        (
+            "a polygon filled with a texture",
+            |context, texture| {
+                context.move_to(0.0, 0.0).line_to(20.0, 2.0);
+                context.line_to(10.0, 30.0).line_to(8.0, 9.0);
+                context.fill(FillStyle {
+                    paint: Paint::Texture {
+                        texture: texture.clone(),
+                        matrix: Some(Matrix::new(2.0, 1.0, 0.0, 3.0, 4.0, 5.0)),
+                        space: TextureSpace::Local,
+                    },
+                    ..FillStyle::default()
+                });
+            },
+            [
+                (4, 6, 272.028, 38.0, 0.0),
+                (30, 30, 496686.434, 1710.0, -11.9528),
+            ],
+        ),
+        (
+            "a polygon with different round corners",
+            |context, _| {
+                let points = [
+                    (0.0, 0.0, None),
+                    (30.0, 0.0, Some(3.0)),
+                    (30.0, 9.0, None),
+                    (12.0, 20.0, Some(0.0)),
+                    (0.0, 40.0, Some(100.0)),
+                ];
+                let points = points.map(|(x, y, radius)| RoundedPoint { x, y, radius });
+                context.round_shape(points, 6.0, false, None).fill("red");
+            },
+            [
+                (31, 84, 4463.081, 5452.0, 0.0),
+                (264, 264, 4557976.973, 138605.0, 0.0),
+            ],
+        ),
+        (
+            "a regular polygon with round corners",
+            |context, _| {
+                context.round_poly(20.0, 30.0, 15.0, 5, 4.0, 0.3);
+                context.fill("red");
+            },
+            [
+                (30, 84, 9270.889, 4652.0, 0.0),
+                (90, 90, 1681767.701, 16114.0, 0.0),
+            ],
+        ),
+        (
+            "a line that turns back",
+            |context, _| {
+                context.move_to(0.0, 0.0).line_to(20.0, 10.0);
+                context.line_to(4.0, 2.0).line_to(9.0, 30.0);
+                context.stroke(StrokeStyle {
+                    cap: LineCap::Round,
+                    alignment: 0.25,
+                    ..joined(6.0, LineJoin::Round)
+                });
+            },
+            [
+                (188, 276, 23330.050, 103107.0, 0.0),
+                (31, 51, 465283.418, 3018.0, 0.0),
+            ],
+        ),
+    ];
+    let mut library = TextureLibrary::default();
+    let texture = new_texture(&mut library, 4, 4);
+    for (name, draw, expected) in drawings {
+        let context = GraphicsContext::new();
+        draw(&context, &texture);
+        for (is_smooth, expected) in [false, true].into_iter().zip(expected) {
+            let parts = parts_in(&context, is_smooth, &mut library);
+            let [part] = &parts[..] else {
+                panic!("{name} has {} parts", parts.len());
+            };
+            let actual = sums(part, is_smooth);
+            let is_near = |actual: f64, expected: f64| {
+                (actual - expected).abs() <= 1.0e-3 + (expected.abs() * 1.0e-6)
+            };
+            assert!(
+                (actual.0, actual.1, actual.3) == (expected.0, expected.1, expected.3)
+                    && is_near(actual.2, expected.2)
+                    && is_near(actual.4, expected.4),
+                "{name}, smooth: {is_smooth}: {actual:?} instead of {expected:?}"
+            );
+        }
+    }
+}
+
+/// Otherwise, their edges would have no direction.
+#[test]
+fn smooth_textures_without_a_width_are_left_out() {
+    let mut library = TextureLibrary::default();
+    let texture = new_texture(&mut library, 4, 4);
+    let context = GraphicsContext::new();
+    context.scale(0.0, 1.0);
+    context.texture(&texture, 0xff_ffff, 0.0, 0.0, None, None);
+    assert!(parts_in(&context, true, &mut library).is_empty());
+}
+
+#[test]
+fn other_colors_than_before_are_another_structure() {
+    let geometry = |colors: [&str; 2]| {
+        let context = GraphicsContext::new();
+        for (color, x) in colors.into_iter().zip([0.0, 20.0]) {
+            context.rect(x, 0.0, 10.0, 10.0).fill(color);
+        }
+        let mut library = TextureLibrary::default();
+        context.geometry(false, &mut library, &mut Counters::default())
+    };
+    let same = geometry(["red", "red"]);
+    assert!(same.has_same_structure(&geometry(["red", "red"])));
+    // Now every vertex has a color.
+    assert!(!same.has_same_structure(&geometry(["red", "blue"])));
 }

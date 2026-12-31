@@ -6,6 +6,7 @@ use std::f32::consts::{PI, TAU};
 use std::rc::Rc;
 
 use super::*;
+use crate::graphics::limits::with_limits;
 
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
@@ -380,6 +381,26 @@ fn elliptical_arcs_take_the_side_and_the_size_that_the_flags_say() {
     }
 }
 
+/// Rounding can make them a little larger than a quarter.
+#[test]
+fn quarters_of_circles_are_a_single_curve() {
+    // The distance of the control points for a radius of 1
+    let distance = 0.551_915;
+    for number in 1..200 {
+        let radius = number as f32 * 0.37;
+        let arc = outline(|path| {
+            path.move_to(radius, 0.0);
+            path.arc_to_svg(radius, radius, 0.0, false, true, 0.0, radius);
+        });
+        let curve = outline(|path| {
+            path.move_to(radius, 0.0);
+            let near = radius * distance;
+            path.bezier_curve_to(radius, near, near, radius, 0.0, radius, None);
+        });
+        assert_eq!(arc.len(), curve.len(), "{radius}");
+    }
+}
+
 #[test]
 fn elliptical_arcs_grow_if_they_do_not_reach_the_end() {
     let arc = |ry| {
@@ -600,6 +621,19 @@ fn strokes_of_open_polygons_are_not_hit_between_their_ends() {
     assert!(is_hit(true) && !is_hit(false));
 }
 
+/// As upstream
+#[test]
+fn strokes_are_hit_at_their_edges_but_only_on_one_side_of_their_ends() {
+    let line = [[0.0, 0.0], [10.0, 0.0]];
+    let is_hit = |x, y, alignment| polygon::stroke_contains(&line, false, [x, y], 2.0, alignment);
+    let below = [is_hit(5.0, 2.0, 0.0), is_hit(5.0, 2.0, 1.0)];
+    let above = [is_hit(5.0, -2.0, 0.0), is_hit(5.0, -2.0, 1.0)];
+    let ahead = [is_hit(12.0, 0.0, 0.0), is_hit(11.0, 0.0, 1.0)];
+    assert_eq!([below, above], [[true, false], [false, true]]);
+    assert_eq!(ahead, [true, false]);
+    assert!(!is_hit(5.0, 2.1, 0.0) && !is_hit(12.1, 0.0, 0.0));
+}
+
 #[test]
 fn only_closed_polygons_have_a_miter_at_their_first_point() {
     let points = [[0.0, 0.0], [10.0, 2.0], [10.0, -2.0]];
@@ -616,17 +650,21 @@ fn only_closed_polygons_have_a_miter_at_their_first_point() {
 
 #[test]
 fn paths_have_a_limited_number_of_points() {
+    let shapes = |path: GraphicsPath| {
+        with_limits(|limits| limits.points = 1 << 16, || path.shapes().clone())
+    };
+    let allowed = 1 << 16..(1 << 16) + 5000;
     let mut path = GraphicsPath::new();
     // About 4000 points each
-    for _ in 0..1200 {
+    for _ in 0..30 {
         path.arc(0.0, 0.0, 1.0e10, 0.0, 6.0, false).close_path();
     }
-    let shapes = path.shapes();
-    assert!(shapes.shapes().len() < 1200);
-    assert!((1 << 22..(1 << 22) + 5000).contains(&shapes.cost()));
+    let arcs = shapes(path);
+    assert_eq!(arcs.shapes().len(), 16);
+    assert!(allowed.contains(&arcs.cost()));
 
     // Every corner can have as many.
-    let corners: Vec<_> = (0..2000)
+    let corners: Vec<_> = (0..100)
         .map(|index| RoundedPoint {
             x: index as f32 * 1.0e12,
             y: (index % 2) as f32 * 1.0e12,
@@ -635,7 +673,7 @@ fn paths_have_a_limited_number_of_points() {
         .collect();
     let mut path = GraphicsPath::new();
     path.round_shape(corners, 0.0, false, None);
-    assert!((1 << 22..(1 << 22) + 5000).contains(&path.shapes().cost()));
+    assert!(allowed.contains(&shapes(path).cost()));
 }
 
 #[test]
@@ -663,9 +701,74 @@ fn searching_for_holes_ends_after_a_while() {
     for _ in 0..100 {
         inner.arc(0.0, 0.0, 1.0e9, 0.0, TAU, false).close_path();
     }
-    let mut path = GraphicsPath::new();
-    path.add_path(&inner, None);
-    let shapes = path.shapes();
-    assert_eq!(shapes.shapes()[0].holes.len(), 15);
-    assert_eq!(shapes.shapes().len(), 101 - 15);
+    let holes = |steps: u64| {
+        let mut path = GraphicsPath::new();
+        path.add_path(&inner, None);
+        with_limits(
+            |limits| limits.hole_steps = steps,
+            || {
+                let shapes = path.shapes();
+                let holes = shapes.shapes()[0].holes.len();
+                assert_eq!(shapes.shapes().len(), 101 - holes);
+                assert_eq!(shapes.cost(), (101 * 4097) + (steps / 1024) as usize);
+                holes
+            },
+        )
+    };
+    let each = 4097 * 4097;
+    assert_eq!(holes(1 << 26), 3);
+    assert_eq!(holes(4 * each), 4);
+    assert_eq!(holes((4 * each) - 1), 3);
+}
+
+/// An open line ends where another shape begins.
+#[test]
+fn polygons_are_not_added_to_an_open_line() {
+    let square = [20.0, 0.0, 30.0, 0.0, 30.0, 10.0, 20.0, 10.0];
+    let mut inner = GraphicsPath::new();
+    inner.line_to(40.0, 0.0).line_to(50.0, 5.0);
+    let draw: [fn(&mut GraphicsPath, [f32; 8], &GraphicsPath); 2] = [
+        |path, square, _| _ = path.poly(square, true),
+        |path, _, inner| _ = path.add_path(inner, None),
+    ];
+    for (draw, expected) in draw.into_iter().zip([4, 3]) {
+        let mut path = GraphicsPath::new();
+        path.move_to(0.0, 0.0)
+            .line_to(10.0, 0.0)
+            .line_to(10.0, 10.0);
+        draw(&mut path, square, &inner);
+        let shapes = path.shapes();
+        let polygons = shapes.shapes().iter().map(|shape| match &shape.shape {
+            Primitive::Polygon { points, closed } => (points.len(), *closed),
+            other => panic!("unexpected {other:?}"),
+        });
+        let polygons: Vec<_> = polygons.collect();
+        assert_eq!(polygons, [(3, false), (expected, expected == 4)]);
+    }
+}
+
+#[test]
+fn strokes_of_slanted_edges_are_hit_on_the_side_where_they_are_drawn() {
+    // Clockwise and off the origin
+    let points = [[10.0, 20.0], [40.0, 30.0], [20.0, 60.0]];
+    let is_hit = |[x, y]: [f64; 2], alignment| {
+        polygon::stroke_contains(&points, true, [x, y], 6.0, alignment)
+    };
+    for index in 0..3 {
+        let ([x1, y1], [x2, y2]) = (points[index], points[(index + 1) % 3]);
+        let length = (x2 - x1).hypot(y2 - y1);
+        // To the outside
+        let at = |distance: f64| {
+            [
+                f64::midpoint(x1, x2) + ((y2 - y1) / length * distance),
+                f64::midpoint(y1, y2) - ((x2 - x1) / length * distance),
+            ]
+        };
+        for (alignment, outside, inside) in [(0.0, 6.0, 0.0), (0.5, 3.0, 3.0), (1.0, 0.0, 6.0)] {
+            for distance in [0.5, 2.5, 3.5, 5.5, 6.5] {
+                assert_eq!(is_hit(at(distance), alignment), distance < outside);
+                assert_eq!(is_hit(at(-distance), alignment), distance < inside);
+            }
+        }
+    }
 }
