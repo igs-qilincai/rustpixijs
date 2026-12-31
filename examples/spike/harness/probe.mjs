@@ -1,6 +1,6 @@
 // Finds out what Chrome and wgpu support. Nothing here is a pass or fail criterion.
 import { runDesktop } from './build.mjs';
-import { withChrome } from './chrome.mjs';
+import { WINDOWS, withChrome } from './chrome.mjs';
 import { withServer } from './server.mjs';
 import { setTimeout as sleep } from 'node:timers/promises';
 
@@ -242,7 +242,7 @@ export async function probe(build) {
             withChrome(options, async (browser) => (await browser.open(url)).call(fn, ...args));
 
         data.apis = {};
-        for (const headless of [true, false]) data.apis[mode(headless)] = await inPage({ headless }, describeApis);
+        for (const headless of WINDOWS) data.apis[mode(headless)] = await inPage({ headless }, describeApis);
 
         data.timestamps = {};
         for (const flags of [[], ['--enable-webgpu-developer-features']]) {
@@ -265,7 +265,7 @@ export async function probe(build) {
         }
 
         data.frameRates = [];
-        for (const headless of [true, false]) {
+        for (const headless of WINDOWS) {
             for (const flags of [
                 [],
                 ['--disable-frame-rate-limit'],

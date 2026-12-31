@@ -63,6 +63,17 @@ Every deviation is listed here and confirmed in review.
 - **Example:** a node that a layer draws on top of its siblings is among them again right after `detachAll`.
 - **Ported test:** none covers this. The tests in `crates/rpixi-core/tests/scene/layers.rs` do.
 
+## Alpha of captured pictures
+
+- **Upstream:** `getPixels` returns premultiplied colors on WebGL and straight ones on WebGPU, where a 2D canvas divides
+  them by alpha (`src/rendering/renderers/gl/texture/GlTextureSystem.ts`, `gpu/texture/GpuTextureSystem.ts`).
+- **rpixi:** `Renderer::capture`, `read_texture` and `read_screen` return straight RGBA on every backend. Textures with
+  `AlphaMode::Straight` were never premultiplied, so they are not divided.
+- **Example:** half transparent red reads as 128, 0, 0, 128 on WebGL upstream, and as 255, 0, 0, 128 on WebGPU and
+  everywhere in rpixi.
+- **Ported test:** the cases of `src/rendering/renderers/__tests__/Extract.test.ts` with translucent pixels expect the
+  divided colors. `captures_have_straight_alpha` in `crates/rpixi-render/tests/gpu/calls.rs` covers backgrounds.
+
 ## Callbacks added during onRender
 
 - **Upstream:** they run in the same frame or in the next one, depending on their render group, and removing one can

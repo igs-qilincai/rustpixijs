@@ -3,8 +3,8 @@
 //   node examples/spike/harness/run.mjs [render] [fallback] [probe] [size] [bench]
 //
 // Without arguments everything runs, which takes a while: size makes twelve optimized builds. Results
-// go to target/spike/results. Set RPIXI_TOOLS or CHROME if the tools are not in .tools. Frame rates of
-// headed Chrome are only meaningful while the screen is unlocked.
+// go to target/spike/results. Set RPIXI_TOOLS or CHROME if the tools are not in .tools. Runs in headed
+// Chrome need an unlocked screen and hang without it. HEADLESS_ONLY=1 leaves them out.
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 

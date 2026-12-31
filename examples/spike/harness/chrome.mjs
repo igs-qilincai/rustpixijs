@@ -90,6 +90,9 @@ async function devToolsUrl(profile, process) {
     throw new Error('Chrome did not open its DevTools port');
 }
 
+/** The kinds of windows to test: whether they are headless. */
+export const WINDOWS = process.env.HEADLESS_ONLY ? [true] : [true, false];
+
 /** Runs `use(browser)` and shuts Chrome down afterwards, whatever happens. */
 export async function withChrome({ headless = true, flags = [] }, use) {
     const profile = await mkdtemp(join(tmpdir(), 'rpixi-chrome-'));

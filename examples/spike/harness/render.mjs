@@ -3,7 +3,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { runDesktop } from './build.mjs';
-import { withChrome } from './chrome.mjs';
+import { WINDOWS, withChrome } from './chrome.mjs';
 import { compare, encodePng, premultiply } from './image.mjs';
 import { withServer } from './server.mjs';
 
@@ -87,6 +87,7 @@ export async function render(build, results) {
     runs['metal window'] = await metal('window', join(results, 'metal-window'));
     await withServer(async (port) => {
         for (const [name, options] of Object.entries(BROWSER_RUNS)) {
+            if (!WINDOWS.includes(options.headless ?? true)) continue;
             const screenshot = join(results, `${name.replaceAll(' ', '-')}-page.png`);
             runs[name] = await chrome(port, build, { ...options, screenshot });
         }
@@ -122,7 +123,7 @@ export async function render(build, results) {
         }
         failures.push(...[...messages, ...surfaceProblems].map((message) => `${name}: ${message}`));
     }
-    for (const mode of ['headless', 'headed']) {
+    for (const mode of WINDOWS.map((headless) => (headless ? 'headless' : 'headed'))) {
         for (const [scene, { pixels }] of Object.entries(runs[`chrome webgl ${mode}`].pictures)) {
             const webgpu = `chrome webgpu ${mode}`;
             add(scene, `chrome webgl ${mode}`, webgpu, pixels, runs[webgpu].pictures[scene].pixels);
