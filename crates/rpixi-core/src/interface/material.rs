@@ -83,11 +83,12 @@ pub trait BatchMaterial {
     /// `max_textures` textures. The bindings are those of the batcher in `rpixi-render`.
     fn wgsl(&self, max_textures: usize) -> String;
 
-    /// Appends one vertex after the other to `out`, [`VertexLayout::stride`] bytes each.
+    /// Writes one vertex after the other to `out`, which is [`VertexLayout::stride`] bytes long for each of
+    /// them. It may still contain other data, so every byte has to be written.
     ///
     /// The material applies the transform, tint and alpha in `element.node`, except where `alpha` replaces
     /// the alpha of the node: inside of a section that is composited on its own.
-    fn pack(&self, element: &ElementRef<'_>, placement: &BatchPlacement, out: &mut Vec<u8>);
+    fn pack(&self, element: &ElementRef<'_>, placement: &BatchPlacement, out: &mut [u8]);
 }
 
 /// What the batcher decided about an element.

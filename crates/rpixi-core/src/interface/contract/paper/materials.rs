@@ -1,5 +1,7 @@
 //! Vertex formats besides the default one.
 
+use bytemuck::{Pod, Zeroable, cast, cast_slice, pod_read_unaligned};
+
 use crate::interface::testing::FrameBuilder;
 use crate::interface::{
     BatchMaterial, BatchPlacement, ElementColor, ElementDesc, ElementKey, ElementRef, GeometryRef,
@@ -8,25 +10,43 @@ use crate::interface::{
 use crate::math::{Matrix, Point};
 use crate::shapes::Rectangle;
 
-fn push_floats(out: &mut Vec<u8>, floats: &[f32]) {
-    out.extend(floats.iter().flat_map(|value| value.to_le_bytes()));
-}
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 
 /// Position, texture coordinates, straight color and texture index, as in the default material.
-fn push_common(element: &ElementRef<'_>, vertex: usize, place: &BatchPlacement, out: &mut Vec<u8>) {
-    let Some(([x, y], uv)) = element.geometry.vertex(vertex) else {
-        return;
-    };
-    let mut position = element.node.transform.apply(Point::new(x, y));
-    if place.round_pixels {
-        position = Point::new(position.x.round(), position.y.round());
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct Common {
+    position: [f32; 2],
+    uv: [f32; 2],
+    color: [u8; 4],
+    texture_slot: u32,
+}
+
+impl Common {
+    fn new(element: &ElementRef<'_>, vertex: usize, place: &BatchPlacement) -> Option<Self> {
+        let ([x, y], uv) = element.geometry.vertex(vertex)?;
+        let mut position = element.node.transform.apply(Point::new(x, y));
+        if place.round_pixels {
+            position = Point::new(position.x.round(), position.y.round());
+        }
+        let color = element.color.at(vertex);
+        let [red, green, blue] = element.node.tint.map(f32::from);
+        let factors = [red, green, blue, place.alpha * 255.0];
+        Some(Self {
+            position: [position.x, position.y],
+            uv,
+            color: std::array::from_fn(|channel| (color[channel] * factors[channel]) as u8),
+            texture_slot: place.texture_slot.into(),
+        })
     }
-    push_floats(out, &[position.x, position.y, uv[0], uv[1]]);
-    let color = element.color.at(vertex);
-    let tint = element.node.tint.map(f32::from);
-    out.extend((0..3).map(|channel| (color[channel] * tint[channel]) as u8));
-    out.push((color[3] * place.alpha * 255.0) as u8);
-    out.extend(u32::from(place.texture_slot).to_le_bytes());
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct TwoColorVertex {
+    common: Common,
+    dark: [u8; 4],
 }
 
 /// Two-color tinting for Spine.
@@ -57,10 +77,13 @@ impl BatchMaterial for TwoColor {
         format!("// {max_textures} textures")
     }
 
-    fn pack(&self, element: &ElementRef<'_>, placement: &BatchPlacement, out: &mut Vec<u8>) {
-        for (vertex, dark) in element.extras.as_chunks::<4>().0.iter().enumerate() {
-            push_common(element, vertex, placement, out);
-            out.extend(dark);
+    fn pack(&self, element: &ElementRef<'_>, placement: &BatchPlacement, out: &mut [u8]) {
+        let (vertices, _) = out.as_chunks_mut::<{ size_of::<TwoColorVertex>() }>();
+        let (dark, _) = element.extras.as_chunks::<4>();
+        for (index, (vertex, &dark)) in vertices.iter_mut().zip(dark).enumerate() {
+            if let Some(common) = Common::new(element, index, placement) {
+                *vertex = cast(TwoColorVertex { common, dark });
+            }
         }
     }
 }
@@ -87,18 +110,18 @@ impl BatchMaterial for SmoothLine {
         String::new()
     }
 
-    fn pack(&self, element: &ElementRef<'_>, _placement: &BatchPlacement, out: &mut Vec<u8>) {
-        let Matrix { a, b, c, d, .. } = element.node.transform;
-        let (directions, _) = element.extras.as_chunks::<4>();
-        let directions: Vec<_> = directions.iter().map(|v| f32::from_le_bytes(*v)).collect();
-        for (vertex, &[x, y]) in directions.as_chunks::<2>().0.iter().enumerate() {
-            let Some((position, _)) = element.geometry.vertex(vertex) else {
-                return;
-            };
-            let position = Point::new(position[0], position[1]);
-            let position = element.node.transform.apply(position);
-            let direction = [a * x + c * y, b * x + d * y];
-            push_floats(out, &[position.x, position.y, direction[0], direction[1]]);
+    fn pack(&self, element: &ElementRef<'_>, _placement: &BatchPlacement, out: &mut [u8]) {
+        let transform = element.node.transform;
+        let Matrix { a, b, c, d, .. } = transform;
+        let (vertices, _) = out.as_chunks_mut::<16>();
+        let (directions, _) = element.extras.as_chunks::<8>();
+        for (index, (vertex, direction)) in vertices.iter_mut().zip(directions).enumerate() {
+            if let Some(([x, y], _)) = element.geometry.vertex(index) {
+                let position = transform.apply(Point::new(x, y));
+                let [x, y]: [f32; 2] = cast(*direction);
+                let turned = [a * x + c * y, b * x + d * y];
+                *vertex = cast([position.x, position.y, turned[0], turned[1]]);
+            }
         }
     }
 }
@@ -136,9 +159,8 @@ fn pack(material: &dyn BatchMaterial, state: NodeState, extras: &[u8]) -> Vec<u8
     let element = set.element(0).unwrap();
     let vertices = element.geometry.vertex_count();
     assert_eq!(element.extras.len(), vertices * material.extra_stride());
-    let mut out = Vec::new();
+    let mut out = vec![0; vertices * material.layout().stride()];
     material.pack(&element, &PLACEMENT, &mut out);
-    assert_eq!(out.len(), vertices * material.layout().stride());
     out
 }
 
@@ -165,15 +187,13 @@ fn a_material_adds_a_second_color_to_the_vertex() {
 
 #[test]
 fn a_material_decides_how_the_transform_applies() {
-    let mut extras = Vec::new();
-    push_floats(&mut extras, &[1.0, 0.0].repeat(4));
+    let extras = [1.0_f32, 0.0].repeat(4);
     // Turned by 90 degrees and moved.
     let vertices = pack(
         &SmoothLine,
         state(Matrix::new(0.0, 1.0, -1.0, 0.0, 7.0, 0.0)),
-        &extras,
+        cast_slice(&extras),
     );
-    let mut expected = Vec::new();
-    push_floats(&mut expected, &[7.0, 0.25, 0.0, 1.0]);
-    assert_eq!(vertices[..16], expected);
+    let first: [f32; 4] = pod_read_unaligned(&vertices[..16]);
+    assert_eq!(first, [7.0, 0.25, 0.0, 1.0]);
 }
