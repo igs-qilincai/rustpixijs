@@ -1,0 +1,188 @@
+# Interfaces
+
+How scene, views, resources and renderer work together. The types are in `rpixi-core/src/interface`, and their
+documentation has the details. The contract tests in `interface/contract` show every rule at work.
+
+## Overview
+
+| Concern | Types | Owned by |
+|---|---|---|
+| Nodes | `NodeId`, `NodeKind`, `Scene` | `Scene` |
+| What a node draws | `View`, its contexts, `Structure`, `Placement` | the node |
+| Shared content | `Resources`, `SharedResource`, `ChangeNotifier`, `Observers` | `Scene`; content outside of the table by whoever holds the `Rc` |
+| Textures | `TextureLibrary`, `TextureId`, `TextureDescriptor`, `Texture` (a frame in a source) | `Scene` |
+| What is drawn | `InstructionSet`, `ElementDesc`, `ElementKey`, `SectionKind`, `RenderGroups` | `Scene`; one set per render group |
+| Vertex formats | `BatchMaterial`, `MaterialId`, `VertexLayout` | the renderer (`Extensions`) |
+| Custom drawing | `PipeId`, `Payload`; `CustomPipe` and `FilterPipe` in `rpixi-render/src/registry.rs` | the renderer (`Extensions`) |
+| Drawing | `Renderer`, `RenderFrame`, `RenderOptions`, `CaptureOptions`, `RendererInfo`, `RenderError` | the application |
+| GPU memory and numbers | `GpuResources`, `Clock`, `RenderStats` | the renderer |
+| Styles, effects, shaders | `FillStyle`, `StrokeStyle`, `Effects`, `Mask`, `Filter`, `Shader`, `UniformGroup`, `Geometry`, `Buffer`, `State` | whoever uses them |
+| Events | `EventMode`, `HitArea`; `FederatedEvent`, `SceneEvents` in `rpixi::events` | `Scene`, as a shared resource |
+
+Nothing in `rpixi-core` names a type of wgpu. Nothing requires `Send`.
+
+## A frame
+
+`Scene::update` runs these steps, then any number of renderers draw `Scene::render_frame`:
+
+```text
+onRender            callbacks get &mut Scene and the time since the last frame
+maintain            every shared resource may move or drop its content, once
+collect             new versions, notifiers and texture sizes mark the views that depend on them
+prepare(&mut self)  layout or pose, bounds, placing children      changed views, parents first
+inherit             transforms, tint, alpha, blend modes          all nodes, no view involved
+validate(&mut self) vertices, glyphs; reports Structure           changed views
+emit(&self)         all views of a render group                   if the structure of the group changed
+  or update(&self)  by key                                        views that ran validate
+sections            bounds and filters of sections
+────────────────────────────────────────────────────────────────────────────────────────────────
+Renderer::render    reads InstructionSet::pending, uploads what is new, divides into batches
+```
+
+- **Changed** means: accessed through `Scene::view_mut`, reported by a `ChangeNotifier`, or something changed that the
+  view has read from its context. Reading is subscribing. A text that never reads its alpha is not validated
+  when it fades.
+- **Values from `prepare` and `validate`:** what was read in `prepare` runs `prepare` and then `validate`. What was read
+  only in `validate` runs only that.
+- **New structure:** remembered until the group is emitted, however often `validate` runs in between.
+- **Queries** (`local_bounds`, `view_contains`) collect changes and run `prepare` for the parents, the node and
+  everything below it. They report with the next frame.
+- **Callbacks:** a node that gets its first `onRender` during that step runs it from the next frame on.
+
+## Who may change what
+
+| | Scene | Textures | Resource content | Resource version | Instructions |
+|---|---|---|---|---|---|
+| `onRender`, events, application | yes | yes | yes | yes | |
+| `SharedResource::maintain` | | yes | yes, also move and remove | yes | |
+| `View::prepare` | placement of its children | yes | yes, only add | no | |
+| `View::validate` | | yes | yes, only add | no | |
+| `View::emit`, `View::update` | | | | | its own |
+| `View::removed` | | yes | give up what the view used | no | |
+| Renderer | | add and destroy its own targets | | | |
+
+- **Versions** are the business of the resource. Borrowing mutably is no change. A version that changes after
+  `collect` is reported as `FrameErrorKind::LateVersion`, and the views run again in the next frame.
+- **Textures:** new pixels reach the renderer in the same frame. A new size reaches the views that looked at the texture in
+  the same frame if it changes before `collect`, otherwise in the next one.
+- **Several resources at once:** each is borrowed on its own, and the texture library is separate, so `validate` can hold
+  the font library, the atlas and the textures mutably. Borrowing one twice is an error, not a panic.
+- **The atlas** compacts in `maintain` and nowhere else, then changes its version. All texts that used it validate in the
+  same frame, without a new layout. Between two `maintain` it only grows. `removed` gives glyphs free, but does not
+  move anything.
+- **Uploading ahead (M6a):** `Scene::preload` runs `prepare` and `validate` for a node outside of a frame, also if it is
+  hidden or has no parent. It neither maintains resources nor touches the instructions of the scene, and a structure that
+  `validate` reports is still new in the next frame. The result contains temporary instructions, from which
+  `Renderer::upload` finds the textures and buffers.
+
+## Instructions
+
+- **Coordinates and colors:** vertices are in local coordinates, colors straight and without tint. The renderer applies
+  transform, tint, alpha and `round_pixels` from `NodeState`, so moving or fading a node changes no element.
+- **Structure:** number, order and keys of elements, vertex count, indices, blend mode, material, topology, sections and
+  children. **Not structure:** positions, texture coordinates, colors, extra data, textures, payloads, points of polygon
+  masks. If a new texture does not fit into its batch, the renderer divides again without another `emit`.
+- **Children:** `EmitContext::child` inserts one. Those that were not inserted follow after the view.
+- **Sections** are nested. The core opens those for color masks, masks and filters around a node. Views can open
+  polygon masks and isolated sections. Children cannot be inside of an isolated section, because its elements are drawn
+  without the alpha of the node.
+- **Changes** are found by revisions, not by flags that someone resets. Several renderers can draw one scene, and a
+  renderer that missed a frame, or replaces one that lost its device, reads everything. Revisions are unique in the
+  process, so data of another scene or library under the same id is recognized as new.
+- **Vertex formats:** the default vertex has 24 bytes: position, texture coordinates, premultiplied color, texture index and
+  rounding. A `BatchMaterial` defines another one with its shader and packs the vertices itself, from the element and
+  its `extras`. This covers the second color of Spine and the lines of graphics-smooth, whose attributes are partly
+  positions and partly directions.
+- **Lost devices:** the texture library keeps the pixels of all textures except those that only exist on the GPU. A new
+  renderer uploads them when it first draws them. Render targets have to be drawn again.
+
+## When rules are broken
+
+Nothing panics. Everything in this table is reported in `FrameReport::errors` or returned as an error.
+
+| Mistake | Effect |
+|---|---|
+| Invalid or deleted `NodeId` | `SceneError`, the scene stays as it is |
+| Key used twice by a node | The first element stays |
+| `update` with an unknown key or a new structure | The group is emitted again in the same frame |
+| Section not ended, or ended without a begin | Ended after the view, or ignored |
+| Lengths or indices that do not fit | The element is left out |
+| A node that is no child, or a child inserted twice | Ignored |
+| Deleted texture | Elements stay, but the renderer leaves them out |
+| Missing or borrowed resource | `ResourceError`; the view runs again when the resource is added |
+| Unregistered pipe or material | Left out and logged by the renderer |
+
+## Requirements of Spine
+
+From `crates/rpixi-spine/EVALUATION.md`. The sketch in `contract/paper/spine.rs` uses all of them except 11 and 16, which
+`callbacks.rs` and `removal.rs` test.
+
+| | Requirement | Fulfilled by |
+|---|---|---|
+| | Views need not be `Send` | No bound anywhere |
+| 1 | `&mut self` in `prepare` and `validate` | `View` |
+| 2 | Validate before every update | Order of the frame; `update` only gets views that ran `validate` |
+| 3 | Many elements with keys | `ElementKey`, chosen by the view |
+| 4 | Update of vertices, colors and texture | `UpdateContext::element` |
+| 5 | Local coordinates, `roundPixels` | `NodeState` |
+| 6 | Second color per vertex, not premultiplied | `MaterialId::TWO_COLOR` with `ElementDesc::extras` |
+| 7 | `u32` indices, borrowed slices | `GeometryRef::Mesh` |
+| 8 | Child between two elements | `EmitContext::child`, `View::accepts_children` |
+| 9 | `&self` for bounds and hits; advancing marks as changed | `View::bounds`, `View::contains_point`; advancing goes through `Scene::view_mut`. `Spine::hit_test` has to be split when the view is written: the update in `prepare`, the query in `contains_point` |
+| 10 | Access to the concrete type | `Scene::view`, `Scene::view_mut` |
+| 11 | Time in `onRender` | `OnRenderContext::delta_ms` |
+| 12 | Premultiplied pages, filters, wrapping per axis | `AlphaMode`, `SamplerStyle` |
+| 13 | Placing children | `PrepareContext::place_child`; the own transform, alpha and visibility of the child apply on top |
+| 14 | Polygon mask around a child | `EmitContext::begin_polygon_mask`, points updated by key |
+| 15 | World transform in `prepare` | `ViewContext::world_transform`, computed on demand |
+| 16 | Notification on removal | `View::removed` |
+
+## Requirements of text
+
+From `crates/rpixi-text/EVALUATION.md`, sketched in `contract/paper/text.rs`.
+
+| | Requirement | Fulfilled by |
+|---|---|---|
+| 1 | Bounds are current when read | `Scene::local_bounds` runs `prepare` with all resources |
+| 2 | Several resources mutable at once | `TrackedResources::get_mut`, `ViewContext::textures` |
+| 3 | Versions, separate for fonts and atlas | `SharedResource::version`; fonts are read in `prepare`, the atlas only in `validate` |
+| 4 | Glyphs do not move during a frame | `SharedResource::maintain` |
+| 5 | Inherited alpha and blend mode | `ValidateContext::alpha` and `blend`, `EmitContext::begin_isolated` |
+| 6 | Partial updates | `TextureLibrary::write` |
+| 7 | Format of pages | `TextureDescriptor::format`. R8 pages also need a material, because the default shader reads a color |
+| 8 | Colors of masks and color glyphs | Color per element or vertex: the fill color, or white with its alpha. Tint and alpha are in `NodeState` |
+| 9 | Shared fill and stroke types | `FillStyle`, `StrokeStyle`. `rpixi-text` replaces its own join and miter types when text is drawn |
+| 10 | Resolution, but not world scale | `ViewContext::resolution`, read in `validate` |
+| 11 | Family, weight and style of fonts | Not part of these interfaces: `rpixi_text::FontDescriptor` exists, and the asset loader fills it |
+| 12 | Count of rasterized glyphs | `Counters::glyph_rasterizations`, passed on to `RenderStats` |
+
+## Sketches of the other views
+
+All in `contract/paper`, none needed a change of the interface: `graphics.rs` (a context shared by several nodes, triangles
+computed once), `mesh.rs` (batched, and with its own shader through a pipe), `particles.rs` (a pipe with a buffer that
+changes in every frame), `effects.rs` (masks, filters, color masks, cached groups), `materials.rs` (two colors, smooth lines).
+`Sprite` is real code in `scene/sprite.rs`.
+
+## Work lines of W2
+
+Each line needs only the frozen types and the test tools in `interface/testing`, not the results of the others.
+
+| Line | Files | Uses | Tested with |
+|---|---|---|---|
+| (a) scene, hit testing | `rpixi-core/src/{scene,hit_test}` | `View` and contexts, `InstructionWriter`, `InstructionSet`, `RenderGroups`, `Resources`, `Effects`, `HitArea`, `EventMode` | `RecordingRenderer`, the contract tests |
+| (b) renderer | `rpixi-render` | `Renderer`, `RenderFrame`, `InstructionSet` (read), `TextureLibrary` (read, targets), `BatchMaterial`, `Shader`, `UniformGroup`, `Geometry`, `State`, `GpuResources`, `RenderStats` | `FrameBuilder`, read back pixels |
+| (c) graphics | `rpixi-core/src/graphics` | `View`, `Observers`, `ElementDesc`, `FillStyle`, `StrokeStyle`, `Counters` | `RecordingRenderer` with the present `Scene` |
+| (d) assets | `rpixi/src/assets` | `TextureLibrary`, `TextureDescriptor`, `Texture`, `TextureFrame` | the library itself |
+
+`RecordingRenderer` keeps copies like a real renderer and fails if a change was not listed. That tests (a) and (c) for the
+mistakes that only show up on a GPU.
+
+`Scene` is the smallest version that keeps the contracts. Line (a) replaces what is inside of it, for instance the walk
+over the whole tree in every frame. The methods the contract tests use stay. Still missing: render layers, sorting,
+culling, hit testing, notifications for the application, masks that belong to another render group, and a limit for
+the nesting of nodes, because `emit` is recursive.
+
+## What is final
+
+W2 cannot change anything in `rpixi-core/src/interface`. Before W3, W2.5 may correct once: the event types, `Filter`,
+`Shader`, `UniformGroup`, `Geometry`, `State`, and with them `CustomPipe`, `FilterPipe` and their contexts.
