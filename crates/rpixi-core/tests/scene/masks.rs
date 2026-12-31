@@ -781,3 +781,47 @@ fn groups_are_drawn_where_the_users_of_their_users_are() {
         compare(|world| nested_users(world, masks), &[1, 3], &steps);
     }
 }
+
+/// Those who draw a mask or a layer in another render group do not see how its parent moves.
+#[test]
+fn a_mask_changes_while_it_gets_another_parent() {
+    for in_layer in [false, true] {
+        for is_new in [false, true] {
+            let mut world = World::new();
+            let [root, around, holder, mask, group, user] = world.containers();
+            let texture = world.texture(8, 8);
+            let [old, inner, new] = [(); 3].map(|()| world.create(Sprite::new(texture.clone())));
+            world.set_render_group(group, true).unwrap();
+            world.set_render_group(inner, true).unwrap();
+            world.add(root, [around, group]);
+            world.add(around, [holder]);
+            world.add(holder, [mask]);
+            world.add(mask, [old, inner]);
+            if in_layer {
+                let layer = world.create(RenderLayer::new());
+                world.add(group, [layer]);
+                world.attach_to_layer(layer, mask).unwrap();
+            } else {
+                world.add(group, [user]);
+                world.set_mask(user, Some(Mask::new(mask))).unwrap();
+            }
+            world.frame(root);
+            assert!(world.emitted(old).is_some());
+
+            world.detach(holder).unwrap();
+            let parent = if is_new { world.container() } else { around };
+            world.add(parent, [holder]);
+            if is_new {
+                world.add(around, [parent]);
+            }
+            world.detach(old).unwrap();
+            world.set_render_group(inner, false).unwrap();
+            world.add(mask, [new]);
+            world.frame(root);
+            assert!(world.emitted(old).is_none());
+            assert!(world.emitted(new).is_some());
+            // The render group of a part of it is gone.
+            world.record();
+        }
+    }
+}

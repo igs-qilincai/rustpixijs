@@ -512,10 +512,12 @@ impl Scene {
             return None;
         }
         let force = force || node.has(Flags::NEW);
+        // Changes were not passed on in the meantime.
+        let is_back = !node.has(Flags::ENTERED);
         node.flags.remove(Flags::DIRTY | Flags::NEW);
         node.flags.insert(Flags::ENTERED);
-        let is_elsewhere =
-            node.space != around.space && node.flags.intersects(Flags::IS_MASK | Flags::LAYERED);
+        let is_elsewhere = (is_back || node.space != around.space)
+            && node.flags.intersects(Flags::IS_MASK | Flags::LAYERED);
         node.change_space(around.space);
         node.depth = around.depth;
         if is_elsewhere {
