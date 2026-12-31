@@ -106,7 +106,7 @@ async fn draw_with<E: Engine>(
     backend: Backend,
     assets: Assets,
 ) -> Result<(CaptureInfo, Frame), SceneError> {
-    let mut engine = E::open(backend).await?;
+    let mut engine = E::open(backend, &assets).await?;
     let stage = engine.stage(&scene.setup).await?;
     let mut context = SceneContext { stage, assets };
     build(&mut context).await?;

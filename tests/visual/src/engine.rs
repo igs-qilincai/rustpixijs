@@ -9,6 +9,7 @@ use std::future::Future;
 use serde::{Deserialize, Serialize};
 
 use crate::frame::{Frame, FrameError};
+use crate::scene::Assets;
 
 /// The engine that milestone scenes are written against.
 pub type ActiveEngine = crate::rpixi::RpixiEngine;
@@ -94,7 +95,8 @@ pub trait Engine: Sized {
     /// What scenes draw into.
     type Stage;
 
-    fn open(backend: Backend) -> impl Future<Output = Result<Self, SceneError>>;
+    /// `assets` are for engines with loaders of their own.
+    fn open(backend: Backend, assets: &Assets) -> impl Future<Output = Result<Self, SceneError>>;
 
     fn info(&self) -> EngineInfo;
 

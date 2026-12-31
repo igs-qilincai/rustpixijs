@@ -18,7 +18,7 @@ use rpixi_render::{GenerateTextureOptions, RendererOptions};
 
 use crate::support::{Log, square};
 
-const TIMEOUT: Duration = Duration::from_secs(20);
+pub const TIMEOUT: Duration = Duration::from_secs(20);
 
 pub fn options(backends: Backends) -> AppOptions<'static> {
     AppOptions {
@@ -159,7 +159,6 @@ macro_rules! on_all_backends {
     };
 }
 
-#[cfg(target_arch = "wasm32")]
 pub(crate) use on_all_backends;
 
 on_all_backends!(textures_are_drawn_and_shown_in_one_frame);

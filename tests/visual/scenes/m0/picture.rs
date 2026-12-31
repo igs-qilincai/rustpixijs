@@ -3,21 +3,22 @@
 //! `tests/m0.rs` computes the expected pictures from the same numbers without using rpixi. That is what
 //! makes the reference pictures of this milestone trustworthy, although rpixi drew them.
 
-use rpixi_core::color::Color;
-use rpixi_core::math::{Matrix, Point};
+use rpixi_core::interface::{
+    SamplerStyle, ScaleMode, Texture, TextureDescriptor, TextureFrame, TextureId, WrapMode,
+};
+use rpixi_core::math::Point;
+use rpixi_core::scene::Sprite;
 use rpixi_core::shapes::Rectangle;
-use rpixi_render::batch::Sprite;
-use rpixi_render::wgpu::FilterMode;
 
 use crate::engine::SceneError;
-use crate::rpixi::{Image, RpixiStage};
+use crate::rpixi::RpixiStage;
 
 pub struct Picture {
     pub images: Vec<Pixels>,
     /// In drawing order.
     pub quads: Vec<Quad>,
     /// How many batches the quads need when each may use 16 images.
-    pub draw_calls: usize,
+    pub draw_calls: u32,
 }
 
 /// A square image with straight alpha.
@@ -93,45 +94,48 @@ fn hue(degrees: f32) -> [u8; 4] {
 
 impl Picture {
     pub fn draw(self, stage: &mut RpixiStage) -> Result<(), SceneError> {
-        let sprites: Vec<_> = self.quads.iter().map(|quad| self.sprite(quad)).collect();
-        for sprite in sprites {
-            stage.sprite(sprite?);
-        }
-        for pixels in self.images {
-            stage.image(Image {
-                width: pixels.size,
-                height: pixels.size,
-                rgba: pixels.rgba.into_flattened(),
-                filter: if pixels.smooth {
-                    FilterMode::Linear
-                } else {
-                    FilterMode::Nearest
-                },
-            });
+        let textures = self.images.into_iter().map(|image| image.upload(stage));
+        let textures = textures.collect::<Result<Vec<_>, _>>()?;
+        for quad in &self.quads {
+            quad.draw(stage, textures[quad.image])?;
         }
         stage.expect_draw_calls(self.draw_calls);
         Ok(())
     }
+}
 
-    fn sprite(&self, quad: &Quad) -> Result<Sprite, SceneError> {
-        let size = self.images[quad.image].size as f32;
-        let [left, top, width, height] = quad.frame;
-        let point = |[x, y]: [f32; 2]| Point::new(x, y);
-        let mut transform = Matrix::IDENTITY;
-        transform.set_transform(
-            point(quad.center),
-            Point::new(width / 2.0, height / 2.0),
-            point(quad.scale),
-            quad.rotation,
-            Point::new(0.0, 0.0),
-        );
-        Ok(Sprite {
-            texture: quad.image,
-            frame: Rectangle::new(left / size, top / size, width / size, height / size),
-            size: Point::new(width, height),
-            transform,
-            tint: Color::new(quad.tint).map_err(|error| SceneError::Engine(error.to_string()))?,
-            alpha: quad.alpha,
-        })
+impl Pixels {
+    fn upload(self, stage: &mut RpixiStage) -> Result<TextureId, SceneError> {
+        let filter = if self.smooth {
+            ScaleMode::Linear
+        } else {
+            ScaleMode::Nearest
+        };
+        let descriptor = TextureDescriptor {
+            style: SamplerStyle::new(WrapMode::ClampToEdge, filter),
+            ..TextureDescriptor::new(self.size, self.size)
+        };
+        let pixels = self.rgba.into_flattened();
+        Ok(stage.scene().textures.create(descriptor, pixels)?)
+    }
+}
+
+impl Quad {
+    fn draw(&self, stage: &mut RpixiStage, image: TextureId) -> Result<(), SceneError> {
+        let [left, top, width, height] = self.frame;
+        let frame = TextureFrame {
+            frame: Some(Rectangle::new(left, top, width, height)),
+            ..TextureFrame::default()
+        };
+        let mut sprite = Sprite::new(Texture::new(image, frame));
+        sprite.set_anchor(Point::new(0.5, 0.5));
+        let sprite = stage.add(sprite)?;
+        let scene = stage.scene();
+        scene.set_position(sprite, self.center)?;
+        scene.set_scale(sprite, self.scale)?;
+        scene.set_rotation(sprite, self.rotation)?;
+        scene.set_tint(sprite, self.tint)?;
+        scene.set_alpha(sprite, self.alpha)?;
+        Ok(())
     }
 }

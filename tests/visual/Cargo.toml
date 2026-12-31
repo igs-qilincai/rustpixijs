@@ -21,7 +21,7 @@ path = "src/main.rs"
 image.workspace = true
 log.workspace = true
 # Declared ahead of the scenes that use them, so that work lines do not have to edit this file.
-rpixi.workspace = true
+rpixi = { workspace = true, features = ["bitmap-text", "jpeg", "png", "svg", "text", "webp", "woff"] }
 rpixi-core.workspace = true
 rpixi-render.workspace = true
 rpixi-spine.workspace = true

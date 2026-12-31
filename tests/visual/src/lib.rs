@@ -9,6 +9,7 @@ pub mod frame;
 pub mod manifest;
 pub mod parts;
 pub mod pixelmatch;
+mod platform;
 pub mod rpixi;
 pub mod runner;
 pub mod scene;

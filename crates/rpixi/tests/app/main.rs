@@ -8,6 +8,7 @@ wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
 mod canvas;
 mod drawing;
 mod frames;
+mod reuse;
 mod support;
 mod tasks;
 mod ticker;

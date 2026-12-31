@@ -48,14 +48,18 @@ owner of a milestone writes its scenes, all inside `scenes/<milestone>/`:
 
    ```rust
    // Ported from PixiJS v8.24.0 tests/visual/scenes/sprite/sprite-reparent.scene.ts.
+   use rpixi_core::interface::Texture;
+   use rpixi_core::scene::Sprite;
+
    use crate::engine::SceneError;
    use crate::scene::{Scene, SceneContext};
 
    pub const SCENE: Scene = Scene::new("sprite-reparent", |cx| Box::pin(build(cx)));
 
    async fn build(cx: &mut SceneContext) -> Result<(), SceneError> {
-       let png = cx.assets.load("bunny.png").await?;
-       // Draw into `cx.stage`.
+       let texture: Texture = cx.stage.load("bunny.png").await?;
+       let bunny = cx.stage.add(Sprite::new(texture))?;
+       cx.stage.scene().set_position(bunny, [64.0, 64.0])?;
        Ok(())
    }
    ```
@@ -63,8 +67,21 @@ owner of a milestone writes its scenes, all inside `scenes/<milestone>/`:
 2. Declare the module in `scenes/m1/mod.rs` and add `sprite_reparent::SCENE` to `SCENES`.
 
 `.setup(Setup { .. })` changes the size, background, antialiasing or depth of the output.
-`cx.assets.load` reads from upstream's `tests/visual/assets`, `cx.assets.load_upstream` from anywhere
-in the checkout except the reference pictures. Embed files of our own, such as fonts, with `include_bytes!`.
+
+`cx.stage` holds a whole application:
+
+| | For what upstream writes as |
+|---|---|
+| `cx.stage.root`, `cx.stage.add(..)` | `scene`, `scene.addChild(new ..)` |
+| `cx.stage.scene()` | everything that changes nodes and textures |
+| `cx.stage.load(..).await` | `Assets.load`, with names below upstream's `tests/visual/assets` |
+| `cx.stage.render()` | `renderer.render(scene)` before the scene goes on |
+| `cx.stage.white()` | `Texture.WHITE` |
+| `cx.stage.app.context()` | the `Context` of `rpixi::app`: `generate_texture`, `capture`, and with `app.wgpu()` the renderer, for example to add pipes |
+
+`cx.assets.load_upstream` reads the bytes of any file in the checkout except the reference pictures. Embed files
+of our own, such as fonts, with `include_bytes!`. Pictures in the source code of upstream scenes are read from there,
+see `scenes/m1/embedded.rs`.
 
 Browsers convert a PNG with a `gAMA` chunk to sRGB when they load it, so the image loader has to do the same,
 before it multiplies by alpha. An `sRGB` chunk overrides `gAMA`. In the visual assets this only matters for
@@ -142,9 +159,9 @@ how. `RPIXI_TEST_TIMEOUT` sets the seconds a test file may take, 300 by default.
 ## Engines
 
 Scenes draw into `Engine::Stage` and know nothing else about the renderer. `ActiveEngine` in
-`src/engine.rs` names the engine that milestones are judged with: `RpixiEngine` in `src/rpixi.rs`. Its stage
-is a list of images and sprites, because `rpixi-render` cannot draw more yet. W2.5 replaces it by the scene
-graph. The test double only serves the self-test; its pictures never count for a milestone.
+`src/engine.rs` names the engine that milestones are judged with: `RpixiEngine` in `src/rpixi.rs`. It opens an
+application of `rpixi::app` without a window and captures its stage. A scene fails if a node or the GPU reports an
+error. The test double only serves the self-test; its pictures never count for a milestone.
 
 - `capture` returns tightly packed RGBA8: straight alpha, sRGB-encoded, first row at the top.
 - `info` has to report the backend that wgpu really picked. A silent fallback then fails the run.

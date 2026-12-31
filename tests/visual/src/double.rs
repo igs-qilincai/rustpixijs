@@ -6,7 +6,7 @@
 use crate::engine::{Backend, Engine, EngineInfo, SceneError, Setup};
 use crate::fault::{Fault, injected};
 use crate::frame::{Frame, FrameError};
-use crate::scene::{Scene, SceneContext};
+use crate::scene::{Assets, Scene, SceneContext};
 
 pub struct DoubleEngine {
     backend: Backend,
@@ -67,7 +67,7 @@ impl Engine for DoubleEngine {
 
     type Stage = DoubleStage;
 
-    async fn open(backend: Backend) -> Result<Self, SceneError> {
+    async fn open(backend: Backend, _: &Assets) -> Result<Self, SceneError> {
         let backend = if injected() == Some(Fault::Fallback) {
             match backend {
                 Backend::WebGpu => Backend::WebGl2,

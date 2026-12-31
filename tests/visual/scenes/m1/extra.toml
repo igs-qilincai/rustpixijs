@@ -1,0 +1,11 @@
+# Scenes of M1 that upstream does not have. The same scene in PixiJS 8.24.0 in Chrome 159 has no other pixel, neither
+# with WebGPU nor with WebGL2.
+
+[[scene]]
+id = "m1-round-pixels"
+milestone = "M1"
+needs = "roundPixels of sprites, their parents and render groups"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 20
+reason = "upstream has no scene with it"
