@@ -18,8 +18,8 @@ same result on desktop and in WASM, and what does that mean for the shared inter
 5. Rasterize glyphs directly into an atlas and draw them as quads. Two cases need something else: text whose
    parts overlap while it is translucent has to be composited first, and very large text suits the vector
    pipeline better.
-6. Text adds about 535 KB to a gzipped WASM build, bitmap font parsing alone about 26 KB. Merging the two
-   `skrifa` versions is possible and saves 19 KB.
+6. Text adds about 498 KB to a gzipped WASM build, bitmap font parsing alone about 26 KB. Each has a Cargo
+   feature, `text` and `bitmap-text`.
 7. A real Traditional Chinese font confirms these results. Its glyphs are complete, correct and not clipped,
    and loading it takes no noticeable time, even with all 20,950 glyphs.
 
@@ -146,7 +146,9 @@ Not possible with these libraries:
   fills memory for minutes when it draws. Long miters can also make a stroke much larger than its glyph. So
   this crate builds the stroked path first, checks all its points and then draws it.
 - `Command::verb` in `zeno` 0.3.3 returns `CurveTo` for `Close`, which draws wrong strokes. It is not used.
-- A color glyph can have 65,535 layers, so their total area is limited as well.
+- A color glyph can have 65,535 layers. `swash` scales all of them into one outline before it returns, which
+  took 3.4 GB for layers of 3,000 points. `color_layers.rs` scales them one by one and stops at 262,144 points
+  together. Their total area is limited as well.
 
 `tests/damaged_fonts.rs` feeds 600 damaged fonts to the library in every test run, in debug builds too, and
 fails when one takes more than 10 seconds or 128 MB. More rounds with other seeds passed as well: 24,000 fonts in
@@ -191,13 +193,25 @@ the rules themselves:
 | Hyphen before a digit, the cause of all 41 cases above | 0800-123-456 | 0800- / 123- / 456 |
 | Curly quotation marks, as in Simplified Chinese | 说：“你 / 好。”然 / 后 | 说： / “你 / 好。” / 然 / 后 |
 | Japanese small kana and long vowels | ちょっ / と / ラー | ち / ょ / っ / と / ラ / ー |
+| Half-width "!", "}" or "\|" directly before a letter or digit | GO! / GO! | GO!GO! |
 
-Chrome allows the break after such a hyphen by a rule of its own. The other two follow from UAX #14: quotation
-marks that can open or close never break, and small kana count as in strict line breaking. CSS options such as
-`line-break: strict` or hanging punctuation do not exist here.
+Chrome allows the break after such a hyphen by a rule of its own. The next two follow from UAX #14: quotation
+marks that can open or close never break, and small kana count as in strict line breaking. So does the last,
+which Chrome leaves out between two ASCII characters. "GO! GO!", "GO?GO?", "GO！GO！" and "GO!中" break in the same
+places. CSS options such as `line-break: strict` or hanging punctuation do not exist here.
 
-A line may exceed the wrap width by 1/64 px in both modes. Without that, rounding errors wrapped lines that
-fill the width exactly, which is common when every character is one em wide.
+A line may exceed the wrap width a little. Without that, rounding errors wrapped lines that fill the width
+exactly, which is common when every character is one em wide. With `LineBreak::Unicode` it is 1/64 px, the unit
+browsers lay out in. With `LineBreak::Pixi` it is 1/512 px, because upstream has no tolerance. Compared with
+the wrapping code of upstream in Chrome, 20,000 random texts and 5,200 Chinese texts in boxes that a whole
+number of characters fills exactly:
+
+| Tolerance | Random texts with other lines | Exact boxes with other lines |
+| --- | --- | --- |
+| none | 13 | 2,082 |
+| 1/100,000 px | 12 | 514 |
+| 1/10,000 to 1/500 px | 12 | 0 |
+| 1/64 px | 20 | 0 |
 
 Both modes keep emoji sequences, flags and combining marks whole.
 
@@ -350,28 +364,27 @@ Generating distance fields at run time is not needed for upstream parity and was
 
 ## WASM size
 
-`wasm-size` profile, `wasm-opt -Oz`, bytes added to a minimal module of 63,938 bytes (37,157 gzipped).
+`wasm-size` profile, `wasm-opt -Oz`, bytes added to a minimal module of 63,865 bytes (37,122 gzipped).
 
 | Part | WASM | gzip -9 | brotli |
 | --- | --- | --- | --- |
-| Bitmap font parser | 60,493 | 25,810 | 21,711 |
-| Layout | 1,017,940 | 416,922 | 330,167 |
-| Layout and rasterizer | 1,255,052 | 515,526 | 410,513 |
-| Everything | 1,299,967 | 534,839 | 424,772 |
-| Everything, one `skrifa` | 1,260,817 | 515,427 | 408,793 |
+| Bitmap font parser | 60,615 | 25,887 | 21,972 |
+| Layout | 978,413 | 397,809 | 314,057 |
+| Layout and rasterizer | 1,217,581 | 497,551 | 395,145 |
+| Everything | 1,262,580 | 516,390 | 409,221 |
 
-Largest contributors to the 1,109 KB of code: `harfrust` 253 KB, `skrifa` 175 KB, `read-fonts` 155 KB,
+Largest contributors to the 1,109 KB of code, measured when `skrifa` was still there twice: `harfrust` 253 KB, `skrifa` 175 KB, `read-fonts` 155 KB,
 `zeno` 97 KB, `cosmic-text` 63 KB, this crate 59 KB, `png` 46 KB with its decompressor, `roxmltree` 22 KB,
 `unicode-bidi` 17 KB, `swash` 16 KB, `fontdb` 15 KB. Another 326 KB is data, which was not attributed.
 
 What can be removed:
 
-- **The second `skrifa`.** `cosmic-text` and `harfrust` need 0.40. `swash` accepts 0.31.1 to 0.50, and Cargo
-  picks the newest. `cargo update -p skrifa@0.50.0 --precise 0.40.0` leaves one version and removes nine
-  packages. The evaluation report stays byte-identical. Only the lock file records this, so a later
-  `cargo update` undoes it. Decided: W1.5 applies it to the shared lock file.
-- **Text itself.** A Cargo feature that leaves only bitmap fonts saves about 510 KB gzipped for games that
-  need nothing else. Decided: W1.5 puts text and bitmap text behind separate features.
+- **The second `skrifa`**, which is done. `cosmic-text` and `harfrust` need 0.40. `swash` accepts 0.31.1 to
+  0.50, and Cargo picks the newest. `cargo update -p skrifa@0.50.0 --precise 0.40.0` left one version, removed
+  nine packages and saved 19 KB gzipped. The evaluation report stayed byte-identical. Only the lock file records
+  this, so a later `cargo update` undoes it, and `scripts/check.sh` fails when a second version appears.
+- **Text itself**, for games that only use bitmap fonts. Without the feature `text` a build is about 490 KB
+  smaller after gzip.
 - **cosmic-text.** Calling `harfrust` and `unicode-bidi` directly would remove roughly 80 KB of code before
   compression and the `cosmic-text` traps above, at the cost of owning run splitting and reordering. Estimated from
   the list, not built.
@@ -454,8 +467,8 @@ The order of a frame is fixed in section 3 of the plan: `onRender`, `prepare`, t
 | --- | --- |
 | `prepare` | Lays out again if the text, the style or the version of the font library changed. Caches layout and bounds |
 | `bounds(&self)`, `contains_point(&self)` | Read what `prepare` cached |
-| `validate` | Chooses between quads and compositing from the inherited alpha and blend mode, takes its glyphs from the atlas for the current resolution, and keeps the vertices. The structure changed if the choice, the pages or the number of quads did |
-| `emit`, `update` | Write the quads that `validate` computed, one element for each page and layer |
+| `validate` | Chooses between quads and compositing from the inherited alpha and blend mode, takes its glyphs from the atlas for the current resolution, and keeps the vertices. The structure changed if the choice or the number of elements, vertices or indices did. A change of page or of texture coordinates alone did not change it |
+| `emit`, `update` | Write the quads that `validate` computed, one element for each page and layer. As long as the number of elements stays, `update` also gives an element its new page; the renderer cuts the batches again if it has to |
 | Removal from the scene | Gives up its atlas entries |
 
 What that requires:

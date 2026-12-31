@@ -134,6 +134,29 @@ fn keeps_all_characters_when_breaking_words() {
 }
 
 #[test]
+fn only_rounding_errors_may_exceed_the_width() {
+    for (line_break, allowed, too_much) in [
+        (LineBreak::Pixi, 0.001, 0.003),
+        (LineBreak::Unicode, 0.015, 0.017),
+    ] {
+        let options = WrapOptions {
+            line_break,
+            ..options(100.0)
+        };
+        let lines = |excess: f32| {
+            let half = 50.0 + excess / 2.0;
+            word_wrap(
+                "a b",
+                &options,
+                |token| if token == " " { 0.0 } else { half },
+            )
+            .len()
+        };
+        assert_eq!((lines(allowed), lines(too_much)), (1, 2), "{line_break:?}");
+    }
+}
+
+#[test]
 fn white_space_modes() {
     for break_words in [false, true] {
         let wrap = |white_space| {

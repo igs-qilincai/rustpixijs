@@ -177,3 +177,34 @@ fn resize_rows(pixels: &[Pixel], from: usize, to: usize) -> Vec<Pixel> {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn images_are_limited_by_their_stored_size() {
+        let draw_stored = |width: u32, height: u32| {
+            let mut png = Vec::new();
+            let mut encoder = png::Encoder::new(&mut png, width, height);
+            encoder.set_color(png::ColorType::Rgba);
+            let mut writer = encoder.write_header().unwrap();
+            let pixels = vec![255; (width * height * 4) as usize];
+            writer.write_image_data(&pixels).unwrap();
+            writer.finish().unwrap();
+            let bitmap = ColorBitmap {
+                png: &png,
+                pixels_per_em: 2048,
+                left: 0.0,
+                edge: 0.0,
+                from_bottom: true,
+            };
+            draw(&bitmap, 32.0).map(|image| (image.width, image.height))
+        };
+        assert_eq!(draw_stored(MAX_GLYPH_SIZE, 64), Some((32, 1)));
+        assert_eq!(draw_stored(64, MAX_GLYPH_SIZE), Some((1, 32)));
+        // Would also be 32 pixels long when drawn.
+        assert_eq!(draw_stored(MAX_GLYPH_SIZE + 1, 64), None);
+        assert_eq!(draw_stored(64, MAX_GLYPH_SIZE + 1), None);
+    }
+}

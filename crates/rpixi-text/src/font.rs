@@ -8,8 +8,10 @@ use cosmic_text::{
     Hinting, ShapeBuffer, ShapeLine, Shaping, Wrap, fontdb,
 };
 use swash::scale::ScaleContext;
+use swash::zeno::Bounds;
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::color_layers;
 use crate::error::TextError;
 use crate::style::{FontStyle, TextStyle};
 
@@ -379,6 +381,7 @@ impl FontLibrary {
         if let Some(bounds) = self.ink_bounds.get(&key) {
             return *bounds;
         }
+        let face_index = self.face_index(glyph.face);
         let bounds = self.font(glyph.face, glyph.weight).and_then(|font| {
             let upem = f32::from(font.metrics().units_per_em);
             let mut scaler = self
@@ -387,14 +390,19 @@ impl FontLibrary {
                 .size(0.0)
                 .normalized_coords(weight_coords(&font, glyph.weight))
                 .build();
-            let outline = scaler
-                .scale_outline(glyph.glyph_id)
-                .filter(|outline| !outline.points().is_empty())
-                .or_else(|| scaler.scale_color_outline(glyph.glyph_id))?;
-            if outline.points().is_empty() || upem == 0.0 {
+            let outline = scaler.scale_outline(glyph.glyph_id);
+            let bounds = match outline.filter(|outline| !outline.points().is_empty()) {
+                Some(outline) => outline.bounds(),
+                None => {
+                    let layers =
+                        color_layers::scale(font.data(), face_index?, glyph.glyph_id, &mut scaler)
+                            .filter(|layers| !layers.is_empty())?;
+                    Bounds::from_points(layers.iter().flat_map(|layer| layer.outline.points()))
+                }
+            };
+            if upem == 0.0 {
                 return None;
             }
-            let bounds = outline.bounds();
             Some(InkBounds {
                 min_x: bounds.min.x / upem,
                 min_y: bounds.min.y / upem,

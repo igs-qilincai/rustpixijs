@@ -139,9 +139,16 @@ pub fn tokenize(text: &str, line_break: LineBreak) -> Vec<&str> {
     tokens
 }
 
-/// Rounding errors must not wrap text that fits exactly, such as whole characters in a box sized in
-/// ems. Browsers lay out in units of 1/64 pixel.
-const TOLERANCE: f64 = 1.0 / 64.0;
+/// How far a line may exceed the width. Rounding errors must not wrap text that fits exactly, such as
+/// whole characters in a box sized in ems.
+fn tolerance(rules: LineBreak) -> f64 {
+    match rules {
+        // Just enough for these errors, because upstream has no tolerance.
+        LineBreak::Pixi => 1.0 / 512.0,
+        // Browsers lay out in units of 1/64 pixel.
+        LineBreak::Unicode => 1.0 / 64.0,
+    }
+}
 
 pub struct WrapOptions {
     pub width: f32,
@@ -196,7 +203,7 @@ pub fn word_wrap(
     let collapse_newlines = options.white_space.collapses_newlines();
     let letter_spacing = f64::from(options.letter_spacing);
     // Token widths carry a letter space after their last cluster, which the end of a line does not.
-    let max_width = f64::from(options.width) + letter_spacing + TOLERANCE;
+    let max_width = f64::from(options.width) + letter_spacing + tolerance(options.line_break);
 
     let mut can_prepend_spaces = !collapse_spaces;
     let mut out = Wrapper {

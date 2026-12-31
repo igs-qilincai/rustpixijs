@@ -502,22 +502,25 @@ fn long_miters_count_towards_the_size_limit() {
         .unwrap()
         .glyphs
         .remove(0);
-    let mut drawn = |width, miter_limit| {
+    let mut drawn = |size, width, miter_limit| {
         let stroke = StrokeShape {
             width,
             join: LineJoin::Miter,
             miter_limit,
         };
-        let key = glyph.raster(500.0, 1.0, Some(stroke)).0;
+        let key = glyph.raster(size, 1.0, Some(stroke)).0;
         rasterize(&mut fonts, &key).map(|image| image.width.max(image.height))
     };
-    assert!(drawn(1000.0, 1.0).is_some());
+    assert!(drawn(500.0, 1000.0, 1.0).is_some());
     for miter_limit in [2.0, 10.0, 1e6, f32::MAX] {
-        let size = drawn(1000.0, miter_limit).unwrap_or(0);
+        let size = drawn(500.0, 1000.0, miter_limit).unwrap_or(0);
         assert!(size <= MAX_GLYPH_SIZE + 2, "{size}");
+        // The letter fits, but its stroke does not.
+        assert_eq!(drawn(1500.0, 3000.0, miter_limit), None);
     }
+    assert!(drawn(1500.0, 10.0, 1.0).is_some());
     // The limit allows more than the page size here, but the corners do not need it.
-    assert!(drawn(10.0, 1e6).is_some());
+    assert!(drawn(500.0, 10.0, 1e6).is_some());
 }
 
 /// Small deterministic generator, enough to vary inputs.

@@ -20,6 +20,8 @@ pub mod wrap;
 
 #[cfg(feature = "text")]
 mod color_bitmap;
+#[cfg(feature = "text")]
+mod color_layers;
 mod error;
 
 pub use error::TextError;

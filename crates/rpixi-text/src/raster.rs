@@ -7,6 +7,7 @@ use swash::zeno::{
 };
 
 use crate::color_bitmap;
+use crate::color_layers::{self, ColorLayer};
 use crate::font::{FaceId, FontLibrary, weight_coords};
 use crate::layout::PositionedGlyph;
 use crate::style::{LineJoin, StrokeShape};
@@ -111,14 +112,18 @@ pub fn rasterize(fonts: &mut FontLibrary, key: &GlyphKey) -> Option<GlyphImage> 
         .build();
     let offset = Vector::new(f32::from(key.subpixel) / f32::from(SUBPIXEL_STEPS), 0.0);
 
-    if let Some(outline) = scaler.scale_color_outline(key.glyph_id) {
-        let bounds = outline.bounds();
-        let covered = bounds.width() * bounds.height() * outline.len() as f32;
-        if key.stroke.is_some() || !fits(outline.points()) || covered > MAX_LAYER_PIXELS {
+    if let Some(layers) = color_layers::scale(font.data(), face_index, key.glyph_id, &mut scaler) {
+        let points = layers.iter().flat_map(|layer| layer.outline.points());
+        let covered: f32 = layers
+            .iter()
+            .map(|layer| layer.outline.bounds())
+            .map(|bounds| bounds.width() * bounds.height())
+            .sum();
+        if key.stroke.is_some() || !fits(points) || covered > MAX_LAYER_PIXELS {
             return None;
         }
         let palette = font.as_swash().color_palettes().next();
-        return draw_layers(&outline, offset, |index| {
+        return draw_layers(&layers, offset, |index| {
             palette.map_or([0, 0, 0, 255], |palette| palette.get(index))
         });
     }
@@ -142,7 +147,7 @@ pub fn rasterize(fonts: &mut FontLibrary, key: &GlyphKey) -> Option<GlyphImage> 
         outline.transform(&skew);
     }
 
-    if outline.is_empty() || !fits(outline.points()) {
+    if outline.is_empty() || !fits(outline.points().iter()) {
         return None;
     }
     let (data, placement) = match key.stroke {
@@ -166,12 +171,12 @@ pub fn rasterize(fonts: &mut FontLibrary, key: &GlyphKey) -> Option<GlyphImage> 
 }
 
 /// Whether an image of a path with these points stays within `MAX_GLYPH_SIZE`.
-fn fits(points: &[Vector]) -> bool {
+fn fits<'a>(mut points: impl Iterator<Item = &'a Vector> + Clone) -> bool {
     let limit = MAX_GLYPH_SIZE as f32;
-    let bounds = Bounds::from_points(points);
+    let bounds = Bounds::from_points(points.clone());
     // Bounds ignore NaN, but the rasterizer hardly stops drawing towards such a point.
     let is_near = |point: &Vector| point.x.abs() <= MAX_DISTANCE && point.y.abs() <= MAX_DISTANCE;
-    bounds.width() <= limit && bounds.height() <= limit && points.iter().all(is_near)
+    bounds.width() <= limit && bounds.height() <= limit && points.all(is_near)
 }
 
 /// The outline of the stroke. `None` if it is too large, which long miters can cause, or if the curves
@@ -215,7 +220,7 @@ fn stroke_path(outline: &Outline, stroke: StrokeKey) -> Option<(Vec<Vector>, Vec
             Command::Close => Verb::Close,
         });
     }
-    fits(&points).then_some((points, verbs))
+    fits(points.iter()).then_some((points, verbs))
 }
 
 /// Not generic, because every kind of path would add 66 KB to a WASM build.
@@ -243,16 +248,15 @@ pub(crate) fn scale_by(value: u8, alpha: u8) -> u8 {
 /// Composites color layers. Swash can do this itself, but it never reaches full opacity and cuts
 /// off the last column when an offset moves the glyph into it.
 fn draw_layers(
-    outline: &Outline,
+    layers: &[ColorLayer],
     offset: Vector,
     color_of: impl Fn(u16) -> [u8; 4],
 ) -> Option<GlyphImage> {
     let mut masks = Vec::new();
-    for index in 0..outline.len() {
-        let layer = outline.get(index)?;
-        // 0xFFFF asks for the text color, which is unknown here.
-        let color = layer.color_index().map_or([0, 0, 0, 255], &color_of);
-        let (data, placement) = coverage(layer.points(), layer.verbs(), offset);
+    for ColorLayer { outline, color } in layers {
+        // The text color is unknown here.
+        let color = color.map_or([0, 0, 0, 255], &color_of);
+        let (data, placement) = coverage(outline.points(), outline.verbs(), offset);
         if placement.width > 0 && placement.height > 0 {
             masks.push((data, placement, color));
         }
@@ -298,11 +302,12 @@ mod tests {
     #[test]
     fn damaged_paths_do_not_fit() {
         let fits_to = |x, y| {
-            fits(&[
+            let points = [
                 Vector::new(0.0, 0.0),
                 Vector::new(x, y),
                 Vector::new(1.0, 1.0),
-            ])
+            ];
+            fits(points.iter())
         };
         assert!(fits_to(2048.0, -20.0));
         assert!(!fits_to(2049.0, -20.0));
@@ -310,6 +315,6 @@ mod tests {
         for broken in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
             assert!(!fits_to(broken, 0.0) && !fits_to(0.0, broken));
         }
-        assert!(!fits(&[Vector::new(2e6, 0.0), Vector::new(2e6, 1.0)]));
+        assert!(!fits([Vector::new(2e6, 0.0), Vector::new(2e6, 1.0)].iter()));
     }
 }
