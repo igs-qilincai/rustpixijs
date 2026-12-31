@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use rpixi_core::bounds::Bounds;
 use rpixi_core::interface::{
-    BlendMode, CacheOptions, NodeState, RenderFrame, RenderGroup, Renderer, Revision, ScaleMode,
-    SectionKind,
+    BlendMode, CacheOptions, CaptureOptions, NodeState, RenderFrame, RenderGroup, Renderer,
+    Revision, ScaleMode, SectionKind,
 };
 use rpixi_core::math::Matrix;
 use rpixi_core::shapes::Rectangle;
@@ -124,6 +124,56 @@ async fn cached_groups_are_textures(backend: Backends) {
     assert_eq!(rows(&stage.capture(4, 1).await), ["GRBW"]);
     stage.capture(4, 1).await;
     assert!(stage.renderer.stats().live_textures < textures);
+}
+
+/// Transforms outside of a cached group move its texture, not what is in it.
+async fn cached_groups_can_contain_others(backend: Backends) {
+    let mut stage = Stage::new(backend).await;
+    let nodes = [(); 3].map(|()| stage.builder.node());
+    let cached = RenderGroup {
+        cache: Some(CacheOptions {
+            scale_mode: ScaleMode::Nearest,
+            ..CacheOptions::default()
+        }),
+        bounds: Bounds::new(0.0, 0.0, 2.0, 1.0),
+        transform: at(1.0, 0.0),
+        ..RenderGroup::default()
+    };
+    let outer = stage.builder.groups.insert(cached);
+    let inner = stage.builder.groups.insert(RenderGroup {
+        transform: at(1.0, 0.0),
+        ..RenderGroup::default()
+    });
+    let dot = |color| [colored(0, [0.0, 0.0, 1.0, 1.0], color)];
+    stage.write_group(inner, |writer| draw(writer, nodes[0], &dot(BLUE_COLOR)));
+    stage.write_group(outer, |writer| {
+        draw(writer, nodes[1], &dot(RED_COLOR))?;
+        writer.group(inner);
+        Ok(())
+    });
+    stage.write(|writer| {
+        draw(writer, nodes[2], &dot(GREEN_COLOR))?;
+        writer.group(outer);
+        Ok(())
+    });
+    let again = |stage: &mut Stage| {
+        stage.group(outer).cache.as_mut().unwrap().revision = Revision::next();
+    };
+    let options = GenerateTextureOptions::new(Rectangle::new(1.0, 0.0, 2.0, 1.0));
+    let mut frame = stage.builder.frame();
+    let id = stage.renderer.generate_texture(&mut frame, &options);
+    assert_eq!(rows(&stage.read(id.unwrap()).await), ["RB"]);
+    assert_eq!(rows(&stage.capture(5, 1).await), ["GRB.."]);
+    again(&mut stage);
+    let moved = CaptureOptions {
+        transform: Some(at(1.0, 0.0)),
+        ..image(5, 1)
+    };
+    assert_eq!(rows(&stage.capture_with(&moved).await), [".GRB."]);
+    assert_eq!(rows(&stage.capture(5, 1).await), ["GRB.."]);
+    again(&mut stage);
+    stage.root().transform = at(2.0, 0.0);
+    assert_eq!(rows(&stage.capture(5, 1).await), ["..GRB"]);
 }
 
 async fn isolated_sections_are_drawn_as_one(backend: Backends) {
@@ -409,6 +459,7 @@ on_all_backends!(
     sections_can_protect_channels,
     groups_have_their_own_transform_and_color,
     cached_groups_are_textures,
+    cached_groups_can_contain_others,
     isolated_sections_are_drawn_as_one,
     groups_are_kept_while_they_exist,
     regions_become_textures,

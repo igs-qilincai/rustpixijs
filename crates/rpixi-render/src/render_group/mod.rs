@@ -412,7 +412,8 @@ impl Plan {
         let origin = Point::new(image.area.x, image.area.y);
         let clear = Some(wgpu::Color::TRANSPARENT);
         self.open_layer(ctx, target, origin, image.resolution, image.area, clear);
-        self.walk(ctx, frame, id, transform, base, Some(image))
+        // Nothing outside may have an effect on the texture.
+        self.walk(ctx, frame, id, transform, Matrix::IDENTITY, Some(image))
     }
 
     fn walk(
