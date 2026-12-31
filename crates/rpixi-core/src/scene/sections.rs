@@ -2,12 +2,13 @@ use std::rc::Rc;
 
 use super::Scene;
 use super::bounds::{Frame, Measure};
-use super::emit::{Step, apply};
-use super::node::{Flags, State};
+use super::emit::{Relations, Step};
+use super::masks::{MaskUse, copied_state};
+use super::node::Flags;
 use super::space::Space;
 use crate::bounds::Bounds;
 use crate::interface::{
-    Filter, InstructionSet, MaskMethod, NodeId, NodeSlot, SectionIndex, SectionKind,
+    Filter, InstructionSet, Mask, MaskMethod, NodeId, NodeSlot, SectionIndex, SectionKind,
 };
 use crate::math::Matrix;
 
@@ -17,6 +18,8 @@ pub(super) struct MeasuredSection {
     owner: NodeId,
     slot: NodeSlot,
     relation: u32,
+    /// That of its mask.
+    mask_relation: u32,
     kind: Kind,
     /// Where the node and its mask were when they were measured.
     measured_at: Option<(Matrix, Option<Matrix>)>,
@@ -33,7 +36,12 @@ enum Kind {
 
 impl Scene {
     /// Lists the sections of new instructions.
-    pub(super) fn find_sections(&self, space: u32, set: &InstructionSet) -> Vec<MeasuredSection> {
+    pub(super) fn find_sections(
+        &self,
+        space: u32,
+        set: &InstructionSet,
+        relations: &Relations,
+    ) -> Vec<MeasuredSection> {
         let mut found = Vec::new();
         let copies = self
             .spaces
@@ -57,11 +65,17 @@ impl Scene {
             };
             let copy = copies.binary_search_by_key(&slot.index(), |copied| copied.slot.index());
             let copy = copy.ok().and_then(|position| copies.get(position));
+            let relation = copy.map_or(0, |copied| copied.relation);
+            let mask_relation = self
+                .mask_space(state.node)
+                .filter(|_| kind == Kind::Mask)
+                .and_then(|(from, to)| relations.get(&(Step::Across, relation, from, to)));
             found.push(MeasuredSection {
                 index,
                 owner: state.node,
                 slot,
-                relation: copy.map_or(0, |copied| copied.relation),
+                relation,
+                mask_relation: mask_relation.copied().unwrap_or(relation),
                 kind,
                 measured_at: None,
                 is_volatile: false,
@@ -156,8 +170,7 @@ impl Scene {
         let mask = self
             .mask(section.owner)
             .filter(|_| section.kind == Kind::Mask);
-        let mask_transform =
-            mask.and_then(|mask| self.mask_transform_in(index, section, mask.node));
+        let mask_transform = mask.and_then(|mask| self.mask_transform_in(index, section, &mask));
         let measured_at = Some((transform, mask_transform));
         let is_same = section.measured_at == measured_at
             && !section.is_volatile
@@ -240,40 +253,63 @@ impl Scene {
         }
     }
 
-    /// The transform of a mask in the instructions of a space. `None` if the mask is not shown.
+    /// The spaces of a node and of its mask.
+    fn mask_space(&self, user: NodeId) -> Option<(u32, u32)> {
+        let node = self.nodes.get(user)?;
+        let mask = self.mask(user)?;
+        let space = if self.is_texture_mask(&mask) {
+            self.texture_mask_space(mask.node)?
+        } else {
+            self.portal_space(mask.node)?
+        };
+        Some((node.space, space))
+    }
+
+    /// The space that the place of a mask is relative to if only its texture counts.
+    pub(super) fn texture_mask_space(&self, id: NodeId) -> Option<u32> {
+        let own = self.nodes.get(id)?.space;
+        Some(self.hidden_masks.get(&id).map_or(own, |place| place.space))
+    }
+
+    /// The space in which a node is drawn as a mask or in a layer. For render groups, it is that around them.
+    pub(super) fn portal_space(&self, id: NodeId) -> Option<u32> {
+        let node = self.nodes.get(id)?;
+        let parent = node.parent.and_then(|parent| self.nodes.get(parent));
+        // The top of a tree without a parent is the owner of its space.
+        Some(parent.map_or(node.space, |parent| parent.space))
+    }
+
+    /// The transform of a mask in the instructions of a space. `None` if the mask is not there.
     fn mask_transform_in(
         &self,
         index: u32,
         section: &MeasuredSection,
-        mask: NodeId,
+        mask: &Mask,
     ) -> Option<Matrix> {
-        if !self.is_drawn(mask) {
+        let user = self.nodes.get(section.owner)?;
+        let node = self.nodes.get(mask.node)?;
+        if !matches!(self.mask_use(user), MaskUse::Shown | MaskUse::Hidden) {
             return None;
         }
-        let user = self.nodes.get(section.owner)?;
-        let node = self.nodes.get(mask)?;
-        let parent = node.parent.and_then(|parent| self.nodes.get(parent));
-        let around = parent.map_or(node.space, |parent| parent.space);
-        let mut relation = section.relation;
-        let relations = &self.spaces.get(index)?.relations;
-        if around != user.space {
-            let is_wanted = |relation: &super::emit::Relation| {
-                relation.step == Step::Across
-                    && relation.base == section.relation
-                    && relation.from == user.space
-                    && relation.to == around
-            };
-            relation = relations.iter().position(is_wanted)? as u32;
+        let relation = section.mask_relation;
+        let value = self
+            .spaces
+            .get(index)?
+            .relations
+            .get(relation as usize)?
+            .value;
+        let is_texture = self.is_texture_mask(mask);
+        // Nodes that were never shown are in no space.
+        let own = self.spaces.get(node.space);
+        let own = own.filter(|own| own.owner == mask.node && own.group.is_some());
+        if let Some(own) = own.filter(|_| node.parent.is_some() && !is_texture) {
+            let mut transform = value.transform;
+            transform.append(&own.outer.transform);
+            return Some(transform);
         }
-        let value = relations.get(relation as usize)?.value;
-        let own = self.spaces.get(node.space)?;
-        let state = if own.owner == mask && own.group.is_some() && parent.is_some() {
-            own.outer
-        } else {
-            node.state
-        };
-        let State { transform, .. } = apply(&value, relation, &state);
-        Some(transform)
+        let hidden = &self.hidden_masks;
+        let (state, _) = copied_state(hidden, (&value, relation), (mask.node, node), is_texture);
+        Some(state.transform)
     }
 
     /// See [`Section::followed`](crate::interface::Section::followed).

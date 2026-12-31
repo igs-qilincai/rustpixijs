@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use super::Scene;
 use super::emit::{Copied, Relation};
-use super::node::{Flags, Paint, State};
+use super::node::{Flags, Node, Paint, State};
 use super::portals::Drawn;
 use super::sections::MeasuredSection;
 use crate::interface::{BlendMode, NodeId, RenderGroup, RenderGroupId, SceneError};
@@ -44,7 +44,7 @@ pub(super) struct Space {
     pub outer: State,
     /// Whether it is drawn from a texture.
     pub is_cached: bool,
-    /// Tint and alpha since the closest cached group, and the blend mode that is inherited.
+    /// Tint and alpha since the closest cached group.
     pub paint: Paint,
     /// The closest space around it that is drawn into a target of its own, or itself.
     pub surface: u32,
@@ -81,10 +81,7 @@ impl Space {
             last_run: 0,
             outer: State::default(),
             is_cached: false,
-            paint: Paint {
-                blend: BlendMode::Normal,
-                ..Paint::default()
-            },
+            paint: State::START.paint,
             surface: 0,
             to_surface: Matrix::IDENTITY,
             inlined: false,
@@ -177,7 +174,7 @@ impl Scene {
                 .remove(Flags::DIRTY | Flags::MOVED | Flags::QUEUED);
             node.space = space;
             node.depth = 0;
-            node.state = State::default();
+            node.state = State::START;
         }
         self.tree_revision += 1;
         self.work = true;
@@ -264,7 +261,7 @@ impl Scene {
         self.group_id(self.nodes.get(node)?)
     }
 
-    fn group_id(&self, node: &super::node::Node) -> Option<RenderGroupId> {
+    fn group_id(&self, node: &Node) -> Option<RenderGroupId> {
         if !node.has(Flags::OWNER) {
             return None;
         }
@@ -364,7 +361,7 @@ impl Scene {
             return;
         }
         let around = Around {
-            state: parent.state,
+            state: self.inner_state(parent, parent.state),
             shown: parent.has(Flags::SHOWN),
             space,
             depth,
@@ -377,7 +374,7 @@ impl Scene {
     /// The top of a tree without a parent has its own state inside of its space.
     fn refresh_loose(&mut self, space: u32, owner: NodeId, force: bool) {
         let around = Around {
-            state: State::default(),
+            state: State::START,
             shown: true,
             space,
             depth: 0,
@@ -408,8 +405,10 @@ impl Scene {
         let mut entering = Some((node, force));
         loop {
             if let Some((id, force)) = entering.take()
-                && let Some(node) = self.nodes.get_mut(id)
+                && let Some(node) = self.nodes.get(id)
                 && !node.children.is_empty()
+                && let state = self.inner_state(node, node.state)
+                && let Some(node) = self.nodes.get_mut(id)
             {
                 node.children.close_gaps();
                 levels.push(Level {
@@ -418,7 +417,7 @@ impl Scene {
                     children: std::mem::take(node.children.list()),
                     next: 0,
                     around: Around {
-                        state: node.state,
+                        state,
                         shown: node.has(Flags::SHOWN),
                         space: node.space,
                         depth: node.depth + 1,
@@ -443,6 +442,15 @@ impl Scene {
                 *node.children.list() = level.children;
             }
         }
+    }
+
+    /// What the children of a node with a state start from. As in PixiJS, those of a render group do not inherit its
+    /// blend mode.
+    pub(super) fn inner_state(&self, node: &Node, mut state: State) -> State {
+        if node.has(Flags::OWNER) && self.group_id(node).is_some() {
+            state.paint.blend = BlendMode::Normal;
+        }
+        state
     }
 
     /// Computes the state of a node. Returns whether to go on below it, and if so, whether everything there has to be
@@ -705,15 +713,8 @@ impl Scene {
         let parent = owner.parent.and_then(|parent| self.nodes.get(parent));
 
         let shown;
-        let outer;
-        let mut content = State {
-            paint: Paint {
-                blend: BlendMode::Normal,
-                ..Paint::default()
-            },
-            ..State::default()
-        };
-        let start = content;
+        let mut outer;
+        let mut content = State::START;
         let mut surface = index;
         let mut own_transform = owner.local;
         match around.zip(parent) {
@@ -721,7 +722,9 @@ impl Scene {
                 shown = around.active
                     && parent.has(Flags::ENTERED | Flags::SHOWN)
                     && owner.is_displayed();
-                outer = parent.state.inherited(&owner.placed_state());
+                outer = self
+                    .inner_state(parent, parent.state)
+                    .inherited(&owner.placed_state());
                 content = around.content_state().with(&outer);
                 surface = around.surface;
                 own_transform = content.transform;
@@ -735,14 +738,24 @@ impl Scene {
                 };
                 outer = State {
                     transform: owner.local,
-                    paint: Paint::default().inherited(&owner.paint),
+                    paint: content.paint.inherited(&owner.paint),
                 };
+                if space.owner == root {
+                    // As in PixiJS, there is nothing that it could be blended with.
+                    outer.paint.blend = BlendMode::Normal;
+                }
                 if space.group.is_some() {
                     content.paint = content.paint.with(&outer.paint);
                 }
             }
         }
         if !shown {
+            if around.is_none()
+                && let Some(space) = self.spaces.get_mut(index)
+            {
+                // It can still be a mask, see `Hidden`.
+                space.outer = outer;
+            }
             return false;
         }
 
@@ -754,36 +767,28 @@ impl Scene {
         }
         if is_cached {
             // Its texture is drawn with transform, tint, alpha and blend mode as a whole.
-            content = start;
+            content = State::START;
             surface = index;
         }
-        let blend_changed = space.paint.blend != content.paint.blend;
+        let mut is_outdated = false;
+        let (has_group, owner) = (space.group.is_some(), space.owner);
+        if let Some(owner) = self.nodes.get_mut(owner)
+            && has_group
+            && std::mem::replace(&mut owner.state.paint.blend, outer.paint.blend)
+                != outer.paint.blend
+            && owner.flags.intersects(Flags::VIEW | Flags::EFFECTS)
+        {
+            // Another blend mode needs new instructions.
+            is_outdated = true;
+        }
         if let Some(space) = self.spaces.get_mut(index) {
+            space.outdated |= is_outdated;
             space.outer = outer;
             space.is_cached = is_cached;
             space.paint = content.paint;
             space.surface = surface;
             space.to_surface = content.transform;
         }
-        if blend_changed {
-            self.blend_changed(index, content.paint.blend);
-        }
         true
-    }
-
-    /// Another inherited blend mode needs new instructions if anyone inherits it.
-    fn blend_changed(&mut self, index: u32, blend: BlendMode) {
-        let Some(space) = self.spaces.get_mut(index) else {
-            return;
-        };
-        let group = space.group.and_then(|group| self.groups.get(group));
-        let inherits = |id: NodeId| {
-            let node = self.nodes.get(id);
-            node.is_some_and(|node| node.state.paint.blend == BlendMode::Inherit)
-        };
-        space.outdated |= group.is_some_and(|group| {
-            let mut states = group.instructions.nodes().iter();
-            states.any(|state| state.blend != blend && inherits(state.node))
-        });
     }
 }

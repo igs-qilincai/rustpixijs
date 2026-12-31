@@ -1,7 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
 use super::Scene;
-use super::node::{Flags, Node, Paint, State};
+use super::masks::{MaskUse, copied_state};
+use super::node::{Flags, Node, State};
 use crate::interface::{
     ChildEmitter, ContractError, EmitContext, FrameError, FrameReport, InstructionSet,
     InstructionWriter, Mask, MaskMethod, NodeId, NodeKind, NodeSlot, NodeState, SceneError,
@@ -20,6 +21,8 @@ pub(super) struct Copied {
     pub slot: NodeSlot,
     /// Position in [`Space::relations`](super::space::Space::relations).
     pub relation: u32,
+    /// See [`Scene::is_texture_mask`].
+    pub is_texture_mask: bool,
 }
 
 /// Where a copy of a node is.
@@ -27,6 +30,7 @@ pub(super) struct Place {
     pub space: u32,
     pub slot: NodeSlot,
     pub relation: u32,
+    pub is_texture_mask: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -38,6 +42,9 @@ pub(super) enum Step {
     /// To any other space, for something that is drawn away from its own place.
     Across,
 }
+
+/// The positions of relations by step, base, from and to.
+pub(super) type Relations = HashMap<(Step, u32, u32, u32), u32>;
 
 /// How the states of a space have to be changed to be relative to another one.
 #[derive(Clone, Copy)]
@@ -72,7 +79,10 @@ impl Scene {
         emitter.copies.clear();
         let instructions = emitter.write(old, owner, report);
         let Emitter {
-            copies, relations, ..
+            copies,
+            relations,
+            known,
+            ..
         } = emitter;
         for copied in &copies {
             if let Some(node) = self.nodes.get_mut(copied.node) {
@@ -82,6 +92,7 @@ impl Scene {
                 space: index,
                 slot: copied.slot,
                 relation: copied.relation,
+                is_texture_mask: copied.is_texture_mask,
             });
         }
         if let Some(group) = self.groups.get_mut(group_id) {
@@ -94,7 +105,7 @@ impl Scene {
             space.relations = relations;
         }
         if let Some(group) = self.groups.get(group_id) {
-            let sections = self.find_sections(index, &group.instructions);
+            let sections = self.find_sections(index, &group.instructions, &known);
             if let Some(space) = self.spaces.get_mut(index) {
                 space.sections = sections;
             }
@@ -173,7 +184,7 @@ pub(super) struct Emitter<'a> {
     pub states: Option<&'a HashMap<NodeId, State>>,
     copies: Vec<Copied>,
     relations: Vec<Relation>,
-    known: HashMap<(Step, u32, u32, u32), u32>,
+    known: Relations,
     /// Nodes that are being written, from the outside to the inside.
     open: Vec<Open>,
     /// The views that are being asked, with the children they have inserted.
@@ -185,19 +196,12 @@ pub(super) struct Emitter<'a> {
 
 impl<'a> Emitter<'a> {
     pub fn new(scene: &'a Scene, space: u32) -> Self {
-        let blend = scene.spaces.get(space).map(|space| space.paint.blend);
         let start = Relation {
             step: Step::Start,
             base: 0,
             from: space,
             to: space,
-            value: State {
-                paint: Paint {
-                    blend: blend.unwrap_or_default(),
-                    ..Paint::default()
-                },
-                ..State::default()
-            },
+            value: State::START,
         };
         Self {
             scene,
@@ -395,12 +399,20 @@ impl<'a> Emitter<'a> {
         self.write_elsewhere(writer, id, node, position);
     }
 
-    fn write_mask(&mut self, writer: &mut InstructionWriter, id: NodeId, position: Position) {
+    fn write_mask(
+        &mut self,
+        writer: &mut InstructionWriter,
+        user: &Node,
+        mask: &Mask,
+        position: Position,
+    ) {
+        let id = mask.node;
         let Some(node) = self.scene.nodes.get(id) else {
             return;
         };
+        let is_texture = self.states.is_none() && self.scene.is_texture_mask(mask);
         // As in PixiJS, a mask that is attached to a layer is not drawn.
-        if node.has(Flags::LAYERED) {
+        if node.has(Flags::LAYERED) && !is_texture {
             return;
         }
         if position.masks > 0 && self.nested_copies > MAX_NESTED_COPIES {
@@ -413,7 +425,50 @@ impl<'a> Emitter<'a> {
             is_copy: true,
             ..position
         };
-        self.write_elsewhere(writer, id, node, position);
+        if is_texture {
+            if self.scene.mask_use(user) != MaskUse::Nothing {
+                self.write_texture_mask(writer, id, node, position);
+            }
+        } else {
+            self.write_elsewhere(writer, id, node, position);
+        }
+    }
+
+    fn write_texture_mask(
+        &mut self,
+        writer: &mut InstructionWriter,
+        id: NodeId,
+        node: &Node,
+        position: Position,
+    ) {
+        let hidden = &self.scene.hidden_masks;
+        let space = self.scene.texture_mask_space(id).unwrap_or(node.space);
+        let mut relation = position.relation;
+        if space != position.space {
+            relation = self.relate(Step::Across, position, space);
+        }
+        let value = self.relations.get(relation as usize);
+        let value = value.map(|relation| relation.value).unwrap_or_default();
+        let (state, round) = copied_state(hidden, (&value, relation), (id, node), true);
+        let slot = writer.begin_node(NodeState {
+            node: id,
+            transform: state.transform,
+            tint: state.paint.tint,
+            alpha: state.paint.alpha,
+            blend: state.paint.blend,
+            round_pixels: round,
+        });
+        self.copies.push(Copied {
+            node: id,
+            slot,
+            relation,
+            is_texture_mask: true,
+        });
+        self.nested_copies += usize::from(position.masks > 1);
+        if let Some(view) = node.kind.view() {
+            view.emit(&mut EmitContext::new(id, slot, writer, self));
+        }
+        writer.end_node();
     }
 
     /// Writes a node with the state it has at its own place, which may be in another space.
@@ -434,8 +489,7 @@ impl<'a> Emitter<'a> {
             return;
         }
         let parent = node.parent.and_then(|parent| self.scene.nodes.get(parent));
-        // The top of a tree without a parent is the owner of its space.
-        let space = parent.map_or(node.space, |parent| parent.space);
+        let space = self.scene.portal_space(id).unwrap_or(node.space);
         if space != position.space {
             position.relation = self.relate(Step::Across, position, space);
             position.space = space;
@@ -505,6 +559,7 @@ impl<'a> Emitter<'a> {
                 node: id,
                 slot,
                 relation: position.relation,
+                is_texture_mask: false,
             });
             self.nested_copies += usize::from(position.masks > 1);
         } else {
@@ -520,7 +575,11 @@ impl<'a> Emitter<'a> {
                 sections += 1;
             }
             let mask = effects.mask.as_ref();
-            if let Some(mask) = mask.filter(|mask| self.scene.contains(mask.node)) {
+            let is_used = |mask: &&Mask| {
+                let is_ignored = self.scene.mask_use(node) == MaskUse::Ignored;
+                self.scene.contains(mask.node) && (!is_ignored || self.states.is_some())
+            };
+            if let Some(mask) = mask.filter(is_used) {
                 _ = writer.begin_section(SectionKind::Mask {
                     method: self.scene.mask_method(mask),
                     inverse: mask.inverse,
@@ -532,7 +591,7 @@ impl<'a> Emitter<'a> {
                     sections: sections + 1,
                     ..open
                 });
-                self.write_mask(writer, mask.node, position);
+                self.write_mask(writer, node, mask, position);
                 return;
             }
         } else if node.children.is_empty() {
@@ -616,14 +675,13 @@ impl<'a> Emitter<'a> {
     }
 }
 
-/// The state of a node in the instructions of another space. The first relation only knows the blend mode.
+/// The state of a node in the instructions of another space. The first relation is that of a space to itself.
 pub(super) fn apply(relation: &State, index: u32, state: &State) -> State {
     if index == 0 {
-        let mut state = *state;
-        state.paint.blend = state.paint.blend.or(relation.paint.blend);
-        return state;
+        *state
+    } else {
+        relation.with(state)
     }
-    relation.with(state)
 }
 
 impl ChildEmitter for Emitter<'_> {

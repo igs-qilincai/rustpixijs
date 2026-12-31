@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 
 use super::Scene;
+use super::masks::MaskUse;
 use super::node::{Flags, Node};
 use crate::bounds::Bounds;
 use crate::interface::{Mask, MaskMethod, NodeId, SceneError};
@@ -147,7 +148,11 @@ impl<'a> Measure<'a> {
         let is_visible = match self.frame {
             Frame::Local(_) => true,
             Frame::Global => node.is_visible(),
-            Frame::Drawn { .. } => self.scene.is_drawn(mask.node),
+            Frame::Drawn { .. } => {
+                let user = self.scene.nodes.get(user);
+                let mask_use = user.map(|user| self.scene.mask_use(user));
+                matches!(mask_use, Some(MaskUse::Shown | MaskUse::Hidden))
+            }
         };
         let transform = self.mask_transform(mask.node, node, around);
         let mut bounds = if !is_visible {

@@ -631,6 +631,41 @@ fn children_that_change_need_a_new_structure() {
     assert_eq!(world.count_nodes(root), 0);
 }
 
+/// As in PixiJS, a render group and its view have the blend mode from around it, but its content starts from normal.
+#[test]
+fn only_the_group_itself_is_blended_with_what_is_around_it() {
+    let mut world = World::new();
+    let (root, container, group) = (world.group(), world.container(), world.square());
+    let child = world.square();
+    world.set_render_group(group, true).unwrap();
+    world.add(root, [container]);
+    world.add(container, [group]);
+    world.add(group, [child]);
+    let blends = |world: &mut World, root: NodeId| {
+        world.frame(root);
+        let blend = |node| world.state(node).blend;
+        (blend(group), blend(child), drawn_group(world, group).blend)
+    };
+    let normal = BlendMode::Normal;
+    assert_eq!(blends(&mut world, root), (normal, normal, normal));
+    for blend in [BlendMode::Add, BlendMode::Screen] {
+        world.set_blend(container, blend).unwrap();
+        assert_eq!(blends(&mut world, root), (blend, normal, blend));
+    }
+    world.set_blend(group, BlendMode::Multiply).unwrap();
+    let multiply = BlendMode::Multiply;
+    assert_eq!(blends(&mut world, root), (multiply, normal, multiply));
+    // There is nothing around the root of a frame, whatever it has itself.
+    assert_eq!(blends(&mut world, group), (normal, normal, normal));
+    assert_eq!(blends(&mut world, root), (multiply, normal, multiply));
+    world.set_blend(root, BlendMode::Add).unwrap();
+    assert!(!world.rebuilds(root));
+    // Without a group, it is inherited again.
+    world.set_render_group(group, false).unwrap();
+    world.frame(root);
+    assert_eq!(world.state(child).blend, multiply);
+}
+
 /// "should inherit blend modes on the scene graph",
 /// "should inherit blend modes when children swapped around on the scene graph"
 #[test]

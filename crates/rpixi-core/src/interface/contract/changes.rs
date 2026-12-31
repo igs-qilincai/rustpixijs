@@ -167,7 +167,7 @@ fn hiding_changing_blend_modes_and_reordering_rebuild() {
     assert!(stage.frame());
     assert_eq!(stage.element(a, 0).positions[0], [1.0, 0.0]);
 
-    stage.scene.set_blend(stage.root, BlendMode::Add).unwrap();
+    stage.scene.set_blend(b, BlendMode::Add).unwrap();
     assert!(stage.frame());
     assert_eq!(stage.element(b, 0).blend, BlendMode::Add);
 
@@ -223,9 +223,11 @@ fn reading_a_value_subscribes_to_it() {
     ];
     let group = stage.container();
     stage.scene.set_render_group(group, true).unwrap();
+    let inner = stage.container();
+    stage.scene.add_child(group, inner).unwrap();
     for (log, read) in logs.iter().zip(reads) {
         let log = log.clone();
-        stage.add_to(group, Reader { log, read });
+        stage.add_to(inner, Reader { log, read });
     }
     let seen = |stage: &mut Stage| {
         stage.frame();
@@ -236,7 +238,7 @@ fn reading_a_value_subscribes_to_it() {
 
     stage.scene.set_alpha(stage.root, 0.5).unwrap();
     assert_eq!(seen(&mut stage), ["0.5", "", "", ""]);
-    stage.scene.set_blend(group, BlendMode::Screen).unwrap();
+    stage.scene.set_blend(inner, BlendMode::Screen).unwrap();
     assert_eq!(seen(&mut stage), ["", "Screen", "", ""]);
     stage.resolution = 2.0;
     assert_eq!(seen(&mut stage), ["", "", "2", ""]);

@@ -1,12 +1,13 @@
 use std::collections::HashMap;
 
 use super::Scene;
-use super::emit::{Emitter, Place, apply};
+use super::emit::{Emitter, Place};
+use super::masks::copied_state;
 use super::node::{Callback, Flags, Inputs, ManyInputs, Node, State, Values};
 use super::space::{Space, Spaces};
 use crate::interface::{
-    Counters, FrameError, FrameErrorKind, FrameInput, FrameReport, InstructionSet, NodeId,
-    NodeKind, NodeSlot, OnRenderContext, Placement, Preload, PrepareContext, RenderFrame,
+    BlendMode, Counters, FrameError, FrameErrorKind, FrameInput, FrameReport, InstructionSet,
+    NodeId, NodeKind, NodeSlot, OnRenderContext, Placement, Preload, PrepareContext, RenderFrame,
     RenderGroup, RenderGroups, SceneError, Structure, UpdateContext, ValidateContext, View,
     ViewInputs, ViewServices,
 };
@@ -74,9 +75,9 @@ impl Scene {
         self.clean_lists();
         self.sort_changed_children();
         self.settle_all(root);
-        let views = self.prepare(root, report);
+        let mut views = self.prepare(root, report);
         self.prepare_followed(root, report);
-        self.find_portals();
+        self.find_portals(&mut views);
         self.place_groups();
         self.find_outdated();
         self.validate(&views, root, report);
@@ -144,12 +145,15 @@ impl Scene {
         let mut around = State::default();
         let mut next = self.parent(node);
         while let Some(parent) = next.and_then(|id| self.nodes.get(id)) {
-            around = parent.placed_state().inherited(&around);
+            let state = self.inner_state(parent, parent.placed_state());
+            around = state.inherited(&around);
             next = parent.parent;
         }
+        let mut start = State::START;
+        start.paint.blend = around.paint.blend.or(BlendMode::Normal);
         let mut states = HashMap::new();
         let mut order = Vec::new();
-        let mut stack = vec![(node, State::default())];
+        let mut stack = vec![(node, start)];
         while let Some((id, around)) = stack.pop() {
             if states.contains_key(&id) {
                 continue;
@@ -161,11 +165,12 @@ impl Scene {
             let state = around.inherited(&node.placed_state());
             states.insert(id, state);
             order.push(id);
+            let inner = self.inner_state(node, state);
             let children = node.children.as_slice().iter().rev();
-            stack.extend(children.map(|child| (*child, state)));
+            stack.extend(children.map(|child| (*child, inner)));
             let mask = self.mask(id).map(|mask| mask.node);
             let mask = mask.filter(|mask| self.parent(*mask).is_none());
-            stack.extend(mask.map(|mask| (mask, State::default())));
+            stack.extend(mask.map(|mask| (mask, State::START)));
         }
         for &id in &order {
             if self.nodes.get(id).is_some_and(|node| node.has(Flags::VIEW)) {
@@ -174,7 +179,7 @@ impl Scene {
                 let values = Values {
                     resolution: self.resolution,
                     alpha: paint.alpha,
-                    blend: paint.blend.or(crate::interface::BlendMode::Normal),
+                    blend: state.paint.blend,
                     ..Values::default()
                 };
                 self.validate_view(id, values, None, &mut report);
@@ -416,12 +421,12 @@ impl Scene {
         }
     }
 
-    /// Prepares the views that decide where the nodes are that filters follow. They may be hidden.
+    /// Prepares the views that decide where masks and the nodes are that filters follow. They may be hidden.
     fn prepare_followed(&mut self, root: NodeId, report: &mut FrameReport) {
-        if self.following.is_empty() {
+        let mut followed = self.hidden_masks_to_prepare();
+        if self.following.is_empty() && followed.is_empty() {
             return;
         }
-        let mut followed = Vec::new();
         for &id in &self.following {
             if self.is_drawn(id)
                 && let Some(effects) = self.nodes.get(id).and_then(|node| node.effects())
@@ -531,7 +536,7 @@ impl Scene {
     }
 
     /// Sprites look at nothing but their texture, and there are many of them. They have nothing to validate.
-    fn prepare_sprite(&mut self, id: NodeId) {
+    pub(super) fn prepare_sprite(&mut self, id: NodeId) {
         let Some(node) = self.nodes.get_mut(id) else {
             return;
         };
@@ -725,7 +730,6 @@ impl Scene {
             let index = self.below_root[position];
             let mut moved = std::mem::take(&mut space.moved);
             let group = space.group.and_then(|group| self.groups.get_mut(group));
-            let blend = space.paint.blend;
             let mut set = group.map(|group| &mut group.instructions);
             if let Some(set) = &mut set
                 && !space.outdated
@@ -756,7 +760,7 @@ impl Scene {
                     continue;
                 };
                 let State { transform, paint } = node.state;
-                if current.blend == paint.blend.or(blend) {
+                if current.blend == paint.blend {
                     let round = node.has(Flags::ROUND_PIXELS);
                     set.set_node(slot, transform, paint.tint, paint.alpha, round);
                 } else {
@@ -771,7 +775,8 @@ impl Scene {
         }
     }
 
-    fn write_copies(&mut self, id: NodeId) {
+    /// Passes the state of a node on to the places where it is drawn besides its own.
+    pub(super) fn write_copies(&mut self, id: NodeId) {
         let (Some(places), Some(node)) = (self.copies.get(&id), self.nodes.get(id)) else {
             return;
         };
@@ -779,6 +784,7 @@ impl Scene {
             space,
             slot,
             relation,
+            is_texture_mask,
         } in places
         {
             let Some(space) = self.spaces.get_mut(space) else {
@@ -791,7 +797,12 @@ impl Scene {
             let Some(value) = space.relations.get(relation as usize) else {
                 continue;
             };
-            let state = apply(&value.value, relation, &node.state);
+            let (state, round) = copied_state(
+                &self.hidden_masks,
+                (&value.value, relation),
+                (id, node),
+                is_texture_mask,
+            );
             let group = space.group.and_then(|group| self.groups.get_mut(group));
             let Some(set) = group.map(|group| &mut group.instructions) else {
                 continue;
@@ -805,7 +816,6 @@ impl Scene {
                 set.begin_frame();
             }
             let State { transform, paint } = state;
-            let round = node.has(Flags::ROUND_PIXELS);
             set.set_node(slot, transform, paint.tint, paint.alpha, round);
         }
     }
@@ -826,7 +836,8 @@ impl Scene {
         let Some(node) = self.nodes.get_mut(id) else {
             return;
         };
-        if !node.has(Flags::VALIDATED | Flags::SHOWN) || node.has(Flags::WRITTEN) {
+        let is_shown = node.has(Flags::SHOWN) || self.hidden_masks.contains_key(&id);
+        if !node.has(Flags::VALIDATED) || !is_shown || node.has(Flags::WRITTEN) {
             return;
         }
         node.flags.insert(Flags::WRITTEN);

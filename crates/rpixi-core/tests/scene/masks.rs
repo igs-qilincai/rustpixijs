@@ -1,9 +1,10 @@
 //! Masks that are drawn away from their own place.
 
 use rpixi_core::interface::testing::Step;
-use rpixi_core::interface::{CacheOptions, FrameErrorKind, Mask, NodeId, SceneError};
+use rpixi_core::interface::{CacheOptions, FrameErrorKind, Mask, NodeId, SceneError, SectionKind};
 use rpixi_core::math::Matrix;
-use rpixi_core::scene::RenderLayer;
+use rpixi_core::scene::{RenderLayer, Sprite};
+use rpixi_core::shapes::Rectangle;
 
 use crate::support::World;
 
@@ -292,4 +293,164 @@ fn masks_in_masks_end_at_some_point() {
             FrameErrorKind::Scene(SceneError::TooDeep(_))
         ));
     }
+}
+
+/// The corners of the sprite `mask` where it is a mask, and its colors.
+fn sprite_mask(world: &mut World, root: NodeId, mask: NodeId) -> Option<([[f32; 2]; 2], [f32; 4])> {
+    world.frame(root);
+    let recording = world.record();
+    let mut elements = recording.elements().filter(|element| element.node == mask);
+    let element = elements.next()?;
+    assert!(elements.next().is_none());
+    let positions = &element.positions;
+    Some(([positions[0], positions[2]], element.colors[0]))
+}
+
+/// The bounds that masks have in their sections.
+fn mask_bounds(world: &mut World, root: NodeId) -> Vec<[f32; 4]> {
+    world.frame(root);
+    let recording = world.record();
+    let bounds = recording.steps.iter().filter_map(|step| match step {
+        Step::BeginSection {
+            kind: SectionKind::Mask { .. },
+            mask_bounds,
+            ..
+        } => Some(mask_bounds.rectangle()),
+        _ => None,
+    });
+    let corners = |area: Rectangle| [area.left(), area.top(), area.right(), area.bottom()];
+    bounds.map(corners).collect()
+}
+
+/// Checked with the renderer of PixiJS, which only samples the texture with the transform of the sprite.
+#[test]
+fn sprites_mask_with_their_texture_wherever_they_are_hidden() {
+    const WHITE: [f32; 4] = [1.0; 4];
+    let hide: [fn(&mut World, [NodeId; 3]); 6] = [
+        |_, _| {},
+        |world, [holder, ..]| world.set_visible(holder, false).unwrap(),
+        |world, [holder, ..]| world.set_renderable(holder, false).unwrap(),
+        |world, [holder, ..]| {
+            world.set_render_group(holder, true).unwrap();
+            world.set_visible(holder, false).unwrap();
+        },
+        |world, [.., mask]| world.set_renderable(mask, false).unwrap(),
+        |world, [_, inner, mask]| {
+            world.set_culled(mask, true).unwrap();
+            world.set_visible(inner, false).unwrap();
+            world.set_render_group(mask, true).unwrap();
+        },
+    ];
+    for (index, hide) in hide.into_iter().enumerate() {
+        for (early, user_group) in [(false, false), (true, false), (false, true)] {
+            let mut world = World::new();
+            let [root, user, holder, inner] = world.containers();
+            let square = world.square();
+            let texture = world.texture(8, 8);
+            let mask = world.create(Sprite::new(texture));
+            world.add(root, [user, holder]);
+            world.add(user, [square]);
+            world.add(holder, [inner]);
+            world.add(inner, [mask]);
+            world.move_to(user, 50.0, 0.0);
+            world.set_render_group(user, user_group).unwrap();
+            world.move_to(holder, 10.0, 0.0);
+            world.move_to(mask, 1.0, 0.0);
+            world.set_alpha(inner, 0.5).unwrap();
+            world.set_tint(mask, [0, 255, 255]).unwrap();
+            if early {
+                hide(&mut world, [holder, inner, mask]);
+            }
+            world.set_mask(square, Some(Mask::new(mask))).unwrap();
+            let seen = |world: &mut World| sprite_mask(world, root, mask).unwrap();
+            assert_eq!(seen(&mut world), ([[11.0, 0.0], [19.0, 8.0]], WHITE));
+            if !early {
+                hide(&mut world, [holder, inner, mask]);
+            }
+            assert_eq!(
+                seen(&mut world),
+                ([[11.0, 0.0], [19.0, 8.0]], WHITE),
+                "{index}"
+            );
+
+            // Whatever moves it only takes new transforms.
+            for (node, x) in [(inner, 14.0), (mask, 15.0), (holder, 25.0)] {
+                let distance = if node == inner { 3.0 } else { 2.0 };
+                world.move_to(node, if node == holder { 20.0 } else { distance }, 0.0);
+                assert!(!world.rebuilds(root));
+                assert_eq!(seen(&mut world).0[0], [x, 0.0], "{index}");
+                // Bounds are relative to the render group.
+                let x = if user_group { x - 50.0 } else { x };
+                assert_eq!(mask_bounds(&mut world, root), [[x, 0.0, x + 8.0, 8.0]]);
+            }
+            world.move_to(root, 100.0, 0.0);
+            assert_eq!(seen(&mut world).0[0], [125.0, 0.0]);
+
+            // So does another texture.
+            let other = world.texture(4, 4);
+            world.view_mut::<Sprite>(mask).unwrap().set_texture(other);
+            assert!(!world.rebuilds(root));
+            assert_eq!(seen(&mut world).0, [[125.0, 0.0], [129.0, 4.0]]);
+
+            world.set_renderable(mask, true).unwrap();
+            world.set_culled(mask, false).unwrap();
+            for node in [holder, inner] {
+                world.set_visible(node, true).unwrap();
+                world.set_renderable(node, true).unwrap();
+            }
+            assert_eq!(seen(&mut world), ([[125.0, 0.0], [129.0, 4.0]], WHITE));
+            world.set_mask(square, None).unwrap();
+            assert!(mask_bounds(&mut world, root).is_empty());
+        }
+    }
+}
+
+/// PixiJS measures it then as if it was empty, and leaves out masks that are empty.
+#[test]
+fn a_sprite_that_is_hidden_itself_only_masks_inversely() {
+    let mut world = World::new();
+    let root = world.container();
+    let square = world.square();
+    let texture = world.texture(8, 8);
+    let mask = world.create(Sprite::new(texture));
+    world.add(root, [square, mask]);
+    for inverse in [false, true, false] {
+        let settings = Mask {
+            inverse,
+            ..Mask::new(mask)
+        };
+        world.set_mask(square, Some(settings)).unwrap();
+        for visible in [true, false, true] {
+            world.set_visible(mask, visible).unwrap();
+            let count = usize::from(visible || inverse);
+            assert_eq!(mask_bounds(&mut world, root).len(), count);
+            assert_eq!(world.count_nodes(root), 1 + count);
+        }
+    }
+    // Everything else masks nothing but what can be seen of it.
+    let hidden = world.square();
+    world.add(root, [hidden]);
+    world.set_visible(hidden, false).unwrap();
+    world.set_mask(square, Some(Mask::new(hidden))).unwrap();
+    assert_eq!(mask_bounds(&mut world, root), [[0.0; 4]]);
+    assert_eq!(world.count_nodes(root), 2);
+}
+
+/// A sprite is no picture as a mask, but a texture.
+#[test]
+fn only_the_sprite_itself_is_an_alpha_mask() {
+    let mut world = World::new();
+    let [root, holder] = world.containers();
+    let [square, other] = world.squares();
+    let texture = world.texture(8, 8);
+    let mask = world.create(Sprite::new(texture));
+    let layer = world.create(RenderLayer::new());
+    world.add(root, [square, holder, layer]);
+    world.add(holder, [mask]);
+    world.set_mask(square, Some(Mask::new(mask))).unwrap();
+    world.set_mask(mask, Some(Mask::new(other))).unwrap();
+    world.attach_to_layer(layer, mask).unwrap();
+    let place = Some(([[0.0, 0.0], [8.0, 8.0]], [1.0; 4]));
+    assert_eq!(sprite_mask(&mut world, root, mask), place);
+    assert_eq!(world.count_nodes(root), 2);
 }

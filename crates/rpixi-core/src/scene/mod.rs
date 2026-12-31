@@ -7,6 +7,7 @@ mod emit;
 mod frame;
 mod layer;
 mod lifecycle;
+mod masks;
 mod node;
 mod portals;
 mod properties;
@@ -30,6 +31,7 @@ pub use self::tree::MAX_DEPTH;
 use self::dependencies::Dependencies;
 use self::emit::Place;
 use self::frame::CurrentFrame;
+use self::masks::Hidden;
 use self::node::Node;
 use self::space::Spaces;
 use crate::interface::{
@@ -93,6 +95,8 @@ pub struct Scene {
     portals_seen: u64,
     /// Whether some render group is drawn in several places.
     has_inlined: bool,
+    /// Sprites that are used as masks although they are not drawn.
+    hidden_masks: HashMap<NodeId, Hidden>,
 
     // Nodes that wait for something in the next frame.
     restructured: Vec<NodeId>,
@@ -106,6 +110,8 @@ pub struct Scene {
     // cleaned up.
     masked_nodes: Vec<NodeId>,
     layered_nodes: Vec<NodeId>,
+    /// Those of `masked_nodes` whose masks are sprites that are not drawn.
+    unseen_masks: Vec<NodeId>,
     layers: Vec<NodeId>,
     readers: Vec<NodeId>,
     /// Nodes with filters that follow other nodes.
@@ -157,12 +163,14 @@ impl Default for Scene {
             reach_revision: 0,
             portals_seen: 0,
             has_inlined: false,
+            hidden_masks: HashMap::new(),
             restructured: Vec::new(),
             unsorted: Vec::new(),
             with_gaps: Vec::new(),
             remeasured: Vec::new(),
             unfitted: Vec::new(),
             masked_nodes: Vec::new(),
+            unseen_masks: Vec::new(),
             layered_nodes: Vec::new(),
             layers: Vec::new(),
             readers: Vec::new(),

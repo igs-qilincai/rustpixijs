@@ -5,6 +5,7 @@ use bitflags::bitflags;
 use super::children::Children;
 use super::layer::Layered;
 use super::lifecycle::Listeners;
+use super::masks::MaskUse;
 use super::sprite_textures::SpriteTextureId;
 use crate::bounds::Bounds;
 use crate::interface::{
@@ -85,7 +86,7 @@ bitflags! {
 pub(super) struct Paint {
     pub alpha: f32,
     pub tint: [u8; 3],
-    /// `Inherit` leaves it to what is around the space.
+    /// `Inherit` only occurs in what a node has itself.
     pub blend: BlendMode,
 }
 
@@ -136,6 +137,16 @@ pub(super) struct State {
 }
 
 impl State {
+    /// What the content of a render group starts from, and a tree without a parent.
+    pub const START: Self = Self {
+        transform: Matrix::IDENTITY,
+        paint: Paint {
+            alpha: 1.0,
+            tint: [255; 3],
+            blend: BlendMode::Normal,
+        },
+    };
+
     /// `self` is on the outside.
     pub fn with(&self, inner: &Self) -> Self {
         Self {
@@ -249,8 +260,8 @@ pub(super) struct Extras {
     pub effects: Effects,
     /// The nodes that use this one as their mask.
     pub masked: Vec<NodeId>,
-    /// Whether the mask took part in the last frame.
-    pub mask_shown: bool,
+    /// What its mask did in the last frame.
+    pub mask_use: MaskUse,
     pub placement: Placement,
     pub on_render: Callback,
     pub listeners: Listeners,

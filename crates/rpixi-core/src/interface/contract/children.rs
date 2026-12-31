@@ -174,7 +174,7 @@ fn rounding_reaches_the_renderer_without_a_rebuild() {
 }
 
 #[test]
-fn nested_groups_inherit_a_new_blend_mode() {
+fn the_content_of_render_groups_does_not_inherit_a_blend_mode() {
     let mut stage = Stage::new();
     let glowing = stage.container();
     stage.scene.set_blend(glowing, BlendMode::Add).unwrap();
@@ -183,15 +183,26 @@ fn nested_groups_inherit_a_new_blend_mode() {
     stage.scene.add_child(middle, group).unwrap();
     stage.scene.set_render_group(group, true).unwrap();
     let node = square(&mut stage, group);
+    let beside = square(&mut stage, middle);
+    let blends = |stage: &Stage| {
+        let group = stage.scene.render_group(group).unwrap();
+        let group = stage.scene.render_groups().get(group).unwrap().blend;
+        (
+            stage.element(node, 0).blend,
+            stage.element(beside, 0).blend,
+            group,
+        )
+    };
     stage.frame();
-    assert_eq!(stage.element(node, 0).blend, BlendMode::Normal);
+    let normal = BlendMode::Normal;
+    assert_eq!(blends(&stage), (normal, normal, normal));
 
     stage.scene.add_child(glowing, middle).unwrap();
-    stage.frame();
-    assert_eq!(stage.element(node, 0).blend, BlendMode::Add);
-    stage.scene.set_blend(glowing, BlendMode::Screen).unwrap();
-    stage.frame();
-    assert_eq!(stage.element(node, 0).blend, BlendMode::Screen);
+    for blend in [BlendMode::Add, BlendMode::Screen] {
+        stage.scene.set_blend(glowing, blend).unwrap();
+        stage.frame();
+        assert_eq!(blends(&stage), (normal, blend, blend));
+    }
     // Setting the same again is no change.
     stage.scene.set_blend(glowing, BlendMode::Screen).unwrap();
     assert!(!stage.frame());
@@ -200,7 +211,7 @@ fn nested_groups_inherit_a_new_blend_mode() {
     let options = Some(CacheOptions::default());
     stage.scene.set_cache(middle, options).unwrap();
     stage.frame();
-    assert_eq!(stage.element(node, 0).blend, BlendMode::Normal);
+    assert_eq!(blends(&stage), (normal, normal, normal));
     let cached = stage.scene.render_group(middle).unwrap();
     let cached = stage.scene.render_groups().get(cached).unwrap();
     assert_eq!(cached.blend, BlendMode::Screen);

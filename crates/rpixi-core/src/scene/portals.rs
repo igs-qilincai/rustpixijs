@@ -3,7 +3,8 @@
 use std::collections::HashMap;
 
 use super::Scene;
-use super::emit::{Relation, Step, apply};
+use super::emit::{Relation, Step};
+use super::masks::copied_state;
 use super::node::{Flags, Paint, State, multiply, product};
 use crate::interface::{BlendMode, NodeId};
 use crate::math::Matrix;
@@ -41,22 +42,14 @@ impl Drawn {
 }
 
 impl Scene {
-    /// Notices masks and nodes in layers that appeared or disappeared together with the nodes around them.
-    pub(super) fn find_portals(&mut self) {
-        if self.portals_seen == self.reach_revision {
-            return;
-        }
+    /// Notices masks and nodes in layers that appeared or disappeared together with the nodes around them. Adds sprites
+    /// that have to be written again to `views`.
+    pub(super) fn find_portals(&mut self, views: &mut Vec<NodeId>) {
+        let is_known = self.portals_seen == self.reach_revision;
         self.portals_seen = self.reach_revision;
-        for position in 0..self.masked_nodes.len() {
-            let id = self.masked_nodes[position];
-            let mask = self.mask(id);
-            let shown = mask.is_some_and(|mask| self.is_drawn(mask.node));
-            if let Some(extras) = self.nodes.get_mut(id).and_then(|node| node.extras.as_mut())
-                && std::mem::replace(&mut extras.mask_shown, shown) != shown
-            {
-                self.restructure(id);
-                self.bounds_changed(Some(id));
-            }
+        self.find_masks(!is_known, views);
+        if is_known {
+            return;
         }
         for position in 0..self.layered_nodes.len() {
             let id = self.layered_nodes[position];
@@ -356,7 +349,6 @@ impl Scene {
             Step::Inwards => value = value.with(&to.outer),
             Step::Across => value = self.across(relations, relation, value),
         }
-        value.paint.blend = to.paint.blend;
         value
     }
 
@@ -416,14 +408,9 @@ impl Scene {
             return;
         }
         let mut relations = std::mem::take(&mut space.relations);
-        let blend = space.paint.blend;
-        let mut changed = Vec::new();
-        for position in 0..relations.len() {
-            let mut value = self.relation_value(&relations, &relations[position]);
-            if position == 0 {
-                value = relations[0].value;
-                value.paint.blend = blend;
-            }
+        let mut changed = vec![missed];
+        for position in 1..relations.len() {
+            let value = self.relation_value(&relations, &relations[position]);
             changed.push(missed || value != relations[position].value);
             relations[position].value = value;
         }
@@ -438,7 +425,12 @@ impl Scene {
                     && let Some(relation) = relations.get(copied.relation as usize)
                     && let Some(group) = &mut group
                 {
-                    let state = apply(&relation.value, copied.relation, &node.state);
+                    let (state, round) = copied_state(
+                        &self.hidden_masks,
+                        (&relation.value, copied.relation),
+                        (copied.node, node),
+                        copied.is_texture_mask,
+                    );
                     let set = &mut group.instructions;
                     if set
                         .nodes()
@@ -452,7 +444,6 @@ impl Scene {
                     if std::mem::replace(&mut space.changes_since, self.run) != self.run {
                         set.begin_frame();
                     }
-                    let round = node.has(Flags::ROUND_PIXELS);
                     let State { transform, paint } = state;
                     set.set_node(copied.slot, transform, paint.tint, paint.alpha, round);
                 }
