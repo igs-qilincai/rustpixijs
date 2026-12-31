@@ -94,7 +94,7 @@ pub(super) fn arc_to(points: &mut Vec<Vertex>, corner: Vertex, end: Vertex, radi
 
 /// An arc of an ellipse as in the `d` attribute of SVG.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct SvgArc {
+pub(crate) struct SvgArc {
     pub radii: Vertex,
     /// In degrees.
     pub rotation: f64,

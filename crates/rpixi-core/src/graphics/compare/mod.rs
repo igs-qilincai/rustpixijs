@@ -7,6 +7,8 @@
 //!
 //! `RPIXI_GRAPHICS_CASE='case 1, batch 4'` prints the positions and indices of that batch.
 
+mod browser;
+
 use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::io::{BufRead, BufReader};

@@ -379,7 +379,7 @@ pub(super) fn are_nested(areas: &[f64]) -> bool {
 }
 
 /// The id in `url(#id)`.
-fn url_id(url: &str) -> &str {
+pub(super) fn url_id(url: &str) -> &str {
     let trim = |text: &'_ str| -> usize { text.len() - text.trim_start().len() };
     let start = url.find('(').map_or(url.len(), |start| start + 1);
     let mut rest = &url[start..];
