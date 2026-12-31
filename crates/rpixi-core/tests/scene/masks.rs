@@ -615,3 +615,21 @@ fn a_render_group_can_be_masked_by_its_own_child() {
         assert_eq!(element.positions[0], [10.0, 10.0]);
     }
 }
+
+/// The bounds of the mask change although nothing about it does: its own mask was not a part of the frame before.
+#[test]
+fn bounds_of_masks_depend_on_what_the_frame_contains() {
+    let mut world = World::new();
+    let [root, user] = world.containers();
+    let texture = world.texture(8, 16);
+    let mask = world.create(Sprite::new(texture));
+    let inner = world.block(0.0, 0.0, 4.0, 4.0);
+    world.add(root, [user, inner]);
+    world.set_mask(user, Some(Mask::new(mask))).unwrap();
+    world.set_mask(mask, Some(Mask::new(inner))).unwrap();
+    for _ in 0..2 {
+        world.frame(mask);
+        assert_eq!(mask_bounds(&mut world, user), [[0.0, 0.0, 8.0, 16.0]]);
+        assert_eq!(mask_bounds(&mut world, root), [[0.0, 0.0, 4.0, 4.0]]);
+    }
+}

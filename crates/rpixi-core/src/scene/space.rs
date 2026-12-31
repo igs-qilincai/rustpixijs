@@ -380,7 +380,7 @@ impl Scene {
         }
     }
 
-    fn refresh_dirty(&mut self, id: NodeId, space: u32, depth: u32) {
+    pub(super) fn refresh_dirty(&mut self, id: NodeId, space: u32, depth: u32) {
         let Some(node) = self.nodes.get_mut(id) else {
             return;
         };
@@ -388,6 +388,7 @@ impl Scene {
             return;
         }
         node.flags.remove(Flags::DIRTY);
+        let has_children = !node.children.is_empty();
         let Some(parent) = node.parent.and_then(|parent| self.nodes.get(parent)) else {
             return;
         };
@@ -401,7 +402,9 @@ impl Scene {
             space,
             depth,
         };
-        if let Some(force) = self.refresh(id, &around, false) {
+        if let Some(force) = self.refresh(id, &around, false)
+            && has_children
+        {
             self.refresh_below(id, force);
         }
     }

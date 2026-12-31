@@ -84,6 +84,25 @@ impl Node {
         }
     }
 
+    fn scale(&self) -> Point {
+        match &self.parts {
+            Some(parts) => parts.scale,
+            None => self.parts().scale,
+        }
+    }
+
+    fn set_scale(&mut self, scale: Point) {
+        if let Some(parts) = &mut self.parts
+            && scale != ONE
+        {
+            parts.scale = scale;
+            self.local = parts.matrix();
+        } else {
+            let parts = self.parts();
+            self.set_parts(Parts { scale, ..parts });
+        }
+    }
+
     fn set_parts(&mut self, parts: Parts) {
         let is_simple = parts.scale == ONE
             && parts.rotation == 0.0
@@ -106,7 +125,7 @@ impl Node {
 impl Scene {
     /// Sets the whole transform. The pivot and the origin stay, and the position is what it has to be for that.
     pub fn set_transform(&mut self, node: NodeId, transform: Matrix) -> Result<(), SceneError> {
-        self.fit_sprites();
+        self.fit_sprites(false);
         let entry = self.node_mut(node)?;
         if let Some(parts) = &mut entry.parts {
             let new = Parts::of(&transform, parts.pivot, parts.origin);
@@ -186,7 +205,7 @@ impl Scene {
 
     pub fn set_scale(&mut self, node: NodeId, scale: impl Into<Point>) -> Result<(), SceneError> {
         let scale = scale.into();
-        self.fit_sprites();
+        self.fit_sprites(false);
         self.change_parts(node, |parts| parts.scale = scale)
     }
 
@@ -311,23 +330,34 @@ impl Scene {
 
     /// Gives sprites with another texture the size again that the application asked for. PixiJS does this as soon as
     /// they get the texture, so nobody must see or change a transform before this.
-    pub(super) fn fit_sprites(&mut self) {
+    ///
+    /// `in_frame` settles their states at once. If something around them has changed as well, they follow it later.
+    pub(super) fn fit_sprites(&mut self, in_frame: bool) {
         while let Some(id) = self.unfitted.pop() {
             let Some(node) = self.nodes.get_mut(id) else {
                 continue;
             };
-            let mut parts = node.parts();
+            let old = node.scale();
             let NodeKind::Sprite(sprite) = &mut node.kind else {
                 continue;
             };
-            let scale = sprite.fitting_scale(parts.scale, &self.textures);
+            let scale = sprite.fitting_scale(old, &self.textures);
             sprite.take_off_list();
             if let Some(scale) = scale
-                && scale != parts.scale
+                && scale != old
             {
-                parts.scale = scale;
-                node.set_parts(parts);
-                self.moved(id);
+                node.set_scale(scale);
+                let is_clean =
+                    node.has(Flags::ENTERED) && !node.flags.intersects(Flags::DIRTY | Flags::OWNER);
+                if in_frame && is_clean {
+                    node.flags.insert(Flags::DIRTY);
+                    let (space, depth, parent) = (node.space, node.depth, node.parent);
+                    self.work = true;
+                    self.refresh_dirty(id, space, depth);
+                    self.bounds_changed(parent);
+                } else {
+                    self.moved(id);
+                }
             }
         }
     }

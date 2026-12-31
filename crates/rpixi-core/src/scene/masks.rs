@@ -97,6 +97,7 @@ impl Scene {
             && std::mem::replace(&mut extras.mask_use, new) != new
         {
             self.restructure(user);
+            self.bounds_changed(Some(user));
         }
         is_unseen
     }

@@ -5,6 +5,7 @@ use super::emit::{Emitter, Place};
 use super::masks::copied_state;
 use super::node::{Callback, Flags, Inputs, ManyInputs, Node, State, Values};
 use super::space::{Space, Spaces};
+use super::sprite::Sprite;
 use crate::interface::{
     BlendMode, Counters, FrameError, FrameErrorKind, FrameInput, FrameReport, InstructionSet,
     NodeId, NodeKind, NodeSlot, OnRenderContext, Placement, Preload, PrepareContext, RenderFrame,
@@ -51,6 +52,7 @@ impl Scene {
         let nodes = &self.nodes;
         self.resources
             .maintain(&mut self.textures, &|node| nodes.contains_key(node));
+        self.fit_sprites(true);
         self.collect_changes();
         let root_changed = self.root.replace(input.root) != Some(input.root);
         let resolution_changed = self.resolution.to_bits() != input.resolution.to_bits();
@@ -278,7 +280,7 @@ impl Scene {
 
     /// Finds the views that depend on something that changed outside of them, before anyone looks at them.
     pub(super) fn collect_changes(&mut self) {
-        self.fit_sprites();
+        self.fit_sprites(false);
         if !self.queue.is_empty() {
             for node in self.queue.take() {
                 self.view_changed(node);
@@ -347,11 +349,42 @@ impl Scene {
             if next == views.len() {
                 return views;
             }
+            let mut kept = next;
             while let Some(&id) = views.get(next) {
                 next += 1;
-                self.prepare_in_order(id, root, report);
+                if !self.finish_sprite(id, report) {
+                    views[kept] = id;
+                    kept += 1;
+                    self.prepare_in_order(id, root, report);
+                }
             }
+            views.truncate(kept);
+            next = kept;
         }
+    }
+
+    /// Does all steps for a sprite if nothing but its own instructions depends on it, and returns whether that was the
+    /// case. With many sprites, coming back to the nodes for every step takes longer than the steps themselves.
+    fn finish_sprite(&mut self, id: NodeId, report: &mut FrameReport) -> bool {
+        let Some(node) = self.nodes.get_mut(id) else {
+            return true;
+        };
+        let has_instructions = |space: &Space| space.active && !space.outdated;
+        if !matches!(node.kind, NodeKind::Sprite(_))
+            || !node.has(Flags::SHOWN)
+            || node.has(Flags::COPIED)
+            || self.nests_views
+            || !self.restructured.is_empty()
+            || !self.spaces.get(node.space).is_some_and(has_instructions)
+        {
+            return false;
+        }
+        node.flags.remove(Flags::QUEUED);
+        if !node.has(Flags::PREPARED) {
+            self.prepare_sprite(id);
+        }
+        self.update_view(id, report);
+        true
     }
 
     /// Adds the views that have read something in `prepare` that is different now.
@@ -841,7 +874,7 @@ impl Scene {
         if let Some(slot) = node.slot.get() {
             match &node.kind {
                 // There are many of them.
-                NodeKind::Sprite(sprite) => target.write(sprite, node.space, slot),
+                NodeKind::Sprite(sprite) => target.write_sprite(sprite, node.space, slot),
                 kind => {
                     if let Some(view) = kind.view() {
                         target.write(view, node.space, slot);
@@ -868,38 +901,62 @@ struct UpdateTarget<'a> {
 }
 
 impl UpdateTarget<'_> {
-    /// Lets a view write into one of the places where it is drawn.
-    fn write(&mut self, view: &(impl View + ?Sized), space: u32, slot: NodeSlot) {
-        let Some(space) = self.spaces.get_mut(space).filter(|space| !space.outdated) else {
+    /// Like [`Self::write`] for a view that has only one element.
+    fn write_sprite(&mut self, sprite: &Sprite, space: u32, slot: NodeSlot) {
+        let id = self.id;
+        let Some((space, set, report)) = self.open(space, slot) else {
             return;
         };
+        if let Err(error) = set.update_element(slot, &sprite.element()) {
+            space.outdated = true;
+            report.errors.push(FrameError {
+                node: Some(id),
+                kind: error.into(),
+            });
+        }
+        report.updated_views.push(id);
+    }
+
+    /// The instructions of a space and the frame report, if the instructions stay and contain the view.
+    #[inline]
+    fn open(
+        &mut self,
+        space: u32,
+        slot: NodeSlot,
+    ) -> Option<(&mut Space, &mut InstructionSet, &mut FrameReport)> {
+        let space = self.spaces.get_mut(space).filter(|space| !space.outdated)?;
         if !space.active {
             space.outdated = true;
-            return;
+            return None;
         }
-        let group = space.group.and_then(|group| self.groups.get_mut(group));
-        let Some(set) = group.map(|group| &mut group.instructions) else {
-            return;
-        };
-        let state = set.nodes().get(slot.index());
-        if state.is_none_or(|state| state.node != self.id) {
-            return;
+        let set = &mut self.groups.get_mut(space.group?)?.instructions;
+        if set.nodes().get(slot.index())?.node != self.id {
+            return None;
         }
         if std::mem::replace(&mut space.changes_since, self.run) != self.run {
             set.begin_frame();
         }
-        let mut ctx = UpdateContext::new(self.id, slot, set);
+        Some((space, set, self.report))
+    }
+
+    /// Lets a view write into one of the places where it is drawn.
+    fn write(&mut self, view: &(impl View + ?Sized), space: u32, slot: NodeSlot) {
+        let id = self.id;
+        let Some((space, set, report)) = self.open(space, slot) else {
+            return;
+        };
+        let mut ctx = UpdateContext::new(id, slot, set);
         view.update(&mut ctx);
         let failed = ctx.finish();
         if !failed.is_empty() {
             space.outdated = true;
             let failed = failed.into_iter().map(|error| FrameError {
-                node: Some(self.id),
+                node: Some(id),
                 kind: error.into(),
             });
-            self.report.errors.extend(failed);
+            report.errors.extend(failed);
         }
-        self.report.updated_views.push(self.id);
+        report.updated_views.push(id);
     }
 }
 

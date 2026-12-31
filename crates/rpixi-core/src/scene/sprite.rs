@@ -138,7 +138,8 @@ impl Sprite {
     }
 
     /// Empty without a texture, so that a texture can be set later without a new structure.
-    fn element(&self) -> ElementDesc<'static> {
+    #[inline]
+    pub(super) fn element(&self) -> ElementDesc<'static> {
         let geometry = GeometryRef::Quad {
             rect: if self.has_source {
                 self.quad
