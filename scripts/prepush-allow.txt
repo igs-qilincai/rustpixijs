@@ -27,3 +27,16 @@ e641607e76021c79ec38c48cd2726f872a66a685 crates/rpixi-text/tests/fonts/RpixiTest
 4d89655966aeaef823cac12a474fee64eaf42c69 tests/visual/scenes/m0/baselines/m0-pixel-centers.png: drawn by rpixi from colors in our own scene
 bf62d038646ceabca2d70495e854ae652757631a tests/visual/scenes/m0/baselines/m0-sprites.png: drawn by rpixi from colors in our own scene
 5d846cd1db7e65ef1b7ed8ad983cc3653b7ab395 tests/visual/scenes/m0/baselines/m0-textures-16.png: drawn by rpixi from colors in our own scene
+
+98ec60a2f1543d2c9764b723e7d19ffb3a94d045 crates/rpixi/src/assets/platform/tiny.avif: made by us to find out whether the browser reads AVIF
+33c6cae88387a1106e27e8bd82c0ef33e8941463 crates/rpixi/tests/fixtures/RpixiTestSans.woff: our subset of Noto Sans (OFL 1.1, license in crates/rpixi-text/tests/fonts), compressed
+1b8f45edbcff373d2cb074b837373e48401742ed crates/rpixi/tests/fixtures/RpixiTestSans.woff2: our subset of Noto Sans (OFL 1.1, license in crates/rpixi-text/tests/fonts), compressed
+e7c5421544e75bc5612c1557c27dade0f6565f69 crates/rpixi/tests/fixtures/photo-alpha.webp: drawn by our own generate.py: gradient with alpha
+3c36f278ab8fd933d318665cc62aa3b7ca194a14 crates/rpixi/tests/fixtures/photo-cmyk.jpg: drawn by our own generate.py: gradient, 24x16, CMYK
+ff81c8736f01f52fb7e5c2d87613316016532862 crates/rpixi/tests/fixtures/photo-gray.jpg: drawn by our own generate.py: gradient, 24x16, gray
+4c42b38420d2c8d48a80bcf778cfb9331b8a563a crates/rpixi/tests/fixtures/photo-progressive.jpg: drawn by our own generate.py: gradient, 24x16, progressive
+4d57df37724675a8478f392c311f3a122b8ff8d3 crates/rpixi/tests/fixtures/photo.jpg: drawn by our own generate.py: gradient, 24x16
+90c2224c732e7b2ab23c17cbd907209be05f17d1 crates/rpixi/tests/fixtures/photo.webp: drawn by our own generate.py: gradient, 24x16
+935e027c4bd3f4de2b750828339b882a686c6644 crates/rpixi/tests/fixtures/picture.png: drawn by our own generate.py: gradient with a transparent border, 26x37
+67db8642e371d82fba08b17608133e0c0751bc49 crates/rpixi/tests/fixtures/swatch.png: drawn by our own generate.py: colors and alpha, 8x8
+d3b4fa420f09aebee056cf8d56695b504fc3e32d crates/rpixi/tests/fixtures/swatch.webp: drawn by our own generate.py: colors and alpha, 8x8
