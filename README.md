@@ -12,7 +12,8 @@ it is not published to crates.io.
 Early development; nothing is drawn on screen yet.
 
 - Done: math, shapes, bounds and colors, with unit tests partly ported from PixiJS.
-- Not started: scene graph, rendering, text, assets, events and Spine. Their modules are empty.
+- Not started: scene graph, rendering, text, assets, events and Spine. Their modules are empty, and so are
+  `tests/visual` and `examples/spike`.
 
 There are no performance results yet. A benchmark against PixiJS is planned as the last step.
 [PLAN.md](PLAN.md) (in Traditional Chinese) has the full scope and milestones.
@@ -41,6 +42,7 @@ scripts/check.sh    # formatting, lints, tests and WebAssembly builds
 
 Maintainers run `scripts/install-hooks.sh` once per clone. The pre-push hook then runs
 `scripts/prepush-check.sh`, which needs Node 24, macOS and a private `info/denylist.txt` in the git directory.
+Do not set `core.hooksPath`: git would then skip the hook without a warning.
 
 ## License
 
