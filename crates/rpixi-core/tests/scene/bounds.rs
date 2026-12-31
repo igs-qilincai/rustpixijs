@@ -10,16 +10,16 @@ use rpixi_core::shapes::Rectangle;
 
 use crate::support::{Block, World, assert_bounds};
 
-const NOTHING: [f32; 4] = [0.0; 4];
+const NOTHING: Option<[f32; 4]> = None;
 const SQUARE: [f32; 4] = [0.0, 0.0, 100.0, 100.0];
 
 #[track_caller]
-fn assert_global(world: &mut World, node: NodeId, expected: [f32; 4]) {
+fn assert_global(world: &mut World, node: NodeId, expected: impl Into<Option<[f32; 4]>>) {
     assert_bounds(&world.global_bounds(node).unwrap(), expected);
 }
 
 #[track_caller]
-fn assert_local(world: &mut World, node: NodeId, expected: [f32; 4]) {
+fn assert_local(world: &mut World, node: NodeId, expected: impl Into<Option<[f32; 4]>>) {
     assert_bounds(&world.local_bounds(node).unwrap(), expected);
 }
 
@@ -333,17 +333,17 @@ fn local_bounds_follow_the_children() {
     let [root, container] = world.containers();
     let child = world.square();
     world.add(root, [container]);
-    let check = |world: &mut World, expected| {
+    let check = |world: &mut World, expected: Option<[f32; 4]>| {
         assert_local(world, container, expected);
         assert_local(world, root, expected);
     };
     check(&mut world, NOTHING);
     world.add(container, [child]);
-    check(&mut world, SQUARE);
+    check(&mut world, Some(SQUARE));
     world.detach(child).unwrap();
     check(&mut world, NOTHING);
     world.add(container, [child]);
-    check(&mut world, SQUARE);
+    check(&mut world, Some(SQUARE));
     world.remove_children(container, 0..1).unwrap();
     check(&mut world, NOTHING);
 }

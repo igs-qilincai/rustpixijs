@@ -15,7 +15,7 @@ use crate::math::Matrix;
 /// How many levels there can be below a node, counting children, masks and what is drawn in layers.
 pub const MAX_DEPTH: u32 = 8192;
 
-/// How many of the levels below a node can be views other than sprites, render groups or masks.
+/// How many of the levels below a node can be render groups, masks or views other than sprites and graphics.
 ///
 /// Most of the scene does without recursion, but views that insert children and renderers with nested render groups
 /// use the stack for every level. This is what fits into the 1 MB of a browser without optimizations.
@@ -249,7 +249,7 @@ impl Scene {
             entry.children.list().insert(index, child);
             index as u32
         };
-        // Sprites do not place their children.
+        // Sprites and graphics do not place their children.
         self.nests_views |= matches!(entry.kind, NodeKind::Custom(_));
         let (space, depth) = (entry.space, entry.depth + 1);
         let is_entered = entry.has(Flags::ENTERED);

@@ -7,11 +7,16 @@ use rpixi_core::shapes::Rectangle;
 
 use crate::support::{Random, World, assert_bounds, assert_near};
 
-const NOTHING: [f32; 4] = [0.0; 4];
+const NOTHING: Option<[f32; 4]> = None;
 const SQUARE: [f32; 4] = [0.0, 0.0, 100.0, 100.0];
 
 #[track_caller]
-fn assert_fast(world: &World, node: NodeId, with_layers: bool, expected: [f32; 4]) {
+fn assert_fast(
+    world: &World,
+    node: NodeId,
+    with_layers: bool,
+    expected: impl Into<Option<[f32; 4]>>,
+) {
     let bounds = world.fast_global_bounds(node, with_layers).unwrap();
     assert_bounds(&bounds, expected);
 }

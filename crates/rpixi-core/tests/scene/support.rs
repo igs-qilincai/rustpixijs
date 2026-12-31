@@ -265,11 +265,16 @@ impl Random {
     }
 }
 
-/// Left, top, right and bottom. Bounds without content count as zero, as for `Bounds#x` and so on in PixiJS.
+/// Left, top, right and bottom. `None` is for nothing at all, where PixiJS returns bounds that are zero. Here they are
+/// empty, and only their rectangle is zero.
 #[track_caller]
-pub fn assert_bounds(bounds: &Bounds, expected: [f32; 4]) {
-    let area = bounds.rectangle();
-    let actual = [area.left(), area.top(), area.right(), area.bottom()];
+pub fn assert_bounds(bounds: &Bounds, expected: impl Into<Option<[f32; 4]>>) {
+    let Some(expected) = expected.into() else {
+        assert!(bounds.is_empty(), "{bounds:?}");
+        assert_eq!(bounds.rectangle(), Rectangle::EMPTY);
+        return;
+    };
+    let actual = [bounds.min_x, bounds.min_y, bounds.max_x, bounds.max_y];
     assert_eq!(actual, expected);
 }
 

@@ -389,6 +389,21 @@ fn a_reparented_child_stays_where_it_is() {
 
 /// See docs/DEVIATIONS.md
 #[test]
+fn a_reparented_child_stays_where_it_is_now() {
+    let mut world = World::new();
+    let [stage, parent, new_parent, child] = world.containers();
+    world.add(parent, [child]);
+    world.add(stage, [parent, new_parent]);
+    world.frame(stage);
+    world.move_to(parent, 10.0, 0.0);
+    world.move_to(new_parent, 100.0, 0.0);
+    world.reparent_child(new_parent, child).unwrap();
+    world.frame(stage);
+    assert_eq!(world.drawn_at(child), [10.0, 0.0]);
+}
+
+/// See docs/DEVIATIONS.md
+#[test]
 fn a_reparented_child_with_an_origin_stays_where_it_is() {
     let mut world = World::new();
     let [stage, new_parent] = world.containers();
@@ -465,6 +480,10 @@ fn a_replacement_leaves_its_old_parent() {
     let [container, other, old, new, stranger] = world.containers();
     let error = ChildError::NotAChild(stranger);
     assert_eq!(world.replace_child(stranger, new), Err(error));
+    // PixiJS would remove it, see docs/DEVIATIONS.md.
+    let children = world.children(container).to_vec();
+    world.replace_child(old, old).unwrap();
+    assert_eq!(world.children(container), children);
     world.add(container, [old]);
     world.add(other, [new]);
     world.replace_child(old, new).unwrap();

@@ -190,10 +190,20 @@ fn the_global_position_ignores_the_pivot() {
     world.move_to(child, 10.0, -30.0);
     world.set_pivot(child, (1000.0, 1000.0)).unwrap();
     assert_near(world.global_position(child).unwrap(), (80.0, 160.0));
-    // PixiJS returns the local position where it skips the update of a parent that was never updated.
+    // Without an update, PixiJS uses the transforms of the last frame, which are the identity before the first one. That
+    // leaves the local position. Here, there is none before the first frame.
+    let drawn_position = |world: &World| {
+        let transform = world.drawn_transform(parent).unwrap_or_default();
+        transform.apply(world.position(child))
+    };
+    assert_eq!(world.drawn_transform(parent), None);
     world.move_to(parent, 200.0, 200.0);
-    assert_eq!(world.position(child), Point::new(10.0, -30.0));
+    assert_eq!(drawn_position(&world), Point::new(10.0, -30.0));
     assert_near(world.global_position(child).unwrap(), (180.0, 260.0));
+    world.frame(parent);
+    world.move_to(parent, 300.0, 300.0);
+    assert_near(drawn_position(&world), (180.0, 260.0));
+    assert_near(world.global_position(child).unwrap(), (280.0, 360.0));
 }
 
 /// "should return a new Matrix instance", "should return local transform when no parent exists",
@@ -275,7 +285,8 @@ fn a_global_alpha_is_a_product() {
 }
 
 /// "should return renderGroup worldAlpha when container has renderGroup",
-/// "should multiply parentRenderGroup worldAlpha with container alpha"
+/// "should multiply parentRenderGroup worldAlpha with container alpha". The last one asks without an update, where PixiJS
+/// leaves out the parents in the same render group, see docs/DEVIATIONS.md.
 #[test]
 fn render_groups_do_not_change_the_global_alpha() {
     let mut world = World::new();
@@ -325,7 +336,8 @@ fn a_global_tint_is_a_product() {
 
 /// "should return renderGroup worldColor when container has renderGroup" with and without an update,
 /// "should multiply parentRenderGroup worldColor with container localColor",
-/// "should return container tint when no render groups exist"
+/// "should return container tint when no render groups exist". Without an update, PixiJS leaves out the parents in the
+/// same render group, see docs/DEVIATIONS.md.
 #[test]
 fn a_drawn_tint_includes_that_of_the_render_group() {
     let mut world = World::new();
@@ -333,6 +345,7 @@ fn a_drawn_tint_includes_that_of_the_render_group() {
     world.add(group, [child]);
     world.set_tint(group, RED).unwrap();
     assert_eq!(world.global_tint(group), Ok(RED));
+    assert_eq!(world.drawn_tint(group), None);
     world.frame(group);
     assert_eq!(world.drawn_tint(group), Some(RED));
     assert_eq!(world.drawn_tint(child), Some(RED));

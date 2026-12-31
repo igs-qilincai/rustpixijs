@@ -92,7 +92,13 @@ Renderer::render    reads InstructionSet::pending, uploads what is new, divides 
   children. **Not structure:** positions, texture coordinates, colors, extra data, textures, payloads, points of polygon
   masks. If a new texture does not fit into its batch, the renderer divides again without another `emit`.
 - **Updates** can come in any order. The order of `emit` is the fastest.
-- **Children:** `EmitContext::child` inserts one. Those that were not inserted follow after the view.
+- **Children:** `EmitContext::child` inserts one. Those that were not inserted follow after the view. This is so for
+  every view, also for those that do not expect any: `View::accepts_children` only decides whether the scene warns.
+  `RenderLayer` is the only kind of node that refuses them.
+- **Masks:** a `Sprite` as an alpha mask works with its texture alone. It masks even if it is not renderable, culled or in
+  a hidden container, and its tint, its alpha and its children do not count. All other masks consist of what can be seen
+  of them. If a mask is hidden itself with `Scene::set_visible`, a sprite does not mask at all, or cuts out its area if
+  the mask is inverse.
 - **Sections** are nested. The core opens those for color masks, masks and filters around a node. Views can open
   polygon masks and isolated sections. Children cannot be inside of an isolated section, because its elements are drawn
   without the alpha of the node.
@@ -131,6 +137,9 @@ Nothing panics. Everything in this table is reported in `FrameReport::errors` or
 | Lengths or indices that do not fit | The element is left out |
 | A node that is no child, or a child inserted twice | Ignored |
 | A node inside of itself, also through masks | `SceneError::Cycle`, the scene stays as it is |
+| Too many levels | `SceneError::TooDeep`, the scene stays as it is. `MAX_DEPTH` limits all of them, `MAX_NESTED` render groups, masks and views other than sprites and graphics |
+| A child for a `RenderLayer`, or a layer that is none | `SceneError::NoChildrenAllowed`, the scene stays as it is |
+| A child for a view that does not expect any | Drawn after the view, with one warning in the log |
 | Transforms with NaN or infinity | Passed on as they are |
 | A filter that follows a deleted node | It gets no transform |
 | Deleted texture | Elements stay, but the renderer leaves them out |
@@ -152,7 +161,7 @@ which `callbacks.rs` and `removal.rs` test.
 | 5 | Local coordinates, `roundPixels` | `NodeState` |
 | 6 | Second color per vertex, not premultiplied | `MaterialId::TWO_COLOR` with `ElementDesc::extras` |
 | 7 | `u32` indices, borrowed slices | `GeometryRef::Mesh` |
-| 8 | Child between two elements | `EmitContext::child`, `View::accepts_children` |
+| 8 | Child between two elements | `EmitContext::child` |
 | 9 | `&self` for bounds and hits; advancing marks as changed | `View::bounds`, `View::contains_point`; advancing goes through `Scene::view_mut`. `Spine::hit_test` has to be split when the view is written: the update in `prepare`, the query in `contains_point` |
 | 10 | Access to the concrete type | `Scene::view`, `Scene::view_mut` |
 | 11 | Time in `onRender` | `OnRenderContext::delta_ms` |
@@ -190,10 +199,7 @@ colors, smooth lines). `Sprite` is real code in `scene/sprite.rs`.
 
 ## Differences to PixiJS
 
-Approved deviations in behavior are in `DEVIATIONS.md`. The interface itself also differs in this point:
-
-- Adding a child to a node whose view does not accept children returns `SceneError::NoChildrenAllowed`. PixiJS only
-  logs a deprecation warning and adds it.
+They are in `DEVIATIONS.md`.
 
 ## The renderer
 
@@ -231,27 +237,22 @@ Each line needs only the frozen types and the test tools in `interface/testing`,
 `RecordingRenderer` keeps copies like a real renderer and fails if a change was not listed. That tests (a) and (c) for
 the mistakes that only show up on a GPU.
 
-Line (a) has replaced the smallest version of `Scene` that keeps the contracts. The present one also has render layers,
-sorting, hit testing and notifications for the application. Of culling, it has the `culled` flag of each node, but
-nothing sets it yet. In the list below, "at present" and "the present scene" still mean the version before it.
+Line (a) is done. Besides the contracts, its `Scene` has render layers, sorting, hit testing and notifications for the
+application. Of culling, it has the `culled` flag of each node, but nothing sets it yet.
 
-### Acceptance of line (a)
+### Properties of the scene
 
-1. **The contract tests pass unchanged**, natively and on wasm32. One of them,
-   `a_changed_scene_shows_the_same_as_a_new_one`, changes scenes at random and compares every frame with a new scene
-   that has the same content. It takes 300 scenes in every run. Before (a) is merged, it has to pass with many more:
-   `RPIXI_SEEDS=0..20000 cargo test --release -p rpixi-core --lib a_changed_scene`. A failure names the seed.
-2. **Static scenes are not walked.** The cost of a frame depends on what changed, not on the number of nodes. In Chrome,
-   the present scene needs 10.8 ms for 100,000 static sprites and 11.8 ms if 1 % of them move. PixiJS needs less than
-   0.1 ms and 1.0 ms on the same machine. Compare with these numbers.
-3. **Masks of another render group** are drawn in the right place. At present, their instructions are current, but their
-   transform, tint and alpha are relative to the group of the mask, not to that of the node that uses it.
-4. **`SceneError::TooDeep`** limits the nesting, through children and masks. At present, too many levels overflow the
-   stack: with 1 MB, as on wasm32, at about 4,100 levels in release builds and at 500 to 1,000 in debug builds.
-5. **Masks without a parent** are told `removed` when the last node that uses them is deleted or gets another mask. At
-   present, they are only told when they are deleted themselves, and keep what their views share until then.
-6. **Masks that are used in layers** cost no more than drawing them does. At present, each level that is used twice
-   doubles the work, so that a few dozen levels never end.
+1. **One test changes scenes at random** and compares every frame with a new scene that has the same content:
+   `a_changed_scene_shows_the_same_as_a_new_one`. It takes 300 scenes in every run. After changes of the scene, it has to
+   pass with many more: `RPIXI_SEEDS=0..20000 cargo test --release -p rpixi-core --lib a_changed_scene`. A failure names
+   the seed.
+2. **Static scenes are not walked.** The cost of a frame depends on what changed, not on the number of nodes. @@FIGURES@@
+3. **Masks of another render group** are drawn in the right place, with transform, tint and alpha relative to the group of
+   the node that uses them. The same goes for nodes in layers.
+4. **`SceneError::TooDeep`** limits the nesting, so that no scene overflows the 1 MB stack of a browser. Renderers need
+   the stack only for nested render groups, and there are at most `MAX_NESTED` of them.
+5. **Masks without a parent** are told `removed` when the last node that uses them is deleted or gets another mask.
+6. **Masks that are used in layers** cost no more than drawing them does.
 
 ## What is final
 

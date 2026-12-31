@@ -65,7 +65,7 @@ fn is_changed(world: &mut World, root: NodeId) -> bool {
 fn only_a_new_value_counts_as_a_change() {
     for (name, get, set) in POINTS {
         let (mut world, root, node) = start();
-        for (x, y) in [(2.0, 5.0), (2.0, 6.0), (2.0, 0.5), (0.5, 0.5)] {
+        for (x, y) in [(2.0, 5.0), (2.0, 6.0), (2.0, 0.0), (0.0, 0.0)] {
             let point = Point::new(x, y);
             set(&mut world, node, point).unwrap();
             assert_eq!(get(&world, node), point, "{name}");

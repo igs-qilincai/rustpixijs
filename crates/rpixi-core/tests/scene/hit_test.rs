@@ -1,3 +1,5 @@
+// `Reference` is ported from PixiJS v8.24.0 src/events/EventBoundary.ts (MIT, see THIRD_PARTY_NOTICES.md).
+
 //! There are no unit tests of PixiJS for this that go without events. The last test compares with its algorithm.
 
 use std::rc::Rc;

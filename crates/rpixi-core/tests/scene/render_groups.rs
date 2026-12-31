@@ -280,6 +280,24 @@ fn callbacks_run_once_whatever_the_order() {
     assert_eq!(calls.take(), 0);
 }
 
+/// See docs/DEVIATIONS.md
+#[test]
+fn callbacks_also_run_within_cached_groups() {
+    let mut world = World::new();
+    let (root, cached, group) = (world.group(), world.container(), world.group());
+    let child = world.square();
+    world.add(root, [cached]);
+    world.add(cached, [group]);
+    world.add(group, [child]);
+    let cache = Some(CacheOptions::default());
+    world.set_cache(cached, cache).unwrap();
+    let calls = [cached, group, child].map(|node| count_calls(&mut world, node));
+    for _ in 0..3 {
+        world.frame(root);
+    }
+    assert_eq!(calls.map(|calls| calls.get()), [3; 3]);
+}
+
 /// "removeOnRender should leave the list unchanged when the container is not registered"
 #[test]
 fn removing_a_callback_leaves_the_others() {
@@ -598,10 +616,13 @@ fn a_root_can_change_without_a_new_structure() {
     ];
     for (index, change) in changes.into_iter().enumerate() {
         let mut world = World::new();
-        let root = world.group();
+        let (root, child) = (world.group(), world.square());
+        // PixiJS has no child there, but then nothing could be different.
+        world.add(root, [child]);
         world.frame(root);
         change(&mut world, root);
         assert!(!world.rebuilds(root), "change {index}");
+        assert_eq!(world.state(child).blend, BlendMode::Normal);
     }
 }
 

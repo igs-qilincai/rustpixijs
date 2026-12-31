@@ -83,3 +83,112 @@ Every deviation is listed here and confirmed in review.
 - **Example:** a node has two listeners for `click`, and the first removes the second. Upstream runs both, rpixi only
   the first.
 - **Ported test:** none covers this. The tests in `crates/rpixi/src/events` do.
+
+## Depth of the scene
+
+- **Upstream:** has no limit. Drawing about 5,100 nested containers overflows the stack of JavaScript.
+- **rpixi:** at most 8,192 levels can be below a node, and at most 256 of them can be render groups, masks or views
+  other than sprites and graphics, because those need the stack. More returns `SceneError::TooDeep` and changes
+  nothing.
+- **Example:** a rope of 1,000 containers, each a child of the one before, works in both.
+- **Ported test:** none covers this. The tests in `crates/rpixi-core/tests/scene/frames.rs` do.
+
+## Destroying a node
+
+- **Upstream:** `destroy` only takes the children out of the node, unless it gets `{ children: true }`. The garbage
+  collector finds those that nobody holds.
+- **rpixi:** `Scene::destroy` also destroys everything below the node, because nobody else would.
+  `Scene::destroy_keeping_children` does what `destroy` does in PixiJS.
+- **Example:** a container with ten sprites leaves nothing behind.
+- **Ported test:** the cases in `src/scene/container/__tests__/Container.test.ts` call the function that matches.
+
+## Moving a node to another parent
+
+- **Upstream:** `reparentChild` keeps the global transform of the last frame. If something has moved since then, the
+  node jumps. Calling it for a node that is a child already throws.
+- **rpixi:** keeps the present transform. A node that is a child already moves on top, as with `add_child`.
+- **Example:** a new parent moves to x = 100 and gets a node before the next frame. The node stays where it is. In
+  PixiJS, it moves by 100.
+- **Ported test:** the cases for `reparentChild` in `src/scene/container/__tests__` stay the same. The tests in
+  `crates/rpixi-core/tests/scene/children.rs` cover the rest.
+
+## Replacing a node with itself
+
+- **Upstream:** `parent.replaceChild(node, node)` removes the node.
+- **rpixi:** changes nothing.
+- **Example:** code that puts the same node back does not lose it.
+- **Ported test:** none covers this. The tests in `crates/rpixi-core/tests/scene/children.rs` do.
+
+## Callbacks within cached groups
+
+- **Upstream:** `onRender` does not run for render groups inside of a cached one that keeps its texture
+  (`_updateRenderGroups` in `src/scene/container/RenderGroupSystem.ts`). It does run in the cached group itself.
+- **rpixi:** runs in both.
+- **Example:** a counter in such a group goes on.
+- **Ported test:** none covers this. The tests in `crates/rpixi-core/tests/scene/render_groups.rs` do.
+
+## Values of the last frame
+
+- **Upstream:** `getGlobalAlpha(true)` and `getGlobalTint(true)` combine the value of the render group in the last frame
+  with the present one of the node, and leave out all parents in between (`getGlobalMixin.ts`).
+- **rpixi:** `Scene::drawn_alpha`, `drawn_tint` and `drawn_transform` return what the node had in the last frame, or
+  `None` if it was not drawn.
+- **Example:** a node with the alpha 0.5 in a container with the alpha 0.5 has 0.25. Upstream returns 0.5.
+- **Ported test:** the cases with `skipUpdate = true` in `getGlobalAlpha.test.ts`, `getGlobalTint.test.ts` and
+  `getGlobalPosition.test.ts` expect these values.
+
+## Bounds of nothing
+
+- **Upstream:** nodes without content have bounds from (0, 0) to (0, 0).
+- **rpixi:** they are empty (`Bounds::is_empty`), so that they can be told from those of a point. Their `rectangle` is
+  zero.
+- **Example:** a container without children.
+- **Ported test:** all cases that expect such bounds check both.
+
+## Hidden render layers
+
+- **Upstream:** a layer that is hidden, culled or used as a mask still draws its nodes, because only its place in the
+  list of children counts (`collectRenderables` in `src/scene/layers/RenderLayer.ts`).
+- **rpixi:** hides them with the layer, as for any other node. A layer that is used as a mask masks with nothing.
+- **Example:** `layer.visible = false` hides what is in the layer.
+- **Ported test:** none covers this. No scene and no example of PixiJS hides a layer.
+
+## Tint and alpha of views that are render groups
+
+- **Upstream:** a view that is a render group itself is drawn with its tint and alpha twice.
+- **rpixi:** applies them once.
+- **Example:** a sprite with the alpha 0.5 and `isRenderGroup` looks like one without. Upstream draws it with 0.25.
+- **Ported test:** none covers this. The scenes with such views have neither tint nor alpha.
+
+## Masks without a parent
+
+- **Upstream:** the own transform of a mask that has no parent does not count, because nobody updates it.
+- **rpixi:** it does, relative to the render group of the node that uses the mask.
+- **Example:** a mask at x = 100 without a parent cuts out what is there. Upstream masks at x = 0.
+- **Ported test:** none covers this. In the scene `nested-container`, the only one with such a mask that has a position,
+  both look the same.
+
+## Sprites that are no masks any more
+
+- **Upstream:** a sprite that was used as a mask stays hidden, because `AlphaMask` sets its `renderable` and does not
+  set it back (`src/rendering/mask/alpha/AlphaMask.ts`). Other masks are drawn again.
+- **rpixi:** all of them are drawn again.
+- **Example:** `node.mask = sprite` and then `node.mask = null` leaves the sprite as it was.
+- **Ported test:** none covers this. The only example that takes a mask away again does so with a `Graphics`.
+
+## Masks and layers outside of what is drawn
+
+- **Upstream:** if a frame draws only a part of the scene, masks and nodes in layers that are elsewhere in the scene
+  still take part, with the state that they had when the whole scene was drawn.
+- **rpixi:** both have to be below the root of the frame. Other nodes in a layer are not drawn, and other masks let
+  nothing through.
+- **Example:** drawing a container into a texture shows nothing if its mask is beside the container.
+- **Ported test:** none covers this. No example of PixiJS that draws a part of its scene has such a mask or layer.
+
+## Blend mode of a render group that is a view
+
+- **Upstream:** if the blend mode of a view that is a render group changes, the view keeps the old one until something
+  else asks for new instructions of the group.
+- **rpixi:** the next frame has the new one.
+- **Example:** `sprite.blendMode = 'add'` shows at once, whether the sprite is a render group or not.
+- **Ported test:** none covers this. The tests in `crates/rpixi-core/tests/scene/render_groups.rs` do.
