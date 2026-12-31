@@ -168,10 +168,15 @@ fn coordinates_of_another_node_can_be_made_local() {
     world.move_to(child, 10.0, 10.0);
     let point = world.to_local(child, Point::ZERO, Some(other));
     assert_eq!(point, Ok(Point::splat(-20.0)));
+    // Without an update, PixiJS uses the transforms of the last frame. Here, there is none before the first one.
+    let drawn_point = |world: &World| {
+        let [from, to] = [other, child].map(|node| world.drawn_transform(node).unwrap_or_default());
+        to.apply_inverse(from.apply(Point::ZERO))
+    };
+    assert_eq!(world.drawn_transform(child), None);
+    assert_eq!(drawn_point(&world), Point::ZERO);
     world.frame(root);
-    let global = world.drawn_transform(other).unwrap().apply(Point::ZERO);
-    let local = world.drawn_transform(child).unwrap().apply_inverse(global);
-    assert_eq!(local, Point::splat(-20.0));
+    assert_eq!(drawn_point(&world), Point::splat(-20.0));
 
     world.move_to(container, 0.0, 0.0);
     world.set_scale(container, (2.0, 2.0)).unwrap();
