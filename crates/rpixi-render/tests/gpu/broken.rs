@@ -6,11 +6,12 @@ use std::rc::Rc;
 use rpixi_core::bounds::Bounds;
 use rpixi_core::interface::{
     BlendMode, CacheOptions, ElementDesc, ElementKey, Filter, FilterProgram, GeometryRef, Payload,
-    PipeId, RenderFrame, RenderGroup, RenderGroupId, RenderOptions, Renderer, SamplerStyle,
-    SectionKind, TextureDescriptor,
+    PipeId, RenderError, RenderFrame, RenderGroup, RenderGroupId, RenderOptions, Renderer,
+    SamplerStyle, SectionKind, TextureDescriptor,
 };
 use rpixi_core::math::Matrix;
 use rpixi_core::shapes::Rectangle;
+use rpixi_render::registry::{CustomItem, CustomPipe, DrawPass, PipeContext, TargetInfo};
 use rpixi_render::wgpu::Backends;
 
 use crate::harness::*;
@@ -254,16 +255,49 @@ async fn wait_for_errors() {
 
 /// The GPU rejects all commands of a frame if a shader does not compile, and browsers only say so later. Until then, the
 /// renderer believes that it drew the cached group and made the mipmaps.
+const SABOTAGE: PipeId = PipeId("sabotage");
+
+/// Its commands are invalid, which makes those of the whole frame invalid.
+struct Sabotage;
+
+impl CustomPipe for Sabotage {
+    fn prepare(
+        &mut self,
+        _: &mut PipeContext<'_>,
+        _: &CustomItem<'_>,
+        _: &TargetInfo,
+    ) -> Result<(), RenderError> {
+        Ok(())
+    }
+
+    fn draw(
+        &mut self,
+        _: &mut PipeContext<'_>,
+        pass: &mut DrawPass<'_>,
+        _: &CustomItem<'_>,
+        _: &TargetInfo,
+    ) -> Result<(), RenderError> {
+        // There is no pipeline yet.
+        pass.draw(0..3, 0..1);
+        Ok(())
+    }
+
+    fn reset(&mut self) {}
+}
+
 async fn one_broken_frame_does_not_spoil_the_next(backend: Backends) {
     let broken = PLAIN.replace("return color *", "return colour *");
     let mismatched = PLAIN.replace("@location(1) aShift: vec2f", "@location(1) aShift: vec3f");
     for (wgsl, is_captured) in [
-        (&broken, true),
-        (&broken, false),
-        (&mismatched, true),
-        (&mismatched, false),
+        (Some(&*broken), true),
+        (Some(&broken), false),
+        (Some(&mismatched), true),
+        (Some(&mismatched), false),
+        (None, true),
+        (None, false),
     ] {
         let mut stage = stage(backend).await;
+        stage.renderer.extensions().add_pipe(SABOTAGE, Sabotage);
         let nodes = [(); 2].map(|()| stage.builder.node());
         let descriptor = TextureDescriptor {
             mip_level_count: 3,
@@ -283,11 +317,17 @@ async fn one_broken_frame_does_not_spoil_the_next(backend: Backends) {
         stage.write_group(cached, |writer| {
             draw(writer, nodes[0], &[colored(0, unit, OPAQUE_GREEN)])
         });
-        let write = |stage: &mut Stage, wgsl: &str| {
-            let mesh = flat(&source(wgsl), unit, 0.0, &[0.0, 0.0], OPAQUE_RED);
+        let write = |stage: &mut Stage, wgsl: Option<&str>| {
+            let (pipe, payload) = match wgsl {
+                Some(wgsl) => {
+                    let mesh = flat(&source(wgsl), unit, 0.0, &[0.0, 0.0], OPAQUE_RED);
+                    (ID, Payload::new(mesh))
+                }
+                None => (SABOTAGE, Payload::new(())),
+            };
             stage.write(|writer| {
                 writer.begin_node(nodes[1]);
-                writer.custom(ElementKey(0), ID, BlendMode::Normal, Payload::new(mesh))?;
+                writer.custom(ElementKey(0), pipe, BlendMode::Normal, payload)?;
                 writer.group(cached);
                 writer.element(&sprite(1, [2.0, 0.0, 1.0, 1.0], picture))?;
                 writer.element(&colored(2, [3.0, 0.0, 1.0, 1.0], [0.0, 0.0, 1.0, 1.0]))
@@ -305,7 +345,7 @@ async fn one_broken_frame_does_not_spoil_the_next(backend: Backends) {
             assert!(first.is_err() || second.is_err());
             wait_for_errors().await;
         }
-        write(&mut stage, PLAIN);
+        write(&mut stage, Some(PLAIN));
         // Reports what is left of the errors.
         _ = stage.render_to(id, Some([0.0; 4]), None);
         assert_eq!(rows(&stage.capture(5, 1).await), ["RGRB."]);

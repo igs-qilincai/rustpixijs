@@ -353,6 +353,12 @@ async fn a_restored_context_does_not_revive_the_renderer() {
     sleep(20).await;
     let error = draw_screen(&mut stage, None, 0.0).unwrap_err();
     assert!(matches!(error, RenderError::Lost(_)), "{error}");
+    // But the canvas is free, and stays with whoever took it.
+    let mut other = Stage::with(offscreen(&canvas)).await;
+    drop(stage);
+    red_dot(&mut other);
+    draw_screen(&mut other, None, 0.0).unwrap();
+    assert_eq!(rows(&other.capture(2, 1).await), ["R."]);
 }
 
 #[wasm_bindgen_test]
