@@ -224,7 +224,7 @@ W4 與 W4.5 開工前，由主 session 依當時的程式碼補上各工作線�
   - 非 noreply 信箱（`THIRD_PARTY_NOTICES.md` 與第三方授權檔中的原始版權行除外）、家目錄路徑、常見金鑰格式
   - commit 的作者或提交者信箱與 `git config user.email` 設定的 GitHub noreply 不完全相同
   - 歷史中有超過一個根 commit
-  - 圖片、壓縮檔等非文字檔，或內嵌 data URI、長 base64 的文字檔，未以 blob id、檔名與理由登記在 `scripts/prepush-allow.txt`
+  - 圖片、壓縮檔等非文字檔，或內嵌 data URI、長 base64 的文字檔，未以 blob id、檔名與理由登記在 `scripts/prepush-allow.txt`。登記時只能豁免信箱規則，以及非文字檔的個別禁用詞；豁免須附理由，且只對該 blob 的內容有效
   - Spine 匯出檔、超過 1 MB 且不在 `scripts/prepush-allow.txt` 的檔案（每筆附理由，由複核者確認）、圖片中的文字或 EXIF 中繼資料
   - 禁用詞（公司、專案、使用者與機器名稱）；清單放在 git 目錄的 `info/denylist.txt`，不進 repo，缺少清單時視為失敗
 - 以本機 pre-push hook 強制執行，並拒絕 `main` 以外的 ref。

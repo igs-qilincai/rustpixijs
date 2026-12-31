@@ -61,12 +61,12 @@ const KEYS = [
     /(?<![A-Za-z0-9])npm_[A-Za-z0-9]{36}/g,
     /(?<![A-Za-z0-9])hf_[A-Za-z0-9]{30}/g,
     /(?<![A-Za-z0-9])cio[A-Za-z0-9]{32}(?![A-Za-z0-9])/g,
-    /(?<![A-Za-z0-9])eyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10}/g,
+    /(?<![A-Za-z0-9])eyJ[\w-]{10,300}\.eyJ[\w-]{10}/g,
     /(?:api[_-]?key|secret|token|passw(?:or)?d)["']?\s*[:=]\s*["'][A-Za-z0-9+/_=-]{20,}["']/gi,
     // Unquoted values: with a digit after an upper-case name, otherwise with two separate numbers, which
     // identifiers in code hardly ever have. A "=" after the value makes it a type.
-    /(?:API_?KEY|SECRET|TOKEN|PASSW(?:OR)?D)[A-Z0-9_]*\s*[:=]\s*(?=[\w+/=-]*\d)[\w+/=-]{16,}(?![\w(.:<[!]|\s*=)/g,
-    /(?:api[_-]?key|secret|token|passw(?:or)?d)\w*\s*[:=]\s*(?=[\w+/=-]*\d[A-Za-z_+/=-]+\d)[\w+/=-]{20,}(?![\w(.:<[!]|\s*=)/gi,
+    /(?:API_?KEY|SECRET|TOKEN|PASSW(?:OR)?D)[A-Z0-9_]{0,40}\s*[:=]\s*(?=[\w+/=-]{0,99}\d)[\w+/=-]{16,}(?![\w(.:<[!]|\s*=)/g,
+    /(?:api[_-]?key|secret|token|passw(?:or)?d)\w{0,40}\s*[:=]\s*(?=[\w+/=-]{0,99}\d[A-Za-z_+/=-]{1,99}\d)[\w+/=-]{20,}(?![\w(.:<[!]|\s*=)/gi,
 ];
 
 function* emails(text, isNotice) {
@@ -75,7 +75,7 @@ function* emails(text, isNotice) {
         const [local] = /[^\s@<>()[\]{}"'`,;:|\\/=]*$/.exec(text.slice(Math.max(0, index - 64), index));
         if (local === '' || RETINA.test(domain) || ALLOWED_EMAIL.test(`${local}@${domain}`)) continue;
         if (isNotice && COPYRIGHT.test(lineAround(text, index))) continue;
-        yield index;
+        yield { index };
     }
 }
 
@@ -85,6 +85,8 @@ function lineAround(text, index) {
 }
 
 const lineNumber = (text, index) => text.slice(0, index).split('\n').length;
+
+const isUtf16 = (bytes) => /^(?:fffe|feff)$/.test(bytes.toString('hex', 0, 2));
 
 /** Decodes a file for searching. Text that is not valid UTF-8 keeps its readable parts. */
 function decode(bytes) {
@@ -98,21 +100,62 @@ function decode(bytes) {
 
 const isText = (bytes) => isUtf8(bytes) && !/[\0-\x08\x0b\x0e-\x1f\x7f]|^%PDF-/.test(bytes.toString());
 
-const DATA_URI = /\bdata:(?:[\w.+-]+\\?\/[\w.+-]+)?(?:;[^\s,;"'<>]+)*,(?:<|[\w+/=%.~!*-]{12})/i;
+// The limits keep the search fast on input that repeats the start of a match.
+const DATA_URI = /\bdata:(?:[\w.+-]{1,60}\\?\/[\w.+-]{1,100})?(?:;[^\s,;"'<>]{1,100}){0,5},(?:<|[\w+/=%.~!*-]{12})/i;
 // One long string, or several that are quoted or on lines of their own.
 const ENCODED = /[\w+/-]{40,}(?:(?=[,+\s]{0,59}["'\n\\])["'`,+\\\s]{1,60}[\w+/-]{40,})*/g;
 
-/** Finds the first binary content written as text: a data URI, long base64 or long hexadecimal. */
+// Lists of bytes: 1, 2 or 0x01, 0x02 or \x01\x02, where the last may contain some plain characters.
+const BYTE_LISTS = [
+    { byte: /(?<![\w.])\d{1,3}(?:_?u8)?(?![\w.])/g, gap: /^\s*,\s*$/ },
+    { byte: /(?<!\w)0x[0-9a-f]{1,2}(?:_?u8)?(?!\w)/gi, gap: /^\s*,\s*$/ },
+    { byte: /\\x[0-9a-f]{2}/gi, gap: /^(?:[^\n]{0,8}|["'+,\\\s]*)$/ },
+];
+
+/** Tells binary data from pixels, indices and other short tables, which have few values or count up. */
+function isBinaryData(bytes) {
+    const steps = bytes.filter((byte, i) => Math.abs(byte - bytes[i - 1]) === 1).length;
+    return (
+        bytes.length >= 64 &&
+        bytes.every((byte) => byte <= 255) &&
+        bytes.some((byte) => byte >= 64) &&
+        new Set(bytes).size >= 24 &&
+        steps < bytes.length / 2
+    );
+}
+
+function findByteList(text, { byte, gap }) {
+    let list = [];
+    let start = 0;
+    let end = 0;
+    for (const { index, 0: match } of text.matchAll(byte)) {
+        if (index - end > 80 || !gap.test(text.slice(end, index))) {
+            if (isBinaryData(list)) return start;
+            list = [];
+            start = index;
+        }
+        list.push(Number.parseInt(match.replace('\\', '0')));
+        end = index + match.length;
+    }
+    return isBinaryData(list) ? start : -1;
+}
+
+/** Finds binary content written as text: a data URI, a list of bytes, long base64 or long hexadecimal. */
 function findEmbeddedData(text) {
     const uri = text.search(DATA_URI);
     if (uri >= 0) return uri;
+    for (const kind of BYTE_LISTS) {
+        const list = findByteList(text, kind);
+        if (list >= 0) return list;
+    }
     for (const { index, 0: match } of text.matchAll(ENCODED)) {
-        if (/^[0-9a-f]+$/i.test(match)) {
-            // Up to 128 digits it may be a checksum, without letters it is a number.
-            if (match.length > 128 && /[a-f]/i.test(match) && /\d/.test(match)) return index;
+        const data = match.replace(/["'`,+\\\s]/g, '');
+        if (/^[0-9a-f]+$/i.test(data)) {
+            // One checksum has up to 128 digits, and a few may follow each other. Numbers have ten symbols at most.
+            const limit = data === match ? 128 : 256;
+            if (data.length > limit && new Set(data.toLowerCase()).size > 10) return index;
             continue;
         }
-        const data = match.replace(/["'`,+\\\s]/g, '');
         const mixed = /[a-z]/.test(data) && /[A-Z]/.test(data) && /\d/.test(data);
         // Web addresses and identifiers consist of much shorter words than base64.
         const words = data.split(/[/_-]+/).length;
@@ -264,27 +307,27 @@ function* readObjects(ids) {
     }
 }
 
-/** Maps the id of every listed blob to its file name, the rules waived for it and its line in the list. */
+/** Maps the id of every listed blob to its file name, waived rules, reason and line in the list. */
 function readAllowList(commit) {
     const allowed = new Map();
     if (gitText('ls-tree', '--full-tree', commit, '--', ALLOW_FILE) === '') return allowed;
     git(['cat-file', 'blob', `${commit}:${ALLOW_FILE}`])
         .toString()
-        .split('\n')
+        .split(/\r?\n/)
         .forEach((line, index) => {
             if (/^\s*(?:#|$)/.test(line)) return;
             const fail = (problem) => {
                 throw new Error(`${ALLOW_FILE}:${index + 1}: ${problem}`);
             };
-            const entry = /^([0-9a-f]{40,64})\s+(.+?)(?:\s+\[([^\]]*)\])?:\s+\S/.exec(line);
+            const entry = /^([0-9a-f]{40,64})\s+(.+?)(?:\s+\[([^\]]*)\])?:\s+(\S.*)$/.exec(line);
             if (!entry) fail('expected "<blob id> <file>: <reason>" or "<blob id> <file> [<rules>]: <reason>"');
-            const [, id, file, rules] = entry;
+            const [, id, file, rules, reason] = entry;
             if (allowed.has(id)) fail('this content is already listed');
             const waived = (rules?.split(',') ?? []).map((rule) => rule.trim());
             if (!waived.every((rule) => /^(?:email|denylist [1-9]\d*)$/.test(rule))) {
                 fail('only "email" and "denylist <line number>" can be waived');
             }
-            allowed.set(id, { file, waived, line: index + 1 });
+            allowed.set(id, { file, waived, reason, line: index + 1 });
         });
     return allowed;
 }
@@ -367,11 +410,14 @@ function main([ref = 'refs/heads/main'], workDir) {
     const scan = (doc, content, isNotice = false) => {
         const text = mask(content.normalize('NFC'));
         writeFileSync(join(docDir, String(docs.push(doc) - 1)), `${text}\n`);
-        for (const index of emails(text, isNotice)) report('email', doc, lineNumber(text, index));
-        for (const { index } of text.matchAll(LOCAL_PATH)) report('local path', doc, lineNumber(text, index));
-        for (const key of KEYS) {
-            for (const { index } of text.matchAll(key)) report('key or token', doc, lineNumber(text, index));
-        }
+        // Finding the line takes a while in a large file. Paths are not limited, because all bad ones are withheld.
+        const limit = doc.kind === 'path' ? Infinity : 20;
+        const reportFirst = (rule, matches) => {
+            for (const { index } of matches.take(limit)) report(rule, doc, lineNumber(text, index));
+        };
+        reportFirst('email', emails(text, isNotice));
+        reportFirst('local path', text.matchAll(LOCAL_PATH));
+        for (const key of KEYS) reportFirst('key or token', text.matchAll(key));
     };
 
     const names = { kind: 'path' };
@@ -408,6 +454,8 @@ function main([ref = 'refs/heads/main'], workDir) {
         }
         const text = decode(image?.rest ?? bytes);
         blob.isText = isText(bytes);
+        // Unlike text in other encodings.
+        blob.isBinary = bytes.includes(0) && !isUtf16(bytes);
         scan(blob, text, blobPaths.length > 0 && blobPaths.every((path) => NOTICE_FILE.test(path)));
         if (isSpineExport(bytes, text, blobPaths)) report('Spine export', blob);
         // What cannot be searched, or not completely, needs a person to vouch for it.
@@ -432,15 +480,29 @@ function main([ref = 'refs/heads/main'], workDir) {
         }
     }
 
-    // Waivers cover the content of their own blob only. One that has no effect is an error, because the
-    // numbers in it may have shifted.
-    const isWaived = ({ rule, doc }) => doc.kind === 'blob' && allowed.get(doc.id)?.waived.includes(rule);
+    // Waivers cover the content of their own blob only. Denied terms in text are never a coincidence.
+    const isWaived = ({ rule, doc }) =>
+        doc.kind === 'blob' && allowed.get(doc.id)?.waived.includes(rule) && (rule === 'email' || doc.isBinary);
     const used = new Set(findings.filter(isWaived).map(({ rule, doc }) => `${doc.id} ${rule}`));
+    const listId = allowed.size > 0 ? gitText('rev-parse', `${commit}:${ALLOW_FILE}`) : '';
+    // The list itself may break a rule, and then its text must not be printed.
+    const isPrintable = blobs.get(listId)?.isText && !findings.some(({ doc }) => doc.id === listId);
     findings = findings.filter((finding) => !isWaived(finding));
-    for (const [id, { file, waived, line }] of allowed) {
+    const waivers = [];
+    for (const [id, { file, waived, reason, line }] of allowed) {
         const doc = { kind: 'entry' };
-        if (!blobs.get(id)?.paths.has(file)) report('file name that this content never had', doc, line);
-        if (!waived.every((rule) => used.has(`${id} ${rule}`))) report('waived rule that is not broken', doc, line);
+        const blob = blobs.get(id);
+        if (!blob?.paths.has(file)) report('file name that this content never had', doc, line);
+        for (const rule of waived) {
+            if (used.has(`${id} ${rule}`)) {
+                waivers.push(isPrintable ? `${file}: ${rule} - ${reason}` : `${ALLOW_FILE}:${line}: ${rule}`);
+            } else if (rule !== 'email' && blob?.isBinary === false) {
+                report('denylist waived for a text file', doc, line);
+            } else {
+                // The line numbers of the denylist may have shifted.
+                report('waived rule that is not broken', doc, line);
+            }
+        }
     }
 
     // A path that breaks a rule is not printed either.
@@ -459,7 +521,7 @@ function main([ref = 'refs/heads/main'], workDir) {
 
     const total = `${commits.length} commits, ${blobs.size} files and ${paths.length} paths`;
     console.log(`Checked ${total} of ${commit.slice(0, 10)}, root ${roots[0].slice(0, 10)}.`);
-    if (used.size > 0) console.log(`Rules waived in ${ALLOW_FILE}: ${used.size}.`);
+    if (waivers.length > 0) console.log(`\nRules waived in ${ALLOW_FILE}:\n  ${waivers.join('\n  ')}`);
 
     const failures = new Set(findings.map(({ rule, doc, line }) => `  ${rule}: ${describe(doc, line)}`));
     if (failures.size === 0) {
