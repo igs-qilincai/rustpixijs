@@ -95,9 +95,9 @@ Renderer::render    reads InstructionSet::pending, uploads what is new, divides 
 - **Children:** `EmitContext::child` inserts one. Those that were not inserted follow after the view. This is so for
   every view, also for those that do not expect any: `View::accepts_children` only decides whether the scene warns.
   `RenderLayer` is the only kind of node that refuses them.
-- **Masks:** a `Sprite` as an alpha mask works with its texture alone. It masks even if it is not renderable, culled or in
-  a hidden container, and its tint, its alpha and its children do not count. All other masks consist of what can be seen
-  of them. If a mask is hidden itself with `Scene::set_visible`, a sprite does not mask at all, or cuts out its area if
+- **Masks:** a `Sprite` as an alpha mask works with its texture alone. It masks even if it is not renderable, culled or
+  in a hidden container, and its tint, its alpha and its children do not count. All other masks consist of what can be
+  seen of them. If a mask is hidden itself with `Scene::set_visible`, a sprite does not mask at all, or cuts out its area if
   the mask is inverse.
 - **Sections** are nested. The core opens those for color masks, masks and filters around a node. Views can open
   polygon masks and isolated sections. Children cannot be inside of an isolated section, because its elements are drawn
@@ -243,12 +243,16 @@ application. Of culling, it has the `culled` flag of each node, but nothing sets
 ### Properties of the scene
 
 1. **One test changes scenes at random** and compares every frame with a new scene that has the same content:
-   `a_changed_scene_shows_the_same_as_a_new_one`. It takes 300 scenes in every run. After changes of the scene, it has to
-   pass with many more: `RPIXI_SEEDS=0..20000 cargo test --release -p rpixi-core --lib a_changed_scene`. A failure names
-   the seed.
-2. **Static scenes are not walked.** The cost of a frame depends on what changed, not on the number of nodes. @@FIGURES@@
-3. **Masks of another render group** are drawn in the right place, with transform, tint and alpha relative to the group of
-   the node that uses them. The same goes for nodes in layers.
+   `a_changed_scene_shows_the_same_as_a_new_one`. It takes 300 scenes in every run. After changes of the scene, it has
+   to pass with many more: `RPIXI_SEEDS=0..20000 cargo test --release -p rpixi-core --lib a_changed_scene`. A failure
+   names the seed.
+2. **Static scenes are not walked.** The cost of a frame depends on what changed, not on the number of nodes. In Chrome
+   on an Apple M4 Pro, 100,000 sprites take 0.0 ms if nothing changed, 0.07 ms if 1 % moved, 3.5 ms if all moved and
+   7 ms if 1 % was deleted and as many added. Another texture for 10,000 sprites takes 0.6 ms, or 1 ms if they keep
+   their size. These are the times of the changes and of `Scene::update`. To measure them again, run
+   `node tests/visual/run.mjs test --release -p rpixi-core --test scene_speed -- --include-ignored`.
+3. **Masks of another render group** are drawn in the right place, with transform, tint and alpha relative to the group
+   of the node that uses them. The same goes for nodes in layers.
 4. **`SceneError::TooDeep`** limits the nesting, so that no scene overflows the 1 MB stack of a browser. Renderers need
    the stack only for nested render groups, and there are at most `MAX_NESTED` of them.
 5. **Masks without a parent** are told `removed` when the last node that uses them is deleted or gets another mask.
