@@ -587,6 +587,7 @@ impl GroupGeometry {
         let range = batches.start as usize..batches.end as usize;
         let batches = self.batches.get(range).unwrap_or_default();
         let (mut format, mut stream, mut isolated) = (None, None, None);
+        let mut bound: Option<&wgpu::BindGroup> = None;
         if let Some(indices) = self.indices.get().filter(|_| !batches.is_empty()) {
             pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
         }
@@ -622,7 +623,10 @@ impl GroupGeometry {
                 pass.set_vertex_buffer(0, vertices.slice(..));
                 stream = Some(batch.stream);
             }
-            pass.set_bind_group(1, textures, &[]);
+            if bound != Some(textures) {
+                pass.set_bind_group(1, textures, &[]);
+                bound = Some(textures);
+            }
             pass.draw_indexed(batch.indices.clone(), 0, 0..1);
             stats.draw_calls += 1;
             stats.elements += batch.elements;

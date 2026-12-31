@@ -1,12 +1,14 @@
 //! Pipelines and bind groups of the batcher.
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 
 use rpixi_core::interface::Topology;
 
 use super::MAX_TEXTURES;
 use super::material::Materials;
 use crate::gpu::Gpu;
+use crate::hash::IdMap;
 use crate::registry::{TargetInfo, TextureBinding};
 use crate::shader::{Blend, GlobalUniforms};
 use crate::texture::BindingKey;
@@ -103,7 +105,7 @@ struct CachedBindGroup {
 #[derive(Default)]
 pub(crate) struct Pipelines {
     layouts: Option<Layouts>,
-    pipelines: HashMap<(BatchFormat, TargetFormat), wgpu::RenderPipeline>,
+    pipelines: IdMap<(BatchFormat, TargetFormat), wgpu::RenderPipeline>,
     /// Batches with the same textures share a bind group.
     bind_groups: HashMap<Vec<BindingKey>, CachedBindGroup>,
     /// Counts the calls of [`Pipelines::release_bind_groups`].
@@ -194,18 +196,19 @@ impl Pipelines {
         batch: &BatchFormat,
         target: &TargetFormat,
     ) -> Option<&wgpu::RenderPipeline> {
-        let key = (*batch, *target);
-        // Borrowing the entry and returning early at once is beyond the borrow checker.
-        if !self.pipelines.contains_key(&key) {
-            let pipeline = self.create(gpu, materials, batch, target)?;
-            self.pipelines.insert(key, pipeline);
+        match self.pipelines.entry((*batch, *target)) {
+            Entry::Occupied(known) => Some(known.into_mut()),
+            Entry::Vacant(new) => {
+                let layouts = self.layouts.get_or_insert_with(|| Layouts::new(gpu));
+                let pipeline = Self::create(gpu, layouts, materials, batch, target)?;
+                Some(new.insert(pipeline))
+            }
         }
-        self.pipelines.get(&key)
     }
 
     fn create(
-        &mut self,
         gpu: &Gpu,
+        layouts: &Layouts,
         materials: &mut Materials,
         batch: &BatchFormat,
         target: &TargetFormat,
@@ -215,7 +218,7 @@ impl Pipelines {
         let topology = primitive_topology(batch.topology);
         let blendable = wgpu::TextureFormatFeatureFlags::BLENDABLE;
         let can_blend = gpu.format_features(target.format).flags.contains(blendable);
-        let layout = &self.layouts(gpu).pipelines[usize::from(batch.many)];
+        let layout = &layouts.pipelines[usize::from(batch.many)];
         Some(
             gpu.device()
                 .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
