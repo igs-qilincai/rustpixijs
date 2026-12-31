@@ -412,6 +412,38 @@ async fn filters_only_change_their_area(backend: Backends) {
     }
 }
 
+/// As in PixiJS, filters are left out if their area is empty or outside of the target, but the content is drawn. It
+/// can be somewhere else, because the area can be set by hand.
+async fn filters_without_an_area_are_left_out(backend: Backends) {
+    let mut stage = Stage::new(backend).await;
+    let extensions = stage.renderer.extensions();
+    extensions.add_filter(ID, Show::new("texel.grba"));
+    let filter = Filter::new(FilterProgram::Pipe {
+        pipe: ID,
+        parameters: Payload::new(0.0_f32),
+    });
+    let node = stage.builder.node();
+    for (bounds, expected) in [
+        (Bounds::new(0.0, 0.0, 2.0, 1.0), "GG."),
+        (Bounds::new(0.0, 0.0, 0.0, 1.0), "RR."),
+        (Bounds::default(), "RR."),
+        (Bounds::new(-9.0, 0.0, -5.0, 1.0), "RR."),
+        (Bounds::new(5.0, 0.0, 9.0, 1.0), "RR."),
+    ] {
+        stage.write(|writer| {
+            writer.begin_node(node);
+            let filters = [filter.clone()].into();
+            writer.begin_section(SectionKind::Filter { filters })?;
+            writer.element(&colored(0, [0.0, 0.0, 2.0, 1.0], OPAQUE_RED))?;
+            writer.end_section()
+        });
+        let set = &mut stage.root().instructions;
+        let (index, _) = set.sections_with_index().next().unwrap();
+        set.set_section_bounds(index, bounds.clone(), Bounds::default());
+        assert_eq!(rows(&stage.capture(3, 1).await), [expected], "{bounds:?}");
+    }
+}
+
 /// A filter divides what is around it into two passes, both of which begin with the mask that applies there.
 async fn color_masks_can_contain_filters(backend: Backends) {
     let mut stage = Stage::new(backend).await;
@@ -495,5 +527,6 @@ on_all_backends!(
     mistakes_in_shaders_are_errors,
     filters_get_the_content_of_their_section,
     filters_only_change_their_area,
+    filters_without_an_area_are_left_out,
     offsets_push_slopes_away,
 );

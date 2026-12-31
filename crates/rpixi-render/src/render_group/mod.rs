@@ -715,10 +715,8 @@ impl Plan {
                 }
                 let padding: f32 = usable.map(|filter: &Filter| filter.padding).sum();
                 let transform = walk.content_transform();
+                // PixiJS leaves out such filters, but not their content.
                 if !self.open_part(ctx, &section.bounds, padding, &transform)? {
-                    if let Some(walk) = self.walks.last_mut() {
-                        walk.skip = Some(Instruction::End(index));
-                    }
                     return Ok(Closing::Nothing);
                 }
                 Ok(Closing::Filter)
