@@ -10,15 +10,12 @@ use crate::graphics::affine::Vertex;
 const MOST_EFFORT: f64 = (1_u64 << 40) as f64;
 /// For comparing two edges
 const PAIR_EFFORT: f64 = 1024.0;
-/// For each hole and point, because the way from a hole to the outline is searched among all points, once by `Holes` and
-/// once by earcut
-const HOLE_EFFORT: f64 = 2048.0;
 /// For each pair of points of a polygon without crossings, because there can be many points near each ear
 const SIMPLE_EFFORT: f64 = 64.0;
 /// For each pair of points as soon as there is a crossing, which can leave half of the points without an ear
 const CROSSED_EFFORT: f64 = 128.0;
 /// For each pair of points and each crossing. The ways to a hole and back count like one each, because those to many
-/// holes can be so close to each other that there are no ears either.
+/// holes can be so close to each other that there are no ears either. That is also more than it takes to find them.
 const CROSSING_EFFORT: f64 = 4.0;
 /// Polygons with fewer points are divided faster than checked.
 const SMALL: usize = 64;
@@ -66,12 +63,7 @@ impl Effort {
         if points.len() <= SMALL {
             return true;
         }
-        let count = points.len() as f64;
-        let effort = HOLE_EFFORT * count * holes.len() as f64;
-        let is_allowed = effort <= self.left && {
-            self.left -= effort;
-            self.use_crossings(points, holes, count * count)
-        };
+        let is_allowed = self.use_crossings(points, holes);
         if !is_allowed && !self.has_warned {
             self.has_warned = true;
             log::warn!("a polygon with too many points or crossings was left out");
@@ -80,7 +72,8 @@ impl Effort {
     }
 
     /// Finds the pairs of edges that cross or touch each other. Returns `false` if they need more than what is left.
-    fn use_crossings(&mut self, points: &[Vertex], holes: &[u32], effort: f64) -> bool {
+    fn use_crossings(&mut self, points: &[Vertex], holes: &[u32]) -> bool {
+        let point_pairs = (points.len() as f64).powi(2);
         let unknown = self.collect_edges(points, holes) + 2 * holes.len() as u32;
         self.crossings.clear();
         self.crossings.resize(self.edges.len(), 0);
@@ -88,7 +81,7 @@ impl Effort {
         let (mut pairs, mut most) = (0_u32, 0);
         // A single edge that crosses many others is no problem. Charts often end with one along their base line.
         let needed = |pairs: u32, most: u32| {
-            effort
+            point_pairs
                 * match pairs + unknown {
                     0 => SIMPLE_EFFORT,
                     all => CROSSED_EFFORT + CROSSING_EFFORT * f64::from(all - most),
