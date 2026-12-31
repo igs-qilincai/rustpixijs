@@ -66,6 +66,9 @@ pub enum SceneError {
     NoChildrenAllowed(NodeId),
     #[error("{0:?} would be inside of itself")]
     Cycle(NodeId),
+    /// The limit is up to the scene, whose walk over the tree may be recursive.
+    #[error("{0:?} would be nested too deeply")]
+    TooDeep(NodeId),
 }
 
 /// Something that went wrong during a frame. The frame goes on without the part concerned.
