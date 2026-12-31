@@ -227,8 +227,9 @@ They are in `DEVIATIONS.md`.
 
 ## The renderer
 
-`rpixi-render/src/registry.rs` belongs to line (b), which may change all of it. Other lines only write pipes, filters
-and materials against it, from W3 on. The signatures are complete as far as known:
+`rpixi-render/src/registry.rs` belongs to line (b). `CustomPipe`, `FilterPipe` and the contexts that they get are final,
+see "What is final": they can get more fields and methods, but what is there stays. Line (b) may change the rest.
+Other lines only write pipes, filters and materials against it, from W3 on:
 
 - **Textures:** `PipeContext::texture` returns the view and the sampler for a `TextureId`, `PipeContext::scratch` a
   texture for intermediate results. Line (b) implements `TextureProvider` for both, or replaces the trait with its own

@@ -133,6 +133,34 @@ Every deviation is listed here and confirmed in review.
   the first.
 - **Ported test:** none covers this. The tests in `crates/rpixi/src/events` do.
 
+## One ticker for each application
+
+- **Upstream:** `Ticker.shared` and `Ticker.system` exist beside the ticker of an application, and `new Ticker()` makes
+  more of them (`src/ticker/Ticker.ts`). Drawing the stage is one of the callbacks that `count` counts.
+- **rpixi:** only an application has a ticker, because its callbacks get the `Context` of that application.
+  `Ticker::count` leaves out the drawing. A second speed or a pause of its own takes a factor in the callback.
+- **Example:** animated sprites that upstream adds to `Ticker.shared` stop with the application in rpixi.
+- **Ported test:** in `src/ticker/__tests__/Ticker.test.ts`, "should be available" is left out, and the cases that destroy
+  a ticker end the application instead.
+
+## Limits of the ticker
+
+- **Upstream:** `minFPS` and `maxFPS` push each other. If rounding gets in between, their setters call each other until
+  the stack overflows (`src/ticker/Ticker.ts`).
+- **rpixi:** the second value counts for both.
+- **Example:** `maxFPS = 20` and then `minFPS = 21` throws a `RangeError` upstream. In rpixi, both are 21.
+- **Ported test:** none covers this. The tests in `crates/rpixi/tests/app/ticker.rs` do.
+
+## Callbacks of the ticker that run once and remove themselves
+
+- **Upstream:** such a callback is taken out of the list twice, and the one after it loses its place: once that one is
+  removed as well, callbacks after it do not run any more (`emit` in `src/ticker/TickerListener.ts`).
+- **rpixi:** nothing happens to the others.
+- **Example:** `addOnce(a)`, `add(b)` and `add(c)`, where `a` calls `remove(a)`. If `b` is removed later, upstream calls
+  `c` only once more.
+- **Ported test:** none covers this. `a_callback_that_removes_itself_does_not_hide_the_next_one` in
+  `crates/rpixi/tests/app/ticker.rs` is close to it.
+
 ## Depth of the scene
 
 - **Upstream:** has no limit. Drawing about 5,100 nested containers overflows the stack of JavaScript.
