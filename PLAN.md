@@ -1,6 +1,6 @@
 # rpixi：以 Rust 重寫 PixiJS 的實作計畫
 
-狀態：v14 草案（上游 demo 的 WGSL 錯誤），待複核
+狀態：v14，已通過子代理複核（2026-12-31）
 基準版本：PixiJS 8.24.0（tag `v8.24.0`，MIT）
 工具鏈：Rust 1.101.0，targets `aarch64-apple-darwin`、`wasm32-unknown-unknown`
 鎖定版本：wgpu 31.0.1、winit 0.30.13（不用 0.31 beta）、accesskit_winit 0.34.3、cosmic-text 0.19.0、earcut 0.4.13
@@ -186,9 +186,9 @@ rpixi 端放在 `examples/demos/**`，每個 demo 一個模組，同一份程式
 後端：外層一律覆寫 `preference`，並以 renderer 回報的實際後端為準，不符即失敗。下列 8 個的 P-GPU 為 `unsupported`：`filters_custom-shader_glsl`、`filters_custom_interactive_blending`、`mesh_custom_texture_uv`、`mesh_shared-shader`、`mesh_shared-geometry`、`mesh_multipass_shader_effects`、`mesh_shader-toy`、`three_basic-integration`。它們的 R-GPU 與 R-N 改與 P-GL 比對畫面；R-GPU 的性能照量並列出，但不計入 WebGPU 的統計。
 
 上游有 12 個 demo 的 WGSL 本身有誤，在 WebGPU 無法正確顯示（官網預設 WebGL，所以平常看不到）：共用 `setup` 的 11 個，`DustMotesFilter` 的 uniform 變數名與資源鍵不符；`mesh_custom_shader_geometry`，同一檔內兩個進入點同名。外層只在 WebGPU 時對它們套用最小修正：
-- 只更名，不改任何計算；「原字串 → 新字串」記在 `tests/demos.toml`，原字串出現次數不符即失敗。
+- 只更名，不改任何計算（含 JS 端對應的 `entryPoint` 字串）；「原字串 → 新字串」記在 `tests/demos.toml`，原字串出現次數不符即失敗。
 - 修正後的 P-GPU 須與逐字執行的 P-GL 通過下方的比對門檻，並保留一項測試，證明不修正時 WebGPU 確實報錯。
-- 報告註明這些格子非逐字執行，以及原始版本在 WebGPU 無法正確顯示。
+- 這些格子仍記為 `run`，另加 `patched` 標記，性能統計照常計入，並另列排除它們後的結果。報告與 `benchmarks/DEMOS.md` 註明非逐字執行、改了哪些字串，以及錯誤在 demo 的 shader，不在 PixiJS 引擎。
 - 其他 demo 若發現同類錯誤，逐筆由主 session 核可。
 
 除上述修正外，PixiJS 端逐字執行上游原始檔，只在外層（`tests/demos/**`）接管下列項目：
@@ -290,7 +290,7 @@ Spine 相關介面依 `rpixi-spine/EVALUATION.md` 的需求凍結。
 
 W2-D 的完成條件：
 - 清單與功能缺口齊全，每個 demo 的每一格都有預定狀態。
-- PixiJS 端所有 `run` 的格子通過決定性驗收；並排檢視頁可用。
+- PixiJS 端所有 `run` 的格子通過決定性驗收，執行期間沒有 WebGPU 驗證錯誤，且畫面不是空白；並排檢視頁可用。
 - 記錄每一步中 GSAP 更新與 PixiJS 繪製的先後，供 rpixi 端照同樣順序執行。
 - `examples/demos` 為單一 crate，每個 demo 的空模組都已登記，之後各線不改登記檔。
 
