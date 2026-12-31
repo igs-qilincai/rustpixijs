@@ -365,8 +365,9 @@ impl WgpuRenderer {
     ) -> Result<TextureId, RenderError> {
         let region = options.region;
         let resolution = valid(options.resolution);
-        // Cuts off the fraction of the size in pixels like PixiJS does.
-        let pixels = |length: f32| (length.max(1.0 / resolution) * resolution + 1e-3) as u32;
+        // PixiJS cuts off the fraction of the size in units and rounds what this means in pixels.
+        let pixels =
+            |length: f32| to_pixels(length.max(1.0 / resolution).trunc(), resolution).max(1);
         let (width, height) = (pixels(region.width), pixels(region.height));
         let max = self.gpu.max_texture_size();
         let error = RenderError::Size { width, height };

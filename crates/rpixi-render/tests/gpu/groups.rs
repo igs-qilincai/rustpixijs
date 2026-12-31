@@ -345,6 +345,27 @@ async fn regions_become_textures(backend: Backends) {
     assert_eq!((descriptor.width, descriptor.height), (4, 2));
     assert_eq!(descriptor.resolution, 2.0);
 
+    // The size is cut off in units, and then rounded in pixels.
+    for (size, resolution, expected) in [
+        ([19.0, 10.0], 0.5, (10, 5)),
+        ([10.6, 9.99], 1.0, (10, 9)),
+        ([10.6, 9.99], 2.0, (20, 18)),
+        ([3.0, 5.0], 1.5, (5, 8)),
+        ([0.4, 1.0], 2.0, (1, 2)),
+        ([2.0, 40.0], 0.1, (1, 4)),
+    ] {
+        let options = GenerateTextureOptions {
+            resolution,
+            ..GenerateTextureOptions::new(Rectangle::new(0.0, 0.0, size[0], size[1]))
+        };
+        let mut frame = stage.builder.frame();
+        let id = stage.renderer.generate_texture(&mut frame, &options);
+        let descriptor = stage.builder.textures.get(id.unwrap()).unwrap();
+        let descriptor = descriptor.descriptor();
+        let pixels = (descriptor.width, descriptor.height);
+        assert_eq!(pixels, expected, "{size:?} {resolution}");
+    }
+
     // Nothing at all still makes a pixel, but too much is an error and leaves no texture behind.
     let count = stage.builder.textures.len();
     let empty = GenerateTextureOptions::new(Rectangle::new(0.0, 0.0, 0.0, 0.0));
