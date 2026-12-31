@@ -66,6 +66,11 @@ owner of a milestone writes its scenes, all inside `scenes/<milestone>/`:
 `cx.assets.load` reads from upstream's `tests/visual/assets`, `cx.assets.load_upstream` from anywhere
 in the checkout except the reference pictures. Embed files of our own, such as fonts, with `include_bytes!`.
 
+Browsers convert a PNG with a `gAMA` chunk to sRGB when they load it, so the image loader has to do the same,
+before it multiplies by alpha. An `sRGB` chunk overrides `gAMA`. In the visual assets this only matters for
+`blurredCircle.png`, whose gamma is 0.55: its green of 16 is 26 in the references and 19 in Chrome 159. Without
+the conversion `nested-mask` and `non-premultiplied-alpha` fail.
+
 A scene of our own that has no upstream counterpart goes into `scenes/<milestone>/extra.toml`. It has the
 format of `scenes.toml` without `source`, uses `baseline = "self"` and needs a `reason`.
 

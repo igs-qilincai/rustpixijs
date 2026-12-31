@@ -50,11 +50,15 @@ const RAISED_LIMIT: [(&str, u32); 2] = [("cube-texture", 650), ("multiple-render
 
 /// Strict limits that were settled by what PixiJS 8.24.0 really draws, because the reference shows
 /// something else: tolerance and pixels. The entries explain it.
-const CALIBRATED: [(&str, u8, u32); 4] = [
+const CALIBRATED: [(&str, u8, u32); 8] = [
     ("ktx", 16, 100),
     ("cached-containers-advanced-blend-modes", 16, 250),
     ("clip-to-viewport", 32, 100),
+    ("graphics-fill-texture-frame", 12, 100),
     ("graphics-fill-texture-rotated-frame", 32, 100),
+    ("graphics-svg-gradient", 16, 100),
+    ("nested-mask", 8, 100),
+    ("non-premultiplied-alpha", 8, 100),
 ];
 
 /// Strict limits below the default number of pixels, without which more shapes could be missing.

@@ -972,7 +972,9 @@ needs = "texture frame, Graphics texture fill in local space with a matrix"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
-note = "128x128 test texture is drawn with Canvas 2D: rects plus one 45-degree antialiased 4-px line, magnified 2.5x; reproduce as raw RGBA. Local space maps the whole source, not the frame. The line is antialiased differently on every machine: 8.24.0 is 540 pixels off by more than 4 levels, and 32 by more than 12."
+strict = { tolerance = 12, max_diff = 100 }
+reason = "Canvas 2D antialiases the diagonal line of the test texture differently on every machine: 8.24.0 is 540 pixels off by more than 4 levels, and 32 by more than 12."
+note = "128x128 test texture is drawn with Canvas 2D: rects plus one 45-degree antialiased 4-px line, magnified 2.5x; reproduce as raw RGBA. Local space maps the whole source, not the frame"
 
 [[scene]]
 id = "graphics-fill-texture-global"
@@ -1698,7 +1700,8 @@ needs = "SVG string parsing, linearGradient fills and strokes, style attribute"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
-note = "The reference spreads the gradient of the stroke over the path, 8.24.0 over the path and the width of the stroke. It is 2,079 pixels off by more than 4 levels, and none by more than 16."
+strict = { tolerance = 16, max_diff = 100 }
+reason = "The reference spreads the gradient of the stroke over the path, 8.24.0 over the path and the width of the stroke. It is 2,079 pixels off by more than 4 levels, and none by more than 16."
 
 [[scene]]
 id = "graphics-svg-graphics-context"
@@ -1836,7 +1839,9 @@ needs = "Sprite, jpg loading, nested Graphics stencil masks"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
-note = "The file is called profile-abel@0.5x.jpg (64x64 pixels shown at 128x128). The resolver that reads @0.5x is due in M5, so pass the resolution 0.5 explicitly. blurredCircle.png has a gamma of 0.55, which browsers apply when they load it, each version a little differently: 8.24.0 in Chrome 159 is 910 pixels off by more than 4 levels, and none by more than 8."
+strict = { tolerance = 8, max_diff = 100 }
+reason = "Browsers apply the gamma of blurredCircle.png, each version a little differently: 8.24.0 in Chrome 159 is 910 pixels off by more than 4 levels, and none by more than 8."
+note = "The file is called profile-abel@0.5x.jpg (64x64 pixels shown at 128x128). The resolver that reads @0.5x is due in M5, so pass the resolution 0.5 explicitly. The PNG loader has to apply gAMA, see README.md."
 
 [[scene]]
 id = "stencil-inverse-mask"
@@ -2919,8 +2924,9 @@ backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 reference = { webgl2 = "webgpu" }
 max_diff = 100
-reason = "The webgl2 picture is wrong: the color is multiplied by alpha twice, which leaves a dark rim around the circle."
-note = "Needs the non-premultiplied variant of the normal blend mode. The PNG has a gamma of 0.55, which browsers apply when they load it, each version a little differently: 8.24.0 in Chrome 159 is 8,169 pixels off by more than 4 levels, and none by more than 8."
+strict = { tolerance = 8, max_diff = 100 }
+reason = "The webgl2 picture is wrong: the color is multiplied by alpha twice, which leaves a dark rim around the circle. Browsers apply the gamma of blurredCircle.png, each version a little differently: 8.24.0 in Chrome 159 is 8,169 pixels off by more than 4 levels, and none by more than 8."
+note = "Needs the non-premultiplied variant of the normal blend mode. The PNG loader has to apply gAMA, see README.md."
 
 [[scene]]
 id = "premultiplied-alpha"
