@@ -87,6 +87,52 @@ pub fn jpeg_with_first(jpeg: &[u8], segment: &[u8]) -> Vec<u8> {
     [&jpeg[..2], segment, &jpeg[first_segment_end(jpeg)..]].concat()
 }
 
+/// A JPEG file with 8 x 8 pixels that have the same amounts of cyan, magenta, yellow and black ink.
+pub fn cmyk_jpeg(inks: [u8; 4], segments: &[Vec<u8>]) -> Vec<u8> {
+    let components = [1, 2, 3, 4].map(|id| [id, 0x11, 0]).concat();
+    // Differences have 0 to 8 bits, whose number takes 4 bits. All else is the end of the block, a zero.
+    let [mut differences, mut rest] = [[0; 17]; 2];
+    [differences[4], rest[0], rest[1]] = [9, 0x10, 1];
+    let mut bits = String::new();
+    for ink in inks {
+        // The files say how much ink is missing.
+        let value = 127 - i32::from(ink);
+        let size = (32 - value.abs().leading_zeros()) as usize;
+        let code = if value < 0 {
+            value + (1 << size) - 1
+        } else {
+            value
+        };
+        bits += &format!("{size:04b}");
+        if size > 0 {
+            bits += &format!("{code:0size$b}");
+        }
+        bits += "0";
+    }
+    let mut file = [&[0xff, 0xd8][..], &adobe_segment(0), &segments.concat()].concat();
+    file.extend(segment(0xdb, &[&[0][..], &[8; 64]].concat()));
+    file.extend(segment(
+        0xc0,
+        &[&[8, 0, 8, 0, 8, 4], &components[..]].concat(),
+    ));
+    file.extend(segment(
+        0xc4,
+        &[&differences[..], &[0, 1, 2, 3, 4, 5, 6, 7, 8]].concat(),
+    ));
+    file.extend(segment(0xc4, &[&rest[..], &[0]].concat()));
+    file.extend(segment(0xda, &[4, 1, 0, 2, 0, 3, 0, 4, 0, 0, 63, 0]));
+    for byte in bits.as_bytes().chunks(8) {
+        let byte = format!("{:1<8}", str::from_utf8(byte).unwrap());
+        let byte = u8::from_str_radix(&byte, 2).unwrap();
+        file.push(byte);
+        if byte == 0xff {
+            file.push(0);
+        }
+    }
+    file.extend([0xff, 0xd9]);
+    file
+}
+
 fn first_segment_end(jpeg: &[u8]) -> usize {
     assert!(matches!(jpeg[..4], [0xff, 0xd8, 0xff, 0xe0 | 0xee]));
     4 + usize::from(u16::from_be_bytes([jpeg[4], jpeg[5]]))

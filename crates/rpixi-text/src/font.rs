@@ -569,8 +569,16 @@ mod tests {
         };
         let removed = open(&mut fonts, bold);
         assert!(removed.upgrade().is_some());
+        for id in [regular, bold] {
+            fonts.ink_bounds.insert((id, 400, 1), None);
+        }
         fonts.remove(bold);
         assert!(removed.upgrade().is_none());
         assert!(open(&mut fonts, regular).upgrade().is_some());
+        // The database holds the file.
+        assert_eq!(fonts.system.db().len(), 1);
+        assert_eq!(fonts.ink_bounds.len(), 1);
+        assert!(fonts.ink_bounds.contains_key(&(regular, 400, 1)));
+        assert_eq!(fonts.system.locale(), "en-US");
     }
 }

@@ -118,3 +118,33 @@ pub(super) fn decode(bytes: &[u8], limits: AssetLimits) -> Result<ImageData, Ass
         ))),
     }
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn images_need_their_feature() {
+        for (format, bytes) in [
+            (
+                ImageFormat::Png,
+                &include_bytes!("../../../tests/fixtures/swatch.png")[..],
+            ),
+            (
+                ImageFormat::Jpeg,
+                include_bytes!("../../../tests/fixtures/photo.jpg"),
+            ),
+            (
+                ImageFormat::Webp,
+                include_bytes!("../../../tests/fixtures/photo.webp"),
+            ),
+            (ImageFormat::Avif, include_bytes!("../platform/tiny.avif")),
+        ] {
+            let result = decode(bytes, AssetLimits::default());
+            assert_eq!(result.is_ok(), can_decode(format), "{format:?}");
+            if let Err(error) = result {
+                assert!(matches!(error, AssetError::Unsupported(_)), "{error}");
+            }
+        }
+    }
+}

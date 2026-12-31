@@ -40,6 +40,10 @@ $is_macos || [[ -d ${RPIXI_REFERENCE_DIR:-reference}/pixijs ]] || has_reference=
 step cargo fmt --check
 step single_version skrifa read-fonts font-types
 step cargo clippy --locked --workspace --all-targets -- -D warnings
+# What a build without some features does only shows in its own tests.
+step cargo test --locked -p rpixi --lib --no-default-features --features webgpu,webgl,woff
+step cargo test --locked -p rpixi --test assets --no-default-features \
+    --features webgpu,webgl,text,png,jpeg,webp -- fonts
 if $has_reference; then
     step cargo test --locked --workspace
     step node tests/visual/run.mjs check

@@ -123,12 +123,9 @@ fn read(candidates: &[PathBuf], limits: AssetLimits) -> Result<Vec<u8>, AssetErr
             Err(_) => continue,
         };
         limits.check_file(length)?;
-        let mut bytes = Vec::with_capacity(length as usize);
-        File::open(path)
-            .and_then(|file| read_up_to(limits, file, &mut bytes))
-            .map_err(|error| io_error(path, &error))?;
-        limits.check_file(bytes.len() as u64)?;
-        return Ok(bytes);
+        let bytes = Vec::with_capacity(length as usize);
+        let file = File::open(path).map_err(|error| io_error(path, &error))?;
+        return read_all(path, file, bytes, limits);
     }
     let name = candidates.first().map(|path| path.display().to_string());
     Err(AssetError::NotFound(
@@ -137,9 +134,17 @@ fn read(candidates: &[PathBuf], limits: AssetLimits) -> Result<Vec<u8>, AssetErr
 }
 
 /// The file may grow while it is read. One byte more than allowed is enough to notice that.
-fn read_up_to(limits: AssetLimits, file: impl Read, bytes: &mut Vec<u8>) -> std::io::Result<usize> {
+fn read_all(
+    path: &Path,
+    file: impl Read,
+    mut bytes: Vec<u8>,
+    limits: AssetLimits,
+) -> Result<Vec<u8>, AssetError> {
     file.take(limits.file_bytes.saturating_add(1))
-        .read_to_end(bytes)
+        .read_to_end(&mut bytes)
+        .map_err(|error| io_error(path, &error))?;
+    limits.check_file(bytes.len() as u64)?;
+    Ok(bytes)
 }
 
 fn io_error(path: &Path, error: &std::io::Error) -> AssetError {
@@ -270,8 +275,10 @@ mod tests {
             file_bytes: 10,
             ..AssetLimits::default()
         };
-        let mut bytes = Vec::new();
-        read_up_to(limits, std::io::repeat(1), &mut bytes).unwrap();
-        assert!(limits.check_file(bytes.len() as u64).is_err());
+        let read = |file: &mut dyn Read| read_all(Path::new("a"), file, Vec::new(), limits);
+        assert_eq!(read(&mut &[1; 10][..]).unwrap(), [1; 10]);
+        let mut file = std::io::repeat(1).take(1000);
+        assert!(matches!(read(&mut file), Err(AssetError::TooLarge { .. })));
+        assert_eq!(file.limit(), 1000 - 11);
     }
 }

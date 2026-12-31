@@ -208,3 +208,32 @@ impl Shared {
         }));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use rpixi_core::interface::TextureDescriptor;
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
+
+    use super::*;
+    use crate::assets::Assets;
+
+    #[test]
+    fn destroyed_textures_are_remembered_as_long_as_a_task_may_hold_them() {
+        let assets = Assets::new();
+        let shared = &assets.0.shared;
+        let mut textures = TextureLibrary::default();
+        let descriptor = TextureDescriptor::new(1, 1);
+        let id = textures.create(descriptor, vec![0; 4]).unwrap();
+        shared.origins.borrow_mut().insert(id, "a.png".to_owned());
+        shared.forget_destroyed(&textures);
+        textures.destroy(id);
+        let (_completer, never) = Promise::<()>::new();
+        shared.tasks.spawn(never);
+        shared.forget_destroyed(&textures);
+        assert!(shared.lost.borrow().contains(&id));
+        shared.tasks.clear();
+        shared.forget_destroyed(&textures);
+        assert!(shared.lost.borrow().is_empty());
+    }
+}

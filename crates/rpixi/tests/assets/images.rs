@@ -8,8 +8,8 @@ use rpixi::assets::{AssetError, Assets, ImageData, ImageFormat};
 use wasm_bindgen_test::wasm_bindgen_test as async_test;
 
 use crate::files::{
-    adobe_segment, chunk, cmyk_profile, exif, gray_profile, icc_chunk, icc_segment, jpeg_with,
-    jpeg_with_first, png, png_with, rgb_profile, segment, webp_with_icc,
+    adobe_segment, chunk, cmyk_jpeg, cmyk_profile, exif, gray_profile, icc_chunk, icc_segment,
+    jpeg_with, jpeg_with_first, png, png_with, rgb_profile, segment, webp_with_icc,
 };
 
 /// The first column and row, the last ones and some between, as far as the image is large enough.
@@ -169,6 +169,33 @@ async fn colors_are_those_of_chrome() {
     assert!(problems.is_empty(), "\n{}", problems.join("\n"));
 }
 
+/// Browsers add black to the other inks, and only then use the profile.
+#[async_test]
+async fn black_ink_makes_the_others_darker() {
+    let profile = icc_segment(&cmyk_profile());
+    let mut problems = Vec::new();
+    for (inks, plain, converted) in [
+        ([0, 0, 0, 0], [255, 255, 255], [240, 240, 240]),
+        ([0, 0, 0, 77], [178, 178, 178], [192, 165, 155]),
+        ([77, 77, 77, 0], [178, 178, 178], [192, 165, 155]),
+        ([200, 40, 10, 90], [35, 139, 158], [104, 114, 131]),
+        ([20, 60, 120, 180], [69, 57, 39], [140, 77, 44]),
+        ([0, 0, 0, 255], [0, 0, 0], [113, 44, 21]),
+    ] {
+        for (segments, expected) in [(&[][..], plain), (&[profile.clone()][..], converted)] {
+            let image = decode(cmyk_jpeg(inks, segments), false).await;
+            assert_eq!((image.width, image.height), (8, 8));
+            let actual = &image.pixels[..4];
+            assert_eq!(image.pixels, actual.repeat(64));
+            let is_close = |(a, b): (&u8, u8)| a.abs_diff(b) <= 3;
+            if actual[3] != 255 || !actual[..3].iter().zip(expected).all(is_close) {
+                problems.push(format!("{inks:?}: {actual:?} instead of {expected:?}"));
+            }
+        }
+    }
+    assert!(problems.is_empty(), "\n{}", problems.join("\n"));
+}
+
 /// Browsers ignore profiles for other kinds of colors, except those for RGB in gray images.
 #[async_test]
 async fn unsuitable_color_profiles_are_ignored() {
@@ -219,7 +246,12 @@ async fn avif_is_recognized_by_each_of_its_brands() {
         assert_eq!(ImageFormat::detect(bytes), Some(ImageFormat::Avif));
         assert_eq!(ImageFormat::detect(&bytes[..11]), None);
     }
-    assert_eq!(ImageFormat::detect(&with_brand(b"avif", b"heic")), None);
+    let mut other = with_brand(b"avif", b"heic");
+    assert_eq!(ImageFormat::detect(&other), None);
+    // Neither the version nor what comes after the list is a brand.
+    other[12..16].copy_from_slice(b"avif");
+    other[brands..brands + 4].copy_from_slice(b"avif");
+    assert_eq!(ImageFormat::detect(&other), None);
     let assets = Assets::new();
     match assets.context().decode_image(general.into(), false).await {
         Ok(image) => assert_eq!((image.width, image.height), (2, 2)),

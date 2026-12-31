@@ -273,3 +273,43 @@ fn read_with_webgl(bitmap: &ImageBitmap, width: u32, height: u32) -> Option<Vec<
         is_read.then_some(pixels)
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use wasm_bindgen_test::wasm_bindgen_test;
+
+    use super::*;
+
+    fn picture(width: u32, height: u32) -> ImageBitmap {
+        let Canvas { canvas, context } = Canvas::new(width, height).unwrap();
+        context.set_fill_style_str("rgb(255 0 0 / 50%)");
+        context.fill_rect(0.0, 0.0, width.into(), height.into());
+        canvas.transfer_to_image_bitmap().unwrap()
+    }
+
+    #[wasm_bindgen_test]
+    fn one_canvas_reads_images_of_all_sizes() {
+        let canvas = Canvas::new(2, 2).unwrap();
+        for (width, height) in [(2, 2), (2, 9), (9, 2), (3, 3), (12, 12)] {
+            let pixels = canvas.read(&picture(width, height), width, height);
+            let expected = [255, 0, 0, 128].repeat((width * height) as usize);
+            assert_eq!(pixels.unwrap(), expected, "{width}x{height}");
+        }
+    }
+
+    /// Nothing says how long the content of a data URL is.
+    #[wasm_bindgen_test]
+    async fn the_size_counts_without_a_header() {
+        for (file_bytes, is_allowed) in [(10, true), (9, false)] {
+            let limits = AssetLimits {
+                file_bytes,
+                ..AssetLimits::default()
+            };
+            let result = WebPlatform::new().fetch("data:,0123456789", limits).await;
+            match result {
+                Ok(bytes) => assert!(is_allowed && *bytes == *b"0123456789"),
+                Err(error) => assert!(!is_allowed && matches!(error, AssetError::TooLarge { .. })),
+            }
+        }
+    }
+}

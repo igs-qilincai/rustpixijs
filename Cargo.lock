@@ -2340,6 +2340,7 @@ name = "rpixi"
 version = "0.1.0"
 dependencies = [
  "accesskit_winit",
+ "flate2",
  "image-webp",
  "indexmap",
  "js-sys",

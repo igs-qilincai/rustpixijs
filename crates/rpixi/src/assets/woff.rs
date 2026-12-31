@@ -22,6 +22,10 @@ pub(super) fn decompress(bytes: &[u8]) -> Result<Vec<u8>, super::AssetError> {
 
 #[cfg(feature = "woff")]
 mod decoder {
+    use std::error::Error;
+
+    use flate2::{Decompress, FlushDecompress, Status};
+
     use crate::assets::AssetError;
 
     /// The limit that wuff has for WOFF2.
@@ -40,12 +44,12 @@ mod decoder {
 
     /// The TTF, OTF or TTC file inside.
     ///
-    /// Before it is refused, a malicious WOFF2 file can take several hundred times its size in memory, see
-    /// `docs/DEVIATIONS.md`.
+    /// Before it is refused, a malicious WOFF2 file can take more than a thousand times its size in memory,
+    /// see `docs/DEVIATIONS.md`.
     pub fn decompress(bytes: &[u8]) -> Result<Vec<u8>, AssetError> {
         let font = if super::format(bytes) == Some("WOFF") {
             check_directory(bytes)?;
-            wuff::decompress_woff1(bytes)
+            wuff::decompress_woff1_with_custom_z(bytes, &mut inflate)
         } else {
             // wuff adds a position to this size, which can overflow with 32 bits.
             if number(bytes, 20)? as usize > bytes.len() {
@@ -54,6 +58,16 @@ mod decoder {
             wuff::decompress_woff2(bytes)
         };
         font.map_err(|_| damaged())
+    }
+
+    /// Unlike the function of wuff, this refuses tables that go on after `size` bytes, as browsers do.
+    fn inflate(bytes: &[u8], size: usize) -> Result<Vec<u8>, Box<dyn Error>> {
+        let mut table = Vec::with_capacity(size);
+        let mut stream = Decompress::new(true);
+        match stream.decompress_vec(bytes, &mut table, FlushDecompress::Finish)? {
+            Status::StreamEnd => Ok(table),
+            _ => Err("the size is wrong".into()),
+        }
     }
 
     /// wuff allocates whatever the table directory of a WOFF file asks for.
@@ -203,7 +217,7 @@ mod tests {
     #[test]
     fn sizes_that_are_not_true_are_errors() {
         assert!(decompress(&woff(&[(4, b"abcd"), (1000, ZEROS)])).is_ok());
-        for original in [0, 16, 1001, 1032 * 17, 1032 * 17 + 1, u32::MAX] {
+        for original in [0, 16, 500, 999, 1001, 1032 * 17, 1032 * 17 + 1, u32::MAX] {
             assert!(is_damaged(&woff(&[(original, ZEROS)])), "{original}");
         }
     }

@@ -17,7 +17,7 @@ text = ["rpixi-text/text"]
 # Text in fonts prepared as images.
 bitmap-text = ["rpixi-text/bitmap-text"]
 # Fonts in WOFF and WOFF2 files, about 110 KB of a gzipped WASM build.
-woff = ["text", "dep:wuff"]
+woff = ["text", "dep:flate2", "dep:wuff"]
 # Image decoders of desktop builds. On the web the browser decodes all formats, so these change nothing.
 png = ["dep:moxcms", "dep:png"]
 jpeg = ["dep:moxcms", "dep:zune-core", "dep:zune-jpeg"]
@@ -28,6 +28,7 @@ name = "assets"
 required-features = ["png", "jpeg", "webp"]
 
 [dependencies]
+flate2 = { version = "=1.2.0", optional = true }
 indexmap = { version = "=2.15.0", features = ["serde"] }
 log.workspace = true
 rpixi-core.workspace = true

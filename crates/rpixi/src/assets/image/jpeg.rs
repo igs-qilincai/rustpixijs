@@ -46,29 +46,28 @@ fn read(bytes: &[u8], limits: AssetLimits, is_strict: bool) -> Result<ImageData,
     let profile = decoder.icc_profile();
     let conversion = profile.and_then(|profile| Conversion::from_icc(&profile, model));
     // The decoder turns everything else into RGBA itself.
-    let output = match stored {
-        Some(ColorSpace::RGB) => ColorSpace::RGB,
-        _ if model == DataColorSpace::Cmyk && conversion.is_some() => ColorSpace::CMYK,
-        _ => ColorSpace::RGBA,
-    };
-    decoder.set_options(options.jpeg_set_out_colorspace(output));
+    let is_rgb = stored == Some(ColorSpace::RGB);
+    if is_rgb {
+        decoder.set_options(options.jpeg_set_out_colorspace(ColorSpace::RGB));
+    }
     let mut pixels = decoder.decode().map_err(invalid)?;
-    match output {
-        ColorSpace::RGB => {
-            let colors = pixels.as_chunks::<3>().0;
-            pixels = colors
-                .iter()
-                .flat_map(|[r, g, b]| [*r, *g, *b, 255])
-                .collect();
-        }
-        // JPEG files say how much ink is missing, whether or not they come from Adobe.
-        ColorSpace::CMYK => pixels.iter_mut().for_each(|value| *value = 255 - *value),
-        _ => {}
+    if is_rgb {
+        let colors = pixels.as_chunks::<3>().0;
+        pixels = colors
+            .iter()
+            .flat_map(|[r, g, b]| [*r, *g, *b, 255])
+            .collect();
     }
     if pixels.len() as u64 != u64::from(width) * u64::from(height) * 4 {
         return Err(AssetError::invalid("JPEG image", "unknown color space"));
     }
     if let Some(conversion) = conversion {
+        if model == DataColorSpace::Cmyk {
+            // Browsers add black to the other inks before they use the profile.
+            for [r, g, b, a] in pixels.as_chunks_mut::<4>().0 {
+                [*r, *g, *b, *a] = [255 - *r, 255 - *g, 255 - *b, 0];
+            }
+        }
         conversion.apply(&mut pixels, width);
     }
     let exif = decoder.exif().map(|exif| exif.to_vec()).unwrap_or_default();

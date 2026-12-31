@@ -5,6 +5,7 @@
 
 import { spawn } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
+import http from 'node:http';
 import { createServer } from 'node:net';
 
 import { Chrome } from './chrome.mjs';
@@ -51,6 +52,27 @@ function startServer(address) {
     return { server, url };
 }
 
+/**
+ * Passes requests on, each over a connection of its own. The test server uses tiny_http 0.12, which can leave
+ * a connection waiting for ever if others arrive at the same time and stay open.
+ */
+async function startProxy(target) {
+    const { hostname, port } = new URL(target);
+    const proxy = http.createServer((request, response) => {
+        const { url: path, method, headers } = request;
+        headers.connection = 'close';
+        const forwarded = http.request({ hostname, port, path, method, headers, agent: false }, (answer) => {
+            const { connection, ...rest } = answer.headers;
+            response.writeHead(answer.statusCode, rest);
+            answer.pipe(response);
+        });
+        forwarded.on('error', () => response.destroy());
+        request.pipe(forwarded);
+    });
+    await new Promise((resolve) => proxy.listen(0, '127.0.0.1', resolve));
+    return { proxy, address: `http://127.0.0.1:${proxy.address().port}/` };
+}
+
 /** Waits for the summary the page writes into its `#output` element, and prints everything. */
 async function readResult(page) {
     const deadline = Date.now() + TIMEOUT;
@@ -75,10 +97,12 @@ async function readResult(page) {
 
 async function main() {
     const { server, url } = startServer(`127.0.0.1:${await freePort()}`);
-    let chrome;
+    let chrome, proxy;
     try {
-        const address = await url;
-        if (!address) return true;
+        const target = await url;
+        if (!target) return true;
+        let address;
+        ({ proxy, address } = await startProxy(target));
         chrome = await Chrome.launch();
         const page = await chrome.newPage();
         await page.expose('rpixiDriver_send', (text) => sendInput(page, text));
@@ -89,6 +113,7 @@ async function main() {
         return await readResult(page);
     } finally {
         await chrome?.close();
+        proxy?.close();
         server.kill();
     }
 }

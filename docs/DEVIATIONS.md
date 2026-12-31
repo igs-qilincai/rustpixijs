@@ -275,8 +275,8 @@ What follows from Rust, from the desktop or from the scope of rpixi. The tests a
 - **The desktop has no AVIF decoder.** Format detection chooses another file, if there is one.
 - **SVG** needs a backend, see `Assets::set_svg_backend`.
 - **WOFF and WOFF2** are decompressed by the crate `wuff` and not by the browser, so they need the feature `woff`.
-  Known limit: a damaged or malicious WOFF2 file is refused, but may take much memory until then. An open change of
-  `wuff` (number 29) names 373 MB for a file of 583 KB.
+  Known limit: a malicious WOFF2 file is refused, but until then it can take more than a thousand times its size in
+  memory, at most about 1.8 GB. On the web that memory stays in use. An open change of `wuff` (number 29) limits it.
 - **There are no settings for workers and `crossOrigin`,** and no loader for videos yet.
 
 ## Assets with fewer surprises
@@ -298,8 +298,10 @@ On the web, Chrome decodes images. The desktop gives the same colors, up to roun
 - **PNG with `cICP` for PQ, HLG, XYZ or a limited range:** the desktop does not know these.
 - **PNG with a color profile for Lab, XYZ or an effect such as sepia:** the desktop ignores the profile.
 - **PNG whose palette is too short:** missing colors are black on the desktop. Chrome repeats the last one.
-- **Translucent pixels of images with other primaries than sRGB:** Chrome multiplies by alpha before it converts them.
-- **CMYK images with a color profile:** both interpolate the table of the profile, but not alike.
+- **Translucent pixels of images with `gAMA` or another color space than sRGB,** also on the web: Chrome multiplies by
+  alpha before it converts colors for WebGL, and rpixi afterwards.
+- **CMYK images with a color profile:** both interpolate the table of the profile, but not alike. This shows in strong
+  cyan, by up to 25 of 255.
 
 If WebGL is lost while images with premultiplied alpha are decoded on the web, they lose precision, because they are read
 with a 2D canvas then.
