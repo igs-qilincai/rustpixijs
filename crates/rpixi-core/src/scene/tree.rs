@@ -622,7 +622,6 @@ impl Scene {
             let was_in_use = node.has(Flags::IN_USE);
             self.lists_outdated |= node.has(Flags::READER);
             node.flags.remove(FORGOTTEN);
-            node.flags.insert(Flags::NEW);
             let inputs = std::mem::take(&mut node.inputs);
             if was_in_use && let Some(view) = node.kind.view_mut() {
                 view.removed(&mut RemoveContext::new(
