@@ -25,7 +25,7 @@ if [[ -e "$target" ]]; then
     found="$(commit_of "$target")" || fail "$target is not a git checkout. Move it away and run this again."
     [[ "$found" == "$commit" ]] ||
         fail "$target is at $found, expected $commit ($tag). Move it away and run this again."
-    changes="$(git -C "$target" status --porcelain --untracked-files=no)"
+    changes="$(git -C "$target" status --porcelain --untracked-files=all)"
     [[ -z "$changes" ]] || fail "$target has local changes, so it is no reference:" "$changes"
     echo "PixiJS $tag is already in place."
     exit 0
