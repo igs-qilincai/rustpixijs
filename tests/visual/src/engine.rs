@@ -1,6 +1,6 @@
 //! The boundary between scenes and the renderer that draws them.
 //!
-//! The harness only knows [`Engine`]. Connecting the real renderer means implementing it and pointing
+//! The harness only knows [`Engine`]. Another renderer is connected by implementing it and pointing
 //! [`ActiveEngine`] at the implementation; nothing else in the harness changes.
 
 use std::fmt;
@@ -11,9 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::frame::{Frame, FrameError};
 
 /// The engine that milestone scenes are written against.
-///
-/// This is still the test double, which [`crate::judge`] refuses to accept for a milestone.
-pub type ActiveEngine = crate::double::DoubleEngine;
+pub type ActiveEngine = crate::rpixi::RpixiEngine;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

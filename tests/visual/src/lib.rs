@@ -4,10 +4,12 @@
 pub mod compare;
 pub mod double;
 pub mod engine;
+pub mod fault;
 pub mod frame;
 pub mod manifest;
 pub mod parts;
 pub mod pixelmatch;
+pub mod rpixi;
 pub mod runner;
 pub mod scene;
 #[cfg(target_arch = "wasm32")]

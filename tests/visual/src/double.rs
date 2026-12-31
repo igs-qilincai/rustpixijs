@@ -3,59 +3,10 @@
 //! In the browser its pictures take a round trip through a texture of the requested backend, so a
 //! passing self-test also shows that Chrome offers that backend. On the desktop it stays on the CPU.
 
-use std::cell::Cell;
-
 use crate::engine::{Backend, Engine, EngineInfo, SceneError, Setup};
+use crate::fault::{Fault, injected};
 use crate::frame::{Frame, FrameError};
 use crate::scene::{Scene, SceneContext};
-
-/// Defects the self-test injects. Every one of them has to end in a failed run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Fault {
-    /// Nothing is drawn.
-    Blank,
-    /// The picture is moved by a few pixels.
-    Shift,
-    /// Red and blue are swapped.
-    Recolor,
-    /// The picture has one row less.
-    Resize,
-    /// The scene reports an error.
-    Error,
-    Panic,
-    /// The scene waits for something that never happens.
-    Hang,
-    /// The scene never gives control back.
-    Spin,
-    /// Another backend than the requested one is used.
-    Fallback,
-}
-
-impl Fault {
-    pub fn from_name(name: &str) -> Option<Self> {
-        Some(match name {
-            "blank" => Self::Blank,
-            "shift" => Self::Shift,
-            "recolor" => Self::Recolor,
-            "resize" => Self::Resize,
-            "error" => Self::Error,
-            "panic" => Self::Panic,
-            "hang" => Self::Hang,
-            "spin" => Self::Spin,
-            "fallback" => Self::Fallback,
-            _ => return None,
-        })
-    }
-}
-
-thread_local! {
-    static FAULT: Cell<Option<Fault>> = const { Cell::new(None) };
-}
-
-/// Makes every scene drawn on this thread from now on show the defect.
-pub fn inject(fault: Option<Fault>) {
-    FAULT.set(fault);
-}
 
 pub struct DoubleEngine {
     backend: Backend,
@@ -117,7 +68,7 @@ impl Engine for DoubleEngine {
     type Stage = DoubleStage;
 
     async fn open(backend: Backend) -> Result<Self, SceneError> {
-        let backend = if FAULT.get() == Some(Fault::Fallback) {
+        let backend = if injected() == Some(Fault::Fallback) {
             match backend {
                 Backend::WebGpu => Backend::WebGl2,
                 Backend::Metal | Backend::WebGl2 => Backend::WebGpu,
@@ -144,7 +95,7 @@ impl Engine for DoubleEngine {
     }
 
     async fn stage(&mut self, setup: &Setup) -> Result<DoubleStage, SceneError> {
-        match FAULT.get() {
+        match injected() {
             Some(Fault::Panic) => panic!("injected panic"),
             Some(Fault::Hang) => std::future::pending().await,
             Some(Fault::Spin) => loop {
@@ -170,7 +121,7 @@ impl Engine for DoubleEngine {
 fn finish(stage: &DoubleStage) -> Result<Frame, FrameError> {
     let Setup { width, height, .. } = stage.setup;
     let frame = Frame::new(width, height, stage.pixels.as_flattened().to_vec())?;
-    match FAULT.get() {
+    match injected() {
         Some(Fault::Blank) => Frame::filled(width, height, background(&stage.setup)),
         Some(Fault::Shift) => {
             Ok(frame.map(|x, y, color| frame.pixel((x + 5) % width, y).unwrap_or(color)))

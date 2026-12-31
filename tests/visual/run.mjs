@@ -93,9 +93,46 @@ async function captureNative(native, options) {
     if (code !== 0) throw new Error(`visual capture failed with exit code ${code}`);
 }
 
+const IS_DIFFERENT = /pixels differ|pixels are off/;
+
+/** The defects each suite can show, and what the report has to say about them. */
+const FAULTS = {
+    // The test double.
+    selftest: {
+        blank: /single color|control picture/,
+        shift: IS_DIFFERENT,
+        recolor: IS_DIFFERENT,
+        resize: /^size is/,
+        error: /injected error/,
+        panic: /injected panic/,
+        hang: /no result after/,
+        spin: /no result after/,
+        fallback: /was drawn with/,
+    },
+    // rpixi itself.
+    M0: {
+        'missing-sprite': IS_DIFFERENT,
+        'wrong-texture': IS_DIFFERENT,
+        'moved-sprite': IS_DIFFERENT,
+        'wrong-tint': IS_DIFFERENT,
+        fallback: /was drawn with/,
+    },
+};
+
+function isAffected(suite, fault, { id, backend }) {
+    // An empty picture stays empty when it is moved. Recoloring the whole output is visible.
+    if (fault === 'shift') return id !== 'double-hidden';
+    // It has a single texture.
+    if (fault === 'wrong-texture') return id !== 'm0-pixel-centers';
+    // On the desktop there is no other backend to fall back to.
+    if (fault === 'fallback') return suite === 'selftest' || backend !== 'metal';
+    return true;
+}
+
 /**
- * Runs the scenes of the test double, first untouched and then with every defect it can show. Each
- * defect must fail every scene it affects, on every backend, and must be reported for what it is.
+ * Runs the scenes of the test double and those of M0, first untouched and then with every defect they can
+ * show. Each defect must fail every scene it affects, on every backend, and must be reported for what
+ * it is.
  */
 async function selftest({ timeout }) {
     const directory = await mkdtemp(join(tmpdir(), 'rpixi-selftest-'));
@@ -104,11 +141,11 @@ async function selftest({ timeout }) {
         const pkg = join(directory, 'pkg');
         const builds = { native: await buildNative(false), pkg };
         await buildWeb(false, pkg);
-        const attempt = async (name, options = {}) => {
-            console.log(`\n==> self-test: ${name}`);
-            const out = join(directory, name);
+        const attempt = async (suite, name, options = {}) => {
+            console.log(`\n==> self-test: ${suite}, ${name}`);
+            const out = join(directory, `${suite}-${name}`);
             const code = await runScenes({
-                suite: 'selftest',
+                suite,
                 backends: BACKENDS,
                 out,
                 timeout,
@@ -120,41 +157,29 @@ async function selftest({ timeout }) {
             return { code, rows: report ? JSON.parse(report).rows : [] };
         };
 
-        const healthy = await attempt('healthy');
-        const drawn = new Set(healthy.rows.map((row) => row.id)).size;
-        if (healthy.code !== 0 || drawn === 0 || healthy.rows.length !== drawn * BACKENDS.length) {
-            problems.push('healthy: expected every scene to pass on every backend');
-        }
-
-        const faults = {
-            blank: /single color|control picture/,
-            shift: /pixels differ|pixels are off/,
-            recolor: /pixels differ|pixels are off/,
-            resize: /^size is/,
-            error: /injected error/,
-            panic: /injected panic/,
-            hang: /no result after/,
-            spin: /no result after/,
-            fallback: /was drawn with/,
-        };
-        // An empty picture stays empty when it is moved. Recoloring the whole output is visible.
-        const unaffected = { shift: ['double-hidden'] };
-        for (const [fault, reason] of Object.entries(faults)) {
-            const options = { fault };
-            if (fault === 'hang' || fault === 'spin') options.timeout = 1000;
-            const { code, rows } = await attempt(fault, options);
-            if (code !== 1) problems.push(`${fault}: exit code is ${code}, expected 1`);
-            if (rows.length === 0) problems.push(`${fault}: there is no report`);
-            for (const { id, backend, failures } of rows) {
-                const affected = !unaffected[fault]?.includes(id);
-                if (affected !== failures.some((failure) => reason.test(failure))) {
-                    const found = failures.join('; ') || 'passed';
-                    problems.push(`${fault}: ${id} on ${backend}: ${found}`);
+        for (const [suite, faults] of Object.entries(FAULTS)) {
+            const healthy = await attempt(suite, 'healthy');
+            const drawn = new Set(healthy.rows.map((row) => row.id)).size;
+            if (healthy.code !== 0 || drawn === 0 || healthy.rows.length !== drawn * BACKENDS.length) {
+                problems.push(`${suite}: expected every scene to pass on every backend`);
+            }
+            for (const [fault, reason] of Object.entries(faults)) {
+                const options = { fault };
+                if (fault === 'hang' || fault === 'spin') options.timeout = 1000;
+                const { code, rows } = await attempt(suite, fault, options);
+                if (code !== 1) problems.push(`${fault}: exit code is ${code}, expected 1`);
+                if (rows.length === 0) problems.push(`${fault}: there is no report`);
+                for (const row of rows) {
+                    const isNoticed = row.failures.some((failure) => reason.test(failure));
+                    if (isNoticed !== isAffected(suite, fault, row)) {
+                        const found = row.failures.join('; ') || 'passed';
+                        problems.push(`${fault}: ${row.id} on ${row.backend}: ${found}`);
+                    }
                 }
             }
         }
 
-        const unknown = await attempt('unknown-scene', { scenes: ['no-such-scene'] });
+        const unknown = await attempt('selftest', 'unknown-scene', { scenes: ['no-such-scene'] });
         if (unknown.code !== NO_VERDICT) problems.push('unknown-scene: expected no verdict');
 
         console.log('\n==> self-test: reference pictures stay hidden');

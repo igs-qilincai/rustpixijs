@@ -33,6 +33,9 @@ by side.
 A milestone passes when a run without `--scene` and `--backend` exits with 0. Scenes that are listed
 but not written count as failed.
 
+`selftest` draws the scenes of the test double and those of M0, untouched and with defects that have to be
+noticed on every backend. `scripts/check.sh` runs it on macOS, and `check` everywhere.
+
 There is no verdict either when `reference/pixijs` is not exactly the pinned commit. `--out` has to name
 a new or empty directory, or one of an earlier run, whose content is then removed.
 
@@ -74,6 +77,11 @@ picture proves nothing until a reviewer has looked at it. `--replace` overwrites
 
 Then run `cargo test -p rpixi-visual`. It names the parts of the new picture that could be missing
 unnoticed. Tighten `strict` until only specks are left, and enter the rest as `unnoticed`.
+
+The scenes of M0 go further. `scenes/m0` describes them as plain numbers, and `tests/m0.rs` computes the same
+pictures on the CPU without any code of the renderer. Every pixel of the references has to agree with that
+within two levels, and the limits have to notice every single sprite that is missing, moved by one pixel, or
+drawn with another image or color.
 
 ### Limits
 
@@ -124,11 +132,12 @@ The page can fetch files below the directory of the crate under test. `rpixi_vis
 sends trusted input through the browser's own hit testing, and resizes the viewport; `tests/web.rs` shows
 how. `RPIXI_TEST_TIMEOUT` sets the seconds a test file may take, 300 by default.
 
-## Connecting the renderer
+## Engines
 
-Scenes draw into `Engine::Stage` and know nothing else about the renderer. To connect the real one,
-implement `Engine` (`src/engine.rs`) and point `ActiveEngine` at it. The test double keeps serving the
-self-test; its pictures never count for a milestone.
+Scenes draw into `Engine::Stage` and know nothing else about the renderer. `ActiveEngine` in
+`src/engine.rs` names the engine that milestones are judged with: `RpixiEngine` in `src/rpixi.rs`. Its stage
+is a list of images and sprites, because `rpixi-render` cannot draw more yet. W2.5 replaces it by the scene
+graph. The test double only serves the self-test; its pictures never count for a milestone.
 
 - `capture` returns tightly packed RGBA8: straight alpha, sRGB-encoded, first row at the top.
 - `info` has to report the backend that wgpu really picked. A silent fallback then fails the run.

@@ -34,8 +34,8 @@ mod native {
     use std::sync::{Arc, Mutex, PoisonError};
     use std::time::{Duration, Instant};
 
-    use rpixi_visual::double::{Fault, inject};
     use rpixi_visual::engine::Backend;
+    use rpixi_visual::fault::{Fault, inject};
     use rpixi_visual::judge::{self, CaptureStore, Selection};
     use rpixi_visual::manifest::Baseline;
     use rpixi_visual::output;
@@ -59,7 +59,7 @@ options:
   --backend <name>            metal, webgpu or webgl2; repeat to select several
   --scene <id>                repeat to select several
   --out <directory>           where captures and the report are stored
-  --fault <name>              defect the test double shows
+  --fault <name>              defect to show, for the self-test
   --timeout <seconds>         per scene, default 30
   --continue                  keep the pictures of an interrupted capture and draw the rest
   --replace                   let bless overwrite a picture";

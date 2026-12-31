@@ -6,6 +6,10 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use rpixi_visual::engine::Backend;
+use rpixi_visual::manifest::Milestone;
+use rpixi_visual::runner::{Suite, Variant, capture};
+use rpixi_visual::scene::Assets;
 use rpixi_visual::web::fetch;
 use rpixi_visual::web::input::{Button, Input, Mouse, TouchPoint, send};
 use wasm_bindgen::prelude::*;
@@ -182,6 +186,26 @@ async fn files_are_fetched_from_the_package_directory() {
     let text = fetch("/selftest/scenes.toml").await.unwrap();
     assert!(text.starts_with(b"# Scenes of the test double"));
     assert_eq!(fetch("/no-such-file").await, Err("status 404".to_owned()));
+}
+
+/// Every scene opens an engine of its own. Chrome keeps 16 WebGL2 contexts per page and gives up the
+/// oldest ones.
+#[wasm_bindgen_test]
+async fn engines_can_be_opened_again_and_again() {
+    for backend in [Backend::WebGpu, Backend::WebGl2] {
+        let mut first = None;
+        for round in 0..40 {
+            let assets = Assets::from_server();
+            let suite = Suite::Milestone(Milestone::M0);
+            let capture = capture(suite, "m0-pixel-centers", Variant::Scene, backend, assets);
+            let (info, frame) = capture.await.unwrap().unwrap();
+            assert_eq!(info.backend, backend);
+            assert!(
+                *first.get_or_insert_with(|| frame.clone()) == frame,
+                "{backend}, {round}"
+            );
+        }
+    }
 }
 
 // The two tests below are run by `run.mjs selftest`, which expects the run to fail.

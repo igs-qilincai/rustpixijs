@@ -3,10 +3,10 @@
 use js_sys::{Array, Object, Reflect, Uint8Array};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
-use web_sys::Response;
+use web_sys::{HtmlCanvasElement, Response};
 
-use crate::double::{Fault, inject};
 use crate::engine::{Backend, SceneError};
+use crate::fault::{Fault, inject};
 use crate::frame::Frame;
 use crate::runner::{Record, Suite, Variant, capture};
 use crate::scene::Assets;
@@ -88,6 +88,18 @@ pub(crate) async fn adapter(backend: Backend) -> Result<String, SceneError> {
         .map_err(|error| unavailable(describe(error)))?;
     name.as_string()
         .ok_or_else(|| unavailable("the adapter has no name".to_owned()))
+}
+
+/// A canvas that is not part of the page.
+pub(crate) fn create_canvas() -> Result<HtmlCanvasElement, String> {
+    let document = web_sys::window().and_then(|window| window.document());
+    let element = document
+        .ok_or("there is no document")?
+        .create_element("canvas")
+        .map_err(describe)?;
+    element
+        .dyn_into()
+        .map_err(|_| "this is not an HTML page".to_owned())
 }
 
 pub(crate) async fn round_trip(backend: Backend, frame: &Frame) -> Result<Frame, SceneError> {

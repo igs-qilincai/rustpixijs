@@ -1,0 +1,43 @@
+# Scenes of M0. Upstream has none that need so little, so their pictures are our own. `tests/m0.rs` computes
+# the same pictures on the CPU and checks that the limits notice every sprite that is missing, moved by one
+# pixel, or drawn with another image or color.
+
+[[scene]]
+id = "m0-sprites"
+milestone = "M0"
+needs = "transforms, tint, alpha, both filters"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 20
+strict = { tolerance = 4, max_diff = 20 }
+reason = "the upstream scenes need the scene graph"
+
+[[scene]]
+id = "m0-pixel-centers"
+milestone = "M0"
+needs = "rasterization rules"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 1
+strict = { tolerance = 4, max_diff = 1 }
+reason = "the upstream scenes need the scene graph"
+
+[[scene]]
+id = "m0-textures-16"
+milestone = "M0"
+needs = "one batch with 16 textures"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 20
+strict = { tolerance = 4, max_diff = 20 }
+reason = "the upstream scenes need the scene graph"
+
+[[scene]]
+id = "m0-batch-split"
+milestone = "M0"
+needs = "more textures than one batch can use"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 20
+strict = { tolerance = 4, max_diff = 20 }
+reason = "the upstream scenes need the scene graph"
