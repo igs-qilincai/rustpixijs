@@ -2324,9 +2324,12 @@ name = "rpixi-render"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "js-sys",
  "log",
  "rpixi-core",
  "thiserror 2.0.28",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
  "wgpu",
 ]
 
@@ -2669,6 +2672,7 @@ dependencies = [
  "console_error_panic_hook",
  "console_log",
  "env_logger",
+ "js-sys",
  "log",
  "pollster",
  "rpixi-core",

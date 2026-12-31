@@ -3,9 +3,12 @@
 pub mod batch;
 pub mod extract;
 pub mod filter;
+pub mod gpu;
 pub mod graphics;
 pub mod mask;
 pub mod render_group;
 pub mod shader;
 pub mod text;
 pub mod texture;
+
+pub use wgpu;

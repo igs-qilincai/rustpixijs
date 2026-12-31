@@ -17,7 +17,6 @@ webgl = ["rpixi-render/webgl"]
 log.workspace = true
 rpixi-core.workspace = true
 rpixi-render.workspace = true
-winit.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 env_logger.workspace = true
@@ -27,6 +26,7 @@ winit = { workspace = true, features = ["wayland", "wayland-csd-adwaita", "wayla
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 console_error_panic_hook.workspace = true
 console_log.workspace = true
+js-sys.workspace = true
 wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true
-web-sys = { workspace = true, features = ["Document", "Element", "HtmlCanvasElement", "Window"] }
+web-sys = { workspace = true, features = ["HtmlCanvasElement"] }

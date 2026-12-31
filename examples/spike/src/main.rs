@@ -1,3 +1,19 @@
 //! Sprite spike used to check the desktop, WebGPU and WebGL2 backends.
 
-fn main() {}
+mod run;
+mod scene;
+
+#[cfg(not(target_arch = "wasm32"))]
+mod desktop;
+#[cfg(target_arch = "wasm32")]
+mod web;
+
+#[cfg(not(target_arch = "wasm32"))]
+fn main() -> Result<(), run::Error> {
+    desktop::main()
+}
+
+#[cfg(target_arch = "wasm32")]
+fn main() {
+    web::init();
+}
