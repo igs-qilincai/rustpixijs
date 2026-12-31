@@ -1,7 +1,11 @@
 // The addresses of the pages that run a demo. The viewer uses this file in the browser as well.
 
-/** @param job.verbatim - leaves out the patches */
-export function pageOf({ demo, backend, copies = 1, verbatim = false }) {
+/**
+ * @param job.verbatim - leaves out the patches
+ * @param job.ownUniforms - see page/own-uniforms.js. Only for `run.mjs patches`
+ * @param job.measure - leaves Canvas 2D as Chrome does it. For the performance measurement
+ */
+export function pageOf({ demo, backend, copies = 1, verbatim, ownUniforms, measure }) {
     const query = new URLSearchParams({
         source: demo.source,
         backend,
@@ -9,6 +13,8 @@ export function pageOf({ demo, backend, copies = 1, verbatim = false }) {
         input: JSON.stringify(demo.input),
         patched: demo.patched && backend === 'webgpu' && !verbatim ? 1 : 0,
     });
+    if (ownUniforms) query.set('own_uniforms', 1);
+    if (measure) query.set('measure', 1);
     return `/run.html?${query}`;
 }
 

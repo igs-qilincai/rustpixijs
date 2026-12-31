@@ -8,9 +8,10 @@ import { decodePng } from './png.mjs';
 import { serve } from './server.mjs';
 
 const SIZE = [1280, 720];
+/** Also the longest time that one performance measurement may take. */
 const TIMEOUT = 180_000;
 /** The last step of the performance measurement. */
-const LAST_STEP = 600;
+export const LAST_STEP = 600;
 
 /** The size of the page. Demos that cannot be copied are enlarged by drawing more pixels. */
 export function pageSize(demo, copies = 1) {
@@ -21,13 +22,14 @@ export function pageSize(demo, copies = 1) {
 /**
  * Draws the jobs, `workers` at a time, each in a page of its own.
  *
- * @param jobs - `{ demo, backend }`. `verbatim` leaves out the patches
+ * @param jobs - `{ demo, backend }` and what else `pageOf` takes
+ * @param options.until - only runs to this step, as the performance measurement does, without taking pictures
  * @param options.page - returns the address for a job: `pageOf` or `rpixiPageOf` of pages.mjs
  * @param options.rpixi - directory with the web build of examples/demos
  * @param options.onResult - called with the job and its result as soon as it is there
  * @returns the version of Chrome
  */
-export async function capture(manifest, jobs, { workers = 4, copies = 1, page = pageOf, rpixi, onResult }) {
+export async function capture(manifest, jobs, { workers = 4, copies = 1, page = pageOf, rpixi, until, onResult }) {
     const queue = [...jobs];
     let version;
     const work = async () => {
@@ -44,7 +46,7 @@ export async function capture(manifest, jobs, { workers = 4, copies = 1, page = 
             for (let job = queue.shift(); job; job = queue.shift()) {
                 state.remote.length = 0;
                 state.uploads.clear();
-                await onResult(job, await draw({ ...job, copies }, { chrome, server, state, address: page }));
+                await onResult(job, await draw({ ...job, copies }, { chrome, server, state, address: page, until }));
             }
         } finally {
             await chrome?.close();
@@ -55,7 +57,7 @@ export async function capture(manifest, jobs, { workers = 4, copies = 1, page = 
     return version;
 }
 
-async function draw(job, { chrome, server, state, address }) {
+async function draw(job, { chrome, server, state, address, until }) {
     const { demo, copies } = job;
     const page = await chrome.newPage();
     const result = { shots: [], order: [], errors: [] };
@@ -72,7 +74,8 @@ async function draw(job, { chrome, server, state, address }) {
             last = step;
             return shot;
         };
-        for (const step of demo.shots) {
+        if (until) await page.evaluate(`(${runThrough})(${until})`, { timeout: TIMEOUT });
+        for (const step of until ? [] : demo.shots) {
             const shot = { step, ...(await advanceTo(step, true)) };
             shot.pixels = new Uint8ClampedArray(state.uploads.get(`/shot/${step}`));
             state.uploads.delete(`/shot/${step}`);
@@ -84,7 +87,7 @@ async function draw(job, { chrome, server, state, address }) {
             }
             result.shots.push(shot);
         }
-        if (demo.gsap && copies === 1) await advanceTo(LAST_STEP, false);
+        if (demo.gsap && copies === 1 && !until) await advanceTo(LAST_STEP, false);
         result.report = await page.evaluate('demo.report()');
         result.errors.push(...result.report.errors);
     } catch (error) {
@@ -97,7 +100,7 @@ async function draw(job, { chrome, server, state, address }) {
 }
 
 /** Runs in the page. */
-function waitForDemo() {
+export function waitForDemo() {
     return new Promise((resolve, reject) => {
         const wait = () => {
             if (globalThis.demo) globalThis.demo.ready.then(() => resolve(), reject);
@@ -121,6 +124,29 @@ async function advance(from, to, take) {
     if (take) await Promise.all([...document.images].map((image) => image.decode().catch(() => {})));
     if (take) await fetch(`/shot/${to}`, { method: 'POST', body: pixels });
     return { ...rest, orders };
+}
+
+/** Runs in the page. */
+async function runThrough(last) {
+    const { errors, real, view } = globalThis.demoShell;
+    const { gl, gpu } = view.renderer;
+    const finished = async () => {
+        if (gpu) return gpu.device.queue.onSubmittedWorkDone();
+        const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+        gl.flush();
+        while (!gl.isContextLost() && gl.getSyncParameter(fence, gl.SYNC_STATUS) !== gl.SIGNALED) {
+            await new Promise((resolve) => real.setTimeout(resolve, 0));
+        }
+        gl.deleteSync(fence);
+    };
+    // As in the measurement, the GPU is at most two frames behind. More would need memory that nobody asked for.
+    const frames = [];
+    for (let number = 1; number <= last && errors.length === 0; number++) {
+        await globalThis.demo.step(number);
+        frames.push(finished());
+        if (frames.length > 2) await frames.shift();
+    }
+    await Promise.all(frames);
 }
 
 function hashOf({ pixels, texts, width, height }) {

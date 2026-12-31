@@ -19,7 +19,8 @@ node tests/demos/run.mjs check                          # does the list match up
 node tests/demos/run.mjs pixi                           # draw everything with PixiJS, twice (about 2 minutes)
 node tests/demos/run.mjs pixi --demo events_click --cell p_gl
 node tests/demos/run.mjs pixi --copies 4                # do the demos also run enlarged?
-node tests/demos/run.mjs patches                        # are the patches for WebGPU needed and right?
+node tests/demos/run.mjs patches                        # why do pictures of WebGPU need patches, or P-GL instead?
+node tests/demos/run.mjs copies --demo misc_slots --copies 64    # how many copies does PixiJS finish?
 node tests/demos/run.mjs rpixi --demo events_click      # draw with the web build of rpixi
 node tests/demos/run.mjs compare --demo events_click    # rpixi against PixiJS
 node tests/demos/run.mjs fonts                          # TrueType versions of WOFF fonts, for rpixi
@@ -34,9 +35,15 @@ errors included), asks for a file or character that is missing, does not load ex
 other `fonts` or another `size`, updates GSAP and PixiJS in another order than `gsap` says, or when an empty picture
 or that of the previous shot would pass for a shot.
 
-`patches` fails at the moment. The patches do what they should, but `KawaseBlurFilter` of pixi-filters, which draws the
-shadows of these demos, blurs less on WebGPU than on WebGL. It changes a uniform between the passes of one frame, and
-WebGPU only sees the last value. The demos with `DropShadowFilter` that need no patch are affected as well.
+`patches` proves two things that the list says about PixiJS on WebGPU:
+
+- `patched`: the original reports the error of its `[[patch]]`. With the patch, its picture is that of WebGL, which
+  always draws the original.
+- `narrow_shadow`: on WebGPU, PixiJS only keeps the last value that a `UniformGroup` has in a frame. The `BlurFilter`
+  that is part of PixiJS avoids this, but `KawaseBlurFilter` of pixi-filters 6.1.5, which draws the shadow of
+  `DropShadowFilter`, writes another value before every pass and so blurs too little. The picture differs from that of
+  WebGL, and no longer does when every pass has uniforms of its own (`page/own-uniforms.js`). Only this command makes
+  that correction. The pictures that rpixi is compared with, and the performance measurement, use pixi-filters as it is.
 
 ## Porting a demo
 
@@ -106,14 +113,21 @@ fill a grid of √N × √N cells, row by row. The node of a cell is outside the
 first copy gets input, with the coordinates scaled the same way. Demos with `enlarge = "canvas"` run once, on a canvas
 with N times the pixels.
 
-Not every N works. PixiJS reserves a fixed amount for the uniforms of a frame on WebGPU, and filters use it up
-(`ubo batch got too big`): `gsap_physics` fails from 16 copies on, 6 demos do at 64 and 19 at 256. The page of
-`rendering_render-group`, with 100,000 sprites per copy, crashes at 64 on both backends. On WebGL 2, `gsap_physics`
-and `container_blend-modes_comparison` do not reach their last shot within three minutes at 256.
+N follows from PixiJS alone (section 8 of `PLAN.md`). It is the first number at which P-GL needs 4 ms per frame, or 256.
+If one of the backends of PixiJS runs out of memory, reports an error, crashes, or needs more than three minutes for a
+measurement, N goes down level by level until both finish. `copies` in the list has the result, and is written on an
+idle machine before rpixi is measured. It does not change afterwards, whatever rpixi does with that number.
+
+`run.mjs copies --copies <N>` does the second part: it starts at N, runs all steps of a measurement on both backends,
+goes down while one fails, and prints why. With `--write` it sets `copies` and `copies_failed` in the list. It does not
+find the N to start at, which takes the measurement of W6. Numbers that are known to fail are in `copies_failed`
+already. Most of them fail because PixiJS has room for a fixed amount of uniforms per frame on WebGPU, which filters use
+up (`ubo batch got too big`).
 
 ## Comparison
 
-R-GPU is compared with P-GPU, R-GL with P-GL, and R-N with P-GPU. Where P-GPU is `unsupported`, P-GL takes its place.
+R-GPU is compared with P-GPU, R-GL with P-GL, and R-N with P-GPU. Where P-GPU is `unsupported`, or the demo has a
+`narrow_shadow`, all three are compared with P-GL. A port of `DropShadowFilter` gives every pass its own uniforms.
 
 - A pixel differs if one of its channels, with alpha multiplied in, is off by more than 4.
 - At most 0.6 % as many pixels may differ as the picture of PixiJS has that are not background, but always 20.
@@ -146,4 +160,6 @@ The original files run unchanged, except on WebGPU for the demos with `patched =
 - Requests to other hosts are answered with files of `reference`. There is no connection to the internet.
 - `webfont.js` of Google is replaced by `page/webfont.js`, which waits for the fonts that are there already.
 - Canvas 2D draws without the GPU, because Chrome otherwise changes between the two and edges differ. With
-  `measure=1` in the address it is left alone. Use that to measure performance.
+  `measure=1` in the address (`measure: true` for `pageOf`) it is left alone. Use that to measure performance, but not
+  for pictures. All demos run with it, but the edges of texts and SVG files change, and in the two demos with
+  `tiger.svg` by far more than the comparison allows.

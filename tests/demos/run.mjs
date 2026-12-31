@@ -6,10 +6,20 @@ import { basename, dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { capture } from './driver/capture.mjs';
-import { compare } from './driver/compare.mjs';
+import { compare, referenceOf } from './driver/compare.mjs';
+import { findCopies, recordCopies } from './driver/copies.mjs';
 import { toTrueType } from './driver/fonts.mjs';
 import { inspect, picturesOf } from './driver/inspect.mjs';
-import { PIXI_CELLS, RPIXI_CELLS, checkManifest, pixiJobs, readManifest, sourceFiles } from './driver/inventory.mjs';
+import {
+    COPIES,
+    MANIFEST,
+    PIXI_CELLS,
+    RPIXI_CELLS,
+    checkManifest,
+    pixiJobs,
+    readManifest,
+    sourceFiles,
+} from './driver/inventory.mjs';
 import { OUTPUT, REFERENCE, requireReference } from './driver/paths.mjs';
 import { rpixiPageOf } from './driver/pages.mjs';
 import { decodePng, encodePng } from './driver/png.mjs';
@@ -19,7 +29,8 @@ const USAGE = `usage: node tests/demos/run.mjs <command> [options]
 
   check      compare tests/demos.toml with the upstream directories
   pixi       draw the demos with PixiJS twice, and check that both runs give the same pictures
-  patches    prove that the patches for WebGPU are needed, and that the picture is right with them
+  patches    prove why the pictures of WebGPU need patches, or differ from those of WebGL
+  copies     go down from --copies until PixiJS finishes a measurement on both backends
   rpixi      draw the demos with the web build of rpixi in target/demos/rpixi/pkg
   compare    compare the pictures of rpixi with those of PixiJS
   fonts      write TrueType versions of the WOFF fonts for rpixi
@@ -28,7 +39,9 @@ const USAGE = `usage: node tests/demos/run.mjs <command> [options]
 options:
   --demo <id>        repeat to select several; the default is all of them
   --cell <cell>      pixi: p_gpu, p_gl; rpixi: r_gpu, r_gl; compare: r_gpu, r_gl, r_n; repeat to select several
-  --copies <n>       pixi: enlarge the demos, 1, 4, 16, 64 or 256. Only checks that they run and repeat
+  --copies <n>       1, 4, 16, 64 or 256. pixi: enlarge the demos, and only check that they run and repeat;
+                     copies: where to start
+  --write            copies: write the result to tests/demos.toml
   --workers <n>      browsers at the same time, default 4
   --port <n>         view: default is any free port
 
@@ -138,11 +151,6 @@ async function readShot(cell, demo, step) {
     return shot;
 }
 
-/** The cell of PixiJS that a cell of rpixi is compared with. */
-function referenceOf(demo, cell) {
-    return cell === 'r_gl' || demo.p_gpu === 'unsupported' ? 'p_gl' : 'p_gpu';
-}
-
 async function compareRpixi(manifest, { demos, cells }) {
     const counts = { passed: 0, failed: 0, 'not ported': 0, 'n/a': 0 };
     for (const demo of manifest.demo.filter(({ id }) => demos.length === 0 || demos.includes(id))) {
@@ -179,33 +187,68 @@ async function compareRpixi(manifest, { demos, cells }) {
     return counts.failed + counts['not ported'] > 0 ? 1 : 0;
 }
 
-/** The original must fail on WebGPU with the known error, and the patched version must look like WebGL. */
+/**
+ * Without its patch, a demo must fail on WebGPU with the known error. With it, the picture must be that of WebGL, which
+ * draws the original. Where the shadow is too narrow, this must hold once every pass of the blur has its own uniforms,
+ * and must not hold without them. Otherwise something else is wrong as well, or `narrow_shadow` is out of date.
+ */
 async function patches(manifest, { demos, workers }) {
-    const jobs = pixiJobs(manifest, { demos }).filter(({ demo }) => demo.patched);
-    if (jobs.length === 0) throw new Error('none of these has a patch');
-    const onWebGpu = jobs.filter(({ backend }) => backend === 'webgpu').map((job) => ({ ...job, verbatim: true }));
-    const original = await drawAll(manifest, onWebGpu, { workers });
-    const { results } = await drawAll(manifest, jobs, { workers });
+    const jobs = pixiJobs(manifest, { demos }).filter(({ demo }) => demo.patched || demo.narrow_shadow);
+    if (jobs.length === 0) throw new Error('none of these has a patch or a narrow shadow');
+    const [onWebGpu, onWebGl] = ['webgpu', 'webgl2'].map((backend) => jobs.filter((job) => job.backend === backend));
+    const drawWith = async (list, change) => {
+        const { results } = await drawAll(manifest, list.map((job) => ({ ...job, ...change })), { workers });
+        return (demo) => results.get(nameOf(list.find((job) => job.demo === demo)));
+    };
+    const originalOf = await drawWith(onWebGpu.filter(({ demo }) => demo.patched), { verbatim: true });
+    const narrowOf = await drawWith(onWebGpu.filter(({ demo }) => demo.narrow_shadow));
+    const correctedOf = await drawWith(onWebGpu, { ownUniforms: true });
+    const expectedOf = await drawWith(onWebGl);
+
     let failed = 0;
-    for (const job of onWebGpu) {
+    for (const { demo } of onWebGpu) {
         const problems = [];
-        const { demo } = job;
-        const errors = original.results.get(nameOf(job)).errors.join('\n');
-        const { files } = await sourceFiles(demo.source);
-        const expected = manifest.patch.find(({ file }) => files.has(file)).error;
-        if (!errors.includes(expected)) problems.push(`the original fails otherwise: ${errors || 'no error'}`);
-        const [gpu, gl] = ['p_gpu', 'p_gl'].map((cell) => results.get(`${demo.id} ${cell}`));
-        problems.push(...gpu.errors, ...gl.errors);
-        gpu.shots.forEach((shot, i) => {
-            if (!gl.shots[i]) return;
-            const { failures, differing, allowed } = compare(gl.shots[i], shot);
-            problems.push(...failures.map((failure) => `step ${shot.step}: ${failure}`));
-            console.log(`     ${demo.id} step ${shot.step}: ${differing} pixels differ from WebGL, ${allowed} may`);
-        });
+        const differences = (result) => {
+            problems.push(...result.errors);
+            return expectedOf(demo).shots.map((shot, i) => ({ step: shot.step, ...compare(shot, result.shots[i] ?? shot) }));
+        };
+        problems.push(...expectedOf(demo).errors);
+        if (demo.patched) {
+            const errors = originalOf(demo).errors.join('\n');
+            const { files } = await sourceFiles(demo.source);
+            const { error } = manifest.patch.find(({ file }) => files.has(file));
+            if (!errors.includes(error)) problems.push(`the original fails otherwise: ${errors || 'no error'}`);
+        }
+        const corrected = differences(correctedOf(demo));
+        for (const { step, failures } of corrected) problems.push(...failures.map((text) => `step ${step}: ${text}`));
+        const narrow = demo.narrow_shadow ? differences(narrowOf(demo)) : [];
+        if (demo.narrow_shadow && narrow.every(({ failures }) => failures.length === 0)) {
+            problems.push('narrow_shadow is of no use: the picture is that of WebGL without own uniforms');
+        }
         if (problems.length > 0) failed++;
-        console.log([`${problems.length > 0 ? 'FAIL' : 'ok  '} ${demo.id}`, ...problems].join('\n    '));
+        const facts = corrected.map(({ step, differing, allowed }, i) => {
+            const before = narrow[i] ? `, ${narrow[i].differing} without own uniforms` : '';
+            return `step ${step}: ${differing} pixels differ from WebGL, ${allowed} may${before}`;
+        });
+        console.log([`${problems.length > 0 ? 'FAIL' : 'ok  '} ${demo.id}`, ...facts, ...problems].join('\n    '));
     }
-    console.log(`\n${onWebGpu.length - failed} of ${onWebGpu.length} patched demos passed`);
+    console.log(`\n${onWebGpu.length - failed} of ${onWebGpu.length} demos passed`);
+    return failed > 0 ? 1 : 0;
+}
+
+/** One demo after the other: others at the same time could use up what this one needs. */
+async function copies(manifest, { demos, copies: start, write }) {
+    let failed = 0;
+    for (const demo of manifest.demo.filter(({ id }) => demos.length === 0 || demos.includes(id))) {
+        const found = await findCopies(manifest, demo, start);
+        if (!found.copies) failed++;
+        const reasons = found.failed.map((entry) => `${entry.copies}, ${entry.cell}: ${entry.reason}`);
+        console.log([`${demo.id}: ${found.copies ?? 'not even one works'}`, ...reasons].join('\n    '));
+        if (!write || !found.copies) continue;
+        const above = (demo.copies_failed ?? []).filter((entry) => entry.copies > start);
+        const text = await readFile(MANIFEST, 'utf8');
+        await writeFile(MANIFEST, recordCopies(text, demo.id, { ...found, failed: [...found.failed, ...above] }));
+    }
     return failed > 0 ? 1 : 0;
 }
 
@@ -233,26 +276,28 @@ async function main() {
         options: {
             demo: { type: 'string', multiple: true, default: [] },
             cell: { type: 'string', multiple: true },
-            copies: { type: 'string', default: '1' },
+            copies: { type: 'string' },
+            write: { type: 'boolean', default: false },
             workers: { type: 'string', default: '4' },
             port: { type: 'string', default: '0' },
         },
     });
-    const commands = { check, pixi, patches, rpixi, compare: compareRpixi, fonts, view };
+    const commands = { check, pixi, patches, copies, rpixi, compare: compareRpixi, fonts, view };
     if (!Object.hasOwn(commands, command ?? '')) throw new Error(USAGE);
     const known = CELLS[command] ?? PIXI_CELLS;
     const cells = values.cell ?? known;
     const unknown = cells.find((cell) => !known.includes(cell));
     if (unknown) throw new Error(`${command} knows no cell ${unknown}`);
-    const [copies, workers, port] = [values.copies, values.workers, values.port].map(Number);
-    if (![1, 4, 16, 64, 256].includes(copies)) throw new Error('--copies has to be 1, 4, 16, 64 or 256');
+    if (command === 'copies' && !values.copies) throw new Error('copies needs --copies, the number to start with');
+    const [level, workers, port] = [values.copies ?? 1, values.workers, values.port].map(Number);
+    if (!COPIES.includes(level)) throw new Error(`--copies has to be one of ${COPIES.join(', ')}`);
     if (!(Number.isInteger(workers) && workers > 0)) throw new Error('--workers needs a number');
 
     requireReference();
     const manifest = await readManifest();
     const missing = values.demo.find((id) => !manifest.demo.some((demo) => demo.id === id));
     if (missing) throw new Error(`there is no demo ${missing}`);
-    return commands[command](manifest, { demos: values.demo, cells, copies, workers, port });
+    return commands[command](manifest, { demos: values.demo, cells, copies: level, workers, port, write: values.write });
 }
 
 main().then(

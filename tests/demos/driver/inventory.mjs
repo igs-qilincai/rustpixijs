@@ -10,6 +10,10 @@ import { parseToml } from './toml.mjs';
 
 export const PIXI_CELLS = ['p_gpu', 'p_gl'];
 export const RPIXI_CELLS = ['r_gpu', 'r_gl', 'r_n'];
+/** How often a demo can run at once in the performance measurement. */
+export const COPIES = [1, 4, 16, 64, 256];
+/** The cells that the user agreed to leave out. Others need the same consent before they are added here. */
+const AGREED = ['dom-container_html_text-area r_n', 'html-source_interactive_form r_n'];
 const BACKENDS = { p_gpu: 'webgpu', p_gl: 'webgl2' };
 
 /** Where demos are, and which part of the website shows them. */
@@ -50,6 +54,9 @@ const OPTIONAL = {
     size: 'list',
     page: 'boolean',
     patched: 'boolean',
+    narrow_shadow: 'boolean',
+    copies: 'number',
+    copies_failed: 'list',
     cursors: 'list',
     origin: 'string',
     note: 'string',
@@ -57,8 +64,10 @@ const OPTIONAL = {
     waiting: 'string',
 };
 
+export const MANIFEST = join(ROOT, 'tests/demos.toml');
+
 export async function readManifest() {
-    return parseToml(await readFile(join(ROOT, 'tests/demos.toml'), 'utf8'));
+    return parseToml(await readFile(MANIFEST, 'utf8'));
 }
 
 /** All demos upstream has, as `{ id, source, origin }`. The source is relative to `reference`. */
@@ -96,6 +105,7 @@ export async function checkManifest(manifest) {
         if (original.source !== demo.source) report(`source is ${original.source}`);
         checkCells(demo, report);
         checkSteps(demo, report);
+        checkCopies(demo, report);
         for (const feature of demo.features ?? []) {
             const [milestone, what] = feature.split(': ');
             if (!MILESTONES.includes(milestone) || !what) report(`feature ${JSON.stringify(feature)} has no milestone`);
@@ -132,6 +142,10 @@ function checkCells(demo, report) {
     }
     const cells = RPIXI_CELLS.map((cell) => demo[cell]);
     for (const cell of cells) if (!['full', 'adapted', 'n/a'].includes(cell)) report(`unknown state ${cell}`);
+    for (const cell of RPIXI_CELLS) {
+        const isAgreed = AGREED.includes(`${demo.id} ${cell}`);
+        if (demo[cell] === 'n/a' && !isAgreed) report(`${cell} is n/a without the consent of the user`);
+    }
     const needsReason = (key, isNeeded) => {
         if (isNeeded === (demo[key] !== undefined)) return;
         report(isNeeded ? `${key} has to give the reason` : `${key} is of no use`);
@@ -162,6 +176,16 @@ function checkSteps(demo, report) {
     if (!['copies', 'canvas'].includes(demo.enlarge)) report('enlarge has to be copies or canvas');
     if ((demo.enlarge === 'canvas') !== (demo.enlarge_reason !== undefined)) report('enlarge_reason goes with canvas');
     if (measure && !(measure.length === 2 && isRising(measure))) report('measure has to be [first, last]');
+}
+
+function checkCopies({ copies, copies_failed: failed = [], ...demo }, report) {
+    if (copies !== undefined && !COPIES.includes(copies)) report(`copies has to be one of ${COPIES.join(', ')}`);
+    for (const { copies: level, cell, reason } of failed) {
+        if (!COPIES.includes(level) || demo[cell] !== 'run' || !PIXI_CELLS.includes(cell) || !reason) {
+            report('copies_failed needs copies, a cell of PixiJS that runs, and a reason');
+        }
+        if (copies >= level) report(`copies is ${copies}, but ${cell} fails with ${level}`);
+    }
 }
 
 /** Follows the imports from the main file of a demo. */
@@ -197,6 +221,8 @@ async function checkFiles(demo, manifest, report) {
     const { files, packages } = await sourceFiles(demo.source);
     const isPatched = manifest.patch.some(({ file }) => files.has(file));
     if (isPatched !== (demo.patched === true)) report(`patched has to be ${isPatched}`);
+    const hasShadow = [...files.values()].some((text) => /\bDropShadowFilter\b/.test(text));
+    if (hasShadow !== (demo.narrow_shadow === true)) report(`narrow_shadow has to be ${hasShadow}`);
     const imported = [...packages].map((name) => name.split('/')[0]).filter((name) => name !== 'pixi.js');
     const expected = [...new Set(imported)].sort().join(' ');
     if ([...(demo.packages ?? [])].sort().join(' ') !== expected) report(`packages have to be: ${expected || 'none'}`);

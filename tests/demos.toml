@@ -23,11 +23,17 @@
 # gsap          the order of GSAP and PixiJS within a step, from the given step on
 # measure       first and last step of the performance measurement, if they are not 301 and 600
 # enlarge       how more load is made: `copies` side by side, or a larger `canvas` for the reason in enlarge_reason
+# copies        how much more load it is: 1, 4, 16, 64 or 256 times. Follows from PixiJS alone, is written before rpixi is
+#               measured, and stays. Missing until then. README has the rule
+# copies_failed numbers that PixiJS is known not to finish, one of the backends that fail, and why. `copies` is lower
 # p_gpu, p_gl   PixiJS with WebGPU and WebGL 2: run, or unsupported. `unsupported` begins with the upstream file that
 #               shows why. rpixi is compared with the other backend then
 # patched       on WebGPU, PixiJS does not run the original files. [[patch]] says why and what differs
+# narrow_shadow it uses DropShadowFilter, whose shadow PixiJS blurs too little on WebGPU: see README. R-GPU and R-N are
+#               compared with P-GL then. The performance of P-GPU counts as usual
 # r_gpu, r_gl   rpixi with WebGPU and WebGL 2 in the browser, and
-# r_n           on the desktop: full; adapted, with what was replaced in `adapted`; or n/a, with `not_applicable`
+# r_n           on the desktop: full; adapted, with what was replaced in `adapted`; or n/a, with `not_applicable`. The
+#               user has to agree to each n/a
 # decision      settled by the main session
 # waiting       cannot be finished until this is there
 
@@ -101,8 +107,8 @@ note = "The repository of the website declares no license. Local use only."
 
 # Demos that cannot work on WebGPU as they are, which goes unnoticed upstream because the website uses WebGL. For these,
 # PixiJS does NOT run the original files on WebGPU. The patches only rename things, and do not change any computation.
-# WebGL always runs the original. `run.mjs patches` shows that without the patch WebGPU reports `error`, and compares
-# the picture with that of WebGL. For DustMotesFilter only the drop shadow still differs, for another reason: see README.
+# WebGL always runs the original. `run.mjs patches` shows that without the patch WebGPU reports `error`, and that with
+# it the picture is that of WebGL, apart from the shadow that `narrow_shadow` stands for.
 
 [[patch]]
 file = "pixijs/examples/shared/DustMotesFilter.ts"
@@ -388,6 +394,10 @@ fonts = ["short-stack"]
 shots = [1, 60, 180]
 input = []
 enlarge = "copies"
+copies_failed = [
+    { copies = 64, cell = "p_gpu", reason = "UniformBufferBatch: ubo batch got too big" },
+    { copies = 256, cell = "p_gpu", reason = "UniformBufferBatch: ubo batch got too big" },
+]
 p_gpu = "run"
 p_gl = "run"
 r_gpu = "full"
@@ -563,7 +573,7 @@ p_gl = "run"
 r_gpu = "full"
 r_gl = "full"
 r_n = "n/a"
-not_applicable = "R-N: there is no HTML on the desktop. The user has to agree."
+not_applicable = "R-N: there is no HTML on the desktop. The user agreed on 2026-12-31."
 
 [[demo]]
 id = "events_buttons"
@@ -816,6 +826,10 @@ fonts = []
 shots = [1, 60, 180]
 input = []
 enlarge = "copies"
+copies_failed = [
+    { copies = 64, cell = "p_gpu", reason = "UniformBufferBatch: ubo batch got too big" },
+    { copies = 256, cell = "p_gpu", reason = "UniformBufferBatch: ubo batch got too big" },
+]
 p_gpu = "run"
 p_gl = "run"
 r_gpu = "full"
@@ -1115,12 +1129,16 @@ shots = [30, 90, 180]
 input = []
 gsap = "1 gsap draw"
 enlarge = "copies"
+copies_failed = [
+    { copies = 256, cell = "p_gpu", reason = "UniformBufferBatch: ubo batch got too big" },
+]
 p_gpu = "run"
 p_gl = "run"
 r_gpu = "adapted"
 r_gl = "adapted"
 r_n = "adapted"
 patched = true
+narrow_shadow = true
 adapted = "GSAP; `common` has the same easing functions and timelines. DropShadowFilter of pixi-filters; `common` has a port of it."
 decision = "rpixi has no global defaults. The port sets them on each object. Event handlers and ticker callbacks get a context that renders and extracts at once (W2.5)."
 
@@ -1144,12 +1162,16 @@ shots = [30, 90, 180]
 input = []
 gsap = "1 gsap draw"
 enlarge = "copies"
+copies_failed = [
+    { copies = 256, cell = "p_gpu", reason = "UniformBufferBatch: ubo batch got too big" },
+]
 p_gpu = "run"
 p_gl = "run"
 r_gpu = "adapted"
 r_gl = "adapted"
 r_n = "adapted"
 patched = true
+narrow_shadow = true
 adapted = "GSAP; `common` has the same easing functions and timelines. DropShadowFilter of pixi-filters; `common` has a port of it."
 decision = "rpixi has no global defaults. The port sets them on each object."
 
@@ -1174,12 +1196,16 @@ shots = [30, 90, 180]
 input = []
 gsap = "1 gsap draw"
 enlarge = "copies"
+copies_failed = [
+    { copies = 256, cell = "p_gpu", reason = "UniformBufferBatch: ubo batch got too big" },
+]
 p_gpu = "run"
 p_gl = "run"
 r_gpu = "adapted"
 r_gl = "adapted"
 r_n = "adapted"
 patched = true
+narrow_shadow = true
 adapted = "GSAP; `common` has the same easing functions and timelines. DropShadowFilter of pixi-filters; `common` has a port of it."
 decision = "rpixi has no global defaults. The port sets them on each object."
 
@@ -1295,8 +1321,12 @@ shots = [1, 20, 60, 105]
 input = []
 gsap = "1 gsap draw"
 enlarge = "copies"
+copies_failed = [
+    { copies = 256, cell = "p_gpu", reason = "UniformBufferBatch: ubo batch got too big" },
+]
 p_gpu = "run"
 p_gl = "run"
+narrow_shadow = true
 r_gpu = "adapted"
 r_gl = "adapted"
 r_n = "adapted"
@@ -1328,6 +1358,7 @@ measure = [31, 130]
 enlarge = "copies"
 p_gpu = "run"
 p_gl = "run"
+narrow_shadow = true
 r_gpu = "adapted"
 r_gl = "adapted"
 r_n = "adapted"
@@ -1350,8 +1381,12 @@ shots = [30, 75, 150]
 input = []
 gsap = "1 gsap draw"
 enlarge = "copies"
+copies_failed = [
+    { copies = 256, cell = "p_gpu", reason = "UniformBufferBatch: ubo batch got too big" },
+]
 p_gpu = "run"
 p_gl = "run"
+narrow_shadow = true
 r_gpu = "adapted"
 r_gl = "adapted"
 r_n = "adapted"
@@ -1374,6 +1409,10 @@ shots = [30, 90, 200]
 input = []
 gsap = "1 gsap draw"
 enlarge = "copies"
+copies_failed = [
+    { copies = 64, cell = "p_gpu", reason = "UniformBufferBatch: ubo batch got too big" },
+    { copies = 256, cell = "p_gpu", reason = "UniformBufferBatch: ubo batch got too big" },
+]
 p_gpu = "run"
 p_gl = "run"
 r_gpu = "adapted"
@@ -1398,8 +1437,12 @@ shots = [150, 200, 300]
 input = []
 gsap = "1 gsap draw"
 enlarge = "copies"
+copies_failed = [
+    { copies = 256, cell = "p_gpu", reason = "UniformBufferBatch: ubo batch got too big" },
+]
 p_gpu = "run"
 p_gl = "run"
+narrow_shadow = true
 r_gpu = "adapted"
 r_gl = "adapted"
 r_n = "adapted"
@@ -1482,8 +1525,14 @@ input = [
 gsap = "1 gsap draw"
 measure = [151, 450]
 enlarge = "copies"
+copies_failed = [
+    { copies = 16, cell = "p_gpu", reason = "UniformBufferBatch: ubo batch got too big" },
+    { copies = 64, cell = "p_gpu", reason = "UniformBufferBatch: ubo batch got too big" },
+    { copies = 256, cell = "p_gpu", reason = "UniformBufferBatch: ubo batch got too big" },
+]
 p_gpu = "run"
 p_gl = "run"
+narrow_shadow = true
 r_gpu = "adapted"
 r_gl = "adapted"
 r_n = "adapted"
@@ -1518,7 +1567,7 @@ r_gpu = "adapted"
 r_gl = "adapted"
 r_n = "n/a"
 adapted = "HTMLSource; an SVG foreignObject draws the form."
-not_applicable = "R-N: there is no HTML on the desktop. The user has to agree."
+not_applicable = "R-N: there is no HTML on the desktop. The user agreed on 2026-12-31."
 
 [[demo]]
 id = "mesh_custom_color_attributes"
@@ -1892,6 +1941,10 @@ input = [
 ]
 measure = [31, 160]
 enlarge = "copies"
+copies_failed = [
+    { copies = 64, cell = "p_gpu", reason = "UniformBufferBatch: ubo batch got too big" },
+    { copies = 256, cell = "p_gpu", reason = "UniformBufferBatch: ubo batch got too big" },
+]
 p_gpu = "run"
 p_gl = "run"
 r_gpu = "full"
@@ -2791,12 +2844,16 @@ input = []
 gsap = "1 gsap draw | 271 draw"
 measure = [31, 230]
 enlarge = "copies"
+copies_failed = [
+    { copies = 256, cell = "p_gpu", reason = "UniformBufferBatch: ubo batch got too big" },
+]
 p_gpu = "run"
 p_gl = "run"
 r_gpu = "adapted"
 r_gl = "adapted"
 r_n = "adapted"
 patched = true
+narrow_shadow = true
 adapted = "GSAP; `common` has the same easing functions and timelines. DropShadowFilter of pixi-filters; `common` has a port of it."
 decision = "rpixi has no global defaults. The port sets them on each object."
 
@@ -2831,12 +2888,17 @@ shots = [30, 120, 240]
 input = []
 gsap = "1 gsap draw"
 enlarge = "copies"
+copies_failed = [
+    { copies = 64, cell = "p_gpu", reason = "UniformBufferBatch: ubo batch got too big" },
+    { copies = 256, cell = "p_gpu", reason = "UniformBufferBatch: ubo batch got too big" },
+]
 p_gpu = "run"
 p_gl = "run"
 r_gpu = "adapted"
 r_gl = "adapted"
 r_n = "adapted"
 patched = true
+narrow_shadow = true
 adapted = "GSAP; `common` has the same easing functions and timelines. DropShadowFilter of pixi-filters; `common` has a port of it."
 decision = "rpixi has no global defaults. The port sets them on each object."
 
@@ -2862,12 +2924,16 @@ shots = [30, 120, 240]
 input = []
 gsap = "1 gsap draw"
 enlarge = "copies"
+copies_failed = [
+    { copies = 256, cell = "p_gpu", reason = "UniformBufferBatch: ubo batch got too big" },
+]
 p_gpu = "run"
 p_gl = "run"
 r_gpu = "adapted"
 r_gl = "adapted"
 r_n = "adapted"
 patched = true
+narrow_shadow = true
 adapted = "GSAP; `common` has the same easing functions and timelines. DropShadowFilter of pixi-filters; `common` has a port of it."
 decision = "rpixi has no global defaults. The port sets them on each object."
 
@@ -2892,12 +2958,16 @@ shots = [30, 120, 240]
 input = []
 gsap = "1 gsap draw"
 enlarge = "copies"
+copies_failed = [
+    { copies = 256, cell = "p_gpu", reason = "UniformBufferBatch: ubo batch got too big" },
+]
 p_gpu = "run"
 p_gl = "run"
 r_gpu = "adapted"
 r_gl = "adapted"
 r_n = "adapted"
 patched = true
+narrow_shadow = true
 adapted = "GSAP; `common` has the same easing functions and timelines. DropShadowFilter of pixi-filters; `common` has a port of it."
 decision = "rpixi has no global defaults. The port sets them on each object."
 
@@ -2921,12 +2991,16 @@ shots = [30, 120, 240]
 input = []
 gsap = "1 gsap draw"
 enlarge = "copies"
+copies_failed = [
+    { copies = 256, cell = "p_gpu", reason = "UniformBufferBatch: ubo batch got too big" },
+]
 p_gpu = "run"
 p_gl = "run"
 r_gpu = "adapted"
 r_gl = "adapted"
 r_n = "adapted"
 patched = true
+narrow_shadow = true
 adapted = "GSAP; `common` has the same easing functions and timelines. DropShadowFilter of pixi-filters; `common` has a port of it."
 decision = "rpixi has no global defaults. The port sets them on each object."
 
@@ -2961,12 +3035,16 @@ shots = [30, 120, 240]
 input = []
 gsap = "1 gsap draw"
 enlarge = "copies"
+copies_failed = [
+    { copies = 256, cell = "p_gpu", reason = "UniformBufferBatch: ubo batch got too big" },
+]
 p_gpu = "run"
 p_gl = "run"
 r_gpu = "adapted"
 r_gl = "adapted"
 r_n = "adapted"
 patched = true
+narrow_shadow = true
 adapted = "GSAP; `common` has the same easing functions and timelines. DropShadowFilter of pixi-filters; `common` has a port of it."
 decision = "rpixi has no global defaults. The port sets them on each object."
 
@@ -2990,12 +3068,16 @@ shots = [30, 150, 270, 390]
 input = []
 gsap = "1 gsap draw"
 enlarge = "copies"
+copies_failed = [
+    { copies = 256, cell = "p_gpu", reason = "UniformBufferBatch: ubo batch got too big" },
+]
 p_gpu = "run"
 p_gl = "run"
 r_gpu = "adapted"
 r_gl = "adapted"
 r_n = "adapted"
 patched = true
+narrow_shadow = true
 adapted = "GSAP; `common` has the same easing functions and timelines. DropShadowFilter of pixi-filters; `common` has a port of it."
 decision = "rpixi has no global defaults. The port sets them on each object."
 note = "The long text comes from the website without a license. The port loads it from a local data file."
@@ -3020,11 +3102,15 @@ input = []
 gsap = "1 gsap draw | 151 draw"
 measure = [31, 120]
 enlarge = "copies"
+copies_failed = [
+    { copies = 256, cell = "p_gpu", reason = "UniformBufferBatch: ubo batch got too big" },
+]
 p_gpu = "run"
 p_gl = "run"
 r_gpu = "adapted"
 r_gl = "adapted"
 r_n = "adapted"
 patched = true
+narrow_shadow = true
 adapted = "GSAP; `common` has the same easing functions and timelines. DropShadowFilter of pixi-filters; `common` has a port of it."
 decision = "rpixi has no global defaults. The port sets them on each object."

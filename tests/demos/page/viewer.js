@@ -1,7 +1,7 @@
 // Shows a demo with PixiJS and with rpixi next to each other and steps through both at the same time. The input script
 // of the demo runs on both sides.
 
-import { compare } from '/driver/compare.mjs';
+import { compare, referenceOf } from '/driver/compare.mjs';
 import { pageOf, rpixiPageOf } from '/driver/pages.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -28,7 +28,7 @@ async function restart() {
     step = 0;
     sides = [];
     const cell = $('cell').value;
-    const usesWebGl = cell === 'r_gl' || demo.p_gpu === 'unsupported';
+    const usesWebGl = referenceOf(demo, cell) === 'p_gl';
     const note = demo.patched && !usesWebGl ? ', patched for WebGPU' : '';
     $('pixi-title').textContent = `PixiJS, ${usesWebGl ? 'WebGL 2' : 'WebGPU'}${note}`;
     showFacts(demo);
@@ -117,7 +117,7 @@ async function compareNow() {
 
 function showFacts(demo) {
     const rows = ['source', 'kind', 'features', 'p_gpu', 'p_gl', 'r_gpu', 'r_gl', 'r_n', 'unsupported', 'adapted'];
-    rows.push('not_applicable', 'gsap', 'decision', 'waiting', 'note');
+    rows.push('narrow_shadow', 'not_applicable', 'gsap', 'decision', 'waiting', 'note');
     $('facts').replaceChildren(
         ...rows.filter((name) => demo[name]).flatMap((name) => {
             const [title, value] = [document.createElement('dt'), document.createElement('dd')];

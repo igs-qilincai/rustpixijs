@@ -331,11 +331,16 @@
             original(...values);
         };
     }
+    // The event does not bubble. PixiJS loses contexts on purpose, but not those of canvases on the page.
+    addEventListener('webglcontextlost', () => shell.errors.push('the WebGL context is lost'), true);
     if (globalThis.GPUAdapter) {
         const { requestDevice } = GPUAdapter.prototype;
         GPUAdapter.prototype.requestDevice = async function (...values) {
             const device = await requestDevice.apply(this, values);
             device.addEventListener('uncapturederror', ({ error }) => shell.errors.push(`WebGPU: ${error.message}`));
+            device.lost.then(({ reason, message }) => {
+                if (reason !== 'destroyed') shell.errors.push(`WebGPU: the device is lost: ${message}`);
+            });
             return device;
         };
     }

@@ -7,11 +7,12 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 
 import { Chrome } from '../../visual/driver/chrome.mjs';
-import { capture } from '../driver/capture.mjs';
+import { capture, waitForDemo } from '../driver/capture.mjs';
 import { compare } from '../driver/compare.mjs';
+import { findCopies } from '../driver/copies.mjs';
 import { inspect } from '../driver/inspect.mjs';
 import { readManifest } from '../driver/inventory.mjs';
-import { rpixiPageOf } from '../driver/pages.mjs';
+import { pageOf, rpixiPageOf } from '../driver/pages.mjs';
 import { HERE, REFERENCE } from '../driver/paths.mjs';
 import { serve } from '../driver/server.mjs';
 
@@ -22,6 +23,21 @@ async function run(demo, backend, options = {}) {
     let result;
     await capture(manifest, [{ demo, backend, ...options }], { ...options, onResult: (_, drawn) => (result = drawn) });
     return result;
+}
+
+/** Calls `use` with a new page and the address of a server. */
+async function withPage(use, options) {
+    const server = await serve(manifest, options);
+    try {
+        const chrome = await Chrome.launch();
+        try {
+            await use(await chrome.newPage(), server.url);
+        } finally {
+            await chrome.close();
+        }
+    } finally {
+        await server.close();
+    }
 }
 
 const problemsOf = async (demo, backend = 'webgl2', options) =>
@@ -80,6 +96,39 @@ test('the clock, the random numbers and the input do not depend on real time', a
     assert.equal(new Set(first.shots.map(({ hash }) => hash)).size, 5);
 });
 
+test('the shadow is only corrected on request', async () => {
+    const demo = { ...find('gsap_animation_basic'), shots: [60] };
+    const pictureOf = async (backend, options) => (await run(demo, backend, options)).shots[0];
+    const expected = await pictureOf('webgl2');
+    assert.match(compare(expected, await pictureOf('webgpu')).failures.join('\n'), /pixels differ/);
+    assert.deepEqual(compare(expected, await pictureOf('webgpu', { ownUniforms: true })).failures, []);
+    for (const each of manifest.demo) {
+        for (const backend of ['webgpu', 'webgl2']) {
+            assert.doesNotMatch(pageOf({ demo: each, backend, copies: 4 }), /own_uniforms|measure/);
+        }
+    }
+});
+
+test('only the performance measurement leaves Canvas 2D to Chrome', async () => {
+    for (const measure of [false, true]) {
+        await withPage(async (page, url) => {
+            await page.open(url + pageOf({ demo: find('text_fill_gradient'), backend: 'webgl2', measure }));
+            await page.evaluate(`(${waitForDemo})()`);
+            const kinds = await page.evaluate(`[document.createElement('canvas'), new OffscreenCanvas(1, 1)].map(
+                (canvas) => canvas.getContext('2d').getContextAttributes().willReadFrequently)`);
+            assert.deepEqual(kinds, [!measure, !measure]);
+        });
+    }
+});
+
+test('the number of copies goes down until both backends finish', async () => {
+    // On WebGPU, 16 copies need more uniforms than PixiJS has room for.
+    const { copies, failed } = await findCopies(manifest, find('gsap_physics'), 16);
+    assert.equal(copies, 4);
+    assert.deepEqual(failed.map(({ reason, ...rest }) => rest), [{ copies: 16, cell: 'p_gpu' }]);
+    assert.match(failed[0].reason, /ubo batch got too big/);
+});
+
 test('copies fill a grid and only the first gets the input', async () => {
     const demo = find('events_click');
     const { shots, errors } = await run(demo, 'webgl2', { copies: 4 });
@@ -98,21 +147,15 @@ test('copies fill a grid and only the first gets the input', async () => {
 test('fonts look the same after the conversion', async () => {
     const files = manifest.demo.flatMap(({ assets }) => assets).filter((file) => /\.woff2?$/.test(file));
     assert.ok(files.length >= 2);
-    const server = await serve(manifest);
-    const chrome = await Chrome.launch();
-    try {
-        const page = await chrome.newPage();
-        await page.open(`${server.url}/demos.json`);
+    await withPage(async (page, url) => {
+        await page.open(`${url}/demos.json`);
         for (const file of new Set(files)) {
             const original = (await readFile(join(REFERENCE, file))).toString('base64');
-            const url = JSON.stringify(`/reference/${file}`);
-            const isEqual = await page.evaluate(`(${drawsTheSame})(${url}, "${original}")`);
+            const converted = JSON.stringify(`/reference/${file}`);
+            const isEqual = await page.evaluate(`(${drawsTheSame})(${converted}, "${original}")`);
             assert.ok(isEqual, file);
         }
-    } finally {
-        await chrome.close();
-        await server.close();
-    }
+    });
 });
 
 /** Runs in the page. */
@@ -144,10 +187,7 @@ test('pictures of the rpixi page are compared', async () => {
     assert.match(drawn.assets_async.join('\n'), /pixels differ/);
 });
 
-test('the viewer steps through both sides', async () => {
-    const server = await serve(manifest, { rpixi });
-    const chrome = await Chrome.launch();
-    const page = await chrome.newPage();
+test('the viewer steps through both sides', () => withPage(async (page, url) => {
     const click = (id) => page.evaluate(`document.getElementById('${id}').click(), viewer.idle()`);
     const textOf = (id) => page.evaluate(`document.getElementById('${id}').textContent`);
     const choose = (id, name) =>
@@ -157,31 +197,29 @@ test('the viewer steps through both sides', async () => {
         const wait = () => (globalThis.viewer ? done() : setTimeout(wait, 10));
         wait();
     })`;
-    try {
-        await page.open(`${server.url}/#sprite_transform_rotation`);
-        await page.evaluate(`${isStarted}.then(() => viewer.idle())`);
-        assert.match(await textOf('status'), /^step 1,/);
-        await click('next');
-        await click('compare');
-        assert.match(await textOf('status'), /: 0 pixels differ, \d+ may\. Passed\.$/);
+    await page.open(`${url}/#sprite_transform_rotation`);
+    await page.evaluate(`${isStarted}.then(() => viewer.idle())`);
+    assert.match(await textOf('status'), /^step 1,/);
+    await click('next');
+    await click('compare');
+    assert.match(await textOf('status'), /: 0 pixels differ, \d+ may\. Passed\.$/);
 
-        await choose('assets_async', 'demo');
-        await click('compare');
-        assert.match(await textOf('status'), /^step 2,.*pixels differ in the block/);
+    await choose('assets_async', 'demo');
+    await click('compare');
+    assert.match(await textOf('status'), /^step 2,.*pixels differ in the block/);
 
-        for (const cell of ['r_gpu', 'r_gl']) {
-            await choose(cell, 'cell');
-            await choose('graphics_smooth-dash-line', 'demo');
-            await click('step');
-            assert.equal(await textOf('rpixi-message'), '未移植');
-            assert.equal(await textOf('pixi-message'), '');
-            const title = cell === 'r_gpu' ? 'PixiJS, WebGPU, patched for WebGPU' : 'PixiJS, WebGL 2';
-            assert.equal(await textOf('pixi-title'), title);
-            assert.match(await textOf('status'), /^step 2,/);
-        }
-        assert.deepEqual(page.errors, []);
-    } finally {
-        await chrome.close();
-        await server.close();
+    for (const [id, cell, title] of [
+        ['mesh_custom_shader_geometry', 'r_gpu', 'PixiJS, WebGPU, patched for WebGPU'],
+        ['mesh_custom_shader_geometry', 'r_gl', 'PixiJS, WebGL 2'],
+        ['graphics_smooth-dash-line', 'r_gpu', 'PixiJS, WebGL 2'],
+    ]) {
+        await choose(cell, 'cell');
+        await choose(id, 'demo');
+        await click('step');
+        assert.equal(await textOf('rpixi-message'), '未移植');
+        assert.equal(await textOf('pixi-message'), '');
+        assert.equal(await textOf('pixi-title'), title);
+        assert.match(await textOf('status'), /^step 2,/);
     }
-});
+    assert.deepEqual(page.errors, []);
+}, { rpixi }));

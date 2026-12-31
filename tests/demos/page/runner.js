@@ -2,8 +2,8 @@
 //
 //   run.html?source=<path below reference>&backend=<webgpu|webgl2>&copies=<1, 4, 16 ...>&input=<JSON>&patched=<0|1>
 //
-// where `patched` selects the corrected files of patches.mjs, and offers `globalThis.demo`, which the page of rpixi has
-// to offer in the same way:
+// where `patched` selects the corrected files of patches.mjs. `own_uniforms=1` is explained in own-uniforms.js, and
+// `measure=1` in takeover.js. The page offers `globalThis.demo`, which that of rpixi has to offer in the same way:
 //
 //   ready         resolves when everything the demo loads at first is there. Nothing has moved yet
 //   step(n, take) advances to step n = 1, 2, 3 ... in this order: input of the step, timers, animation frame.
@@ -28,6 +28,7 @@ async function start() {
     // `document.fonts` only loads a face when a text asks for it.
     await Promise.all([...document.fonts].map((face) => face.load()));
     pixi = await import('./pixi.js');
+    if (query.get('own_uniforms') === '1') await import('./own-uniforms.js');
     for (let copy = 0; copy < copies; copy++) {
         // All copies start with the same numbers. One after the other, so that they do not depend on what loads first.
         shell.resetRandom();

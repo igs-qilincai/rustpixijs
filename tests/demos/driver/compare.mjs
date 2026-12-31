@@ -121,6 +121,12 @@ function differs(a, i, b, j) {
     return false;
 }
 
+/** The cell of PixiJS that a cell of rpixi is compared with. */
+export function referenceOf(demo, cell) {
+    const isRight = demo.p_gpu === 'run' && !demo.narrow_shadow;
+    return cell !== 'r_gl' && isRight ? 'p_gpu' : 'p_gl';
+}
+
 /** A picture with nothing but the background. It must never pass. */
 export function blank({ width, height, background }) {
     const pixels = new Uint8ClampedArray(width * height * 4);
