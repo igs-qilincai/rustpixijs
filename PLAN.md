@@ -1,6 +1,6 @@
 # rpixi：以 Rust 重寫 PixiJS 的實作計畫
 
-狀態：v10，已通過子代理複核（2026-12-31）
+狀態：v11 草案（W1.5 介面定案），待確認
 基準版本：PixiJS 8.24.0（tag `v8.24.0`，MIT）
 工具鏈：Rust 1.101.0，targets `aarch64-apple-darwin`、`wasm32-unknown-unknown`
 鎖定版本：wgpu 31.0.1、winit 0.30.13（不用 0.31 beta）、accesskit_winit 0.34.3、cosmic-text 0.19.0、earcut 0.4.13
@@ -57,7 +57,11 @@ examples/             桌面與 Web 共用範例
 1. **場景圖**：`slotmap` arena 加 `NodeId`。不使用 `Rc<RefCell>`。
 2. **節點與 crate 邊界**：
    - core 定義 `trait View`，不要求 `Send`（Web 上的自訂 view 可能持有 JS 物件）；事件 handler、`onRender` 與共用資源表也不要求。每幀順序固定，屬於凍結介面：
-     1. `onRender`。
+     1. `onRender`。在此階段才首次掛上回呼的節點，從下一幀開始執行。
+
+        1a. 整理共用資源：每個共用資源執行一次 `maintain`。只有此時可以搬移或移除內容（例如整理 atlas），並更新版本號。
+
+        1b. 收集變更：依共用資源版本、變更通知與貼圖尺寸標記受影響的 view。此後到本幀結束，共用資源的版本號不得再變；若改變則回報錯誤，下一幀補做。
      2. `prepare(&mut self, ctx)`：對有變更的 view 排版或算姿勢、刷新 bounds，並可設定子節點的區域變換、alpha 與可見性。先父後子；此時讀到的世界變換由 core 沿父節點即時計算，不是上一幀的值。可重複呼叫，不推進時間。
      3. core 計算變換、繼承的 alpha 與混色。
      4. `validate(&mut self, ctx)`：回報結構是否改變，算出的頂點可供後續沿用。
@@ -66,10 +70,10 @@ examples/             桌面與 Web 共用範例
    - `ctx` 提供當下的世界變換、解析度、統計計數，以及以型別為鍵的共用資源表；字型庫與 atlas 由下游 crate 定義，core 不認得其型別。第 3 步之後另提供繼承的 alpha 與混色。共用資源帶版本號，改變時使用它的 view 標記為變更。
    - 元素與 GPU 無關：頂點、`u32` 索引、`TextureId`、`BlendMode`、材質 id，使用節點區域座標；變換、tint、alpha、roundPixels 由 render 套用。view 為每個元素指定鍵，`update` 以鍵更新頂點、UV、顏色與貼圖。元素數、頂點數、索引、混色或材質改變即為結構改變。
    - 批次切分只存在 render。換貼圖不算結構改變；放不進原批次時由 render 重切批次，不重建指令。
-   - `emit` 可插入指定子節點的子樹、輸出由 render 端登記的 pipe 執行的自訂指令，也可成對開始與結束「多邊形遮罩」或「獨立合成」區段。
+   - `emit` 可插入指定子節點的子樹、輸出由 render 端登記的 pipe 執行的自訂指令，也可成對開始與結束「多邊形遮罩」或「獨立合成」區段。獨立合成區段內不可插入子節點，違反時略過該子節點並回報錯誤；段內元素不套用節點的 alpha，由整段合成時套用一次。
    - 節點離開場景或刪除時通知 view，以釋放共用資源中的資料。
    - `NodeKind` 只含 core 自有型別；text、spine 等下游節點一律走 `Custom(Box<dyn View>)`。
-   - InstructionSet 是 core 的純資料。GPU 資源與 cacheAsTexture 的貼圖放在 render，以 RenderGroup id 索引。
+   - InstructionSet 是 core 的純資料。GPU 資源與 cacheAsTexture 的貼圖放在 render，以 RenderGroup id 索引。快取貼圖只在使用者要求更新、選項或解析度改變、尚無貼圖或裝置重建時重畫，內容改變不自動更新，與上游相同。
    - `onRender` 取得 `&mut Scene` 與不含 wgpu 型別的 context，內含 delta time。
    - `Custom` 節點可取回具體型別並標記變更。
 3. **保留式渲染**：保留 v8 的 RenderGroup、InstructionSet、dirty flag。結構未變時不得重建指令，要有測試證明。RenderLayer 影響 renderable 收集的走訪，與核心一起設計。
@@ -162,7 +166,7 @@ examples/             桌面與 Web 共用範例
 - 每條工作線由實作子代理完成，再由另一個子代理獨立複核；未過則退回修正。
 - git：`main` 只放通過複核的內容，每條工作線用獨立分支與 git worktree。只推送 `main`，規則見 6.2。
 - 上游原始碼與基準圖只作參考與測試資料，移植的檔案保留 MIT 版權聲明。上游檔案若註明改寫自其他專案，移植者要查明原授權並加入 `THIRD_PARTY_NOTICES.md`；查不到或與 MIT 不相容者，依數學定義自行重寫，不逐行移植。複核者逐檔檢查。
-- 預設照上游行為。確定是上游錯誤且修正不影響畫面基準時，可由主 session 核可後修正，並記錄在 `docs/DEVIATIONS.md`。已核可：(1) `getFastGlobalBounds` 對巢狀 render group 重複套用變換；(2) 擷取畫面時三個後端一律回傳未預乘的 RGBA（上游 WebGL 的 `getPixels` 不做反預乘），來源本來就未預乘的貼圖不再除一次。(2) 由 W2 (b) 實作時補入該文件。
+- 預設照上游行為。確定是上游錯誤且修正不影響畫面基準時，可由主 session 核可後修正，並記錄在 `docs/DEVIATIONS.md`。已核可：(1) `getFastGlobalBounds` 對巢狀 render group 重複套用變換；(2) 擷取畫面時三個後端一律回傳未預乘的 RGBA（上游 WebGL 的 `getPixels` 不做反預乘），來源本來就未預乘的貼圖不再除一次。(2) 由 W2 (b) 實作時補入該文件。(3) `onRender` 階段才首次掛上的回呼，一律從下一幀開始執行；(4) 派發途中被移除的 listener 不再執行，執行中的 handler 與 `onRender` 不會被遞迴呼叫。(3)、(4) 不是上游錯誤，而是上游行為不一致或與 DOM 不同，經個別核可。
 
 已知要處理的間接來源：
 
