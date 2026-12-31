@@ -838,15 +838,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 
 [[package]]
-name = "earcut"
-version = "0.4.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7d71866fffb1c6d539cc36ef323109416cdc5686e17df0252d98c5e83641efc8"
-dependencies = [
- "num-traits",
-]
-
-[[package]]
 name = "endi"
 version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2578,7 +2569,6 @@ version = "0.1.0"
 dependencies = [
  "bitflags 2.13.4",
  "bytemuck",
- "earcut",
  "log",
  "slotmap",
  "thiserror 2.0.28",
@@ -2619,7 +2609,6 @@ name = "rpixi-text"
 version = "0.1.0"
 dependencies = [
  "cosmic-text",
- "earcut",
  "js-sys",
  "log",
  "png",

@@ -2,6 +2,7 @@
 
 use super::new_texture;
 use crate::graphics::build::GraphicsGeometry;
+use crate::graphics::limits::{Limits, with_limits};
 use crate::graphics::{
     GraphicsContext, GraphicsInstruction, GraphicsPath, RoundedPoint, build_geometry_from_path,
 };
@@ -195,7 +196,7 @@ fn large_polygons_can_have_holes_without_points() {
     }
 }
 
-/// Earcut never ends for the first polygon, and panics for the second.
+/// PixiJS never ends for the first polygon.
 #[test]
 fn holes_can_touch_the_outline_and_each_other() {
     let draw = |outline: &[f32], holes: &[Vec<f32>]| {
@@ -249,9 +250,17 @@ fn huge_counts_are_limited() {
     context.circle(0.0, 0.0, 1.0e30);
     context.arc(0.0, 0.0, 1.0e30, 0.0, 1.0e30, false);
     context.fill("red");
-    let mut library = TextureLibrary::default();
-    let geometry = context.geometry(false, &mut library, &mut Counters::default());
-    assert!(counts(&geometry)[0] < 1_000_000);
+    let geometry = || {
+        let mut library = TextureLibrary::default();
+        context.geometry(false, &mut library, &mut Counters::default())
+    };
+    // Dividing all of the star takes too long without optimizations.
+    let lower = |limits: &mut Limits| {
+        if cfg!(debug_assertions) {
+            limits.divide_steps = 1 << 23;
+        }
+    };
+    assert!(counts(&with_limits(lower, geometry))[0] < 1_000_000);
 }
 
 #[test]
@@ -360,35 +369,119 @@ fn polygons_that_would_take_too_long_are_left_out() {
     let mut v = Values(7);
     let context = GraphicsContext::new();
     let points: Vec<_> = (0..20_000).map(|_| v.number(1000) as f32).collect();
-    context.poly(points, true).fill("red");
+    let arrow = [0.0, 0.0, 9.0, 0.0, 9.0, 9.0, 8.0, 1.0];
     context.rect(0.0, 0.0, 10.0, 10.0).fill("red");
+    context.poly(points, true).fill("red");
+    // Comes after the limit was reached
+    context.poly(arrow, true).fill("red");
+    context.rect(0.0, 0.0, 10.0, 10.0).fill("red");
+    with_limits(
+        |limits| limits.divide_steps = 1 << 20,
+        || {
+            let mut library = TextureLibrary::default();
+            for (is_smooth, expected) in [(false, 12), (true, 24)] {
+                let geometry = context.geometry(is_smooth, &mut library, &mut Counters::default());
+                assert_eq!(counts(&geometry)[1], expected);
+            }
+            // The next drawing starts again.
+            context.clear();
+            context.poly(arrow, true).fill("red");
+            assert_eq!(geometry_of(&context)[1], 6);
+        },
+    );
+}
+
+#[test]
+fn polygons_that_never_end_upstream_are_left_out() {
     let mut library = TextureLibrary::default();
+    let mut draw = |has_first: bool, is_smooth: bool| {
+        let context = GraphicsContext::new();
+        if has_first {
+            let outline = [1.0, 2.0, 0.0, 1.0, 1.0, 2.0, 2.0, 2.0];
+            context.poly(outline, true).fill("red");
+            context.poly([1.0, 2.0, 1.0, 1.0, 1.0, 2.0, 1.0, 1.0], true);
+            context
+                .poly([2.0, 0.0, 1.0, 2.0, 1.0, 1.0, 2.0, 1.0], true)
+                .cut();
+        }
+        context.star(0.0, 0.0, 5, 10.0, 5.0, 0.0).fill("red");
+        counts(&context.geometry(is_smooth, &mut library, &mut Counters::default()))[1]
+    };
     for is_smooth in [false, true] {
-        let geometry = context.geometry(is_smooth, &mut library, &mut Counters::default());
-        // Those of the rectangle
-        assert_eq!(counts(&geometry)[1], if is_smooth { 12 } else { 6 });
+        assert_eq!(draw(true, is_smooth), draw(false, is_smooth));
     }
 }
 
-// In a browser, this would need much more memory than all other tests.
-#[cfg(not(target_arch = "wasm32"))]
-#[test]
-fn drawings_have_a_limited_number_of_vertices() {
+/// Every join of this line would have 8194 vertices.
+fn line_with_large_joins() -> GraphicsContext {
     let context = GraphicsContext::new();
-    // 4097 vertices each
-    for _ in 0..2100 {
-        context.circle(0.0, 0.0, 1.0e6);
-    }
-    context.fill("red");
-    assert_eq!(geometry_of(&context)[0], 2048 * 4097);
-
-    // Every join of this line would have 8194 vertices.
-    let points: Vec<_> = (0..4000)
-        .map(|index| (index % 4 / 2 * 1000) as f32)
-        .collect();
-    context.clear().poly(points, false).stroke(StrokeStyle {
+    let points = (0..4000).map(|index| (index % 4 / 2 * 1000) as f32);
+    let style = StrokeStyle {
         join: LineJoin::Round,
         ..StrokeStyle::new(1.0e8, "red")
-    });
-    assert!((1 << 23..(1 << 23) + 20_000).contains(&geometry_of(&context)[0]));
+    };
+    context
+        .poly(points.collect::<Vec<_>>(), false)
+        .stroke(style);
+    context
+}
+
+#[test]
+fn drawings_have_a_limited_number_of_vertices() {
+    with_limits(
+        |limits| limits.vertices = 1 << 16,
+        || {
+            let context = GraphicsContext::new();
+            for _ in 0..20 {
+                context.circle(0.0, 0.0, 1.0e6);
+            }
+            context.fill("red");
+            assert_eq!(geometry_of(&context)[0], 16 * 4097);
+
+            let count = geometry_of(&line_with_large_joins())[0];
+            assert!((1 << 16..(1 << 16) + 20_000).contains(&count));
+        },
+    );
+}
+
+#[test]
+fn smooth_drawings_have_a_limited_number_of_vertices() {
+    let mut v = Values(3);
+    let mut numbers = |count| {
+        (0..count)
+            .map(|_| v.number(1000) as f32)
+            .collect::<Vec<_>>()
+    };
+    let shapes = GraphicsContext::new();
+    for _ in 0..1000 {
+        shapes.rect(0.0, 0.0, 10.0, 10.0);
+    }
+    shapes.fill("red");
+    let line = GraphicsContext::new();
+    line.poly(numbers(10_000), false).stroke("red");
+    let polygon = GraphicsContext::new();
+    polygon.star(0.0, 0.0, 3000, 100.0, 50.0, 0.0).fill("red");
+    let hole = GraphicsContext::new();
+    // Both have fewer triangles than edges.
+    hole.rect(0.0, 0.0, 100.0, 100.0).fill("red");
+    hole.star(50.0, 50.0, 1000, 40.0, 30.0, 0.0).cut();
+
+    let mut library = TextureLibrary::default();
+    let mut count = |context: &GraphicsContext| {
+        // Another list of instructions, because the triangles are kept otherwise
+        let context = context.clone();
+        context.rect(0.0, 0.0, 1.0, 1.0).fill("red");
+        counts(&context.geometry(true, &mut library, &mut Counters::default()))[0]
+    };
+    for context in [&shapes, &line, &polygon, &hole] {
+        assert!(count(context) > 6600);
+        with_limits(
+            // 10 numbers for each vertex
+            |limits| limits.extras = 65_000,
+            || {
+                let count = count(context);
+                assert!((6500..6600).contains(&count), "{count}");
+            },
+        );
+    }
 }

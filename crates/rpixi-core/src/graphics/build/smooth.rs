@@ -1,6 +1,6 @@
-// Ported from PixiJS v8.24.0 src/scene/graphics-smooth/shared (SmoothSegmentPacker.ts, builders/buildSmoothContextData.ts,
-// builders/buildSmoothFill.ts, builders/buildSmoothLine.ts and builders/SmoothCircleBuilder.ts, MIT, see
-// THIRD_PARTY_NOTICES.md).
+// Ported from PixiJS v8.24.0 src/scene/graphics-smooth/shared (SmoothSegmentPacker.ts,
+// builders/buildSmoothContextData.ts, builders/buildSmoothFill.ts, builders/buildSmoothLine.ts and
+// builders/SmoothCircleBuilder.ts, MIT, see THIRD_PARTY_NOTICES.md).
 
 //! Geometry whose edges are smoothed by a shader. Lines have several vertices at every point, and the shader moves them
 //! apart by the width of the line.
@@ -106,7 +106,7 @@ impl GraphicsGeometry {
         self.clear();
         let mut scratch = SCRATCH.take();
         let mut smooth = SMOOTH_SCRATCH.take();
-        scratch.effort.reset();
+        scratch.start_drawing();
         for instruction in instructions {
             match instruction {
                 GraphicsInstruction::Texture(quad) => {
@@ -145,8 +145,10 @@ impl GraphicsGeometry {
                 }
             }
         }
-        SCRATCH.set(scratch);
-        SMOOTH_SCRATCH.set(smooth);
+        if scratch.is_small() {
+            SCRATCH.set(scratch);
+            SMOOTH_SCRATCH.set(smooth);
+        }
         self.finish();
     }
 
@@ -158,7 +160,7 @@ impl GraphicsGeometry {
         scratch: &mut Scratch,
         smooth: &mut SmoothScratch,
     ) {
-        if self.triangles.is_full() {
+        if self.is_full() {
             return;
         }
         let center = match outline_and_center(path, shape, &mut scratch.points) {
@@ -200,7 +202,7 @@ impl GraphicsGeometry {
         scratch: &mut Scratch,
         smooth: &mut SmoothScratch,
     ) {
-        if self.triangles.is_full() {
+        if self.is_full() {
             return;
         }
         let Some(center) = outline_and_center(path, shape, &mut scratch.points) else {
@@ -398,9 +400,6 @@ impl GraphicsGeometry {
             self.add_smooth_fan(center, &mut scratch.points, attributes);
             return;
         }
-        if !scratch.effort.allows(&scratch.points, &scratch.holes) {
-            return;
-        }
 
         smooth.neighbors.clear();
         for index in 0..=scratch.holes.len() {
@@ -419,7 +418,9 @@ impl GraphicsGeometry {
                 [previous, next]
             }));
         }
-        scratch.divide();
+        if !scratch.divide() {
+            return;
+        }
         let points = &scratch.points[..];
         let (triangles, _) = scratch.indices.as_chunks::<3>();
         smooth.find_directions(points, triangles);
@@ -435,6 +436,9 @@ impl GraphicsGeometry {
         // outside. Strips meet at the bisectors of the corners, so nothing is drawn twice.
         let inside = |index: u32| bisectors[index as usize].map(|value| -value);
         for triangle in triangles {
+            if self.is_full() {
+                return;
+            }
             let corners = triangle.map(|index| points[index as usize]);
             let directions = triangle.map(inside);
             self.add_smooth_triangle(corners, directions, joint::FILL, [0, 1, 2], attributes);
@@ -443,6 +447,9 @@ impl GraphicsGeometry {
             let Some(owner) = owners[start].filter(|_| normals[start] != [0.0; 2]) else {
                 continue;
             };
+            if self.is_full() {
+                return;
+            }
             let corners = [owner, start as u32, *end].map(|index| points[index as usize]);
             let (inner1, inner2) = (inside(start as u32), inside(*end));
             let (outer1, outer2) = (bisectors[start], bisectors[*end as usize]);
@@ -470,6 +477,10 @@ impl GraphicsGeometry {
             let count = joint::vertex_count(*joint);
             if count == 0 || index == 0 {
                 continue;
+            }
+            // A line can have millions of points.
+            if self.is_full() {
+                break;
             }
             let end = at(index + 1);
             let [dx, dy] = [end[0] - position[0], end[1] - position[1]];

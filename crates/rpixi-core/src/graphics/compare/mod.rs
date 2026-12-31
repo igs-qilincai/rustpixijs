@@ -15,6 +15,7 @@
 //! `RPIXI_GRAPHICS_CASE='case 1, batch 4'` prints the vertices and indices of that batch.
 
 mod browser;
+mod polygons;
 mod speed;
 
 use std::collections::BTreeMap;

@@ -3,8 +3,7 @@
 
 //! Divides shapes into triangles.
 
-mod effort;
-mod holes;
+pub(super) mod earcut;
 mod line;
 mod shapes;
 mod smooth;
@@ -15,13 +14,12 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use earcut::Earcut;
-use effort::Effort;
-use holes::Holes;
 use shapes::outline;
 
 use super::affine::{Affine, Vertex};
 use super::context::GraphicsInstruction;
 use super::gradient;
+use super::limits::limits;
 use super::path::{GraphicsPath, PathShape, Primitive, ShapePath};
 use crate::interface::{
     FillStyle, Gradient, Paint, Repetition, StrokeStyle, Texture, TextureId, TextureLayout,
@@ -31,8 +29,7 @@ use crate::math::{GroupD8, Matrix};
 use crate::shapes::Rectangle;
 use texture_matrix::{TextureFill, texture_matrix};
 
-/// A drawing with more vertices ends with the shape that reaches this.
-const MOST_VERTICES: usize = 1 << 23;
+pub use earcut::{EarcutError, earcut};
 
 /// Positions with the indices of their triangles or lines.
 #[derive(Debug, Default)]
@@ -49,8 +46,8 @@ impl Triangles {
         (self.positions.len() - self.run_start) as u32
     }
 
-    const fn is_full(&self) -> bool {
-        self.positions.len() >= MOST_VERTICES
+    fn is_full(&self) -> bool {
+        self.positions.len() >= limits().vertices
     }
 }
 
@@ -204,16 +201,22 @@ impl GraphicsGeometry {
     pub fn rebuild(&mut self, instructions: &[GraphicsInstruction], library: &mut TextureLibrary) {
         self.clear();
         let mut scratch = SCRATCH.take();
-        scratch.effort.reset();
+        scratch.start_drawing();
         for instruction in instructions {
             self.add_instruction(instruction, library, &mut scratch);
         }
-        SCRATCH.set(scratch);
+        if scratch.is_small() {
+            SCRATCH.set(scratch);
+        }
         self.finish();
     }
 
+    fn is_full(&self) -> bool {
+        self.triangles.is_full() || self.extras.len() >= limits().extras
+    }
+
     fn finish(&mut self) {
-        if self.triangles.is_full() {
+        if self.is_full() {
             log::warn!("a drawing has too many vertices to show all of it");
         }
         self.color_runs();
@@ -479,57 +482,52 @@ pub(crate) struct Scratch {
     points: Vec<Vertex>,
     holes: Vec<u32>,
     indices: Vec<u32>,
-    earcut: Earcut<f64>,
-    effort: Effort,
-    merged: Holes,
-    /// Indices of points
-    ring: Vec<u32>,
+    earcut: Earcut,
+    has_warned: bool,
 }
+
+/// Points for which memory is kept
+const MOST_KEPT: usize = 1 << 16;
 
 thread_local! {
     static SCRATCH: RefCell<Scratch> = RefCell::default();
 }
 
 impl Scratch {
+    fn start_drawing(&mut self) {
+        self.earcut.start_drawing();
+        self.has_warned = false;
+    }
+
+    /// Whether it does not need much more memory than most drawings.
+    fn is_small(&self) -> bool {
+        self.points.capacity() <= MOST_KEPT
+    }
+
     /// Adds the triangles of `points`, from which `holes` are cut out.
     fn earcut(&mut self, out: &mut Triangles) {
         let first = out.next_index();
-        let is_allowed = self.effort.allows(&self.points, &self.holes);
-        let mut has_infinite = false;
-        out.positions.extend(self.points.iter().map(|point| {
-            has_infinite |= point.iter().any(|value| value.is_infinite());
-            point.map(|value| value as f32)
-        }));
-        if !is_allowed {
-            return;
-        }
-        if has_infinite {
-            // Neither can be drawn, but with these, earcut gives up much earlier.
-            let infinite = self.points.iter_mut().flatten();
-            infinite
-                .filter(|value| value.is_infinite())
-                .for_each(|value| *value = f64::NAN);
-        }
+        let positions = self.points.iter();
+        out.positions
+            .extend(positions.map(|point| point.map(|value| value as f32)));
         self.divide();
         out.indices
             .extend(self.indices.iter().map(|index| first + index));
     }
 
-    /// Replaces `indices` by those of the triangles, if `effort` allowed the polygon.
-    fn divide(&mut self) {
-        if self.merged.are_safe(&self.points, &self.holes) {
-            let points = self.points.iter().copied();
-            self.earcut.earcut(points, &self.holes, &mut self.indices);
-            return;
+    /// Replaces `indices` by those of the triangles. Returns whether there can be any.
+    fn divide(&mut self) -> bool {
+        let result = self
+            .earcut
+            .divide(&self.points, &self.holes, &mut self.indices);
+        let Err(error) = result else {
+            return true;
+        };
+        if !self.has_warned {
+            self.has_warned = true;
+            log::warn!("a part of a drawing was left out: {error}");
         }
-        self.ring.clear();
-        self.ring
-            .extend(self.merged.connected(&self.points, &self.holes));
-        let points = self.ring.iter().map(|index| self.points[*index as usize]);
-        self.earcut.earcut(points, &[], &mut self.indices);
-        for index in &mut self.indices {
-            *index = self.ring[*index as usize];
-        }
+        false
     }
 }
 
@@ -617,7 +615,7 @@ pub fn build_geometry_from_path(
     let mut geometry = PathGeometry::default();
     let mut matrix = texture_matrix.map(Affine::from);
     let mut scratch = SCRATCH.take();
-    scratch.effort.reset();
+    scratch.start_drawing();
     let shapes = path.shapes();
     for shape in shapes.shapes() {
         if out.is_full() {
@@ -640,7 +638,9 @@ pub fn build_geometry_from_path(
             None => geometry.uvs.resize(out.positions.len(), [0.0; 2]),
         }
     }
-    SCRATCH.set(scratch);
+    if scratch.is_small() {
+        SCRATCH.set(scratch);
+    }
     geometry.positions = out.positions;
     geometry.indices = out.indices;
     geometry

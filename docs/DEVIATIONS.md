@@ -510,14 +510,22 @@ masks in each other, each used twice, took longer than that and needed 3 GB unti
   other or the outline, or have the same point twice. It connects each hole with the outline and removes points that are
   in line with their neighbors, but goes on from the first one even if it was removed
   (`eliminateHole` in `src/earcut.js`). That stops the application.
-- **rpixi:** finds these polygons before, and does not go on from points that were removed. It draws nothing if more is
-  cut out than there is. The version of earcut for Rust also panics if more than 20 holes have no order, because they
-  start at the same point and some have it twice. Then the holes are connected in the same way.
-- **Example:** the outline (0, 2), (0, 1), (2, 1), (2, 0) with the holes (1, 1), (2, 2) and (1, 2), (1, 2), (1, 2).
-  About one of 8,000 random polygons with coordinates from 0 to 2 is like that. None was found among several million
-  whose holes touch nothing.
-- **Ported test:** none covers this. `crates/rpixi-core/src/graphics/build/holes.rs` and
+- **rpixi:** has the same version of earcut and returns the same triangles, but notices that the way around a polygon
+  does not lead back. Then this polygon is left out, with a message in the log.
+- **Example:** the outline (0, 1), (1, 3), (0, 2), (2, 0), (3, 3) with the holes (1, 1), (3, 3) and (1, 2), (2, 2).
+  About one of 45,000 random polygons with up to four holes and integers from 0 to 9 as coordinates is like that. None
+  was found among several million whose holes touch nothing.
+- **Ported test:** none covers this. `crates/rpixi-core/src/graphics/build/earcut/tests.rs` and
   `crates/rpixi-core/src/graphics/tests/robustness.rs` do.
+
+## Order of holes that start with the same point twice
+
+- **Upstream:** sorts holes with the same leftmost point by the direction of their first edge. A hole that has this
+  point twice has no direction there, so the order depends on how the browser sorts (`compareXYSlope` in
+  `src/earcut.js`).
+- **rpixi:** sorts up to 63 holes like Chrome and Node.js. If there are more, holes without a direction come last.
+- **Example:** 64 holes around (20, 20), one of which begins with (20, 20), (20, 20).
+- **Ported test:** none covers this. `crates/rpixi-core/src/graphics/build/earcut/tests.rs` does.
 
 ## Limits of Graphics
 
@@ -529,19 +537,20 @@ masks in each other, each used twice, took longer than that and needed 3 GB unti
   - Stars and regular polygons have at most 16,384 points or sides.
   - Paths can contain each other 64 levels deep and have 4,194,304 instructions together with those inside of them.
     Others are left out, with a message in the log.
-  - A path has at most about 4,194,304 points, and a drawing about 8,388,608 vertices. What comes later is left out,
-    with a message in the log.
-  - Polygons are left out, with a message in the log, if dividing all of them could take more than about ten seconds.
-    That happens with about 1,200 random points, 85,000 points and a few crossings, or 130,000 points without any.
-  - Holes count like two crossings each, so polygons with 10,000 points can have about 1,300 of them, with 20,000
-    about 300, and with 50,000 about 40. Most polygons with more holes would only take milliseconds, but there are also
-    some that take minutes. Those that are allowed took up to 72 seconds in the worst case that was found.
-  - Holes in path data are only searched until 268,435,456 pairs of points were compared. Later ones are drawn as
-    shapes.
+  - A path has at most about 8,388,608 points, and a drawing about 33,554,432 vertices. Smooth drawings have at most
+    about 20,132,659 vertices, or 12,582,912 with a texture. What comes later is left out, with a message in the log.
+  - Dividing all polygons of a drawing can take at most 4,294,967,296 steps along their edges. The polygon that reaches
+    this and all later ones are left out, with a message in the log. In the worst case, that takes about 40 seconds, or
+    50 in a browser. Rectangles, circles and other round shapes do not need these steps.
+  - None of 58 large drawings that were compared reaches this limit, although PixiJS takes up to 50 seconds for one of
+    them. The largest have 1,000,000 points without crossings, 200,000 points with 2,000 holes, or 98,000 points on a
+    line that crosses itself at every scale. A polygon with 300,000 random points is left out.
+  - Holes in path data are only searched until 8,589,934,592 pairs of points were compared, which takes about four
+    seconds. Later ones are drawn as shapes. An outline with 200,000 points can have 700 holes with 60 points each.
   - An SVG document has at most about 8,388,608 points. After its first 1,024 radial gradients, others have textures
     with a width of 32 pixels.
   - Textures of gradients are at most 4,096 pixels wide.
 - **Example:** a circle with a radius of 1,000,000 has 4,096 points at its edge instead of 13,012.
 - **Ported test:** none covers this. `crates/rpixi-core/src/graphics/tests/robustness.rs`,
-  `crates/rpixi-core/src/graphics/build/effort.rs`, `crates/rpixi-core/src/graphics/path/tests.rs` and
-  `crates/rpixi-core/src/graphics/svg/tests.rs` do.
+  `crates/rpixi-core/src/graphics/tests/large.rs`, `crates/rpixi-core/src/graphics/build/earcut/tests.rs`,
+  `crates/rpixi-core/src/graphics/path/tests.rs` and `crates/rpixi-core/src/graphics/svg/tests.rs` do.

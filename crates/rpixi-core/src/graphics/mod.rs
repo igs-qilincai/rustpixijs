@@ -9,6 +9,7 @@ mod build;
 mod compare;
 mod context;
 mod gradient;
+mod limits;
 mod path;
 mod style;
 mod svg;
@@ -16,7 +17,7 @@ mod svg;
 mod tests;
 mod view;
 
-pub use build::{PathGeometry, build_geometry_from_path};
+pub use build::{EarcutError, PathGeometry, build_geometry_from_path, earcut};
 pub use context::{GraphicsContext, GraphicsInstruction, TextureInstruction};
 pub use gradient::{GradientTextures, gradient_matrix};
 pub use path::{

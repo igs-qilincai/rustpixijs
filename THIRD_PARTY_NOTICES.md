@@ -65,8 +65,8 @@ SOFTWARE.
 
 ## earcut
 
-PixiJS divides polygons with this library. rpixi uses a version for Rust that Cargo downloads, and
-`crates/rpixi-core/src/graphics/build/holes.rs` contains the part for holes.
+PixiJS divides polygons into triangles with this library. The port is in
+`crates/rpixi-core/src/graphics/build/earcut.rs`.
 
 - Source: https://github.com/mapbox/earcut
 - Version: 3.0.2
@@ -74,7 +74,7 @@ PixiJS divides polygons with this library. rpixi uses a version for Rust that Ca
 ```text
 ISC License
 
-Copyright (c) 2016, Mapbox
+Copyright (c) 2024, Mapbox
 
 Permission to use, copy, modify, and/or distribute this software for any purpose
 with or without fee is hereby granted, provided that the above copyright notice

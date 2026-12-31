@@ -6,13 +6,9 @@ use std::ops::Range;
 use super::{GraphicsPath, PathInstruction, arc, curves, polygon, round_shape};
 use crate::bounds::Bounds;
 use crate::graphics::affine::{Affine, Vertex};
+use crate::graphics::limits::limits;
 use crate::math::{Matrix, Point, max, min};
 use crate::shapes::{Circle, Ellipse, Rectangle, RoundedRectangle};
-
-/// A path with more points ends with the instruction that reaches this. One curve or arc can have thousands.
-const MOST_POINTS: usize = 1 << 22;
-/// Steps to find out which polygons are holes, one for each pair of points
-const MOST_STEPS: usize = 1 << 28;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Primitive {
@@ -43,7 +39,7 @@ pub(crate) struct ShapePath {
     /// Where the polygon that is being drawn starts in `points`.
     current: Option<usize>,
     /// Taken to find holes
-    steps: usize,
+    steps: u64,
 }
 
 impl ShapePath {
@@ -59,18 +55,19 @@ impl ShapePath {
         if self.is_full() {
             log::warn!("a path has too many points to draw all of it");
         }
-        if self.steps >= MOST_STEPS {
+        if self.steps >= limits().hole_steps {
             log::warn!("a path has too many points to find all of its holes");
         }
     }
 
-    const fn is_full(&self) -> bool {
-        self.points.len() >= MOST_POINTS
+    fn is_full(&self) -> bool {
+        self.points.len() >= limits().points
     }
 
     /// About the number of points that could be made in the same time.
     pub const fn cost(&self) -> usize {
-        self.points.len() + (self.steps / 32)
+        // At most 8,388,608 steps
+        self.points.len() + (self.steps / 1024) as usize
     }
 
     pub fn shapes(&self) -> &[PathShape] {
@@ -353,6 +350,7 @@ impl ShapePath {
 
     /// Turns polygons inside of the polygon before them into its holes.
     fn nest_holes(&mut self, first: usize) {
+        let most_steps = limits().hole_steps;
         let added = self.shapes.split_off(first);
         // The last polygon that is not a hole, with its bounds
         let mut outer: Option<(usize, Range<u32>, Rectangle)> = None;
@@ -361,17 +359,19 @@ impl ShapePath {
                 let inner = self.points(points);
                 let bounds = polygon::bounds(inner);
                 if let Some((index, around, outer_bounds)) = &outer
-                    && self.steps < MOST_STEPS
+                    && self.steps < most_steps
                     && outer_bounds.contains_rect(&bounds)
                 {
                     let around = self.points(around);
-                    let affordable = (MOST_STEPS - self.steps) / around.len().max(1);
-                    let known = &inner[..inner.len().min(affordable)];
+                    let affordable = (most_steps - self.steps) / around.len().max(1) as u64;
+                    // Does not always fit into `usize` in a browser
+                    let count = affordable.min(inner.len() as u64) as usize;
+                    let known = &inner[..count];
                     let (is_inside, checked) = polygon::contains_all(around, known);
                     let is_affordable = known.len() == inner.len();
-                    self.steps += checked * around.len();
+                    self.steps += checked as u64 * around.len() as u64;
                     if is_inside && !is_affordable {
-                        self.steps = MOST_STEPS;
+                        self.steps = most_steps;
                     } else if is_inside {
                         self.shapes[*index].holes.push(shape);
                         continue;

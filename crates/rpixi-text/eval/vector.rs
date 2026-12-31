@@ -111,7 +111,6 @@ fn triangulate(contours: &[Contour]) -> (usize, usize) {
     let sign = largest.unwrap_or(1.0).signum();
     let (outer, holes): (Vec<_>, Vec<_>) = contours.iter().partition(|c| area(c) * sign > 0.0);
 
-    let mut earcut = earcut::Earcut::new();
     let (mut vertices, mut indices) = (0, 0);
     for contour in &outer {
         let mut points = (*contour).clone();
@@ -128,8 +127,9 @@ fn triangulate(contours: &[Contour]) -> (usize, usize) {
                 points.extend_from_slice(hole);
             }
         }
-        let mut triangles: Vec<u32> = Vec::new();
-        earcut.earcut(points.iter().copied(), &hole_starts, &mut triangles);
+        let points: Vec<_> = points.iter().map(|point| point.map(f64::from)).collect();
+        // Glyphs without triangles only make the error larger.
+        let triangles = rpixi_core::graphics::earcut(&points, &hole_starts).unwrap_or_default();
         vertices += points.len();
         indices += triangles.len();
     }

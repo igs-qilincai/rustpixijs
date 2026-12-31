@@ -11,9 +11,6 @@ workspace = true
 [dependencies]
 bitflags = "=2.13.4"
 bytemuck.workspace = true
-# The same algorithm as earcut 3.0.2, which PixiJS uses. Later versions divide polygons that cross themselves in
-# another way.
-earcut = "=0.4.10"
 log.workspace = true
 slotmap = "=1.1.1"
 thiserror.workspace = true
