@@ -208,7 +208,7 @@ async fn odd_calls_do_no_harm(backend: Backends) {
         survives(&mut stage, &format!("a call with {odd}")).await;
 
         let options = rpixi_render::GenerateTextureOptions {
-            resolution: odd,
+            resolution: Some(odd),
             ..rpixi_render::GenerateTextureOptions::new(Rectangle::new(odd, 0.0, odd, 2.0))
         };
         let mut frame = stage.builder.frame();

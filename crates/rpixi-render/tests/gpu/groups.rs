@@ -332,7 +332,7 @@ async fn regions_become_textures(backend: Backends) {
     ];
     stage.write(|writer| draw(writer, node, &elements));
     let options = GenerateTextureOptions {
-        resolution: 2.0,
+        resolution: Some(2.0),
         ..GenerateTextureOptions::new(Rectangle::new(2.0, 1.0, 2.0, 1.0))
     };
     let mut frame = stage.builder.frame();
@@ -355,7 +355,7 @@ async fn regions_become_textures(backend: Backends) {
         ([2.0, 40.0], 0.1, (1, 4)),
     ] {
         let options = GenerateTextureOptions {
-            resolution,
+            resolution: Some(resolution),
             ..GenerateTextureOptions::new(Rectangle::new(0.0, 0.0, size[0], size[1]))
         };
         let mut frame = stage.builder.frame();
@@ -365,6 +365,15 @@ async fn regions_become_textures(backend: Backends) {
         let pixels = (descriptor.width, descriptor.height);
         assert_eq!(pixels, expected, "{size:?} {resolution}");
     }
+
+    // The resolution of the screen is the default.
+    stage.renderer.resize(8.0, 6.0, 3.0);
+    let options = GenerateTextureOptions::new(Rectangle::new(2.0, 1.0, 2.0, 1.0));
+    let mut frame = stage.builder.frame();
+    let id = stage.renderer.generate_texture(&mut frame, &options);
+    let shown = stage.read(id.unwrap()).await;
+    assert_eq!(rows(&shown), ["RRRGGG"; 3]);
+    stage.renderer.resize(8.0, 6.0, 1.0);
 
     // Nothing at all still makes a pixel, but too much is an error and leaves no texture behind.
     let count = stage.builder.textures.len();

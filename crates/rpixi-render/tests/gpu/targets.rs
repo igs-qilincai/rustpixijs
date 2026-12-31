@@ -241,7 +241,7 @@ async fn pictures_have_the_pixels_of_the_scene(backend: Backends) {
     assert_eq!(stage.capture(2, 2).await.pixels, STRAIGHT.as_flattened());
     let mut take = async |region, resolution, antialias| {
         let options = GenerateTextureOptions {
-            resolution,
+            resolution: Some(resolution),
             antialias: Some(antialias),
             ..GenerateTextureOptions::new(region)
         };

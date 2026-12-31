@@ -87,8 +87,8 @@ impl Default for RendererOptions<'_> {
 pub struct GenerateTextureOptions {
     /// What to show, in the coordinates of the root. Applications usually pass the local bounds of the root.
     pub region: Rectangle,
-    /// Pixels per logical unit.
-    pub resolution: f32,
+    /// Pixels per logical unit. `None` takes that of the screen.
+    pub resolution: Option<f32>,
     /// `None` takes the setting of the renderer.
     pub antialias: Option<bool>,
     /// Straight red, green, blue and alpha.
@@ -101,7 +101,7 @@ impl GenerateTextureOptions {
     pub fn new(region: Rectangle) -> Self {
         Self {
             region,
-            resolution: 1.0,
+            resolution: None,
             antialias: None,
             clear: [0.0; 4],
             style: SamplerStyle::default(),
@@ -364,7 +364,7 @@ impl WgpuRenderer {
         options: &GenerateTextureOptions,
     ) -> Result<TextureId, RenderError> {
         let region = options.region;
-        let resolution = valid(options.resolution);
+        let resolution = options.resolution.map_or(self.resolution, valid);
         // PixiJS cuts off the fraction of the size in units and rounds what this means in pixels.
         let pixels =
             |length: f32| to_pixels(length.max(1.0 / resolution).trunc(), resolution).max(1);
