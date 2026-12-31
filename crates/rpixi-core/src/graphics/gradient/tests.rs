@@ -110,3 +110,61 @@ fn unusual_gradients_have_pixels() {
         _ = gradient_matrix(&gradient);
     }
 }
+
+#[test]
+fn stops_are_sorted_without_changing_the_order_of_equal_ones() {
+    let stop = |offset, color| ColorStop { offset, color };
+    let [red, green, blue] = [
+        [1.0, 0.0, 0.0, 1.0],
+        [0.0, 1.0, 0.0, 1.0],
+        [0.0, 0.0, 1.0, 1.0],
+    ];
+    let kind = GradientKind::Linear {
+        start: Point::ZERO,
+        end: Point::new(1.0, 0.0),
+    };
+    // From red to green, then from blue to red
+    let stops = vec![
+        stop(1.0, red),
+        stop(0.5, green),
+        stop(0.5, blue),
+        stop(0.0, red),
+    ];
+    let pixels = pixels(&Gradient::new(kind, stops, GradientOptions::default()));
+    let pixel = |index: usize| &pixels[index * 4..][..4];
+    assert_eq!(pixel(0), [254, 1, 0, 255]);
+    assert_eq!(pixel(127), [1, 254, 0, 255]);
+    assert_eq!(pixel(128), [1, 0, 254, 255]);
+    assert_eq!(pixel(255), [254, 0, 1, 255]);
+}
+
+#[test]
+fn the_last_stop_in_the_list_surrounds_a_radial_gradient() {
+    let green = ColorStop {
+        offset: 0.5,
+        color: [0.0, 1.0, 0.0, 1.0],
+    };
+    let clear = ColorStop {
+        offset: 1.0,
+        color: [0.0; 4],
+    };
+    let corner = |stops: Vec<ColorStop>| {
+        let pixels = pixels(&radial(0.5, stops));
+        [pixels[0], pixels[1], pixels[2], pixels[3]]
+    };
+    // The color outside of the circle is that of the highest offset, on top of the last one in the list.
+    assert_eq!(corner(vec![RED, green, clear]), [0, 0, 0, 0]);
+    assert_eq!(corner(vec![clear, RED, green]), [0, 255, 0, 255]);
+    assert_eq!(corner(vec![BLUE, green, RED]), [0, 0, 255, 255]);
+}
+
+#[test]
+fn stops_without_a_place_are_ignored() {
+    let stops = |extra: Option<ColorStop>| [RED, BLUE].into_iter().chain(extra).collect();
+    let nowhere = ColorStop {
+        offset: f32::NAN,
+        color: [0.0, 1.0, 0.0, 1.0],
+    };
+    let [with, without] = [Some(nowhere), None].map(|stop| pixels(&radial(0.5, stops(stop))));
+    assert_eq!(with, without);
+}

@@ -490,6 +490,9 @@ impl GraphicsContext {
     }
 
     /// Adds a part of a circle. Angles are in radians and start on the right. Only the center is transformed.
+    ///
+    /// As upstream, a line cannot start from the end of an arc that was filled or stroked already. Without
+    /// [`move_to`](Self::move_to), its first part is missing.
     pub fn arc(
         &self,
         x: f32,
@@ -518,7 +521,7 @@ impl GraphicsContext {
     }
 
     /// Adds an elliptical arc like the command `A` of SVG paths, with the rotation in degrees. Only the end is
-    /// transformed.
+    /// transformed. Without a line before it, the arc starts at the position of the last shape or at the origin.
     #[expect(clippy::too_many_arguments, reason = "the same as in SVG")]
     pub fn arc_to_svg(
         &self,

@@ -1,7 +1,7 @@
 //! SVG as a browser shows it in an image.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::f64::consts::SQRT_2;
 use std::rc::Rc;
 
@@ -34,6 +34,8 @@ const LONGEST_CHAIN: usize = 16;
 const MOST_POINTS: usize = 5_000_000;
 /// Pixels of all textures of gradients. After that they are small.
 const MOST_PIXELS: usize = 1 << 26;
+/// Unsupported elements that a warning names.
+const MOST_NAMES: usize = 20;
 /// Lines with more dashes are drawn without them.
 const MOST_DASHES: f64 = 100_000.0;
 
@@ -61,8 +63,34 @@ pub(super) fn size(document: &SvgDocument) -> Vertex {
     }
 }
 
+/// The kinds of elements that a browser would show, but not this.
+pub(super) fn unsupported(document: &SvgDocument) -> BTreeSet<&str> {
+    let mut names = BTreeSet::new();
+    let mut open = vec![document.root()];
+    while let Some(element) = open.pop() {
+        for child in document.children(element) {
+            match child.name.as_str() {
+                "a" | "circle" | "defs" | "ellipse" | "g" | "line" | "linearGradient" | "path"
+                | "polygon" | "polyline" | "radialGradient" | "rect" | "stop" | "svg"
+                | "switch" | "symbol" | "use" => open.push(child),
+                // Not visible in a browser either, like those of other namespaces
+                "desc" | "metadata" | "script" | "title" => {}
+                name if name.contains(':') => {}
+                name => _ = names.insert(name),
+            }
+        }
+    }
+    names
+}
+
 /// Draws a document that is stretched to `size`.
 pub(super) fn draw(document: &SvgDocument, size: Vertex) -> GraphicsContext {
+    let unsupported = unsupported(document);
+    if !unsupported.is_empty() {
+        let names: Vec<_> = unsupported.into_iter().take(MOST_NAMES).collect();
+        let names = names.join(">, <");
+        log::warn!("an image is drawn without the SVG elements that are not supported: <{names}>");
+    }
     let mut ids = HashMap::new();
     let mut parents = vec![0; document.elements.len()];
     for (index, element) in document.elements.iter().enumerate() {
@@ -572,8 +600,6 @@ impl<'a> Image<'a> {
                         open.push((target, Rc::new(style), Some(size)));
                     }
                 }
-                "defs" | "clipPath" | "mask" | "marker" | "pattern" | "linearGradient"
-                | "radialGradient" | "filter" | "title" | "desc" | "metadata" | "script" => {}
                 _ => self.draw_shape(element, &style),
             }
         }
@@ -660,10 +686,7 @@ impl<'a> Image<'a> {
                     outline.close();
                 }
             }
-            name => {
-                log::warn!("<{name}> is not supported in SVG");
-                return;
-            }
+            _ => return,
         }
         outline.finish(false);
         self.points += outline.points.len();

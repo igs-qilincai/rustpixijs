@@ -195,6 +195,26 @@ fn invisible_elements_are_left_out() {
 }
 
 #[test]
+fn unsupported_elements_are_named_once() {
+    let names = |content: &str| {
+        let document = image("", content);
+        let names = super::super::image::unsupported(&document);
+        names.into_iter().collect::<Vec<_>>().join(" ")
+    };
+    let shapes = "<defs><linearGradient id='a'><stop/></linearGradient></defs><title>a</title>
+                  <metadata><rdf:RDF><b/></rdf:RDF></metadata><sodipodi:namedview/>
+                  <g><path d='M0 0H5V5'/><use href='#a'/></g>";
+    assert_eq!(names(shapes), "");
+    let others = "<style>rect { fill: red }</style><text>a<tspan>b</tspan></text><text/>
+                  <defs><filter><feOffset/></filter><g><clipPath><rect/></clipPath></g></defs>
+                  <mask/><pattern/><marker/><foreignObject><p/></foreignObject>";
+    assert_eq!(
+        names(others),
+        "clipPath filter foreignObject marker mask pattern style text"
+    );
+}
+
+#[test]
 fn deep_and_long_documents_are_drawn() {
     let depth = 100_000;
     let deep = format!(

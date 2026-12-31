@@ -295,8 +295,7 @@ impl GraphicsGeometry {
                 let texture = &pattern.texture;
                 repeat(library, texture.source(), Some(pattern.repetition));
                 let matrix = Some(&pattern.transform);
-                let space = TextureSpace::Global;
-                let fill = self.texture_fill(texture, matrix, space, width, library);
+                let fill = self.texture_fill(texture, matrix, pattern.space, width, library);
                 (Source::Texture(texture.source()), Some(fill))
             }
         };
@@ -583,7 +582,9 @@ pub struct PathGeometry {
 
 /// Divides the inside of a path into triangles for a mesh, ignoring holes.
 ///
-/// `texture_matrix` leads from positions to texture coordinates. Without it, those are 0.
+/// `texture_matrix` leads from positions to texture coordinates. Without it, those are 0. As upstream, the transform of
+/// a shape, for example one that [`GraphicsPath::transform`] gave it, also changes the texture coordinates of all
+/// shapes after it.
 pub fn build_geometry_from_path(
     path: &GraphicsPath,
     texture_matrix: Option<&Matrix>,

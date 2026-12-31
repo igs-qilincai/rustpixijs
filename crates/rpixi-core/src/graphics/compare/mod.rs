@@ -21,8 +21,8 @@ use super::{
 };
 use crate::interface::{
     ColorStop, Counters, FillStyle, Gradient, GradientKind, GradientOptions, LineCap, LineJoin,
-    Paint, Pattern, Repetition, StrokeStyle, Texture, TextureDescriptor, TextureFrame,
-    TextureLibrary, TextureSpace, Topology, WrapMode,
+    Paint, Pattern, StrokeStyle, Texture, TextureDescriptor, TextureFrame, TextureLibrary,
+    TextureSpace, Topology, WrapMode,
 };
 use crate::math::{GroupD8, Matrix, Point};
 use crate::shapes::Rectangle;
@@ -111,9 +111,9 @@ fn fill(words: &mut Words<'_>, textures: &[Texture; 3]) -> FillStyle {
             matrix: matrix(words),
         },
         "pattern" => Paint::Pattern(Rc::new(Pattern {
-            texture: textures[next(words) as usize].clone(),
-            repetition: Repetition::Repeat,
+            space: space(next(words)),
             transform: matrix(words).unwrap(),
+            ..Pattern::new(textures[next(words) as usize].clone())
         })),
         _ => {
             let options = GradientOptions {

@@ -73,8 +73,9 @@ impl SvgDocument {
     /// joins, dashes, percentages, units, gradients with their transforms, nested documents and `<use>` have an
     /// effect. As in a browser, mistakes are skipped.
     ///
-    /// Not supported are style sheets, text, images, clip paths, masks, filters, markers and patterns. The opacity of a
-    /// group applies to each of its elements. What is outside of the image is not cut off.
+    /// Not supported are style sheets, text, images, clip paths, masks, filters, markers and patterns. A warning in the
+    /// log names those that the document contains. The opacity of a group applies to each of its elements. What is
+    /// outside of the image is not cut off.
     pub fn draw_image(&self, width: f32, height: f32) -> GraphicsContext {
         image::draw(self, [width, height].map(f64::from))
     }

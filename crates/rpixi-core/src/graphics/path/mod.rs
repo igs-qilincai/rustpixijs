@@ -552,7 +552,8 @@ impl GraphicsPath {
         })
     }
 
-    /// Adds a rectangle with corners that are cut off.
+    /// Adds a rectangle with corners that are cut off. As upstream, [`transform`](Self::transform) has no effect if
+    /// `chamfer` is not positive.
     pub fn chamfer_rect(
         &mut self,
         x: f32,

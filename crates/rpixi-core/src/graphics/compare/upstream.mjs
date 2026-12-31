@@ -85,9 +85,9 @@ function fill(images) {
     if (kind < 0.85) {
         const index = integer(0, 2);
         const values = matrix();
-        const pattern = new PIXI.FillPattern(images[index], 'repeat');
+        const pattern = new PIXI.FillPattern({ texture: images[index], repetition: 'repeat', textureSpace: space });
         pattern.setTransform(toMatrix(values));
-        return [['pattern', alpha, index, ...values], { fill: pattern, alpha }];
+        return [['pattern', alpha, isGlobal, ...values, index], { fill: pattern, alpha }];
     }
     const wrapMode = pick(['clamp-to-edge', 'repeat']);
     const textureSize = pick([64, 256]);

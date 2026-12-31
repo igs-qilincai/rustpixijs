@@ -61,7 +61,7 @@ pub(super) fn ring(
 ) -> bool {
     // The deviation from the ellipse is at most 0.029 or so.
     let count = (2.3 * (rx + ry).sqrt()).ceil();
-    if count.is_nan() {
+    if !count.is_finite() {
         return false;
     }
     let count = count.min(MAX_SEGMENTS / 4.0) as usize;

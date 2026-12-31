@@ -3,6 +3,7 @@
 
 //! Textures of gradients.
 
+use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
@@ -180,7 +181,7 @@ fn linear_pixels(stops: &Stops, size: u32, is_mirrored: bool) -> Vec<u8> {
 
 fn radial_pixels(stops: &Stops, size: u32, kind: &GradientKind) -> Vec<u8> {
     let area = size as usize * size as usize;
-    let background = stops.last();
+    let background = stops.background;
     let GradientKind::Radial {
         center,
         inner_radius,
@@ -219,13 +220,20 @@ fn radial_pixels(stops: &Stops, size: u32, kind: &GradientKind) -> Vec<u8> {
         let x = (index % size as usize) as f64 + 0.5;
         let y = (index / size as usize) as f64 + 0.5;
         let point = to_gradient.apply([x, y]);
-        let is_inside = |value: f64| (0.0..=size).contains(&value);
-        let color = if is_inside(point[0]) && is_inside(point[1]) {
+        // The gradient fills a square that is turned and stretched like itself, and has smooth edges.
+        let covered = |value: f64, scale: f64| {
+            let distance = value.min(size - value) * scale;
+            (distance + 0.5).clamp(0.0, 1.0)
+        };
+        let coverage = covered(point[0], 1.0) * covered(point[1], f64::from(scale).abs());
+        let color = if coverage > 0.0 {
             circles.position(point).map(|position| stops.at(position))
         } else {
             None
         };
-        let color = color.map_or(background, |color| over(color, background));
+        let color = color.map_or(background, |[red, green, blue, alpha]| {
+            over([red, green, blue, alpha * coverage], background)
+        });
         pixels.extend(to_bytes(color));
     }
     pixels
@@ -261,7 +269,12 @@ impl Circles {
 }
 
 /// Colors in between are not premultiplied, as in a canvas.
-struct Stops(Vec<(f64, [f64; 4])>);
+struct Stops {
+    /// By offset
+    sorted: Vec<(f64, [f64; 4])>,
+    /// The last one as they were given, whatever its offset is
+    background: [f64; 4],
+}
 
 impl Stops {
     fn new(stops: &[ColorStop]) -> Self {
@@ -272,23 +285,24 @@ impl Stops {
         };
         let byte = |value: f32| (f64::from(value) * 255.0).round().clamp(0.0, 255.0) / 255.0;
         let stops = stops.iter().filter(|stop| stop.offset.is_finite());
-        Self(
-            stops
-                .map(|stop| (f64::from(stop.offset), stop.color.map(byte)))
-                .collect(),
-        )
-    }
-
-    fn last(&self) -> [f64; 4] {
-        self.0.last().map_or([0.0; 4], |(_, color)| *color)
+        let mut sorted: Vec<_> = stops
+            .map(|stop| (f64::from(stop.offset), stop.color.map(byte)))
+            .collect();
+        let background = sorted.last().map_or([0.0; 4], |(_, color)| *color);
+        // Stops with the same offset keep their order, as with `addColorStop`.
+        sorted.sort_by(|(a, _), (b, _)| a.partial_cmp(b).unwrap_or(Ordering::Equal));
+        Self { sorted, background }
     }
 
     fn at(&self, position: f64) -> [f64; 4] {
-        let next = self.0.partition_point(|(offset, _)| *offset <= position);
-        let Some((end, color1)) = self.0.get(next) else {
-            return self.last();
+        let next = self
+            .sorted
+            .partition_point(|(offset, _)| *offset <= position);
+        let before = next.checked_sub(1).and_then(|index| self.sorted.get(index));
+        let Some((end, color1)) = self.sorted.get(next) else {
+            return before.map_or([0.0; 4], |(_, color)| *color);
         };
-        let Some((start, color0)) = next.checked_sub(1).and_then(|index| self.0.get(index)) else {
+        let Some((start, color0)) = before else {
             return *color1;
         };
         let part = (position - start) / (end - start);

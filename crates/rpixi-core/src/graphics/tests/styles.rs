@@ -9,8 +9,8 @@ use crate::bounds::Bounds;
 use crate::color::{Color, RgbColor};
 use crate::graphics::{FillInput, GradientTextures, GraphicsContext, GraphicsPath, StrokeInput};
 use crate::interface::{
-    FillStyle, Gradient, GradientKind, GradientOptions, Paint, Pattern, Repetition, StrokeStyle,
-    Texture, TextureLibrary, TextureSpace,
+    FillStyle, Gradient, GradientKind, GradientOptions, Paint, Pattern, StrokeStyle, Texture,
+    TextureLibrary, TextureSpace,
 };
 use crate::math::{Matrix, Point};
 
@@ -30,11 +30,8 @@ fn gradient(space: TextureSpace) -> Rc<Gradient> {
 }
 
 fn pattern() -> Rc<Pattern> {
-    Rc::new(Pattern {
-        texture: new_texture(&mut TextureLibrary::default(), 1, 1),
-        repetition: Repetition::Repeat,
-        transform: Matrix::IDENTITY,
-    })
+    let texture = new_texture(&mut TextureLibrary::default(), 1, 1);
+    Rc::new(Pattern::new(texture))
 }
 
 fn default_stroke() -> StrokeStyle {

@@ -23,10 +23,9 @@ pub struct ColorStop {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum GradientKind {
-    Linear {
-        start: Point,
-        end: Point,
-    },
+    /// As upstream, a gradient that clamps goes in the wrong direction if one of its coordinates increases and the
+    /// other one decreases, for example from the lower left to the upper right.
+    Linear { start: Point, end: Point },
     Radial {
         center: Point,
         inner_radius: f32,
@@ -66,9 +65,9 @@ impl Default for GradientOptions {
 }
 
 impl Gradient {
-    /// Sorts the stops by offset.
-    pub fn new(kind: GradientKind, mut stops: Vec<ColorStop>, options: GradientOptions) -> Self {
-        stops.sort_by(|a, b| a.offset.total_cmp(&b.offset));
+    /// Keeps the stops in the given order. That of stops with the same offset matters, and the last stop of the list
+    /// is what surrounds a radial gradient, whatever its offset is.
+    pub fn new(kind: GradientKind, stops: Vec<ColorStop>, options: GradientOptions) -> Self {
         Self {
             id: ContentId::next(),
             kind,
@@ -85,6 +84,7 @@ impl Gradient {
         &self.kind
     }
 
+    /// In the order of [`new`](Self::new), so not always sorted by offset.
     pub fn stops(&self) -> &[ColorStop] {
         &self.stops
     }
@@ -95,6 +95,9 @@ impl Gradient {
 }
 
 /// How a pattern continues outside of its texture.
+///
+/// As upstream, fills repeat in both directions with everything except [`RepeatX`](Self::RepeatX). This also changes
+/// the sampler of the texture for everything else that uses it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Repetition {
     #[default]
@@ -109,7 +112,23 @@ pub enum Repetition {
 pub struct Pattern {
     pub texture: Texture,
     pub repetition: Repetition,
+    /// From the texture to `space`.
     pub transform: Matrix,
+    /// In local space, one copy of the whole source covers the bounds of the shape, even if the texture is only a part
+    /// of its source.
+    pub space: TextureSpace,
+}
+
+impl Pattern {
+    /// A pattern that repeats in global space, as is the default of `FillPattern` in PixiJS.
+    pub const fn new(texture: Texture) -> Self {
+        Self {
+            texture,
+            repetition: Repetition::Repeat,
+            transform: Matrix::IDENTITY,
+            space: TextureSpace::Global,
+        }
+    }
 }
 
 /// What a shape is filled with. Every kind is multiplied by the color and alpha of the style.
@@ -120,7 +139,9 @@ pub enum Paint {
     Solid,
     Texture {
         texture: Texture,
+        /// From the texture to `space`.
         matrix: Option<Matrix>,
+        /// In local space, the whole source covers the bounds of the shape, as with [`Pattern::space`].
         space: TextureSpace,
     },
     Gradient(Rc<Gradient>),

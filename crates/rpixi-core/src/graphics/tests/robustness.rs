@@ -2,7 +2,9 @@
 
 use super::new_texture;
 use crate::graphics::build::GraphicsGeometry;
-use crate::graphics::{GraphicsContext, RoundedPoint, build_geometry_from_path};
+use crate::graphics::{
+    GraphicsContext, GraphicsInstruction, GraphicsPath, RoundedPoint, build_geometry_from_path,
+};
 use crate::interface::{Counters, LineCap, LineJoin, StrokeStyle, TextureLibrary};
 use crate::math::{Matrix, Point};
 
@@ -224,4 +226,74 @@ fn meshes_can_be_built_from_paths() {
     );
     let geometry = build_geometry_from_path(&crate::graphics::GraphicsPath::new(), None);
     assert_eq!(geometry, crate::graphics::PathGeometry::default());
+}
+
+// PixiJS throws an exception or never ends in these cases, see docs/DEVIATIONS.md.
+#[test]
+fn drawing_goes_on_after_mistakes() {
+    let is_hit = |context: &GraphicsContext, x, y| context.contains_point(Point::new(x, y));
+
+    let context = GraphicsContext::new();
+    context.move_to(5.0, 5.0).fill("red");
+    context.rect(0.0, 0.0, 10.0, 10.0).cut();
+    context.rect(0.0, 0.0, 10.0, 10.0).fill("red");
+    assert!(is_hit(&context, 5.0, 5.0));
+
+    context.clear().rect(0.0, 0.0, 10.0, 10.0).fill("no color");
+    let mut library = TextureLibrary::default();
+    context.texture(
+        &new_texture(&mut library, 5, 5),
+        "no color",
+        20.0,
+        0.0,
+        Some(5.0),
+        Some(5.0),
+    );
+    let instructions = context.instructions();
+    let GraphicsInstruction::Fill { style, .. } = &instructions[0] else {
+        panic!("the shape was not filled");
+    };
+    assert_eq!(style.color, [1.0; 3]);
+    let GraphicsInstruction::Texture(texture) = &instructions[1] else {
+        panic!("the texture was not drawn");
+    };
+    assert_eq!(texture.tint, [1.0; 3]);
+
+    // Half circles from the origin and from the corner of a rectangle
+    let arc = |x, y| {
+        context
+            .arc_to_svg(10.0, 10.0, 0.0, false, true, x, y)
+            .fill("red")
+    };
+    context.clear();
+    arc(20.0, 0.0);
+    context.rect(30.0, 40.0, 5.0, 5.0);
+    arc(50.0, 40.0);
+    assert!(is_hit(&context, 10.0, -5.0) && !is_hit(&context, 10.0, 5.0));
+    assert!(is_hit(&context, 40.0, 35.0) && !is_hit(&context, 40.0, 42.0));
+
+    let path = GraphicsPath::from_svg("M0 0L5 5z 5").unwrap();
+    assert_eq!(path.instructions().len(), 3);
+
+    context.clear().circle(0.0, 0.0, f32::INFINITY).fill("red");
+    assert_eq!(geometry_of(&context), [0, 0]);
+}
+
+#[test]
+fn arcs_have_a_limited_number_of_lines() {
+    let context = GraphicsContext::new();
+    context.circle(0.0, 0.0, 1.0e6).fill("red");
+    // One more for the center
+    assert_eq!(geometry_of(&context)[0], 4097);
+    context
+        .clear()
+        .regular_poly(0.0, 0.0, 10.0, 100_000, 0.0)
+        .fill("red");
+    assert_eq!(geometry_of(&context)[0], 16_384);
+}
+
+/// The number of vertices and indices.
+fn geometry_of(context: &GraphicsContext) -> [usize; 2] {
+    let mut library = TextureLibrary::default();
+    counts(&context.geometry(false, &mut library, &mut Counters::default()))
 }

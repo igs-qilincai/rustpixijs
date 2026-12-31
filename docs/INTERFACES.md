@@ -278,5 +278,12 @@ application. Of culling, it has the `culled` flag of each node, but nothing sets
 
 ## What is final
 
-W2 cannot change anything in `rpixi-core/src/interface`. Before W3, W2.5 may correct once: the event types, `Filter`,
-`Shader`, `UniformGroup`, `Geometry`, `State`, and with them `CustomPipe`, `FilterPipe` and their contexts.
+W2 cannot change anything in `rpixi-core/src/interface`, except for these approved corrections, which follow PixiJS:
+
+- `Pattern` has a `space`. `Pattern::new` gives it the defaults of `FillPattern`, which are `Repetition::Repeat` and
+  `TextureSpace::Global`.
+- `Gradient` keeps the order of its color stops. Whoever draws it sorts them by offset without changing the order of
+  equal ones, as `addColorStop` does, and surrounds a radial gradient with the color of the last one in the list.
+
+Before W3, W2.5 may correct once: the event types, `Filter`, `Shader`, `UniformGroup`, `Geometry`, `State`, and with
+them `CustomPipe`, `FilterPipe` and their contexts.

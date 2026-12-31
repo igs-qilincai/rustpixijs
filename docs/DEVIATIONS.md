@@ -464,3 +464,48 @@ Known limits: a small malicious file can take much time and memory. Drawing has 
 10 seconds, but that thread cannot be stopped before it is done, and its memory cannot be limited. On an Apple M4 Pro, 20
 masks in each other, each used twice, took longer than that and needed 3 GB until then, with a file of 3 KB. Markers on
 3000 points of markers on 3000 points needed 7.5 GB, with a file of 12 KB.
+
+## Mistakes in drawing instructions
+
+- **Upstream:** some of them throw an exception, never end or lead to triangles without a place.
+- **rpixi:** draws what can be drawn and goes on:
+
+  | Instruction | Upstream | rpixi |
+  |---|---|---|
+  | `cut` after filling a path without a shape | `Cannot set properties of undefined` when drawing | no hole |
+  | `arcToSvg` without a line before it | `Cannot read properties of null` when drawing | starts at the position of the last shape, as other lines do, or at the origin |
+  | a circle with an infinite radius | never ends | nothing is drawn |
+  | a number after `z` in path data, as in `M0 0L5 5z 5` | runs out of memory | the number is ignored |
+  | an invalid color of a fill, stroke or texture | `Unable to convert color` | white, with a message in the log |
+  | a color stop with an offset outside of 0 to 1 | `addColorStop` throws | the offset is used as it is, or the stop ignored if that is not finite |
+  | shapes without a size in `buildGeometryFromPath` | vertices that are not numbers | the shape is left out |
+
+- **Example:** `moveTo(5, 5).fill('red').rect(0, 0, 10, 10).cut()` has no shape that could get the hole.
+- **Ported test:** none covers this. `crates/rpixi-core/src/graphics/tests/robustness.rs` does.
+
+## Limits of Graphics
+
+- **Upstream:** the time and memory for a drawing are only limited by its numbers, so that a single one of them can
+  stop the application.
+- **rpixi:** has limits that drawings of a normal size do not reach:
+  - Circles, ellipses, arcs and round joins have at most 4,096 segments. PixiJS uses more for circles with a radius
+    above 99,000.
+  - Stars and regular polygons have at most 16,384 points or sides.
+  - Paths can contain each other 64 levels deep and have 4,194,304 instructions together with those inside of them.
+    Others are left out, with a message in the log.
+  - Textures of gradients are at most 4,096 pixels wide.
+- **Example:** a circle with a radius of 1,000,000 has 4,096 points at its edge instead of 13,012.
+- **Ported test:** none covers this. `crates/rpixi-core/src/graphics/tests/robustness.rs` and
+  `crates/rpixi-core/src/graphics/path/tests.rs` do.
+
+## Limits of SVG images
+
+- **Upstream:** the browser draws SVG images, with its own limits.
+- **rpixi:** `SvgDocument::draw_image` stops after 100,000 elements, including the copies by `<use>`, or 5,000,000
+  points, with a message in the log. Copies can contain each other 16 levels deep, and gradients can take over
+  attributes from each other as often. Lines with 100,000 dashes or more are drawn without them. Textures of gradients
+  are at most 1,024 pixels wide, and only 64 after 67,108,864 pixels for all of them. An area whose outline crosses
+  itself too often is filled without its fill rule, with a message in the log. What it does not support at all is
+  in its documentation, and a message in the log names the elements.
+- **Example:** ten nested groups of ten copies each would be 10,000,000,000 elements.
+- **Ported test:** none covers this. `crates/rpixi-core/src/graphics/svg/tests/image.rs` does.

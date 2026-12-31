@@ -14,6 +14,7 @@ mod removal;
 mod renderers;
 mod shared;
 mod sprites;
+mod styles;
 mod views;
 
 use std::cell::RefCell;

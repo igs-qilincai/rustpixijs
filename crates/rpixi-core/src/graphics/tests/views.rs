@@ -5,9 +5,10 @@ use super::{new_source, new_texture};
 use crate::graphics::{GradientTextures, Graphics, GraphicsContext, SmoothGraphics};
 use crate::interface::testing::{DrawnElement, Recording, RecordingRenderer};
 use crate::interface::{
-    BlendMode, ColorStop, FrameInput, FrameReport, Gradient, GradientKind, GradientOptions,
-    LineJoin, MaterialId, NodeId, NodeKind, Pattern, RenderOptions, Renderer, Repetition,
-    SceneError, StrokeStyle, Texture, TextureFrame, Topology, View, WrapMode,
+    BlendMode, ColorStop, FillStyle, FrameInput, FrameReport, Gradient, GradientKind,
+    GradientOptions, LineJoin, MaterialId, NodeId, NodeKind, Paint, Pattern, RenderOptions,
+    Renderer, Repetition, SceneError, StrokeStyle, Texture, TextureFrame, TextureSpace, Topology,
+    View, WrapMode,
 };
 use crate::math::{Matrix, Point};
 use crate::scene::Scene;
@@ -372,9 +373,8 @@ fn patterns_repeat_in_their_direction() {
         let texture = new_texture(&mut stage.scene.textures, 10, 10);
         sources.push(texture.source());
         let pattern = Pattern {
-            texture,
             repetition,
-            transform: Matrix::IDENTITY,
+            ..Pattern::new(texture)
         };
         graphics.rect(0.0, 0.0, 20.0, 20.0).fill(pattern);
     }
@@ -387,6 +387,59 @@ fn patterns_repeat_in_their_direction() {
     };
     assert_eq!(wrap(0), [WrapMode::Repeat; 3]);
     assert_eq!(wrap(1)[..2], [WrapMode::Repeat, WrapMode::ClampToEdge]);
+}
+
+#[test]
+fn local_patterns_cover_each_shape_with_a_copy() {
+    let mut stage = Stage::new();
+    let source = new_source(&mut stage.scene.textures, 100, 100);
+    let frame = TextureFrame {
+        frame: Some(Rectangle::new(0.0, 0.0, 50.0, 20.0)),
+        ..TextureFrame::default()
+    };
+    // The frame has no effect on the size of the copies.
+    let global = Pattern::new(Texture::new(source, frame));
+    let local = Pattern {
+        space: TextureSpace::Local,
+        ..global.clone()
+    };
+    let quartered = Pattern {
+        transform: Matrix::new(0.5, 0.0, 0.0, 0.5, 0.0, 0.0),
+        ..local.clone()
+    };
+    let context = GraphicsContext::new();
+    context.rect(10.0, 0.0, 30.0, 10.0).fill(local.clone());
+    context.rect(200.0, 50.0, 5.0, 5.0).fill(local.clone());
+    context.rect(10.0, 0.0, 30.0, 10.0).fill(quartered);
+    context.rect(100.0, 0.0, 50.0, 20.0).fill(global);
+    stage.add(Graphics::from_context(context.clone()));
+    stage.frame();
+    let elements = stage.elements();
+    let corners = |quad: usize| {
+        let uvs = &elements[0].uvs[quad * 4..][..4];
+        [uvs[0], uvs[3]]
+    };
+    assert_eq!(corners(0), [[0.0, 0.0], [1.0, 1.0]]);
+    assert_eq!(corners(1), [[0.0, 0.0], [1.0, 1.0]]);
+    assert_eq!(corners(2), [[0.0, 0.0], [2.0, 2.0]]);
+    assert_eq!(corners(3), [[1.0, 0.0], [1.5, 0.2]]);
+
+    // Lines are padded by their whole width, although only half of it is outside.
+    context.clear().rect(10.0, 10.0, 80.0, 80.0);
+    context.stroke(StrokeStyle {
+        width: 10.0,
+        fill: FillStyle {
+            paint: Paint::Pattern(Rc::new(local)),
+            ..FillStyle::default()
+        },
+        ..StrokeStyle::default()
+    });
+    stage.frame();
+    let uvs = stage.elements()[0].uvs.iter().flatten();
+    let [low, high] = uvs.fold([f32::MAX, f32::MIN], |[low, high], uv| {
+        [low.min(*uv), high.max(*uv)]
+    });
+    assert!((low - 0.05).abs() < 1.0e-6 && (high - 0.95).abs() < 1.0e-6);
 }
 
 fn geometry(context: &GraphicsContext) -> Rc<crate::graphics::build::GraphicsGeometry> {

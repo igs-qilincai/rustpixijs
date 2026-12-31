@@ -160,11 +160,10 @@ const point = () => ({ x: random(-0.5, 1.5), y: random(-0.5, 1.5) });
 function randomGradient() {
     const isLinear = random() < 0.4;
     const stops = Array.from({ length: integer(1, 5) }, () => ({
-        offset: random(),
+        // Often the same as that of another stop
+        offset: random() < 0.5 ? random() : integer(0, 4) / 4,
         color: [0, 0, 0, 0].map((_, channel) => integer(0, 255) / 255 || (channel === 3 ? 1 : 0)),
     }));
-    // PixiJS fills the background of radial gradients with the color that is last in the list, wherever its offset is.
-    stops.sort((a, b) => a.offset - b.offset);
     const options = {
         colorStops: stops,
         textureSize: [16, 64, 256][integer(0, 2)],
