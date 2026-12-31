@@ -79,18 +79,33 @@ impl EventListeners {
 
 /// Listening to events of nodes.
 pub trait SceneEvents {
-    /// Adds a listener after those that are there already. One that is added while an event is at the same node
-    /// does not get this event any more.
+    /// Adds a listener for the way back up, after those that are there already. One that is added while an event is at
+    /// the same node does not get this event any more.
     fn on(
         &mut self,
         node: NodeId,
         kind: EventType,
+        handler: impl FnMut(&mut Context<'_>, &mut FederatedEvent) + 'static,
+    ) -> Result<ListenerId, SceneError> {
+        self.on_with(node, kind, ListenerOptions::default(), handler)
+    }
+
+    /// Like [`SceneEvents::on`], for the way down as well or for one event only.
+    fn on_with(
+        &mut self,
+        node: NodeId,
+        kind: EventType,
         options: ListenerOptions,
-        handler: EventHandler,
+        handler: impl FnMut(&mut Context<'_>, &mut FederatedEvent) + 'static,
     ) -> Result<ListenerId, SceneError>;
 
     /// Replaces the handler and keeps the place among the listeners. Returns whether there was such a listener.
-    fn replace_handler(&mut self, node: NodeId, id: ListenerId, handler: EventHandler) -> bool;
+    fn replace_handler(
+        &mut self,
+        node: NodeId,
+        id: ListenerId,
+        handler: impl FnMut(&mut Context<'_>, &mut FederatedEvent) + 'static,
+    ) -> bool;
 
     /// Removes a listener. It does not run any more, not even for the current event. Returns whether there was
     /// such a listener.
@@ -98,12 +113,12 @@ pub trait SceneEvents {
 }
 
 impl SceneEvents for Scene {
-    fn on(
+    fn on_with(
         &mut self,
         node: NodeId,
         kind: EventType,
         options: ListenerOptions,
-        handler: EventHandler,
+        handler: impl FnMut(&mut Context<'_>, &mut FederatedEvent) + 'static,
     ) -> Result<ListenerId, SceneError> {
         if !self.contains(node) {
             return Err(SceneError::UnknownNode(node));
@@ -119,19 +134,24 @@ impl SceneEvents for Scene {
                 id,
                 kind,
                 options,
-                handler: Some(handler),
+                handler: Some(Box::new(handler)),
             });
         }
         Ok(id)
     }
 
-    fn replace_handler(&mut self, node: NodeId, id: ListenerId, handler: EventHandler) -> bool {
+    fn replace_handler(
+        &mut self,
+        node: NodeId,
+        id: ListenerId,
+        handler: impl FnMut(&mut Context<'_>, &mut FederatedEvent) + 'static,
+    ) -> bool {
         let Ok(mut listeners) = self.resources.get_mut::<EventListeners>() else {
             return false;
         };
         let listener = listeners.find(node, id);
         listener
-            .map(|listener| listener.handler = Some(handler))
+            .map(|listener| listener.handler = Some(Box::new(handler)))
             .is_some()
     }
 
@@ -238,9 +258,7 @@ mod tests {
     }
 
     fn listen(cx: &mut Context<'_>, node: NodeId, handler: EventHandler) -> ListenerId {
-        let options = ListenerOptions::default();
-        let id = cx.scene.on(node, EventType::Click, options, handler);
-        id.unwrap()
+        cx.scene.on(node, EventType::Click, handler).unwrap()
     }
 
     fn click(cx: &mut Context<'_>, node: NodeId, phase: EventPhase) -> FederatedEvent {
@@ -255,16 +273,20 @@ mod tests {
         with_node(|cx, node, log| {
             listen(cx, node, log.handler("bubble"));
             let handler = log.handler("capture");
-            let id = cx.scene.on(node, EventType::Click, CAPTURE, handler);
+            let id = cx.scene.on_with(node, EventType::Click, CAPTURE, handler);
             id.unwrap();
             let once = ListenerOptions {
                 once: true,
                 ..Default::default()
             };
             let handler = log.handler("once");
-            cx.scene.on(node, EventType::Click, once, handler).unwrap();
+            cx.scene
+                .on_with(node, EventType::Click, once, handler)
+                .unwrap();
             let handler = log.handler("tap");
-            cx.scene.on(node, EventType::Tap, once, handler).unwrap();
+            cx.scene
+                .on_with(node, EventType::Tap, once, handler)
+                .unwrap();
 
             click(cx, node, EventPhase::Capturing);
             assert_eq!(log.take(), ["capture"]);
@@ -321,7 +343,7 @@ mod tests {
             click(cx, node, EventPhase::Bubbling);
             assert_eq!(log.take(), [""; 0]);
             let handler = log.handler("");
-            let result = cx.scene.on(node, EventType::Click, CAPTURE, handler);
+            let result = cx.scene.on_with(node, EventType::Click, CAPTURE, handler);
             assert_eq!(result, Err(SceneError::UnknownNode(node)));
 
             // The next frame forgets its listeners.

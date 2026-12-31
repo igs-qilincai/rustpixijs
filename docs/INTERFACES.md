@@ -368,7 +368,8 @@ W2 cannot change anything in `rpixi-core/src/interface`, except for these approv
 W2.5 made the corrections that were planned before W3. Now the same holds for `Context`, `EventHandler`,
 `TickerCallback`, `Filter`, `Shader`, `UniformGroup`, `Geometry`, `State`, `CustomPipe`, `FilterPipe` and their contexts:
 
-- `EventHandler` and `notify_listeners` get a `Context` instead of a scene.
+- `EventHandler` and `notify_listeners` get a `Context` instead of a scene. `SceneEvents::on` takes a closure without a
+  box, and `SceneEvents::on_with` also options, like `add` and `add_with` of the ticker.
 - `Shader` has `overrides`, and `State` the two defaults of PixiJS.
 - `SceneError` has all errors of the scene, including those that were a `ChildError`.
 - `UniformGroup`, `Geometry`, `Filter` and the traits for pipes were enough as they are. `UniformValue` and
