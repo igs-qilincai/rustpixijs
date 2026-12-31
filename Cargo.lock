@@ -2379,6 +2379,8 @@ name = "rpixi-text"
 version = "0.1.0"
 dependencies = [
  "cosmic-text",
+ "earcut",
+ "js-sys",
  "log",
  "png",
  "read-fonts 0.37.0",
@@ -2388,6 +2390,7 @@ dependencies = [
  "thiserror 2.0.28",
  "unicode-linebreak",
  "unicode-segmentation",
+ "wasm-bindgen",
 ]
 
 [[package]]

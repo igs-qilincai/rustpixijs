@@ -22,3 +22,19 @@ swash = { version = "=0.2.11", default-features = false, features = ["std", "sca
 thiserror.workspace = true
 unicode-linebreak = "=0.1.5"
 unicode-segmentation = "=1.14.0"
+
+[dev-dependencies]
+earcut = "=0.4.13"
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+js-sys.workspace = true
+wasm-bindgen.workspace = true
+
+# See EVALUATION.md. Both compile to nothing useful on the other target.
+[[example]]
+name = "text_eval_web"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "size_probe"
+crate-type = ["cdylib"]
