@@ -3,10 +3,44 @@
 
 //! What can be used as a fill or stroke style.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
+use super::gradient_matrix;
 use crate::color::{Color, ColorError, ColorSource};
 use crate::interface::{FillStyle, Gradient, Paint, Pattern, StrokeStyle, Texture, TextureSpace};
+
+thread_local! {
+    static DEFAULT_FILL: RefCell<FillStyle> = RefCell::default();
+    static DEFAULT_STROKE: RefCell<StrokeStyle> = RefCell::default();
+}
+
+/// The style that [`GraphicsContext::fill`](super::GraphicsContext::fill) takes everything from that it is not given.
+pub fn default_fill_style() -> FillStyle {
+    DEFAULT_FILL.with_borrow(Clone::clone)
+}
+
+/// Changes the style that new contexts have, and that [`GraphicsContext::fill`](super::GraphicsContext::fill) and
+/// [`FillStyle::new`] take the rest from. What is drawn already stays as it is.
+///
+/// This is `GraphicsContext.defaultFillStyle` in PixiJS. `FillStyle::default()` stays the initial value of it.
+pub fn set_default_fill_style(style: FillStyle) {
+    DEFAULT_FILL.set(style);
+}
+
+/// The style that [`GraphicsContext::stroke`](super::GraphicsContext::stroke) takes everything from that it is not
+/// given.
+pub fn default_stroke_style() -> StrokeStyle {
+    DEFAULT_STROKE.with_borrow(Clone::clone)
+}
+
+/// Changes the style that new contexts have, and that [`GraphicsContext::stroke`](super::GraphicsContext::stroke) and
+/// [`StrokeStyle::new`] take the rest from. What is drawn already stays as it is.
+///
+/// This is `GraphicsContext.defaultStrokeStyle` in PixiJS. `StrokeStyle::default()` stays the initial value of it.
+pub fn set_default_stroke_style(style: StrokeStyle) {
+    DEFAULT_STROKE.set(style);
+}
 
 /// Everything that [`GraphicsContext::fill`](super::GraphicsContext::fill) accepts.
 #[derive(Clone, Debug)]
@@ -83,9 +117,14 @@ impl FillInput {
                 return Ok(style);
             }
             Self::Texture(texture) => {
+                // As upstream, the texture lies where that of the default was.
                 let (matrix, space) = match &default.paint {
                     Paint::Texture { matrix, space, .. } => (*matrix, *space),
-                    _ => (None, TextureSpace::default()),
+                    Paint::Pattern(pattern) => (Some(pattern.transform), pattern.space),
+                    Paint::Gradient(gradient) => {
+                        (Some(gradient_matrix(gradient)), gradient.options().space)
+                    }
+                    Paint::Solid => (None, TextureSpace::default()),
                 };
                 return Ok(FillStyle {
                     paint: Paint::Texture {
@@ -104,6 +143,21 @@ impl FillInput {
             alpha: default.alpha,
             paint,
         })
+    }
+
+    /// The style for an object like `{ color, alpha }` upstream.
+    fn into_style_with_alpha(self, default: FillStyle, alpha: f32) -> FillStyle {
+        let is_color = matches!(self, Self::Color(_));
+        let default = FillStyle {
+            alpha: 1.0,
+            ..default
+        };
+        let mut style = self.into_style_or_default(&default);
+        if is_color {
+            style.paint = default.paint;
+        }
+        style.alpha *= alpha;
+        style
     }
 
     /// Like [`into_style`](Self::into_style), but logs an invalid color and takes the default instead.
@@ -164,16 +218,17 @@ impl StrokeInput {
 }
 
 impl FillStyle {
-    /// A fill whose own alpha is multiplied by `alpha`. An invalid color is logged, and white takes its place.
+    /// A fill whose own alpha is multiplied by `alpha`. An invalid color is logged, and that of
+    /// [`default_fill_style`] takes its place.
     pub fn new(fill: impl Into<FillInput>, alpha: f32) -> Self {
-        let mut style = fill.into().into_style_or_default(&Self::default());
-        style.alpha *= alpha;
-        style
+        fill.into()
+            .into_style_with_alpha(default_fill_style(), alpha)
     }
 }
 
 impl StrokeStyle {
-    /// A stroke with defaults for the rest. An invalid color is logged, and white takes its place.
+    /// A stroke with [`default_stroke_style`] for the rest. An invalid color is logged, and that of the default
+    /// takes its place.
     ///
     /// ```
     /// use rpixi_core::interface::{LineCap, StrokeStyle};
@@ -182,10 +237,12 @@ impl StrokeStyle {
     /// assert_eq!(style.fill.color, [1.0, 0.0, 0.0]);
     /// ```
     pub fn new(width: f32, fill: impl Into<FillInput>) -> Self {
+        let default = default_stroke_style();
+        let alpha = default.fill.alpha;
         Self {
-            fill: FillStyle::new(fill, 1.0),
+            fill: fill.into().into_style_with_alpha(default.fill, alpha),
             width,
-            ..Self::default()
+            ..default
         }
     }
 }

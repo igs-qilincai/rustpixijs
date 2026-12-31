@@ -10,7 +10,7 @@ use super::path_data::{estimated_area, subpaths};
 use super::xml::Element;
 use super::{Numbers, SvgDocument, SvgError, parse_path_data, to_number};
 use crate::color::Color;
-use crate::graphics::style::rounded;
+use crate::graphics::style::{default_fill_style, default_stroke_style, rounded};
 use crate::graphics::{GraphicsContext, GraphicsPath};
 use crate::interface::{
     ColorStop, FillStyle, Gradient, GradientKind, GradientOptions, Paint, StrokeStyle, TextureSpace,
@@ -141,20 +141,28 @@ impl Style {
         }
     }
 
-    fn fill(&self) -> FillStyle {
-        let default = FillStyle::default();
+    fn over_default(&self, default: FillStyle) -> FillStyle {
         FillStyle {
             color: self.color.unwrap_or(default.color),
             alpha: self.alpha.unwrap_or(default.alpha),
             paint: match &self.gradient {
                 Some(Some(gradient)) => Paint::Gradient(Rc::clone(gradient)),
-                _ => Paint::Solid,
+                _ => default.paint,
             },
         }
     }
 
+    fn fill(&self) -> FillStyle {
+        self.over_default(default_fill_style())
+    }
+
     fn stroke(&self) -> StrokeStyle {
-        StrokeStyle::new(self.width.unwrap_or(1.0), self.fill())
+        let default = default_stroke_style();
+        StrokeStyle {
+            fill: self.over_default(default.fill),
+            width: self.width.unwrap_or(default.width),
+            ..default
+        }
     }
 }
 
@@ -246,7 +254,7 @@ impl Drawing<'_> {
         if fill.is_none() && stroke.is_none() {
             fill = Some(FillStyle {
                 color: [0.0; 3],
-                ..FillStyle::default()
+                ..default_fill_style()
             });
         }
         self.draw_shape(element, fill.as_ref(), stroke.as_ref())?;

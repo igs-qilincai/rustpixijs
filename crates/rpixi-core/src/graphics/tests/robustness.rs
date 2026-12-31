@@ -90,7 +90,7 @@ fn add_shape(context: &GraphicsContext, v: &mut Values) {
         12 => _ = context.poly(v.array::<9>(), v.flag()),
         13 => {
             let [x, y, radius, rotation] = v.array();
-            context.regular_poly(x, y, radius, v.number(12), rotation);
+            context.regular_poly(x, y, radius, v.number(12), rotation, None);
         }
         14 => {
             let [x, y, radius, corner, rotation] = v.array();
@@ -110,7 +110,7 @@ fn add_shape(context: &GraphicsContext, v: &mut Values) {
         }
         17 => {
             let [a, b, c, d, e] = v.array();
-            context.chamfer_rect(a, b, c, d, e);
+            context.chamfer_rect(a, b, c, d, e, None);
         }
         18 => {
             let [x, y, radius, inner, rotation] = v.array();
@@ -186,7 +186,7 @@ fn counts(geometry: &GraphicsGeometry) -> [usize; 2] {
 #[test]
 fn huge_counts_are_limited() {
     let context = GraphicsContext::new();
-    context.regular_poly(0.0, 0.0, 10.0, u32::MAX, 0.0);
+    context.regular_poly(0.0, 0.0, 10.0, u32::MAX, 0.0, None);
     context.star(0.0, 0.0, u32::MAX, 10.0, 5.0, 0.0);
     context.round_poly(0.0, 0.0, 1.0e30, 4, 1.0e30, 0.0);
     context.circle(0.0, 0.0, 1.0e30);
@@ -287,7 +287,7 @@ fn arcs_have_a_limited_number_of_lines() {
     assert_eq!(geometry_of(&context)[0], 4097);
     context
         .clear()
-        .regular_poly(0.0, 0.0, 10.0, 100_000, 0.0)
+        .regular_poly(0.0, 0.0, 10.0, 100_000, 0.0, None)
         .fill("red");
     assert_eq!(geometry_of(&context)[0], 16_384);
 }

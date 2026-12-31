@@ -70,7 +70,7 @@ fn moved_bounds(draw: impl FnOnce(&mut GraphicsPath)) -> [Bounds; 2] {
 #[test]
 fn regular_polygons_are_transformed() {
     let [expected, actual] = moved_bounds(|path| {
-        path.regular_poly(100.0, 100.0, 50.0, 5, 0.0);
+        path.regular_poly(100.0, 100.0, 50.0, 5, 0.0, None);
     });
     assert_eq!(expected, actual);
 }
@@ -78,7 +78,7 @@ fn regular_polygons_are_transformed() {
 #[test]
 fn chamfer_rectangles_are_transformed() {
     let [expected, actual] = moved_bounds(|path| {
-        path.chamfer_rect(0.0, 0.0, 100.0, 100.0, 10.0);
+        path.chamfer_rect(0.0, 0.0, 100.0, 100.0, 10.0, None);
     });
     assert_eq!(expected, actual);
 }

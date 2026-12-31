@@ -491,13 +491,14 @@ impl GraphicsPath {
         radius: f32,
         sides: u32,
         rotation: f32,
+        transform: Option<Matrix>,
     ) -> &mut Self {
         self.push(PathInstruction::RegularPoly {
             center: Point::new(x, y),
             radius,
             sides,
             rotation,
-            transform: None,
+            transform,
         })
     }
 
@@ -551,8 +552,8 @@ impl GraphicsPath {
         })
     }
 
-    /// Adds a rectangle with corners that are cut off. As upstream, [`transform`](Self::transform) has no effect if
-    /// `chamfer` is not positive.
+    /// Adds a rectangle with corners that are cut off. As upstream, neither `transform` nor
+    /// [`transform`](Self::transform) has an effect if `chamfer` is not positive.
     pub fn chamfer_rect(
         &mut self,
         x: f32,
@@ -560,11 +561,12 @@ impl GraphicsPath {
         width: f32,
         height: f32,
         chamfer: f32,
+        transform: Option<Matrix>,
     ) -> &mut Self {
         self.push(PathInstruction::ChamferRect {
             rect: Rectangle::new(x, y, width, height),
             chamfer,
-            transform: None,
+            transform,
         })
     }
 

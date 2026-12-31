@@ -23,6 +23,9 @@ pub use path::{
     GraphicsPath, PathInstruction, RoundedPoint, default_bezier_smoothness,
     set_default_bezier_smoothness,
 };
-pub use style::{FillInput, StrokeInput};
+pub use style::{
+    FillInput, StrokeInput, default_fill_style, default_stroke_style, set_default_fill_style,
+    set_default_stroke_style,
+};
 pub use svg::{SvgDocument, SvgError};
 pub use view::{Graphics, SmoothGraphics};

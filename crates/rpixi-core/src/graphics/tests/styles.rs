@@ -7,7 +7,11 @@ use std::rc::Rc;
 use super::{contains, new_texture, number};
 use crate::bounds::Bounds;
 use crate::color::{Color, RgbColor};
-use crate::graphics::{FillInput, GradientTextures, GraphicsContext, GraphicsPath, StrokeInput};
+use crate::graphics::{
+    FillInput, GradientTextures, GraphicsContext, GraphicsInstruction, GraphicsPath, StrokeInput,
+    default_fill_style, default_stroke_style, gradient_matrix, set_default_fill_style,
+    set_default_stroke_style,
+};
 use crate::interface::{
     FillStyle, Gradient, GradientKind, GradientOptions, Paint, Pattern, StrokeStyle, Texture,
     TextureLibrary, TextureSpace,
@@ -357,4 +361,152 @@ fn saved_styles_are_restored() {
     assert_solid(&context.fill_style(), 0xff0000, 1.0);
     let expected = Matrix::new(1.0, 0.0, 0.0, 1.0, 5.0, 5.0);
     assert_eq!(context.current_transform(), expected);
+}
+
+#[test]
+fn opaque_colors_keep_the_alpha_of_the_default() {
+    let default = FillStyle {
+        alpha: 0.5,
+        ..FillStyle::default()
+    };
+    let alpha = |color: &str| FillInput::from(color).into_style(&default).unwrap().alpha;
+    assert_eq!(alpha("red"), 0.5);
+    assert_eq!(alpha("rgba(255, 0, 0, 0.2)"), 0.2);
+}
+
+/// Upstream copies everything from the default besides the texture.
+#[test]
+fn textures_lie_where_the_paint_of_the_default_was() {
+    let texture = new_texture(&mut TextureLibrary::default(), 1, 1);
+    let matrix = Matrix::new(2.0, 0.0, 0.0, 3.0, 4.0, 5.0);
+    let pattern = Pattern {
+        transform: matrix,
+        ..(*pattern()).clone()
+    };
+    let gradient = gradient(TextureSpace::Global);
+    let textured = Paint::Texture {
+        texture: new_texture(&mut TextureLibrary::default(), 1, 1),
+        matrix: Some(matrix),
+        space: TextureSpace::Global,
+    };
+    let gradient_matrix = gradient_matrix(&gradient);
+    assert_ne!(gradient_matrix, Matrix::IDENTITY);
+    for (paint, expected_matrix, expected_space) in [
+        (Paint::Solid, None, TextureSpace::Local),
+        (textured, Some(matrix), TextureSpace::Global),
+        (
+            Paint::Pattern(pattern.into()),
+            Some(matrix),
+            TextureSpace::Global,
+        ),
+        (
+            Paint::Gradient(gradient),
+            Some(gradient_matrix),
+            TextureSpace::Global,
+        ),
+    ] {
+        let default = FillStyle {
+            color: [1.0, 0.0, 0.0],
+            alpha: 0.5,
+            paint,
+        };
+        let style = FillInput::from(&texture).into_style(&default).unwrap();
+        assert_eq!((number(style.color), style.alpha), (0xff0000, 0.5));
+        let Paint::Texture {
+            texture: used,
+            matrix,
+            space,
+        } = style.paint
+        else {
+            panic!("unexpected {:?}", style.paint);
+        };
+        assert!(used.same_as(&texture));
+        assert_eq!((matrix, space), (expected_matrix, expected_space));
+    }
+}
+
+#[test]
+fn the_default_styles_can_be_changed() {
+    let old = GraphicsContext::new();
+    set_default_fill_style(FillStyle::new("blue", 0.5));
+    set_default_stroke_style(StrokeStyle {
+        alignment: 1.0,
+        fill: FillStyle::new("lime", 0.5),
+        ..StrokeStyle::new(7.0, "white")
+    });
+
+    let context = GraphicsContext::new();
+    assert_solid(&context.fill_style(), 0x0000ff, 0.5);
+    assert_solid(&old.fill_style(), 0xffffff, 1.0);
+    assert_eq!(context.stroke_style().width, 7.0);
+    context.rect(0.0, 0.0, 1.0, 1.0).fill("red").stroke("red");
+    assert_solid(&context.fill_style(), 0xff0000, 0.5);
+    let stroke = context.stroke_style();
+    assert_eq!([stroke.width, stroke.alignment], [7.0, 1.0]);
+    assert_solid(&stroke.fill, 0xff0000, 0.5);
+    context
+        .set_fill_style("no color")
+        .set_stroke_style("no color");
+    assert_solid(&context.fill_style(), 0x0000ff, 0.5);
+    assert_solid(&context.stroke_style().fill, 0x00ff00, 0.5);
+
+    // What is given replaces the default.
+    assert_solid(&FillStyle::new("red", 1.0), 0xff0000, 1.0);
+    assert_solid(&FillStyle::new("rgba(255, 0, 0, 0.5)", 0.5), 0xff0000, 0.25);
+    let stroke = StrokeStyle::new(2.0, "red");
+    assert_eq!([stroke.width, stroke.alignment], [2.0, 1.0]);
+    assert_solid(&stroke.fill, 0xff0000, 0.5);
+    context.clear();
+    context
+        .svg(r#"<svg><rect width="1" height="1" stroke="red" fill="none"/></svg>"#)
+        .unwrap();
+    assert_eq!(context.stroke_style().width, 7.0);
+    assert_solid(&context.stroke_style().fill, 0xff0000, 0.5);
+
+    set_default_fill_style(FillStyle::default());
+    set_default_stroke_style(StrokeStyle::default());
+    assert_solid(&default_fill_style(), 0xffffff, 1.0);
+    assert_eq!(default_stroke_style().width, 1.0);
+}
+
+/// The number of instructions in the hole of every fill and stroke
+fn holes(context: &GraphicsContext) -> Vec<usize> {
+    let instructions = context.instructions();
+    let holes = instructions.iter().map(|instruction| match instruction {
+        GraphicsInstruction::Fill { hole, .. } | GraphicsInstruction::Stroke { hole, .. } => {
+            hole.as_ref().map_or(0, |hole| hole.instructions().len())
+        }
+        GraphicsInstruction::Texture(_) => 0,
+    });
+    holes.collect()
+}
+
+#[test]
+fn a_hole_belongs_to_the_last_fill_or_stroke_without_one() {
+    let context = GraphicsContext::new();
+    context.rect(0.0, 0.0, 30.0, 30.0).fill("red");
+    context.rect(0.0, 0.0, 30.0, 30.0).stroke("red");
+    context.rect(1.0, 1.0, 2.0, 2.0).cut();
+    assert_eq!(holes(&context), [0, 2]);
+    // A move, the shape, and in the stroke also the path of the second hole
+    context.rect(5.0, 5.0, 2.0, 2.0).cut();
+    assert_eq!(holes(&context), [2, 3]);
+}
+
+#[test]
+fn a_stroke_after_a_hole_does_not_use_the_path_of_the_fill() {
+    let stroked = |has_hole| {
+        let context = GraphicsContext::new();
+        context.rect(0.0, 0.0, 30.0, 30.0).fill("red");
+        if has_hole {
+            context.rect(1.0, 1.0, 2.0, 2.0).cut();
+        }
+        context.stroke("blue");
+        let instructions = context.instructions();
+        let GraphicsInstruction::Stroke { path, .. } = &instructions[1] else {
+            panic!("there is no stroke");
+        };
+        path.shapes().shapes().len()
+    };
+    assert_eq!([stroked(false), stroked(true)], [1, 0]);
 }

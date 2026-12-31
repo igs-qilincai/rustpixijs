@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use super::build::GraphicsGeometry;
 use super::path::{GraphicsPath, PathInstruction, RoundedPoint};
-use super::style::{FillInput, StrokeInput, rounded};
+use super::style::{FillInput, StrokeInput, default_fill_style, default_stroke_style, rounded};
 use super::svg::{self, SvgError};
 use crate::bounds::Bounds;
 use crate::color::{Color, ColorSource};
@@ -122,11 +122,21 @@ impl Cached {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 struct Styles {
     transform: Matrix,
     fill: FillStyle,
     stroke: StrokeStyle,
+}
+
+impl Default for Styles {
+    fn default() -> Self {
+        Self {
+            transform: Matrix::IDENTITY,
+            fill: default_fill_style(),
+            stroke: default_stroke_style(),
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -332,9 +342,10 @@ impl GraphicsContext {
 
     /// Fills the current path. Directly after [`stroke`](Self::stroke), this is the path of the stroke.
     ///
-    /// An invalid color is logged, and white takes its place.
+    /// What `style` does not say is taken from [`default_fill_style`](super::default_fill_style). An invalid color is
+    /// logged, and that style takes its place.
     pub fn fill(&self, style: impl Into<FillInput>) -> &Self {
-        let style = style.into().into_style_or_default(&FillStyle::default());
+        let style = style.into().into_style_or_default(&default_fill_style());
         self.0.state.borrow_mut().styles.fill = style;
         self.fill_with_current()
     }
@@ -354,9 +365,10 @@ impl GraphicsContext {
 
     /// Draws a line along the current path. Directly after [`fill`](Self::fill), this is the path of the fill.
     ///
-    /// An invalid color is logged, and white takes its place.
+    /// What `style` does not say is taken from [`default_stroke_style`](super::default_stroke_style). An invalid
+    /// color is logged, and that style takes its place.
     pub fn stroke(&self, style: impl Into<StrokeInput>) -> &Self {
-        let style = style.into().into_style_or_default(&StrokeStyle::default());
+        let style = style.into().into_style_or_default(&default_stroke_style());
         self.0.state.borrow_mut().styles.stroke = style;
         self.stroke_with_current()
     }
@@ -374,10 +386,11 @@ impl GraphicsContext {
         })
     }
 
-    /// Cuts the current path out of the last fill or stroke, or out of both if they were drawn one after the other.
+    /// Cuts the current path out of the last fill or stroke. If that has a hole already, this is added to it, and also
+    /// cut out of the fill or stroke before.
     ///
-    /// Only the last shape of a filled path gets the hole. As upstream, this does not redraw what is on the screen
-    /// already, and holes ignore the transform.
+    /// So only one of a fill and its stroke gets the first hole. Only the last shape of a filled path gets holes. As
+    /// upstream, this does not redraw what is on the screen already, and holes ignore the transform.
     pub fn cut(&self) -> &Self {
         let state = &mut *self.0.state.borrow_mut();
         let path = std::mem::take(&mut state.path);
@@ -587,10 +600,18 @@ impl GraphicsContext {
         })
     }
 
-    /// Adds a polygon with sides of equal length. The transform does not apply.
-    pub fn regular_poly(&self, x: f32, y: f32, radius: f32, sides: u32, rotation: f32) -> &Self {
+    /// Adds a polygon with sides of equal length. The transform of the context does not apply.
+    pub fn regular_poly(
+        &self,
+        x: f32,
+        y: f32,
+        radius: f32,
+        sides: u32,
+        rotation: f32,
+        transform: Option<Matrix>,
+    ) -> &Self {
         self.draw(|path, _| {
-            path.regular_poly(x, y, radius, sides, rotation);
+            path.regular_poly(x, y, radius, sides, rotation, transform);
         })
     }
 
@@ -630,10 +651,19 @@ impl GraphicsContext {
         })
     }
 
-    /// Adds a rectangle with corners that are cut off. The transform does not apply.
-    pub fn chamfer_rect(&self, x: f32, y: f32, width: f32, height: f32, chamfer: f32) -> &Self {
+    /// Adds a rectangle with corners that are cut off. The transform of the context does not apply, and as upstream,
+    /// `transform` has no effect if `chamfer` is not positive.
+    pub fn chamfer_rect(
+        &self,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        chamfer: f32,
+        transform: Option<Matrix>,
+    ) -> &Self {
         self.draw(|path, _| {
-            path.chamfer_rect(x, y, width, height, chamfer);
+            path.chamfer_rect(x, y, width, height, chamfer, transform);
         })
     }
 
@@ -676,7 +706,7 @@ impl GraphicsContext {
 
     /// Sets the style for [`fill_with_current`](Self::fill_with_current).
     pub fn set_fill_style(&self, style: impl Into<FillInput>) -> &Self {
-        let style = style.into().into_style_or_default(&FillStyle::default());
+        let style = style.into().into_style_or_default(&default_fill_style());
         self.0.state.borrow_mut().styles.fill = style;
         self
     }
@@ -687,7 +717,7 @@ impl GraphicsContext {
 
     /// Sets the style for [`stroke_with_current`](Self::stroke_with_current).
     pub fn set_stroke_style(&self, style: impl Into<StrokeInput>) -> &Self {
-        let style = style.into().into_style_or_default(&StrokeStyle::default());
+        let style = style.into().into_style_or_default(&default_stroke_style());
         self.0.state.borrow_mut().styles.stroke = style;
         self
     }

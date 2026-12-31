@@ -237,10 +237,10 @@ fn draw(context: &GraphicsContext, line: &str, textures: &[Texture; 3]) -> bool 
         "circle" => context.circle(v[0], v[1], v[2]),
         "ellipse" => context.ellipse(v[0], v[1], v[2], v[3]),
         "poly" => context.poly(&v[1..], v[0] == 1.0),
-        "regularPoly" => context.regular_poly(v[0], v[1], v[2], v[3] as u32, v[4]),
+        "regularPoly" => context.regular_poly(v[0], v[1], v[2], v[3] as u32, v[4], None),
         "roundPoly" => context.round_poly(v[0], v[1], v[2], v[3] as u32, v[4], v[5]),
         "filletRect" => context.fillet_rect(v[0], v[1], v[2], v[3], v[4]),
-        "chamferRect" => context.chamfer_rect(v[0], v[1], v[2], v[3], v[4]),
+        "chamferRect" => context.chamfer_rect(v[0], v[1], v[2], v[3], v[4], None),
         "star" => context.star(v[0], v[1], v[2] as u32, v[3], v[4], v[5]),
         "cut" => context.cut(),
         "image" => {
