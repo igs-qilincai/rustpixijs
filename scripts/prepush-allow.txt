@@ -15,3 +15,10 @@
 0d5f13e9ebd2bcc9c4ba31611c23017234f9db5a tests/visual/selftest/baselines/double-hidden.png: drawn by our own test double: plain blue
 4fb39ac3cf61f9acf2cc9735a85e048ff3a711ca tests/visual/selftest/baselines/double-odd-size.png: drawn by our own test double: orange, yellow, black and translucent white rectangles, 100x60
 f0a7fc86fe0b5fe1e567a715d86aff4ff99308ce tests/visual/selftest/baselines/double-shapes.png: drawn by our own test double: orange, yellow, black and translucent white rectangles, 128x128
+
+25b3adf5b59fb1fc356d12a5f2b168f93f655bf8 crates/rpixi-text/tests/fonts/RpixiTestSans.ttf [email]: subset of Noto Sans (OFL 1.1); the email rule matches random bytes in the glyf table, not a mailbox
+1176c366a4238b5bf927adbd3ca876dca2e444e9 crates/rpixi-text/tests/fonts/RpixiTestTC.otf [email]: subset of Noto Sans TC 2.004 (OFL 1.1); the email rule matches random bytes in the CFF table, not a mailbox
+37ebb369faefe2b16ee43b4fcd535e095b72bf95 crates/rpixi-text/tests/fonts/RpixiTestHebrew.ttf: subset of Noto Sans Hebrew (OFL 1.1)
+947243fc55474ace7bb3acdac1d209be29f01e6c crates/rpixi-text/tests/fonts/RpixiTestVariable.ttf: ASCII subset of Inter Variable (OFL 1.1)
+8ef48eb4a8e842f62f482067c9fb4d98a783583e crates/rpixi-text/tests/fonts/RpixiTestEmoji.ttf: faces drawn by our own script, COLR v0
+e641607e76021c79ec38c48cd2726f872a66a685 crates/rpixi-text/tests/fonts/RpixiTestEmojiBitmap.ttf: faces drawn by our own script, sbix

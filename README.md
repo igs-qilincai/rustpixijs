@@ -12,9 +12,8 @@ it is not published to crates.io.
 Early development. There is no usable engine yet.
 
 - Done: math, shapes, bounds and colors, with unit tests partly ported from PixiJS; the tool that compares
-  pictures with those of PixiJS; an experiment that draws sprites on Metal, WebGPU and WebGL2; and an adapter
-  for Spine 4.3 skeletons that does not draw anything yet.
-- In progress: text layout.
+  pictures with those of PixiJS; an experiment that draws sprites on Metal, WebGPU and WebGL2; and text layout,
+  glyph rasterization and an adapter for Spine 4.3 skeletons, none of which draw anything yet.
 - Not started: scene graph, the real renderer, assets and events.
 
 There are no performance results yet. A benchmark against PixiJS is planned as the last step.
