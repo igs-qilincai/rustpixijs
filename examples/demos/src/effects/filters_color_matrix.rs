@@ -1,0 +1,3 @@
+use crate::demo::Demo;
+
+pub const DEMO: Demo = Demo::unported("filters_color-matrix");

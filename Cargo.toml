@@ -8,6 +8,7 @@ members = [
     "crates/rpixi",
     "tests/visual",
     "examples/spike",
+    "examples/demos",
 ]
 
 [workspace.package]
