@@ -5,7 +5,6 @@ use rpixi_core::interface::RenderError;
 use crate::gpu::{Gpu, GpuError};
 use crate::registry::GpuResources;
 use crate::target::Attachments;
-use crate::texture::ScratchPool;
 
 pub(super) struct ScreenSurface {
     surface: wgpu::Surface<'static>,
@@ -53,21 +52,13 @@ impl ScreenSurface {
     }
 
     /// Takes effect when something is drawn next.
-    pub fn resize(
-        &mut self,
-        resources: &mut GpuResources,
-        pool: &mut ScratchPool,
-        width: u32,
-        height: u32,
-    ) {
+    pub fn resize(&mut self, resources: &mut GpuResources, width: u32, height: u32) {
         if (width, height) != self.size() {
             (self.width, self.height) = (width, height);
             self.configuration = None;
             if let Some(attachments) = self.attachments.take() {
                 attachments.release(resources);
             }
-            // Attachments of the old size are not needed again.
-            pool.release_idle(resources, 0.0);
         }
     }
 

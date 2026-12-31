@@ -6,6 +6,7 @@ use rpixi_core::interface::RenderError;
 
 use crate::gpu::Gpu;
 use crate::registry::{GpuResources, ScratchTexture};
+use crate::texture::ScreenSizes;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct Key {
@@ -31,9 +32,24 @@ pub(crate) struct ScratchPool {
     free: HashMap<Key, Vec<ScratchTexture>>,
     /// Handed out in this frame.
     used: Vec<ScratchTexture>,
+    /// Of the renderer.
+    screen: ScreenSizes,
 }
 
 impl ScratchPool {
+    /// Keeps the size of the screen, and nothing else.
+    pub fn clear(&mut self) {
+        self.free.clear();
+        self.used.clear();
+    }
+
+    /// Lets textures be as large as the screen in pixels, instead of a power of two. Frees those that nobody uses.
+    pub fn set_screen(&mut self, resources: &mut GpuResources, (width, height): (u32, u32)) {
+        if self.screen.set(0, width, height, 1.0) {
+            self.release_idle(resources, 0.0);
+        }
+    }
+
     /// A texture of at least this size. Sizes are rounded up, so that contents whose size changes a little do not
     /// need another texture every time.
     pub fn rounded(
@@ -48,9 +64,8 @@ impl ScratchPool {
         if !(1..=max).contains(&width) || !(1..=max).contains(&height) {
             return Err(RenderError::Size { width, height });
         }
-        let round = |size: u32| size.next_power_of_two().min(max);
-        let (width, height) = (round(width), round(height));
-        Ok(self.exact(gpu, resources, width, height, format, 1))
+        let (width, height) = self.screen.optimal_size(width, height, 1.0);
+        Ok(self.exact(gpu, resources, width.min(max), height.min(max), format, 1))
     }
 
     /// The size has to be possible.

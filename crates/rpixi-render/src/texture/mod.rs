@@ -2,8 +2,11 @@
 
 mod blit;
 mod format;
+mod pool;
+mod region;
 mod sampler;
 mod scratch;
+mod screens;
 
 use std::collections::HashSet;
 
@@ -15,8 +18,11 @@ use rpixi_core::interface::{
 pub(crate) use blit::Blitter;
 use blit::{MIPMAP_USAGES, subresource};
 pub use format::gpu_format;
+pub use pool::{PoolRequest, TexturePool};
+pub use region::texel_range_regions;
 use sampler::Samplers;
 pub(crate) use scratch::ScratchPool;
+pub use screens::ScreenSizes;
 
 use crate::gpu::Gpu;
 use crate::hash::IdMap;
@@ -190,7 +196,12 @@ impl TextureStore {
 
     /// Forgets everything, because all resources are gone.
     pub(crate) fn clear(&mut self) {
-        *self = Self::default();
+        let mut scratch = std::mem::take(&mut self.scratch);
+        scratch.clear();
+        *self = Self {
+            scratch,
+            ..Self::default()
+        };
     }
 
     /// Everything that has to be submitted before the commands that use the textures.

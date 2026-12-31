@@ -163,6 +163,9 @@ impl WgpuRenderer {
         // Only WebGL2 creates a surface that nobody asked for.
         let surface = surface.filter(|_| options.screen.is_some());
         let screen = surface.map(|surface| ScreenSurface::new(&gpu, surface, size));
+        let mut resources = GpuResources::new(options.clock);
+        let mut store = TextureStore::default();
+        store.scratch.set_screen(&mut resources, size);
         Ok(Self {
             info: gpu.info(),
             gpu,
@@ -177,9 +180,9 @@ impl WgpuRenderer {
             screen: screen.transpose()?,
             size,
             resolution: options.resolution,
-            resources: GpuResources::new(options.clock),
+            resources,
             extensions: Extensions::default(),
-            store: TextureStore::default(),
+            store,
             shaders: Shaders::default(),
             batcher: Batcher::default(),
             patches: Patches::default(),
@@ -261,8 +264,11 @@ impl WgpuRenderer {
         );
         let (width, height) = self.size;
         if let Some(screen) = &mut self.screen {
-            screen.resize(&mut self.resources, &mut self.store.scratch, width, height);
+            screen.resize(&mut self.resources, width, height);
         }
+        self.store
+            .scratch
+            .set_screen(&mut self.resources, self.size);
     }
 
     /// Shows what was drawn into the screen since the last call. Only needed if
