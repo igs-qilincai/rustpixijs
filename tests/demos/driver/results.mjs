@@ -7,7 +7,7 @@ import { basename, join, relative } from 'node:path';
 import { deflateSync, inflateSync } from 'node:zlib';
 
 import { pageShot } from './capture.mjs';
-import { compare, referencesOf } from './compare.mjs';
+import { compare, compareInk, referencesOf } from './compare.mjs';
 import { picturesOf } from './inspect.mjs';
 import { HERE, OUTPUT } from './paths.mjs';
 import { decodePng, encodePng } from './png.mjs';
@@ -31,12 +31,15 @@ export function directoryOf(cell, demo, { output = OUTPUT, copies = 1 } = {}) {
 export async function store(directory, { shots, errors, backends, build, svgs = [] }) {
     await rm(directory, { recursive: true, force: true });
     await mkdir(directory, { recursive: true });
-    for (const { step, background, texts, nodes, unmeasured, page, plain, ...picture } of shots) {
+    for (const { step, background, texts, place, nodes, unmeasured, page, plain, asChrome, ...picture } of shots) {
         const base = join(directory, String(step));
         await writeFile(`${base}.png`, encodePng(picture));
-        await writeFile(`${base}.json`, JSON.stringify({ background, texts, unmeasured }, null, 1));
-        if (plain) await writeFile(`${base}-plain.png`, encodePng({ ...picture, pixels: plain }));
-        if (page) await writeFile(`${base}-page.png`, encodePng(page));
+        await writeFile(`${base}.json`, JSON.stringify({ background, texts, place, unmeasured }, null, 1));
+        const others = { plain, 'as-chrome': asChrome, page: page?.pixels, 'page-plain': page?.plain };
+        for (const [name, pixels] of Object.entries(others)) {
+            const { width, height } = name.startsWith('page') ? page ?? picture : picture;
+            if (pixels) await writeFile(`${base}-${name}.png`, encodePng({ width, height, pixels }));
+        }
         if (nodes) await writeFile(`${base}-nodes.bin`, encodeNodes(nodes));
     }
     const pictures = svgs.map(async ({ file, resolution, ...picture }) => {
@@ -93,7 +96,10 @@ async function readShot(directory, step, { hasPage, hasNodes }) {
     const picture = async (end) => decodePng(await readFile(`${base}${end}.png`));
     const shot = { ...(await picture('')), ...JSON.parse(await readFile(`${base}.json`, 'utf8')) };
     shot.plain = (await picture('-plain')).pixels;
-    if (hasPage) shot.page = pageShot(await picture('-page'), shot);
+    if (hasPage) {
+        shot.page = pageShot(await picture('-page'), shot);
+        shot.page.plain = (await picture('-page-plain')).pixels;
+    }
     if (hasNodes) shot.nodes = decodeNodes(await readFile(`${base}-nodes.bin`));
     return shot;
 }
@@ -102,7 +108,7 @@ async function readShot(directory, step, { hasPage, hasNodes }) {
  * Compares the stored pictures of one cell of rpixi with those of PixiJS.
  *
  * @param options.builds - `{ pixi, rpixi }`: the builds that the pictures have to come from. The desktop has no `rpixi`
- * @returns `{ verdict: 'passed' | 'failed' | 'not ported', problems }`
+ * @returns `{ verdict: 'passed' | 'failed' | 'not ported', problems, notes }`
  */
 export async function judge(demo, cell, { builds, output = OUTPUT }) {
     const references = referencesOf(demo, cell);
@@ -111,7 +117,7 @@ export async function judge(demo, cell, { builds, output = OUTPUT }) {
     if (directories.slice(0, -1).some((directory) => !existsSync(directory))) {
         throw new Error(`there are no pictures of PixiJS for ${demo.id}; run the command pixi first`);
     }
-    if (!existsSync(candidate)) return { verdict: 'not ported', problems: [] };
+    if (!existsSync(candidate)) return { verdict: 'not ported', problems: [], notes: [] };
     const problems = await problemsOf(candidate, cell, cell === 'r_n' ? undefined : builds.rpixi);
     for (const [i, name] of references.entries()) {
         const found = await problemsOf(directories[i], name, builds.pixi);
@@ -119,6 +125,7 @@ export async function judge(demo, cell, { builds, output = OUTPUT }) {
     }
     if (cell === 'r_n' && demo.rasterized) problems.push(...(await svgProblems(candidate, directories[0])));
     const hasPage = demo.page && cell !== 'r_n';
+    const notes = [];
     for (const step of demo.shots) {
         let shots;
         try {
@@ -130,6 +137,8 @@ export async function judge(demo, cell, { builds, output = OUTPUT }) {
             continue;
         }
         const drawn = shots.pop();
+        const asChrome = join(directories[0], `${step}-as-chrome.png`);
+        if (existsSync(asChrome)) notes.push(`step ${step}, ${inkNote(shots[0], drawn, decodePng(await readFile(asChrome)))}`);
         for (const [name] of picturesOf(demo, shots[0])) {
             if (name === 'page' && !hasPage) continue;
             const [found, reference, alternative] = [drawn, ...shots].map((shot) => (name === 'page' ? shot.page : shot));
@@ -137,7 +146,16 @@ export async function judge(demo, cell, { builds, output = OUTPUT }) {
             problems.push(...failures.map((failure) => `step ${step}, ${name}: ${failure}`));
         }
     }
-    return { verdict: problems.length > 0 ? 'failed' : 'passed', problems };
+    return { verdict: problems.length > 0 ? 'failed' : 'passed', problems, notes };
+}
+
+/** Does not decide about anything, since rpixi draws glyphs of every color alike. */
+function inkNote(reference, drawn, { pixels }) {
+    const found = reference.texts.map((text, i) => {
+        const { ink } = compareInk({ ...reference, pixels }, drawn, text, drawn.texts[i]);
+        return `${Math.round(ink * 100)} % ${JSON.stringify(text.text.slice(0, 30))}`;
+    });
+    return `ink compared to that of Chrome without the correction: ${found.join(', ')}`;
 }
 
 /** Edges of resvg and of Chrome differ, so the desktop has to be given the textures of Chrome for these pictures. */

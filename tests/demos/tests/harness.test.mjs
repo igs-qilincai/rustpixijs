@@ -141,7 +141,7 @@ test('texts are found and left out, whatever draws them', async () => {
         const { shots, errors } = await run(find(id), 'webgl2');
         assert.deepEqual(errors, [], id);
         assert.ok(shots[0].texts.length > 0, id);
-        for (const { bounds } of shots[0].texts) assert.ok(inkOf(shots[0], bounds).amount > 0, id);
+        for (const text of shots[0].texts) assert.ok(inkOf(shots[0], text).amount > 0, id);
     }
 });
 
@@ -184,9 +184,94 @@ test('only the performance measurement leaves Canvas 2D to Chrome', async () => 
             const kinds = await page.evaluate(`[document.createElement('canvas'), new OffscreenCanvas(1, 1)].map(
                 (canvas) => canvas.getContext('2d').getContextAttributes().willReadFrequently)`);
             assert.deepEqual(kinds, [!measure, !measure]);
+            const areNative = await page.evaluate(`[CanvasRenderingContext2D, OffscreenCanvasRenderingContext2D].flatMap(
+                ({ prototype }) => [prototype.fillText, prototype.strokeText].map((draw) => /native code/.test(draw)))`);
+            assert.deepEqual(areNative, Array(4).fill(measure));
         });
     }
 });
+
+/** Runs in the page. Returns the pixels of one canvas per case. */
+async function drawGlyphs(cases) {
+    await Promise.all([...document.fonts].map((face) => face.load()));
+    return cases.map(({ paint, draw = 'fillText', text = 'Mag', background, ...change }) => {
+        // Chrome draws a transparent color twice where two glyphs overlap, which no demo does.
+        const canvas = Object.assign(document.createElement('canvas'), { width: 200, height: 100 });
+        const context = canvas.getContext('2d');
+        if (background) {
+            context.fillStyle = background;
+            context.fillRect(0, 0, 200, 100);
+        }
+        context.scale(2, 2);
+        Object.assign(context, { font: 'bold 32px Arial', letterSpacing: '6px', lineWidth: 6, ...change });
+        const paints = {
+            gradient: () => {
+                const gradient = context.createLinearGradient(10, 0, 90, 0);
+                gradient.addColorStop(0, '#ffffff');
+                gradient.addColorStop(1, '#00ff99');
+                return gradient;
+            },
+            pattern: () => {
+                const tile = Object.assign(document.createElement('canvas'), { width: 8, height: 8 });
+                tile.getContext('2d').fillStyle = '#ffee00';
+                tile.getContext('2d').fillRect(0, 0, 8, 8);
+                return context.createPattern(tile, 'repeat');
+            },
+        };
+        context.fillStyle = context.strokeStyle = paints[paint]?.() ?? paint;
+        context[draw](text, 5, 38);
+        return [...context.getImageData(0, 0, 200, 100).data];
+    });
+}
+
+test('the correction of glyphs only changes how thick they are', () => withPage(async (page, url) => {
+    const cases = [
+        { paint: '#010101' },
+        { paint: 'rgba(0, 0, 0, 0.5)' },
+        { paint: '#010101', draw: 'strokeText' },
+        ...['#ffffff', '#1099bb', 'rgba(255, 255, 255, 0.5)', 'gradient', 'pattern'].flatMap((paint) => [
+            { paint },
+            { paint, draw: 'strokeText' },
+        ]),
+        { paint: '#ffcc00', globalAlpha: 0.5, background: '#336699' },
+        { paint: '#804020', globalCompositeOperation: 'lighter', background: '#336699' },
+        { paint: '#ffcc00', shadowColor: '#ff0000', shadowOffsetX: 20, shadowBlur: 4 },
+        { paint: '#ffffff', text: '💚' },
+    ];
+    const black = ['fillText', 'strokeText'].map((draw) => ({ paint: '#000000', draw }));
+    const drawWith = async (options) => {
+        await page.open(url + pageOf({ demo: find('events_click'), backend: 'webgl2', ...options }));
+        await page.evaluate(`(${waitForDemo})()`);
+        return page.evaluate(`(${drawGlyphs})(${JSON.stringify([...black, ...cases])})`);
+    };
+    const [corrected, asChrome] = [await drawWith({}), await drawWith({ asChrome: true })];
+    /** The largest difference among the pixels of which black text covers at least `cover`. */
+    const differenceOf = (left, right, mask, cover) => {
+        let largest = 0;
+        for (let i = 0; i < left.length; i++) {
+            const alpha = (i & ~3) + 3;
+            if (mask[alpha] < cover) continue;
+            const [a, b] = [left, right].map((pixels) => {
+                return i === alpha ? pixels[i] : Math.round((pixels[i] * pixels[alpha]) / 255);
+            });
+            largest = Math.max(largest, Math.abs(a - b));
+        }
+        return largest;
+    };
+    const masks = { fillText: asChrome[0], strokeText: asChrome[1] };
+    assert.ok(asChrome[0].filter((value, i) => i % 4 === 3 && value === 255).length > 1000);
+    assert.deepEqual(corrected.slice(0, 2), asChrome.slice(0, 2));
+    cases.forEach(({ paint, draw = 'fillText', text, background, shadowBlur }, i) => {
+        const [is, was] = [corrected, asChrome].map((pictures) => pictures[i + 2]);
+        const name = `${paint} ${draw} ${text ?? ''}`;
+        const isDark = /^#01|\(0, 0, 0/.test(paint);
+        assert.ok(differenceOf(is, was, masks[draw], isDark ? 0 : 255) <= (isDark ? 1 : 4), name);
+        if (text) assert.deepEqual(is, was);
+        if (!/^#/.test(paint) || text || background || shadowBlur) return;
+        // As thick as those of black text.
+        assert.ok(is.every((value, j) => j % 4 < 3 || Math.abs(value - masks[draw][j]) <= 1), name);
+    });
+}));
 
 test('the number of copies goes down until both backends finish', async () => {
     // On WebGPU, 16 copies need more uniforms than PixiJS has room for.
@@ -209,6 +294,23 @@ test('copies fill a grid and only the first gets the input', async () => {
         changed.add(2 * Math.floor((pixel / 1280) / 360) + Math.floor((pixel % 1280) / 640));
     }
     assert.deepEqual([...changed], [0]);
+});
+
+test('enlarged canvases react to the input as before', async () => {
+    const demos = manifest.demo.filter(({ enlarge, input }) => enlarge === 'canvas' && input.length > 0);
+    assert.equal(demos.length, 5);
+    for (const demo of demos) {
+        const last = async (input) => (await run({ ...demo, input }, 'webgl2', { copies: 4 })).shots.at(-1);
+        const [withInput, without] = [await last(demo.input), await last([])];
+        // The text of the textarea is not on the canvas.
+        const isOnCanvas = demo.id !== 'dom-container_html_text-area';
+        const look = (shot) => (isOnCanvas ? shot.hash : shot.page.hash);
+        assert.notEqual(look(withInput), look(without), demo.id);
+    }
+    // The video fills the canvas once the button in the middle is hit.
+    const video = await run(find('sprite_video_texture'), 'webgl2', { copies: 4 });
+    const { pixels, width } = video.shots.at(-1);
+    assert.ok(pixels.subarray((20 * width + 20) * 4, (20 * width + 23) * 4).some((value, i) => i % 4 < 3 && value > 0));
 });
 
 test('font files arrive as they are', async () => {

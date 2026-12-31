@@ -26,21 +26,28 @@ const TEXT = {
     /** The pixels with the most ink, */
     strongest: 0.1,
     strongestPixels: 20,
-    /**
-     * whose average color may differ by this. The texts of the demos differ by up to 25.4 between Chrome and rpixi-text
-     * with the same fonts, most of them by less than 1: strokes thinner than a pixel cover less in rpixi.
-     */
-    color: 28,
+    /** whose average color may differ by this. */
+    color: 36,
+    /** The same for what they change, once both change as much. Only for texts of one color. */
+    hue: 5,
+    /** How much of the ink may lie elsewhere, after a blur of 3 × 3 pixels and with the best of all shifts */
+    shape: 0.12,
+    /** by up to so many pixels. */
+    shift: 2,
     margin: 2,
 };
+/** What `describeTexts` in page/pixi.js says about a text, apart from its bounds. */
+const PROPERTIES = ['text', 'size', 'lines', 'fill', 'stroke', 'shadow', 'tags', 'alpha', 'tint'];
+/** Between numbers that are equal, but come from other types. */
+const ROUNDING = 1e-3;
 
 /**
  * @typedef {object} Shot
  * @property {number} width
  * @property {number} height
  * @property {Uint8ClampedArray} pixels - RGBA, not premultiplied
- * @property {Uint8ClampedArray} [plain] - the same without any texts. Pictures of the whole page do not have it
- * @property {object[]} texts - as `describeTexts` in page/pixi.js returns them
+ * @property {Uint8ClampedArray} plain - the same without any texts
+ * @property {object[]} texts - as `describeTexts` in page/pixi.js returns them. `padding` only counts in those of PixiJS
  * @property {number[]} [background] - RGBA from 0 to 255. Only for shots of PixiJS
  * @property {{ name: string, runs: ArrayLike<number> }[]} [nodes] - from `measureNodes` in page/pixi.js. The same
  */
@@ -68,20 +75,16 @@ export function compare(reference, candidate, alternative) {
     }
     const failures = [];
     if (hasOneColor(candidate.pixels)) failures.push('the picture has only one color');
-    if (reference.plain && !candidate.plain) {
-        return { failures: [...failures, 'the picture without texts is missing'], ...nothing };
-    }
+    if (!candidate.plain) return { failures: [...failures, 'the picture without texts is missing'], ...nothing };
     const isText = new Uint8Array(width * height);
-    if (reference.plain) compareTexts({ reference, candidate, isText, failures });
+    compareTexts({ reference, candidate, isText, failures });
 
-    const results = [compareRegion(reference, [reference.pixels, candidate.pixels, alternative?.pixels], isText)];
-    if (reference.plain) {
-        // Nothing is left out here. What texts hide or surround shows in this picture.
-        const plain = compareRegion(reference, [reference.plain, candidate.plain, alternative?.plain]);
-        if (hasOneColor(candidate.plain) && !hasOneColor(reference.plain)) plain.failures.push('it has only one color');
-        plain.failures = plain.failures.map((failure) => `without texts: ${failure}`);
-        results.push(plain);
-    }
+    const complete = compareRegion(reference, [reference.pixels, candidate.pixels, alternative?.pixels], isText);
+    // Nothing is left out here. What texts hide or surround shows in this picture.
+    const plain = compareRegion(reference, [reference.plain, candidate.plain, alternative?.plain]);
+    if (hasOneColor(candidate.plain) && !hasOneColor(reference.plain)) plain.failures.push('it has only one color');
+    plain.failures = plain.failures.map((failure) => `without texts: ${failure}`);
+    const results = [complete, plain];
     failures.push(...results.flatMap((result) => result.failures));
     const { differing, allowed } = results.sort((a, b) => b.differing / b.allowed - a.differing / a.allowed)[0];
     return { failures, differing, allowed };
@@ -152,7 +155,7 @@ function compareNodes(nodes, isWrong, isLeftOut) {
     return failures;
 }
 
-/** Rasterizers differ, so texts are compared by what they are, and by how much of which color they add. */
+/** Rasterizers differ, so texts are compared by what they are, and by how much of which color they add where. */
 function compareTexts({ reference, candidate, isText, failures }) {
     const count = Math.max(reference.texts.length, candidate.texts.length);
     for (let i = 0; i < count; i++) {
@@ -162,52 +165,134 @@ function compareTexts({ reference, candidate, isText, failures }) {
             failures.push(`text ${i} (${JSON.stringify(text)}) is ${expected ? 'missing' : 'not in PixiJS'}`);
             continue;
         }
-        const name = `text ${i} (${JSON.stringify(expected.text.slice(0, 30))})`;
-        for (const key of ['text', 'size', 'lines', 'color']) {
-            if (expected[key] !== found[key]) failures.push(`${name}: ${key} is ${found[key]}, not ${expected[key]}`);
+        const fail = (problem) => failures.push(`text ${i} (${JSON.stringify(expected.text.slice(0, 30))}): ${problem}`);
+        for (const key of PROPERTIES) {
+            const [is, isNot] = [found[key], expected[key]].map((value) => JSON.stringify(value ?? null));
+            if (!isSame(found[key], expected[key])) fail(`${key} is ${is}, not ${isNot}`);
         }
         const [a, b] = [expected.bounds, found.bounds];
         for (const axis of [0, 1]) {
-            if (Math.abs(a[axis] - b[axis]) > TEXT.position) {
-                failures.push(`${name}: ${'xy'[axis]} is ${b[axis]}, not ${a[axis]}`);
-            }
+            if (Math.abs(a[axis] - b[axis]) > TEXT.position) fail(`${'xy'[axis]} is ${b[axis]}, not ${a[axis]}`);
             if (Math.abs(a[axis + 2] - b[axis + 2]) > a[axis + 2] * TEXT.size) {
-                failures.push(`${name}: ${['width', 'height'][axis]} is ${b[axis + 2]}, not ${a[axis + 2]}`);
+                fail(`${['width', 'height'][axis]} is ${b[axis + 2]}, not ${a[axis + 2]}`);
             }
         }
-        const [ink, foundInk] = [inkOf(reference, a), inkOf(candidate, b)];
-        if (Math.abs(ink.amount - foundInk.amount) > ink.amount * TEXT.ink) {
-            failures.push(`${name}: has ${Math.round((foundInk.amount / ink.amount) * 100)} % of the ink`);
+        const { ink, colors, color, hue, shape } = compareInk(reference, candidate, expected, found);
+        if (Math.abs(ink - 1) > TEXT.ink) fail(`has ${Math.round(ink * 100)} % of the ink`);
+        if (color > TEXT.color) {
+            const [is, isNot] = colors.map((channels) => channels.map(Math.round).join(' '));
+            fail(`its color is ${is}, not ${isNot}`);
         }
-        if (ink.color.some((value, c) => Math.abs(value - foundInk.color[c]) > TEXT.color)) {
-            const [is, isNot] = [foundInk, ink].map(({ color }) => color.map(Math.round).join(' '));
-            failures.push(`${name}: its color is ${is}, not ${isNot}`);
+        if (hue > TEXT.hue) fail(`its hue is off by ${Math.round(hue)}`);
+        if (shape > TEXT.shape) fail(`${Math.round(shape * 100)} % of the ink is elsewhere`);
+        for (const { bounds } of [expected, found]) {
+            for (const j of pixelsOf({ bounds, padding: expected.padding }, reference)) isText[j] = 1;
         }
-        for (const bounds of [a, b]) for (const j of pixelsOf(bounds, reference)) isText[j] = 1;
     }
 }
 
+/** Whether two values from JSON are the same. What is missing is null. */
+function isSame(a, b) {
+    if (typeof a === 'number' && typeof b === 'number') return Math.abs(a - b) <= ROUNDING * Math.max(1, Math.abs(b));
+    if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return (a ?? null) === (b ?? null);
+    return [...new Set([...Object.keys(a), ...Object.keys(b)])].every((key) => isSame(a[key], b[key]));
+}
+
 /**
- * What a text adds to the pixels within its bounds: the sum of the largest change of each, and the average color of those
- * that change most, which are the ones inside of strokes.
+ * Compares how a text looks.
+ *
+ * @returns `ink`: that of the candidate as a share of that of the reference. `color`: by how much a channel differs.
+ * `colors`: those of the candidate and of the reference. `hue`: by how much a channel differs apart from the strength,
+ * which depends on the rasterizer. `shape`: how much of the ink lies elsewhere, from 0 to 1
  */
-export function inkOf({ pixels, plain, width, height }, bounds) {
+export function compareInk(reference, candidate, expected, found = expected) {
+    const { padding } = expected;
+    const [a, b] = [inkOf(reference, expected), inkOf(candidate, { bounds: found.bounds, padding })];
+    const color = Math.max(...a.color.map((value, c) => Math.abs(value - b.color[c])));
+    const ink = a.amount > 0 ? b.amount / a.amount : 1 + b.amount;
+    // With several colors, the strongest pixels of the two sides may have different ones.
+    const hue = typeof expected.fill === 'string' && !expected.tags ? hueDistance(a.change, b.change) : 0;
+    // Both within the same pixels, so that a shift counts as one.
+    const shape = shapeDistance(a.map, inkOf(candidate, expected).map);
+    return { ink, color, colors: [b.color, a.color], hue, shape };
+}
+
+function hueDistance(expected, found) {
+    const product = (a, b) => a.reduce((sum, value, c) => sum + value * b[c], 0);
+    const factor = product(expected, found) / (product(found, found) || 1);
+    return Math.max(...expected.map((value, c) => Math.abs(value - found[c] * factor)));
+}
+
+/**
+ * What a text adds to the pixels within its bounds: `map` has the largest change of each, and `amount` is their sum.
+ * For those that change most, which are the ones inside of strokes, `color` is the average color, and `change` that by
+ * how much each channel changes.
+ */
+export function inkOf({ pixels, plain, width, height }, text) {
+    const { left, top, right, bottom } = areaOf(text, { width, height });
+    const map = { width: Math.max(right - left, 0), height: Math.max(bottom - top, 0) };
+    map.values = new Float64Array(map.width * map.height);
     const inked = [];
-    for (const i of pixelsOf(bounds, { width, height })) {
+    for (let j = 0; j < map.values.length; j++) {
+        const i = (top + Math.floor(j / map.width)) * width + left + (j % map.width);
         let amount = 0;
         for (let c = 0; c < 4; c++) amount = Math.max(amount, Math.abs(channel(pixels, i, c) - channel(plain, i, c)));
+        map.values[j] = amount;
         if (amount > 0) inked.push([amount, i]);
     }
     inked.sort(([a], [b]) => b - a);
     const strongest = inked.slice(0, Math.max(TEXT.strongestPixels, Math.ceil(inked.length * TEXT.strongest)));
-    const average = (c) => strongest.reduce((sum, [, i]) => sum + channel(pixels, i, c), 0) / Math.max(strongest.length, 1);
-    return { amount: inked.reduce((sum, [amount]) => sum + amount, 0), color: [0, 1, 2, 3].map(average) };
+    const averageOf = (shot) => [0, 1, 2, 3].map((c) => {
+        return strongest.reduce((sum, [, i]) => sum + channel(shot, i, c), 0) / Math.max(strongest.length, 1);
+    });
+    const [color, before] = [pixels, plain].map(averageOf);
+    const change = color.map((value, c) => value - before[c]);
+    return { amount: inked.reduce((sum, [amount]) => sum + amount, 0), color, change, map };
+}
+
+/** Half of the sum of all differences between two maps, each as shares of its ink. */
+function shapeDistance(a, b) {
+    const { width, height } = a;
+    const [left, right] = [a, b].map(blur);
+    let best = Infinity;
+    for (let dy = -TEXT.shift; dy <= TEXT.shift; dy++) {
+        for (let dx = -TEXT.shift; dx <= TEXT.shift; dx++) {
+            let sum = 0;
+            for (let y = 0; y < height; y++) {
+                const isRow = y + dy >= 0 && y + dy < height;
+                for (let x = 0; x < width; x++) {
+                    const isInside = isRow && x + dx >= 0 && x + dx < width;
+                    sum += Math.abs(left[y * width + x] - (isInside ? right[(y + dy) * width + x + dx] : 0));
+                }
+            }
+            best = Math.min(best, sum / 2);
+        }
+    }
+    return best;
+}
+
+/** Averages 3 × 3 pixels, and divides by the sum of all. */
+function blur({ values, width, height }) {
+    const total = values.reduce((sum, value) => sum + value, 0) || 1;
+    const blurred = new Float64Array(values.length);
+    for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+            const share = values[y * width + x] / total / 9;
+            if (share === 0) continue;
+            for (let row = Math.max(y - 1, 0); row <= Math.min(y + 1, height - 1); row++) {
+                for (let column = Math.max(x - 1, 0); column <= Math.min(x + 1, width - 1); column++) {
+                    blurred[row * width + column] += share;
+                }
+            }
+        }
+    }
+    return blurred;
 }
 
 /** How much of what is not background lies within the bounds of texts. */
 export function textShare({ pixels, texts, background, width, height }) {
     const isText = new Uint8Array(width * height);
-    for (const { bounds } of texts) for (const i of pixelsOf(bounds, { width, height })) isText[i] = 1;
+    for (const text of texts) for (const i of pixelsOf(text, { width, height })) isText[i] = 1;
     let [content, ofTexts] = [0, 0];
     for (let i = 0; i < isText.length; i++) {
         if (!differs(pixels, i, background, 0)) continue;
@@ -217,12 +302,20 @@ export function textShare({ pixels, texts, background, width, height }) {
     return content > 0 ? ofTexts / content : 0;
 }
 
-function* pixelsOf([x, y, w, h], { width, height }) {
-    const right = Math.min(Math.ceil(x + w) + TEXT.margin, width);
-    const bottom = Math.min(Math.ceil(y + h) + TEXT.margin, height);
-    for (let row = Math.max(Math.floor(y) - TEXT.margin, 0); row < bottom; row++) {
-        for (let column = Math.max(Math.floor(x) - TEXT.margin, 0); column < right; column++) yield row * width + column;
-    }
+/** The pixels that a text may change: its bounds, and what filters add around them. */
+function areaOf({ bounds: [x, y, w, h], padding = 0 }, { width, height }) {
+    const margin = TEXT.margin + padding;
+    return {
+        left: Math.max(Math.floor(x - margin), 0),
+        top: Math.max(Math.floor(y - margin), 0),
+        right: Math.min(Math.ceil(x + w + margin), width),
+        bottom: Math.min(Math.ceil(y + h + margin), height),
+    };
+}
+
+function* pixelsOf(text, { width, height }) {
+    const { left, top, right, bottom } = areaOf(text, { width, height });
+    for (let row = top; row < bottom; row++) for (let column = left; column < right; column++) yield row * width + column;
 }
 
 /** With alpha multiplied in, since the color of a transparent pixel does not show. */
@@ -246,6 +339,19 @@ function hasOneColor(pixels) {
     return true;
 }
 
+/** As much ink of the same color, but other letters. */
+function mirrorTexts({ width, height, pixels, plain, texts }) {
+    const mirrored = plain.slice();
+    for (const text of texts) {
+        const { left, right } = areaOf(text, { width, height });
+        for (const i of pixelsOf(text, { width, height })) {
+            const from = i - 2 * (i % width) + left + right - 1;
+            if (differs(pixels, from, plain, from)) mirrored.set(pixels.subarray(from * 4, from * 4 + 4), i * 4);
+        }
+    }
+    return mirrored;
+}
+
 /**
  * Pictures that must not pass as `shot`, as `[what it is, picture]`. All of them claim to have the right texts, as a
  * port with such a mistake would.
@@ -256,15 +362,14 @@ export function impostors(shot) {
     const { width, height, background, pixels, plain, texts, nodes = [] } = shot;
     const filled = new Uint8ClampedArray(pixels.length);
     for (let i = 0; i < filled.length; i++) filled[i] = background[i % 4];
-    const found = [['an empty picture', { ...shot, pixels: filled, plain: plain && filled }]];
-    // Pictures of a whole page end here. Their texts are not known.
-    if (!plain) return found;
-    const areas = texts.map(({ bounds }) => [...pixelsOf(bounds, { width, height })]);
-    if (texts.some(({ bounds }) => inkOf(shot, bounds).amount > 0)) {
+    const found = [['an empty picture', { ...shot, pixels: filled, plain: filled }]];
+    const areas = texts.map((text) => [...pixelsOf(text, { width, height })]);
+    if (texts.some((text) => inkOf(shot, text).amount > 0)) {
         found.push(['the picture without its texts', { ...shot, pixels: plain }]);
         const noisy = pixels.slice();
         for (const i of areas.flat()) noisy.set([(i * 37) & 255, (i * 101) & 255, (i * 29) & 255, 255], i * 4);
         found.push(['a picture with noise instead of the texts', { ...shot, pixels: noisy }]);
+        found.push(['a picture with mirrored texts', { ...shot, pixels: mirrorTexts(shot) }]);
     }
     const behind = new Set(areas.flat().filter((i) => differs(plain, i, background, 0)));
     // An object that a text only touches is not behind it, and a corner that is missing may be small enough to pass.

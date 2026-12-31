@@ -82,17 +82,20 @@ async function pixi(manifest, { demos, cells, copies, workers }) {
     const counts = { passed: 0, shots: 0 };
     const waiting = Map.groupBy(jobs, ({ demo }) => demo);
     const drawn = new Map(jobs.map((job) => [job, []]));
-    const onResult = async ({ job }, result) => {
-        drawn.get(job).push(result);
+    // An enlarged demo has to react to its input as before.
+    const isTriedWithout = (job) => copies > 1 && job.demo.input.length > 0;
+    const onResult = async ({ job, demo }, result) => {
+        drawn.get(job).push({ ...result, isWithoutInput: demo !== job.demo });
         const own = waiting.get(job.demo);
-        if (own.some((other) => drawn.get(other).length < 2)) return;
+        if (own.some((other) => drawn.get(other).length < (isTriedWithout(other) ? 3 : 2))) return;
         await finishDemo(manifest, own.map((other) => ({ ...other, results: drawn.get(other) })), { copies, counts });
         // All pictures together would take several gigabytes.
         for (const other of own) drawn.set(other, []);
     };
     const twice = jobs.flatMap((job) => [
-        { ...job, job, nodes: true },
+        { ...job, job, nodes: true, alsoAsChrome: true },
         { ...job, job },
+        ...(isTriedWithout(job) ? [{ ...job, job, demo: { ...job.demo, input: [] } }] : []),
     ]);
     const version = await capture(manifest, twice, { copies, workers, onResult });
     console.log(`\n${version}: ${counts.passed} of ${jobs.length} passed, ${counts.shots} pictures drawn twice`);
@@ -104,6 +107,8 @@ async function finishDemo(manifest, cells, { copies, counts }) {
     const { demo } = cells[0];
     const build = await pixiBuild(manifest, demo);
     for (const cell of cells) {
+        const withoutInput = cell.results.find(({ isWithoutInput }) => isWithoutInput);
+        cell.results = cell.results.filter((found) => found !== withoutInput);
         cell.results.sort((a, b) => Number(!a.shots[0]?.nodes) - Number(!b.shots[0]?.nodes));
         const [result, repeated] = cell.results;
         cell.problems = copies === 1 ? await inspect(manifest, demo, result) : [...result.errors];
@@ -114,6 +119,9 @@ async function finishDemo(manifest, cells, { copies, counts }) {
                 cell.problems.push(`step ${shot.step}: the second run gives another picture`);
             }
         });
+        // Where HTML shows what the input does, only the picture of the page changes.
+        const looks = ({ shots }) => shots.map(({ hash, page }) => `${hash} ${page?.hash}`).join();
+        if (withoutInput && looks(withoutInput) === looks(result)) cell.problems.push('the input changes nothing');
     }
     const [gpu, gl] = ['p_gpu', 'p_gl'].map((name) => cells.find(({ cell }) => cell === name));
     const isComplete = (cell) => cell?.results[0].errors.length === 0;
@@ -169,9 +177,9 @@ async function compareRpixi(manifest, { demos, cells }) {
                 counts['n/a']++;
                 continue;
             }
-            const { verdict, problems } = await judge(demo, cell, { builds });
+            const { verdict, problems, notes } = await judge(demo, cell, { builds });
             counts[verdict]++;
-            console.log([`${verdict.padEnd(10)} ${demo.id} ${cell}`, ...problems].join('\n    '));
+            console.log([`${verdict.padEnd(10)} ${demo.id} ${cell}`, ...problems, ...notes].join('\n    '));
         }
     }
     console.log(`\n${Object.entries(counts).map(([name, count]) => `${count} ${name}`).join(', ')}`);

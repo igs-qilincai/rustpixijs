@@ -30,7 +30,8 @@ export function pageSize(demo, copies = 1) {
  * become `plain` in the shots of the first. They do not come from drawing a step twice, which some demos would notice.
  * Enlarged demos are only drawn once.
  *
- * @param jobs - `{ demo, backend }` and what else `pageOf` takes
+ * @param jobs - `{ demo, backend }` and what else `pageOf` takes. With `alsoAsChrome`, demos with texts are drawn once
+ * more with `asChrome`. Those pictures become `asChrome` in the shots
  * @param options.until - only runs to this step, as the performance measurement does, without taking pictures
  * @param options.page - returns the address for a job: `pageOf` or `rpixiPageOf` of pages.mjs
  * @param options.rpixi - directory with the web build of examples/demos
@@ -61,6 +62,11 @@ export async function capture(manifest, jobs, { workers = 4, copies = 1, page = 
                     result.errors.push(...plain.errors.map((error) => `without texts: ${error}`));
                     result.shots = result.shots.map((shot, i) => withPlain(shot, plain.shots[i]));
                     result.svgs = plain.svgs;
+                    if (job.alsoAsChrome && result.shots.some(({ texts }) => texts.length > 0)) {
+                        const { shots, errors } = await draw({ ...job, copies, asChrome: true }, context);
+                        result.errors.push(...errors.map((error) => `with the glyphs of Chrome: ${error}`));
+                        result.shots.forEach((shot, i) => (shot.asChrome = shots[i]?.pixels));
+                    }
                 }
                 await onResult(job, result);
             }
@@ -76,7 +82,8 @@ export async function capture(manifest, jobs, { workers = 4, copies = 1, page = 
 function withPlain(shot, plain) {
     if (!plain) return shot;
     const { pixels, nodes, unmeasured, hash } = plain;
-    return { ...shot, plain: pixels, nodes, unmeasured, hash: `${shot.hash} ${hash}` };
+    const page = shot.page && withPlain(shot.page, plain.page);
+    return { ...shot, plain: pixels, nodes, unmeasured, page, hash: `${shot.hash} ${hash}` };
 }
 
 async function draw(job, { chrome, server, state, address, until }) {
@@ -109,7 +116,7 @@ async function draw(job, { chrome, server, state, address, until }) {
                 state.uploads.delete(`/nodes/${step}`);
             }
             shot.hash = hashOf(shot);
-            if (demo.page && job.hasTexts !== false) {
+            if (demo.page) {
                 const { data } = await page.send('Page.captureScreenshot', { format: 'png' });
                 shot.page = pageShot(decodePng(Buffer.from(data, 'base64')), shot);
                 shot.page.hash = hashOf(shot.page);
@@ -201,9 +208,14 @@ async function runThrough(last) {
     await Promise.all(frames);
 }
 
-/** The texts of a page are not taken apart. Both sides draw them with the same browser. */
-export function pageShot(picture, { background }) {
-    return { ...picture, background, texts: [] };
+/** A picture of the whole page, with the texts that are on the canvas. Those in HTML are compared like everything else. */
+export function pageShot(picture, { background, texts, place: [left, top, scale] }) {
+    const placed = texts.map(({ bounds: [x, y, width, height], padding = 0, ...text }) => ({
+        ...text,
+        bounds: [left + x * scale, top + y * scale, width * scale, height * scale],
+        padding: padding * scale,
+    }));
+    return { ...picture, background, texts: placed };
 }
 
 function hashOf({ pixels, texts, width, height }) {

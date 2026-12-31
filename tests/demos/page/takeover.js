@@ -279,6 +279,47 @@
             shell.faces.push([family.replaceAll('"', ''), /url\(["']?([^"')]+)/.exec(source)?.[1]]);
         }
     };
+    const query = new URLSearchParams(location.search);
+    const isMeasured = query.get('measure') === '1';
+    const isAsChrome = query.get('glyphs') === 'chrome';
+    const scratch = new OffscreenCanvas(1, 1);
+    const { fillText, strokeText } = OffscreenCanvasRenderingContext2D.prototype;
+    const DRAW = { fillText, strokeText };
+    const STYLE = { fillText: 'fillStyle', strokeText: 'strokeStyle' };
+    const COPIED = ['font', 'fontKerning', 'fontStretch', 'fontVariantCaps', 'letterSpacing', 'wordSpacing', 'direction'];
+    COPIED.push('textRendering', 'textAlign', 'textBaseline', 'lineWidth', 'lineJoin', 'lineCap', 'miterLimit');
+
+    /**
+     * Chrome on macOS makes strokes thicker the brighter a text is. rpixi draws them alike in every color, and so do all
+     * pictures of PixiJS: this gives the glyphs of black text the color. `glyphs=chrome` switches it off. Where glyphs of a
+     * transparent color overlap, Chrome would draw it twice. No demo has that.
+     */
+    const drawAsBlack = (target, name, values) => {
+        const { width, height } = target.canvas;
+        const transform = target.getTransform();
+        const inverse = transform.inverse();
+        scratch.width = width;
+        scratch.height = height;
+        const context = scratch.getContext('2d', { willReadFrequently: true });
+        context.setTransform(transform);
+        for (const property of COPIED) context[property] = target[property];
+        context.fillStyle = context.strokeStyle = 'black';
+        DRAW[name].apply(context, values);
+        context.globalCompositeOperation = 'source-in';
+        // Gradients and patterns are placed in the space of the text.
+        context.fillStyle = target[STYLE[name]];
+        context.beginPath();
+        for (const [x, y] of [[0, 0], [width, 0], [width, height], [0, height]]) {
+            const corner = inverse.transformPoint({ x, y });
+            context.lineTo(corner.x, corner.y);
+        }
+        context.fill();
+        target.save();
+        target.resetTransform();
+        target.drawImage(scratch, 0, 0);
+        target.restore();
+    };
+
     // The @font-face rules of the page also cover the generic names, but only when these are in quotes.
     for (const type of [CanvasRenderingContext2D, OffscreenCanvasRenderingContext2D]) {
         const { get, set } = Object.getOwnPropertyDescriptor(type.prototype, 'font');
@@ -293,8 +334,6 @@
                 set.call(this, `${named}, "${EMOJI}"`);
             },
         });
-        // Only for the check that the fonts have all characters.
-        const isMeasured = new URLSearchParams(location.search).get('measure') === '1';
         for (const name of isMeasured ? [] : ['fillText', 'strokeText']) {
             const original = type.prototype[name];
             type.prototype[name] = function (text, ...values) {
@@ -302,8 +341,18 @@
                 const family = /(?:"([^"]+)"|([^\s",]+))\s*(?:,|$)/.exec(families);
                 const key = family?.[1] ?? family?.[2] ?? this.font;
                 if (!shell.glyphs.has(key)) shell.glyphs.set(key, new Set());
+                // For the check that the fonts have all characters.
                 for (const character of text) shell.glyphs.get(key).add(character);
-                return original.call(this, text, ...values);
+                // Emoji have colors of their own.
+                const isEmoji = /\p{Extended_Pictographic}/u.test(text);
+                // For shadows, PixiJS draws a black text outside of the canvas, which `scratch` would not have.
+                const isBlack = this[STYLE[name]] === '#000000';
+                const { width, height } = this.canvas;
+                if (isAsChrome || isEmoji || isBlack || width * height === 0) {
+                    original.call(this, text, ...values);
+                } else {
+                    drawAsBlack(this, name, [text, ...values]);
+                }
             };
         }
     }

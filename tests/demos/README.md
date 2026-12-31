@@ -18,7 +18,7 @@ Nothing in `reference` may be committed, and neither may pictures of the demos: 
 node tests/demos/run.mjs check                          # does the list match upstream?
 node tests/demos/run.mjs pixi                           # draw everything with PixiJS, twice (12 minutes)
 node tests/demos/run.mjs pixi --demo events_click --cell p_gl
-node tests/demos/run.mjs pixi --copies 4                # do the demos also run enlarged?
+node tests/demos/run.mjs pixi --copies 4                # do the demos also run and react to input enlarged?
 node tests/demos/run.mjs patches                        # why do pictures of WebGPU need patches and corrections?
 node tests/demos/run.mjs copies --demo misc_slots --copies 64    # how many copies does PixiJS finish?
 node tests/demos/run.mjs rpixi --demo events_click      # draw with the web build of rpixi
@@ -33,8 +33,9 @@ Exit codes: 0 everything passed, 1 something failed, 2 there is no verdict. Pict
 context, draws with another backend, asks for a file or character that is missing, does not load exactly the `assets` of
 the list, uses other `fonts` or another `size`, or updates GSAP and PixiJS in another order than `gsap` says. It also
 tries the comparison on every picture: an empty picture, that of the previous shot, and pictures without the texts, with
-noise instead of them, or without what is behind them must not pass. Below the result it lists what somebody has to look
-at: nodes that change nothing when they are left out, demos that are mostly text, and where the two backends differ.
+noise instead of them, with mirrored texts, or without what is behind them must not pass. Below the result it lists what
+somebody has to look at: nodes that change nothing when they are left out, demos that are mostly text, and where the two
+backends differ.
 
 `patches` proves what the list says about PixiJS on WebGPU, by comparing with WebGL, which always draws the original:
 
@@ -114,13 +115,20 @@ For the performance measurement a demo runs 1, 4, 16, 64 or 256 times at once. T
 clock and are drawn together, once per step. Each has its own stage and sees an `app.screen` of the usual size. They
 fill a grid of √N × √N cells, row by row. The node of a cell is outside the stage and scales it by 1/√N. Only the
 first copy gets input, with the coordinates scaled the same way. Demos with `enlarge = "canvas"` run once, on a canvas
-with N times the pixels.
+with N times the pixels. The list has the places of the input for 1280 × 720 pixels, and `driver/pages.mjs` multiplies
+them by √N for these, so `input` in the address is already right for the canvas. `pixi --copies <N>` fails if a demo looks
+the same without its input. Where HTML shows what the input does, that is the picture of the whole page.
 
 What is timed is one synchronous call, `demo.frame()`: steps 3 and 4 above for all copies, until everything is submitted.
 The clock already stands at the step. Input, loading and seeking (`demo.prepare(n)`) come before, and waiting for what
 the frame started to load (`await demo.settled()`) comes after. `demo.step(n)` does all three. Pages for the measurement
 are opened with `measure=1` (`measure: true` for `pageOf`), which switches off the corrections and what only exists for
-checks. A port offers the same three functions.
+checks.
+
+A port offers the same three functions and has to divide its work among them in the same way, or the times of both sides
+mean different things. `prepare` calls the event handlers, with everything they do at once: a picture that a handler
+draws or extracts is not timed. It also seeks the videos and calls what waits for their frames, which uploads part of
+them. `frame` never does any of this, and nothing that PixiJS does in `frame` may move to `prepare` or `settled`.
 
 N follows from PixiJS alone (section 8 of `PLAN.md`). It is the first number at which P-GL needs 4 ms per frame, or 256.
 If one of the backends of PixiJS runs out of memory, reports an error, crashes, or needs more than three minutes for a
@@ -149,19 +157,35 @@ texts outside of their bounds:
   differ. Nodes with fewer than 20 such pixels are taken together. Of more than 200 nodes, 200 are tried. If nothing
   changes, for example inside of a cache, the parent is left out instead.
 
-Within the bounds of a text the rasterizers differ, so other things are compared:
+Within the bounds of a text, and the padding of its filters around them, the rasterizers differ. So there other things
+are compared:
 
-- The string, size, number of lines and color have to be the same, the position within 2 pixels, width and height
-  within 5 %.
+- The string, size, number of lines, fill, stroke, shadow, styles of tags, alpha and tint have to be the same. For
+  gradients that means the place and color of every stop, for patterns the transform. The position has to be the same
+  within 2 pixels, width and height within 5 %.
 - The ink of a pixel is the largest change of a channel between the pictures with and without texts. The sum has to be
-  within 25 %. The average color of the tenth of the pixels with the most ink, at least 20, may be off by 28 per channel.
+  within 25 %. The average color of the tenth of the pixels with the most ink, at least 20, may be off by 36 per channel.
+- Texts of one color: what these pixels change by, brought to the same strength, may be off by 5 per channel. This
+  notices a wrong color where the one above has to put up with thin strokes.
+- The ink is divided by its sum and blurred by 3 × 3 pixels. With the best shift of up to 2 pixels, at most 12 % of it may
+  be elsewhere. This notices other letters and most other fonts.
+
+A `BitmapText` whose font comes from a file (XML or fnt) is no text here, but a node like a sprite.
+
+These limits were tried with the original demos, in which only the glyphs came from `rpixi-text`. All 222 cells passed:
+the color was off by at most 34.5, the hue by 3.0, and 8.2 % of the ink was elsewhere.
+
+Chrome on macOS makes strokes thicker the brighter a text is, and rpixi does not. So in all pictures of PixiJS, texts get
+the glyphs of black text (`page/takeover.js`). The tests prove that nothing else changes. `<step>-as-chrome.png` is the
+picture without this correction. `compare` tells for every text how much ink rpixi has compared to it, which decides
+nothing.
 
 Whatever the pictures show, a cell fails if one side reported an error, lost its device or context, or drew with another
 backend, if a file is missing or comes from another build, or if a picture has only one color. The picture without texts
 may have one color if that of PixiJS does.
 
-With `page = true` the web cells also compare the page with its HTML, without treating its texts in a special way. The
-desktop compares the canvas alone.
+With `page = true` the web cells also compare the page with its HTML. Texts on the canvas are treated as above, those in
+HTML like everything else. The desktop compares the canvas alone.
 
 The limits are in `driver/compare.mjs`. They are not loosened for a demo.
 
@@ -172,14 +196,15 @@ In the browser, `run.mjs rpixi` and the viewer open the web build in `target/dem
 - `ported.json`: the ids of the demos it contains, as a list.
 - `index.html?demo=<id>&backend=<webgpu|webgl2>&copies=<N>&input=<JSON>&texts=<0|1>`, which offers `globalThis.demo`
   exactly as `page/runner.js` does. `page/takeover.js` can be used for the clock. With `texts=0` all texts are left out
-  while it draws, by `renderable = false`. `visible` would change bounds, and so what filters cover.
+  while it draws, by `renderable = false`. `visible` would change bounds, and so what filters cover. A `BitmapText` with
+  a font from a file stays, and is not listed among the texts.
 
 On the desktop, a program writes the files to `target/demos/rpixi/r_n/<id>`. These are the same as `run.mjs rpixi` writes:
 
 - `<step>.png`, for every shot: RGBA, alpha not multiplied in.
 - `<step>-plain.png`: the same without texts, from a second run.
 - `<step>.json`: `{ "background": [r, g, b, a], "texts": [...] }`, where the texts are those of the scene in the order
-  they are drawn, as `describeTexts` in `page/pixi.js` returns them.
+  they are drawn, as `describeTexts` in `page/pixi.js` returns them. `padding` can be left out.
 - `result.json`: `{ "errors": [], "backend": "metal", "build": "<anything that names the build>" }`. `errors` has
   everything that went wrong in both runs, validation errors and a lost device included. `backend` is what the device
   reports, not what was asked for.

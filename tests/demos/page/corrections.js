@@ -1,5 +1,5 @@
-// Only for `run.mjs patches`, which shows with it why some pictures differ between the backends of PixiJS. Pictures that
-// rpixi is compared with and performance measurements never use it.
+// Corrects what PixiJS draws wrong on WebGPU, in the pictures of the demos with `wrong_on_webgpu`. `run.mjs patches`
+// proves that this is all that differs from WebGL. Performance measurements never use it.
 
 import { KawaseBlurFilter } from 'pixi-filters';
 import { TexturePool } from 'pixi.js';

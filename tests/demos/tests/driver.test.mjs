@@ -102,9 +102,30 @@ test('an object that is too much fails, also where blocks meet', () => {
     }
 });
 
-const LABEL = { kind: 'Text', text: 'Score', size: 20, lines: 1, color: '#ffffffff', bounds: [60, 60, 60, 20] };
-/** Letters, as thin lines. */
-const LETTERS = Array.from({ length: 10 }, (_, i) => [62 + i * 6, 62, 2, 16, WHITE]);
+const LABEL = {
+    kind: 'Text',
+    text: 'Score',
+    size: 20,
+    lines: 1,
+    fill: '#ffffffff',
+    stroke: null,
+    shadow: null,
+    tags: null,
+    alpha: 1,
+    tint: '#ffffff',
+    bounds: [60, 60, 60, 20],
+    padding: 0,
+};
+
+/** Ten letters on a box, as lines of growing height. `edge` is how much of a pixel the edges of a line cover. */
+function lettersWith(edge, color = WHITE) {
+    const side = color.map((value, c) => Math.round(RED[c] + (value - RED[c]) * edge));
+    return Array.from({ length: 10 }, (_, i) => {
+        const [x, height] = [61 + i * 6, 7 + i];
+        return [[x, 62, 1, height, side], [x + 1, 62, 2, height, color], [x + 3, 62, 1, height, side]];
+    }).flat();
+}
+const LETTERS = lettersWith(0.5);
 
 /** A box with a text on it. */
 function drawText({ letters = LETTERS, behind = [BOX], ...change } = {}) {
@@ -115,28 +136,71 @@ function drawText({ letters = LETTERS, behind = [BOX], ...change } = {}) {
 test('texts are compared by their properties', () => {
     const wrong = (change) => failuresOf(drawText(), drawText(change));
     assert.equal(wrong({}), '');
-    assert.match(wrong({ text: 'Scope' }), /text is Scope, not Score/);
+    assert.match(wrong({ text: 'Scope' }), /text is "Scope", not "Score"/);
     assert.match(wrong({ size: 21 }), /size is 21, not 20/);
     assert.match(wrong({ lines: 2 }), /lines is 2, not 1/);
-    assert.match(wrong({ color: '#000000ff' }), /color is #000000ff/);
+    assert.match(wrong({ fill: '#000000ff' }), /fill is "#000000ff"/);
+    assert.match(wrong({ alpha: 0.9 }), /alpha is 0\.9, not 1/);
+    assert.match(wrong({ tint: '#fffffe' }), /tint is "#fffffe"/);
+    assert.match(wrong({ stroke: { paint: '#000000ff', width: 1 } }), /stroke is {.*}, not null/);
+    assert.match(wrong({ shadow: { blur: 1 } }), /shadow is /);
+    assert.match(wrong({ tags: { bold: { size: 21 } } }), /tags is /);
     assert.match(wrong({ bounds: [63, 60, 60, 20] }), /x is 63, not 60/);
     assert.match(wrong({ bounds: [60, 60, 64, 20] }), /width is 64, not 60/);
     assert.match(failuresOf(drawText(), { ...drawText(), texts: [] }), /is missing/);
     assert.match(failuresOf({ ...drawText(), texts: [] }, drawText()), /is not in PixiJS/);
+    // Numbers of another type, and what has no value.
+    assert.equal(wrong({ alpha: 1.0000001, stroke: undefined, padding: undefined }), '');
+});
+
+test('gradients and patterns are compared as a whole', () => {
+    const gradient = {
+        gradient: 'linear',
+        space: 'local',
+        from: [0, 0],
+        to: [0, 1],
+        stops: [[0, '#ffffffff'], [1, '#00ff99ff']],
+    };
+    const wrong = (fill, change) => failuresOf(drawText({ fill }), drawText({ fill: { ...fill, ...change } }));
+    assert.equal(wrong(gradient, { to: [1e-7, 1] }), '');
+    assert.match(wrong(gradient, { to: [1, 0] }), /fill is /);
+    assert.match(wrong(gradient, { stops: [[0, '#ffffffff'], [0.9, '#00ff99ff']] }), /fill is /);
+    assert.match(wrong(gradient, { stops: gradient.stops.slice(1) }), /fill is /);
+    const pattern = { pattern: [16, 16], transform: [1, 0, 0, 1, 0, 0] };
+    assert.equal(wrong(pattern, {}), '');
+    assert.match(wrong(pattern, { transform: [2, 0, 0, 1, 0, 0] }), /fill is /);
 });
 
 test('texts are compared by their ink', () => {
     const wrong = (letters) => failuresOf(drawText(), drawText({ letters }));
-    // As much ink at a slightly different place, as another rasterizer has it.
-    assert.equal(wrong(LETTERS.map(([x, ...rest]) => [x + 1, ...rest])), '');
-    assert.equal(wrong(LETTERS.slice(2)), '');
-    assert.match(wrong(LETTERS.slice(3)), /has 70 % of the ink/);
+    // A little less ink at a slightly different place, as another rasterizer has it.
+    assert.equal(wrong(lettersWith(0.3).map(([x, ...rest]) => [x + 1, ...rest])), '');
     assert.match(wrong([]), /has 0 % of the ink/);
-    assert.match(wrong(LETTERS.map((letter) => letter.with(4, [255, 255, 226, 255]))), /its color is 255 255 226 255, not/);
     // Red letters on red add nothing.
-    assert.match(wrong(LETTERS.map((letter) => letter.with(4, RED))), /has 0 % of the ink/);
-    const { amount, color } = inkOf(drawText(), LABEL.bounds);
-    assert.deepEqual([amount, color], [10 * 2 * 16 * 255, WHITE]);
+    assert.match(wrong(lettersWith(0.5, RED)), /has 0 % of the ink/);
+    // Darker, and with another hue.
+    assert.equal(wrong(lettersWith(0.5, [255, 225, 225, 255])), '');
+    assert.match(wrong(lettersWith(0.5, [255, 215, 215, 255])), /its color is 255 215 215 255, not/);
+    assert.match(wrong(lettersWith(0.5, [255, 255, 240, 255])), /its hue is off by 8/);
+    const { amount, color, change } = inkOf(drawText({ letters: LETTERS.filter(([, , width]) => width === 2) }), LABEL);
+    assert.deepEqual([amount, color, change], [2 * 115 * 255, WHITE, [0, 255, 255, 0]]);
+});
+
+test('texts are compared by the shape of their letters', () => {
+    const wrong = (letters) => failuresOf(drawText(), drawText({ letters }));
+    assert.match(wrong(LETTERS.slice(0, -3)), /14 % of the ink is elsewhere/);
+    const mirrored = LETTERS.map(([x, y, width, ...rest]) => [181 - x - width, y, width, ...rest]);
+    const failures = wrong(mirrored);
+    assert.match(failures, /% of the ink is elsewhere/);
+    assert.doesNotMatch(failures, /its color|has \d+ %/);
+});
+
+test('filters extend the area of a text, but only as far as those of PixiJS', () => {
+    const glow = [58, 54, 64, 3, WHITE];
+    const withGlow = (change) => drawText({ letters: [...LETTERS, glow], ...change });
+    assert.match(failuresOf(drawText(), withGlow()), /192 pixels differ, 50 may/);
+    assert.match(failuresOf(drawText(), withGlow({ padding: 8 })), /192 pixels differ, 50 may/);
+    assert.doesNotMatch(failuresOf(drawText({ padding: 8 }), withGlow()), /pixels differ/);
 });
 
 test('what is behind a text shows in the picture without it', () => {
@@ -153,11 +217,11 @@ test('pictures with known mistakes do not pass', () => {
         'an empty picture',
         'the picture without its texts',
         'a picture with noise instead of the texts',
+        'a picture with mirrored texts',
         'a picture without what is behind the texts',
     ]);
     for (const [what, picture] of wrong) assert.notEqual(failuresOf(shot, picture), '', what);
-    const page = { ...draw([BOX]), plain: undefined };
-    assert.deepEqual(impostors(page).map(([what]) => what), ['an empty picture']);
+    assert.deepEqual(impostors(draw([BOX])).map(([what]) => what), ['an empty picture']);
 });
 
 test('a canvas may only be empty without its texts if that of PixiJS is', () => {

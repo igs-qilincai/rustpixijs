@@ -38,7 +38,13 @@ function adopt(renderer, stage) {
 }
 
 const KINDS = { text: 'Text', bitmapText: 'BitmapText', htmlText: 'HTMLText' };
-const isText = (node) => KINDS[node.renderPipeId] !== undefined;
+
+/** Texts are compared by other rules than the rest, unless their glyphs are pictures from a file. */
+function isText(node) {
+    if (node.renderPipeId !== 'bitmapText') return KINDS[node.renderPipeId] !== undefined;
+    const name = `${node.style.fontFamily}-bitmap`;
+    return !PIXI.Cache.has(name) || PIXI.Cache.get(name) instanceof PIXI.DynamicBitmapFont;
+}
 
 /** The nodes that draw something themselves, in the order in which they are drawn. */
 function shownNodes(root) {
@@ -169,17 +175,65 @@ export function describeTexts(root) {
     return nodes.map((node) => {
         const kind = KINDS[node.renderPipeId];
         const { x, y, width, height } = node.getBounds(true);
-        const { fontSize, fill } = node.style;
-        const isPaint = typeof fill === 'object' && fill !== null && !Array.isArray(fill);
+        const tags = Object.entries(node.style.tagStyles ?? {});
         return {
             kind,
             text: node.text,
-            size: fontSize,
+            size: node.style.fontSize,
             lines: countLines(kind, node),
-            color: isPaint ? 'gradient' : new PIXI.Color(fill).toHexa(),
+            ...describeStyle(node.style),
+            tags: tags.length > 0 ? Object.fromEntries(tags.map(([name, style]) => [name, describeTag(style)])) : null,
+            alpha: node.getGlobalAlpha(),
+            tint: new PIXI.Color(node.getGlobalTint()).toHex(),
             bounds: [x, y, width, height],
+            padding: paddingOf(node),
         };
     });
+}
+
+function describeStyle({ _fill: fill, _stroke: stroke, dropShadow }) {
+    const { width, join, miterLimit } = stroke ?? {};
+    const { alpha, angle, blur, color, distance } = dropShadow ?? {};
+    return {
+        fill: describePaint(fill),
+        stroke: stroke ? { paint: describePaint(stroke), width, join, miterLimit } : null,
+        shadow: dropShadow ? { alpha, angle, blur, color: new PIXI.Color(color).toHex(), distance } : null,
+    };
+}
+
+/** What a tag changes. */
+function describeTag(options) {
+    const described = describeStyle(new PIXI.TextStyle(options));
+    const names = [['fill', 'fill'], ['stroke', 'stroke'], ['dropShadow', 'shadow']];
+    const changed = names.filter(([option]) => options[option] !== undefined).map(([, name]) => [name, described[name]]);
+    return { size: options.fontSize ?? null, ...Object.fromEntries(changed) };
+}
+
+const listOf = ({ a, b, c, d, tx, ty }) => [a, b, c, d, tx, ty];
+
+/** Colors are `#rrggbbaa`, points `[x, y]`, circles `[x, y, radius]` and matrices `[a, b, c, d, tx, ty]`. */
+function describePaint({ color, alpha, fill, matrix, texture }) {
+    if (fill instanceof PIXI.FillGradient) {
+        const { type, start, end, center, innerRadius, outerCenter, outerRadius, scale, rotation } = fill;
+        const place = type === 'linear'
+            ? { from: [start.x, start.y], to: [end.x, end.y] }
+            : { from: [center.x, center.y, innerRadius], to: [outerCenter.x, outerCenter.y, outerRadius], scale, rotation };
+        const stops = fill.colorStops.map((stop) => [stop.offset, new PIXI.Color(stop.color).toHexa()]);
+        return { gradient: type, space: fill.textureSpace, ...place, stops };
+    }
+    if (texture === PIXI.Texture.WHITE) return new PIXI.Color(color).setAlpha(alpha).toHexa();
+    const transform = fill?.transform ?? matrix;
+    return { pattern: [texture.width, texture.height], transform: transform ? listOf(transform) : null };
+}
+
+/** By how much filters may draw beyond the bounds of a text. */
+function paddingOf(node) {
+    const sumOf = (filters) => (filters ?? []).reduce((sum, { enabled, padding }) => sum + (enabled ? padding : 0), 0);
+    const { a, b, c, d } = node.getGlobalTransform();
+    // Those of the style are part of the texture.
+    let padding = sumOf(node.style.filters) * Math.max(Math.hypot(a, b), Math.hypot(c, d));
+    for (let parent = node; parent; parent = parent.parent) padding += sumOf(parent.filters);
+    return padding;
 }
 
 function countLines(kind, { text, style }) {

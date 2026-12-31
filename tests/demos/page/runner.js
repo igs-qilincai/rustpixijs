@@ -3,7 +3,7 @@
 //   run.html?source=<path below reference>&backend=<webgpu|webgl2>&copies=<1, 4, 16 ...>&input=<JSON>&patched=<0|1>
 //
 // where `patched` selects the corrected files of patches.mjs. `corrected=1` is explained in corrections.js, and `measure=1`
-// in takeover.js. With `texts=0` the texts are left out of what is drawn, and with `nodes=1` a picture also says which
+// and `glyphs=chrome` in takeover.js. With `texts=0` the texts are left out of what is drawn, and with `nodes=1` a picture also says which
 // pixels show which node. The page offers `globalThis.demo`, which that of rpixi has to offer in the same way:
 //
 //   ready         resolves when everything the demo loads at first is there. Nothing has moved yet
@@ -111,9 +111,12 @@ function takePicture() {
     // The canvas would be empty or show what the browser kept of an older frame.
     if (!shell.order.includes('draw')) throw new Error(`nothing is drawn in step ${lastStep}, so it cannot be a shot`);
     const { canvas, renderer, stage } = shell.view;
+    // One that a page has handed over is not on any page itself.
+    const { left, top, width } = canvas.getBoundingClientRect?.() ?? { left: 0, top: 0, width: canvas.width };
     return {
         width: canvas.width,
         height: canvas.height,
+        place: [left, top, width / canvas.width],
         pixels: takePixels(),
         background: renderer.background.colorRgba.map((value) => Math.round(value * 255)),
         texts: pixi.describeTexts(stage),
