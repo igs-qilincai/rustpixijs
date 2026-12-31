@@ -1,0 +1,213 @@
+//! Masks, filters and cached groups.
+
+use std::rc::Rc;
+
+use crate::interface::contract::Stage;
+use crate::interface::contract::views::{Part, Puppet};
+use crate::interface::testing::Step;
+use crate::interface::{
+    CacheOptions, Effects, Filter, FilterProgram, Mask, MaskMethod, NodeId, Payload, PipeId,
+    Revision, ScaleMode, SectionKind, Shader, ShaderSource, TextureDescriptor,
+};
+use crate::scene::Sprite;
+use crate::shapes::Rectangle;
+
+fn puppet(stage: &mut Stage, x: f32) -> NodeId {
+    stage.add(Puppet::new("", &Default::default(), &[Part::new(0, x)]))
+}
+
+/// The steps between the begin and the end of the root group.
+fn steps(stage: &Stage) -> Vec<String> {
+    let steps = &stage.renderer.recording().steps;
+    let steps = steps[1..steps.len() - 1].iter().map(|step| match step {
+        Step::Element(element) => format!("draw {}", element.positions[0][0]),
+        Step::BeginSection {
+            kind,
+            bounds,
+            mask_bounds,
+            ..
+        } => {
+            let bounds = [bounds, mask_bounds].map(|bounds| {
+                let bounds = bounds.rectangle();
+                format!("{}..{}", bounds.left(), bounds.right())
+            });
+            match kind {
+                SectionKind::Mask {
+                    method, inverse, ..
+                } => {
+                    format!("{method:?} {inverse} {}", bounds.join(" "))
+                }
+                SectionKind::Filter { filters } => {
+                    format!("{} filters {}", filters.len(), bounds[0])
+                }
+                SectionKind::ColorMask { channels } => format!("{channels:?}"),
+                _ => panic!("unexpected section"),
+            }
+        }
+        Step::MaskReady => "ready".into(),
+        Step::EndSection { .. } => "end".into(),
+        Step::BeginGroup(_) => "group".into(),
+        Step::EndGroup => "end group".into(),
+        Step::Custom { .. } => "custom".into(),
+    });
+    steps.collect()
+}
+
+#[test]
+fn a_mask_is_drawn_before_what_it_masks_and_nowhere_else() {
+    let mut stage = Stage::new();
+    let descriptor = TextureDescriptor::new(1, 1);
+    let texture = stage.scene.textures.create(descriptor, vec![0; 4]).unwrap();
+    let sprite = stage.scene.create(Sprite::new(texture));
+    stage.scene.add_child(stage.root, sprite).unwrap();
+    let shape = puppet(&mut stage, 3.0);
+    let a = puppet(&mut stage, 10.0);
+    let b = puppet(&mut stage, 20.0);
+
+    stage.scene.set_mask(a, Some(Mask::new(sprite))).unwrap();
+    let mask = Mask {
+        inverse: true,
+        ..Mask::new(shape)
+    };
+    stage.scene.set_mask(b, Some(mask)).unwrap();
+    stage.frame();
+    assert_eq!(
+        steps(&stage),
+        [
+            "Alpha false 10..20 0..1",
+            "draw 0",
+            "ready",
+            "draw 10",
+            "end",
+            "Stencil true 0..0 0..0",
+            "draw 3",
+            "ready",
+            "draw 20",
+            "end"
+        ]
+    );
+
+    // Moving the mask is no new structure. Both nodes can share one, even one without a parent.
+    stage.move_to(shape, 1.0, 0.0);
+    assert!(!stage.frame());
+    let mask = Mask {
+        method: Some(MaskMethod::Scissor),
+        ..Mask::new(shape)
+    };
+    stage.scene.set_mask(a, Some(mask)).unwrap();
+    stage.scene.detach(shape).unwrap();
+    assert!(stage.frame());
+    assert_eq!(
+        steps(&stage)[..3],
+        ["draw 0", "Scissor false 10..20 4..14", "draw 4"]
+    );
+    stage.move_to(shape, 2.0, 0.0);
+    assert!(!stage.frame());
+    let steps_with_mask = steps(&stage);
+    let drawn = steps_with_mask.iter().filter(|step| **step == "draw 5");
+    assert_eq!(drawn.count(), 2);
+
+    stage.scene.destroy(shape).unwrap();
+    assert!(stage.frame());
+    assert_eq!(steps(&stage), ["draw 0", "draw 10", "draw 20"]);
+}
+
+fn filters(count: usize) -> Option<Rc<[Filter]>> {
+    let blur = FilterProgram::Pipe {
+        pipe: PipeId("blur"),
+        parameters: Payload::new(8.0_f32),
+    };
+    let shader = FilterProgram::Shader(Shader::new(ShaderSource::new("noise", "// WGSL")));
+    Some([blur, shader].map(Filter::new)[..count].into())
+}
+
+#[test]
+fn filters_wrap_a_node_with_its_children() {
+    let mut stage = Stage::new();
+    let node = puppet(&mut stage, 0.0);
+    stage.add_to(
+        node,
+        Puppet::new("", &Default::default(), &[Part::new(0, 30.0)]),
+    );
+    let effects = Effects {
+        filters: filters(1),
+        ..Effects::default()
+    };
+    stage.scene.set_effects(node, effects.clone()).unwrap();
+    stage.frame();
+    assert_eq!(
+        steps(&stage),
+        ["1 filters 0..40", "draw 0", "draw 30", "end"]
+    );
+
+    // Bounds follow without a rebuild, and so do other filters.
+    stage.move_to(node, 5.0, 0.0);
+    assert!(!stage.frame());
+    assert_eq!(steps(&stage)[0], "1 filters 5..45");
+    let effects = Effects {
+        filters: filters(2),
+        filter_area: Some(Rectangle::new(0.0, 0.0, 100.0, 100.0)),
+        ..effects
+    };
+    stage.scene.set_effects(node, effects).unwrap();
+    assert!(!stage.frame());
+    assert_eq!(steps(&stage)[0], "2 filters 5..105");
+
+    let effects = Effects {
+        color_mask: Some([true, false, false, true]),
+        ..Effects::default()
+    };
+    stage.scene.set_effects(node, effects).unwrap();
+    assert!(stage.frame());
+    assert_eq!(
+        steps(&stage),
+        ["[true, false, false, true]", "draw 5", "draw 35", "end"]
+    );
+}
+
+#[test]
+fn a_cached_group_is_drawn_as_a_whole() {
+    let mut stage = Stage::new();
+    let node = stage.container();
+    let part = [Part::new(0, 1.0)];
+    let child = stage.add_to(node, Puppet::new("", &Default::default(), &part));
+    let options = CacheOptions {
+        resolution: None,
+        antialias: false,
+        scale_mode: ScaleMode::Linear,
+        revision: Revision::next(),
+    };
+    stage.scene.set_cache(node, Some(options)).unwrap();
+    stage.scene.set_alpha(node, 0.5).unwrap();
+    stage.move_to(node, 50.0, 0.0);
+    stage.frame();
+    let id = stage.scene.render_group(node).unwrap();
+    let group = stage.scene.render_groups().get(id).unwrap();
+    assert_eq!((group.alpha, group.transform.tx), (0.5, 50.0));
+    assert_eq!(
+        group.bounds.rectangle(),
+        Rectangle::new(1.0, 0.0, 10.0, 10.0)
+    );
+    // The texture is outdated exactly when the instructions have a new revision.
+    let revision = group.instructions.revision();
+    assert_eq!(stage.element(child, 0).colors[0][3], 1.0);
+
+    stage.scene.set_alpha(node, 0.25).unwrap();
+    stage.frame();
+    let revision_of = |stage: &Stage| {
+        let group = stage.scene.render_groups().get(id).unwrap();
+        group.instructions.revision()
+    };
+    assert_eq!(revision_of(&stage), revision);
+    stage.scene.view_mut::<Puppet>(child).unwrap().parts[0].x = 2.0;
+    stage.frame();
+    assert_ne!(revision_of(&stage), revision);
+
+    // A group inside of it is relative to its texture.
+    stage.scene.set_render_group(child, true).unwrap();
+    stage.move_to(child, 3.0, 0.0);
+    stage.frame();
+    let inner = stage.scene.render_group(child).unwrap();
+    let inner = stage.scene.render_groups().get(inner).unwrap();
+    assert_eq!((inner.alpha, inner.transform.tx), (1.0, 3.0));
+}

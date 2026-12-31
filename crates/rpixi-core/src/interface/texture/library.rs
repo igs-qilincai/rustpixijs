@@ -1,0 +1,681 @@
+use std::cell::{Cell, RefCell};
+
+use slotmap::SlotMap;
+
+use super::{AlphaMode, SamplerStyle, Texture, TextureFormat, TextureLayout, TextureShape};
+use crate::interface::revision::ChangeLog;
+use crate::interface::{Pending, Revision, TextureId};
+use crate::math::Point;
+
+#[derive(Clone, Debug, PartialEq, thiserror::Error)]
+#[non_exhaustive]
+pub enum TextureError {
+    #[error("there is no texture {0:?}")]
+    Unknown(TextureId),
+    #[error("a texture cannot be {width}x{height} pixels in the shape {shape:?}")]
+    Size {
+        width: u32,
+        height: u32,
+        shape: TextureShape,
+    },
+    #[error("a texture cannot have the resolution {0}")]
+    Resolution(f32),
+    #[error("{expected} bytes expected, got {actual}")]
+    DataLength { expected: usize, actual: usize },
+    #[error("{expected} mipmap levels expected, got {actual}")]
+    MipLevels { expected: u32, actual: usize },
+    #[error("{0:?} is not inside the texture or splits a compressed block")]
+    Region(TextureRegion),
+    #[error("the library holds no pixels of {0:?}, only the GPU does")]
+    NoPixels(TextureId),
+}
+
+/// Everything about a texture except its pixels.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextureDescriptor {
+    pub label: String,
+    /// In pixels.
+    pub width: u32,
+    /// In pixels.
+    pub height: u32,
+    /// Pixels per logical unit.
+    pub resolution: f32,
+    pub format: TextureFormat,
+    pub alpha_mode: AlphaMode,
+    pub shape: TextureShape,
+    pub mip_level_count: u32,
+    /// Lets the renderer compute the levels after the first one.
+    pub generate_mipmaps: bool,
+    /// Lets the renderer draw into the texture with multisampling.
+    pub antialias: bool,
+    pub style: SamplerStyle,
+}
+
+impl TextureDescriptor {
+    /// An 8-bit RGBA texture with straight alpha and linear filtering.
+    pub fn new(width: u32, height: u32) -> Self {
+        Self {
+            label: String::new(),
+            width,
+            height,
+            resolution: 1.0,
+            format: TextureFormat::default(),
+            alpha_mode: AlphaMode::default(),
+            shape: TextureShape::default(),
+            mip_level_count: 1,
+            generate_mipmaps: false,
+            antialias: false,
+            style: SamplerStyle::default(),
+        }
+    }
+
+    /// Size of a mipmap level in pixels.
+    pub fn level_size(&self, mip_level: u32) -> (u32, u32) {
+        let shrink = |size: u32| size.checked_shr(mip_level).unwrap_or(0).max(1);
+        (shrink(self.width), shrink(self.height))
+    }
+
+    /// Bytes of a mipmap level with all of its layers.
+    fn level_length(&self, mip_level: u32) -> Option<usize> {
+        let (width, height) = self.level_size(mip_level);
+        self.format
+            .block_size()
+            .byte_length(width, height)?
+            .checked_mul(self.shape.layers(mip_level) as usize)
+    }
+
+    fn check(&self) -> Result<(), TextureError> {
+        let Self {
+            width,
+            height,
+            shape,
+            resolution,
+            ..
+        } = *self;
+        let fits = width > 0
+            && height > 0
+            && shape != (TextureShape::D2Array { layers: 0 })
+            && shape != (TextureShape::D3 { depth: 0 })
+            && (shape != TextureShape::Cube || width == height)
+            && self.level_length(0).is_some();
+        if !fits {
+            return Err(TextureError::Size {
+                width,
+                height,
+                shape,
+            });
+        }
+        if !(resolution.is_finite() && resolution > 0.0) {
+            return Err(TextureError::Resolution(resolution));
+        }
+        let largest = match shape {
+            TextureShape::D3 { depth } => width.max(height).max(depth),
+            _ => width.max(height),
+        };
+        let expected = largest.ilog2() + 1;
+        if !(1..=expected).contains(&self.mip_level_count) {
+            return Err(TextureError::MipLevels {
+                expected,
+                actual: self.mip_level_count as usize,
+            });
+        }
+        Ok(())
+    }
+
+    fn check_pixels(&self, levels: &[Vec<u8>]) -> Result<(), TextureError> {
+        let generated = self.generate_mipmaps && levels.len() == 1;
+        if levels.len() != self.mip_level_count as usize && !generated {
+            return Err(TextureError::MipLevels {
+                expected: self.mip_level_count,
+                actual: levels.len(),
+            });
+        }
+        for (level, pixels) in (0..).zip(levels) {
+            let expected = self.level_length(level).unwrap_or(usize::MAX);
+            if pixels.len() != expected {
+                return Err(TextureError::DataLength {
+                    expected,
+                    actual: pixels.len(),
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A rectangle of pixels in one layer of one mipmap level.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct TextureRegion {
+    pub mip_level: u32,
+    pub layer: u32,
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Where the pixels of a texture are.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum TextureContent {
+    /// One tightly packed buffer per mipmap level, layer after layer. Renderers upload them when they
+    /// first need the texture, and again after the device was lost.
+    Pixels(Vec<Vec<u8>>),
+    /// Only on the GPU: a render target, or a texture the application hands to the renderer. The
+    /// content is gone when the device is lost.
+    Gpu,
+}
+
+/// A texture as the library holds it.
+#[derive(Clone, Debug)]
+pub struct TextureSource {
+    descriptor: TextureDescriptor,
+    content: TextureContent,
+    log: ChangeLog<TextureRegion>,
+    unloaded: Option<Revision>,
+}
+
+impl TextureSource {
+    pub const fn descriptor(&self) -> &TextureDescriptor {
+        &self.descriptor
+    }
+
+    pub const fn content(&self) -> &TextureContent {
+        &self.content
+    }
+
+    /// What a renderer remembers after an upload and passes to [`TextureSource::pending`] later.
+    pub fn revision(&self) -> Revision {
+        self.log.revision()
+    }
+
+    /// What to upload for a renderer that has uploaded `seen`, or nothing yet. `Everything` also stands
+    /// for a new size or format.
+    pub fn pending(&self, seen: Option<Revision>) -> Pending<'_, TextureRegion> {
+        self.log.since(seen)
+    }
+
+    /// Whether a copy that was uploaded at `seen` should be freed.
+    pub fn is_unloaded(&self, seen: Revision) -> bool {
+        self.unloaded.is_some_and(|unloaded| unloaded > seen)
+    }
+
+    /// The bytes of a region, one tightly packed row of blocks at a time. Empty for regions outside the
+    /// texture and for textures without pixels.
+    pub fn rows(&self, region: &TextureRegion) -> impl Iterator<Item = &[u8]> {
+        self.row_ranges(region)
+            .into_iter()
+            .flatten()
+            .filter_map(move |range| match &self.content {
+                TextureContent::Pixels(levels) => levels.get(region.mip_level as usize)?.get(range),
+                TextureContent::Gpu => None,
+            })
+    }
+
+    fn row_ranges(
+        &self,
+        region: &TextureRegion,
+    ) -> Option<impl Iterator<Item = std::ops::Range<usize>> + use<>> {
+        let (width, height) = self.descriptor.level_size(region.mip_level);
+        let right = region.x.checked_add(region.width)?;
+        let bottom = region.y.checked_add(region.height)?;
+        let block = self.descriptor.format.block_size();
+        let aligned = region.x.is_multiple_of(block.width)
+            && region.y.is_multiple_of(block.height)
+            && (right.is_multiple_of(block.width) || right == width)
+            && (bottom.is_multiple_of(block.height) || bottom == height);
+        let inside = region.width > 0
+            && region.height > 0
+            && right <= width
+            && bottom <= height
+            && region.layer < self.descriptor.shape.layers(region.mip_level)
+            && region.mip_level < self.descriptor.mip_level_count;
+        if !(aligned && inside) {
+            return None;
+        }
+        // `check` made sure that a whole level does not overflow.
+        let stride = width.div_ceil(block.width) as usize * block.bytes;
+        let layer = stride * height.div_ceil(block.height) as usize * region.layer as usize;
+        let start = layer + (region.x / block.width) as usize * block.bytes;
+        let length = region.width.div_ceil(block.width) as usize * block.bytes;
+        let rows = (region.y / block.height) as usize..bottom.div_ceil(block.height) as usize;
+        Some(rows.map(move |row| {
+            let first = start + row * stride;
+            first..first + length
+        }))
+    }
+}
+
+/// Owns all textures of an application. Its ids are the only textures that the scene, the assets and the
+/// views know.
+///
+/// The library keeps the pixels. Renderers read them when they first draw a texture, compare revisions
+/// to upload only what changed, and start over after the device was lost.
+#[derive(Debug)]
+pub struct TextureLibrary {
+    sources: SlotMap<TextureId, TextureSource>,
+    /// Textures that got another size or were destroyed.
+    layouts: ChangeLog<TextureId>,
+    release_revision: Revision,
+    /// The textures that a view looks at, see [`TextureLibrary::track`].
+    tracking: Cell<bool>,
+    tracked: RefCell<Vec<TextureId>>,
+}
+
+impl Default for TextureLibrary {
+    fn default() -> Self {
+        Self {
+            sources: SlotMap::with_key(),
+            layouts: ChangeLog::new(),
+            release_revision: Revision::next(),
+            tracking: Cell::new(false),
+            tracked: RefCell::new(Vec::new()),
+        }
+    }
+}
+
+impl TextureLibrary {
+    /// Adds a texture with its first mipmap level.
+    pub fn create(
+        &mut self,
+        descriptor: TextureDescriptor,
+        pixels: Vec<u8>,
+    ) -> Result<TextureId, TextureError> {
+        self.create_with_mipmaps(descriptor, vec![pixels])
+    }
+
+    pub fn create_with_mipmaps(
+        &mut self,
+        descriptor: TextureDescriptor,
+        levels: Vec<Vec<u8>>,
+    ) -> Result<TextureId, TextureError> {
+        descriptor.check()?;
+        descriptor.check_pixels(&levels)?;
+        Ok(self.add(descriptor, TextureContent::Pixels(levels)))
+    }
+
+    /// Adds a texture whose content only exists on the GPU, for example to render into.
+    pub fn create_target(
+        &mut self,
+        descriptor: TextureDescriptor,
+    ) -> Result<TextureId, TextureError> {
+        descriptor.check()?;
+        Ok(self.add(descriptor, TextureContent::Gpu))
+    }
+
+    fn add(&mut self, descriptor: TextureDescriptor, content: TextureContent) -> TextureId {
+        self.sources.insert(TextureSource {
+            descriptor,
+            content,
+            log: ChangeLog::new(),
+            unloaded: None,
+        })
+    }
+
+    /// Whether the texture existed. Whatever still refers to it is not drawn any more.
+    pub fn destroy(&mut self, id: TextureId) -> bool {
+        let existed = self.sources.remove(id).is_some();
+        if existed {
+            self.layouts.part_changed(id);
+            self.release_revision = Revision::next();
+        }
+        existed
+    }
+
+    /// Asks renderers to free their copy. They upload the texture again when they next need it.
+    pub fn unload(&mut self, id: TextureId) -> Result<(), TextureError> {
+        let unloaded = Revision::next();
+        self.source_mut(id)?.unloaded = Some(unloaded);
+        self.release_revision = unloaded;
+        Ok(())
+    }
+
+    /// Overwrites a part of the texture with tightly packed rows. The id stays the same.
+    pub fn write(
+        &mut self,
+        id: TextureId,
+        region: TextureRegion,
+        data: &[u8],
+    ) -> Result<(), TextureError> {
+        let source = self.source_mut(id)?;
+        let rows = source
+            .row_ranges(&region)
+            .ok_or(TextureError::Region(region))?;
+        let TextureContent::Pixels(levels) = &mut source.content else {
+            return Err(TextureError::NoPixels(id));
+        };
+        let pixels = levels
+            .get_mut(region.mip_level as usize)
+            .ok_or(TextureError::Region(region))?;
+        let block = source.descriptor.format.block_size();
+        let expected = block
+            .byte_length(region.width, region.height)
+            .unwrap_or(usize::MAX);
+        if data.len() != expected {
+            return Err(TextureError::DataLength {
+                expected,
+                actual: data.len(),
+            });
+        }
+        let row_length = region.width.div_ceil(block.width) as usize * block.bytes;
+        for (range, row) in rows.zip(data.chunks_exact(row_length)) {
+            if let Some(target) = pixels.get_mut(range) {
+                target.copy_from_slice(row);
+            }
+        }
+        source.log.part_changed(region);
+        Ok(())
+    }
+
+    /// Replaces all pixels and, if it differs, the size. Mipmap levels after the first one are only
+    /// possible if the renderer generates them.
+    pub fn replace(
+        &mut self,
+        id: TextureId,
+        width: u32,
+        height: u32,
+        pixels: Vec<u8>,
+    ) -> Result<(), TextureError> {
+        let source = self.source(id)?;
+        if source.content == TextureContent::Gpu {
+            return Err(TextureError::NoPixels(id));
+        }
+        let descriptor = source.descriptor.resized(width, height);
+        descriptor.check()?;
+        let levels = vec![pixels];
+        descriptor.check_pixels(&levels)?;
+        self.apply(id, descriptor, Some(TextureContent::Pixels(levels)))
+    }
+
+    /// Changes the size of a texture that only exists on the GPU and drops its content.
+    pub fn resize_target(
+        &mut self,
+        id: TextureId,
+        width: u32,
+        height: u32,
+    ) -> Result<(), TextureError> {
+        let source = self.source(id)?;
+        let descriptor = source.descriptor.resized(width, height);
+        descriptor.check()?;
+        if let TextureContent::Pixels(_) = source.content {
+            return Err(TextureError::DataLength {
+                expected: descriptor.level_length(0).unwrap_or(usize::MAX),
+                actual: 0,
+            });
+        }
+        self.apply(id, descriptor, None)
+    }
+
+    pub fn set_resolution(&mut self, id: TextureId, resolution: f32) -> Result<(), TextureError> {
+        let mut descriptor = self.source(id)?.descriptor.clone();
+        descriptor.resolution = resolution;
+        descriptor.check()?;
+        self.source_mut(id)?.descriptor = descriptor;
+        self.layouts.part_changed(id);
+        Ok(())
+    }
+
+    pub fn set_style(&mut self, id: TextureId, style: SamplerStyle) -> Result<(), TextureError> {
+        self.source_mut(id)?.descriptor.style = style;
+        Ok(())
+    }
+
+    pub fn set_alpha_mode(&mut self, id: TextureId, mode: AlphaMode) -> Result<(), TextureError> {
+        let source = self.source_mut(id)?;
+        if source.descriptor.alpha_mode != mode {
+            source.descriptor.alpha_mode = mode;
+            source.log.everything_changed();
+        }
+        Ok(())
+    }
+
+    fn apply(
+        &mut self,
+        id: TextureId,
+        descriptor: TextureDescriptor,
+        content: Option<TextureContent>,
+    ) -> Result<(), TextureError> {
+        let source = self.source_mut(id)?;
+        let resized = source.descriptor != descriptor;
+        source.descriptor = descriptor;
+        if let Some(content) = content {
+            source.content = content;
+        }
+        source.log.everything_changed();
+        if resized {
+            self.layouts.part_changed(id);
+        }
+        Ok(())
+    }
+
+    pub fn contains(&self, id: TextureId) -> bool {
+        self.sources.contains_key(id)
+    }
+
+    pub fn get(&self, id: TextureId) -> Option<&TextureSource> {
+        if self.tracking.get() {
+            let mut tracked = self.tracked.borrow_mut();
+            if !tracked.contains(&id) {
+                tracked.push(id);
+            }
+        }
+        self.sources.get(id)
+    }
+
+    /// Width and height in logical units.
+    pub fn size(&self, id: TextureId) -> Option<Point> {
+        let descriptor = self.get(id)?.descriptor();
+        Some(Point::new(
+            descriptor.width as f32 / descriptor.resolution,
+            descriptor.height as f32 / descriptor.resolution,
+        ))
+    }
+
+    /// The frame and texture coordinates for the current size of the source. `None` if the source is
+    /// gone.
+    pub fn layout(&self, texture: &Texture) -> Option<TextureLayout> {
+        let size = self.size(texture.source())?;
+        Some(TextureLayout::new(&texture.frame(), size.x, size.y))
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (TextureId, &TextureSource)> {
+        self.sources.iter()
+    }
+
+    pub fn len(&self) -> usize {
+        self.sources.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.sources.is_empty()
+    }
+
+    /// Changes when a texture got another size or was destroyed.
+    pub fn layout_revision(&self) -> Revision {
+        self.layouts.revision()
+    }
+
+    /// The textures that got another size or were destroyed since the revision `seen`.
+    pub fn pending_layouts(&self, seen: Revision) -> Pending<'_, TextureId> {
+        self.layouts.since(Some(seen))
+    }
+
+    /// Changes when a texture was destroyed or unloaded. Renderers then look for copies to free.
+    pub const fn release_revision(&self) -> Revision {
+        self.release_revision
+    }
+
+    /// Starts to remember which textures are looked at. This is how the core finds out on which ones a view
+    /// depends.
+    pub(crate) fn track(&self) {
+        self.tracking.set(true);
+        self.tracked.borrow_mut().clear();
+    }
+
+    /// Stops remembering and adds what was looked at to `ids`.
+    pub(crate) fn finish_tracking(&self, ids: &mut Vec<TextureId>) {
+        self.tracking.set(false);
+        for id in self.tracked.borrow_mut().drain(..) {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+    }
+
+    fn source(&self, id: TextureId) -> Result<&TextureSource, TextureError> {
+        self.sources.get(id).ok_or(TextureError::Unknown(id))
+    }
+
+    fn source_mut(&mut self, id: TextureId) -> Result<&mut TextureSource, TextureError> {
+        self.sources.get_mut(id).ok_or(TextureError::Unknown(id))
+    }
+}
+
+impl TextureDescriptor {
+    /// Mipmaps are clamped to what the new size allows.
+    fn resized(&self, width: u32, height: u32) -> Self {
+        let levels = width.max(height).max(1).ilog2() + 1;
+        Self {
+            width,
+            height,
+            mip_level_count: self.mip_level_count.min(levels),
+            ..self.clone()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn descriptor(width: u32, height: u32) -> TextureDescriptor {
+        TextureDescriptor::new(width, height)
+    }
+
+    fn region(x: u32, y: u32, width: u32, height: u32) -> TextureRegion {
+        TextureRegion {
+            x,
+            y,
+            width,
+            height,
+            ..TextureRegion::default()
+        }
+    }
+
+    #[test]
+    fn writing_changes_only_a_part() {
+        let mut library = TextureLibrary::default();
+        let descriptor = TextureDescriptor {
+            format: TextureFormat::R8Unorm,
+            ..descriptor(4, 3)
+        };
+        let id = library.create(descriptor, vec![0; 12]).unwrap();
+        let seen = library.get(id).unwrap().revision();
+        let layout = library.layout_revision();
+        let part = region(1, 1, 2, 2);
+        library.write(id, part, &[1, 2, 3, 4]).unwrap();
+
+        let source = library.get(id).unwrap();
+        assert_eq!(
+            *source.content(),
+            TextureContent::Pixels(vec![vec![0, 0, 0, 0, 0, 1, 2, 0, 0, 3, 4, 0]])
+        );
+        assert!(source.rows(&part).eq([[1, 2], [3, 4]]));
+        assert!(matches!(source.pending(Some(seen)), Pending::Parts([(_, p)]) if *p == part));
+        assert_eq!(library.layout_revision(), layout);
+    }
+
+    #[test]
+    fn mistakes_change_nothing() {
+        let mut library = TextureLibrary::default();
+        let id = library.create(descriptor(2, 2), vec![0; 16]).unwrap();
+        let revision = library.get(id).unwrap().revision();
+        for region in [
+            region(1, 0, 2, 1),
+            region(0, 0, 0, 1),
+            region(u32::MAX, 0, 2, 1),
+            TextureRegion {
+                mip_level: 1,
+                ..region(0, 0, 1, 1)
+            },
+            TextureRegion {
+                layer: 1,
+                ..region(0, 0, 1, 1)
+            },
+        ] {
+            let result = library.write(id, region, &[0; 8]);
+            assert_eq!(result, Err(TextureError::Region(region)));
+        }
+        assert_eq!(
+            library.write(id, region(0, 0, 1, 1), &[0; 3]),
+            Err(TextureError::DataLength {
+                expected: 4,
+                actual: 3
+            })
+        );
+        assert!(library.replace(id, 3, 3, vec![0; 16]).is_err());
+        assert!(library.set_resolution(id, 0.0).is_err());
+        assert_eq!(library.get(id).unwrap().revision(), revision);
+
+        assert!(library.create(descriptor(0, 1), Vec::new()).is_err());
+        assert!(library.create(descriptor(2, 2), vec![0; 15]).is_err());
+        let huge = descriptor(u32::MAX, u32::MAX);
+        assert!(library.create(huge, Vec::new()).is_err());
+        let cube = TextureDescriptor {
+            shape: TextureShape::Cube,
+            ..descriptor(2, 1)
+        };
+        assert!(library.create_target(cube).is_err());
+
+        assert!(library.destroy(id));
+        assert!(!library.destroy(id));
+        assert_eq!(library.unload(id), Err(TextureError::Unknown(id)));
+        assert_eq!(library.size(id), None);
+    }
+
+    #[test]
+    fn mipmaps_are_given_or_generated() {
+        let mut library = TextureLibrary::default();
+        let descriptor = TextureDescriptor {
+            mip_level_count: 3,
+            ..descriptor(4, 2)
+        };
+        let levels = vec![vec![0; 32], vec![0; 8], vec![0; 4]];
+        let id = library
+            .create_with_mipmaps(descriptor.clone(), levels)
+            .unwrap();
+        let last = TextureRegion {
+            mip_level: 2,
+            ..region(0, 0, 1, 1)
+        };
+        library.write(id, last, &[9; 4]).unwrap();
+        assert!(library.create(descriptor.clone(), vec![0; 32]).is_err());
+
+        let generated = TextureDescriptor {
+            generate_mipmaps: true,
+            ..descriptor
+        };
+        let id = library.create(generated, vec![0; 32]).unwrap();
+        library.replace(id, 1, 1, vec![0; 4]).unwrap();
+        assert_eq!(library.get(id).unwrap().descriptor().mip_level_count, 1);
+    }
+
+    #[test]
+    fn sizes_are_logical() {
+        let mut library = TextureLibrary::default();
+        let descriptor = TextureDescriptor {
+            resolution: 2.0,
+            ..descriptor(4, 2)
+        };
+        let id = library.create_target(descriptor).unwrap();
+        assert_eq!(library.size(id), Some(Point::new(2.0, 1.0)));
+        let layout = library.layout_revision();
+        library.resize_target(id, 8, 2).unwrap();
+        assert_eq!(library.size(id), Some(Point::new(4.0, 1.0)));
+        assert!(library.layout_revision() > layout);
+        assert_eq!(
+            library.write(id, region(0, 0, 1, 1), &[0; 4]),
+            Err(TextureError::NoPixels(id))
+        );
+    }
+}

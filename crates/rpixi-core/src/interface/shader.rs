@@ -1,0 +1,304 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use super::{Buffer, ContentId, Revision, SamplerStyle, TextureId};
+use crate::math::Matrix;
+
+macro_rules! uniform_values {
+    ($($(#[$doc:meta])* $name:ident($type:ty)),* $(,)?) => {
+        /// The value of a uniform. Matrices are given column by column. The renderer lays them out as WGSL
+        /// demands.
+        #[derive(Clone, Debug, PartialEq)]
+        #[non_exhaustive]
+        pub enum UniformValue {
+            $($(#[$doc])* $name($type),)*
+        }
+
+        $(impl From<$type> for UniformValue {
+            fn from(value: $type) -> Self {
+                Self::$name(value)
+            }
+        })*
+    };
+}
+
+uniform_values! {
+    F32(f32),
+    Vec2([f32; 2]),
+    Vec3([f32; 3]),
+    Vec4([f32; 4]),
+    I32(i32),
+    IVec2([i32; 2]),
+    IVec3([i32; 3]),
+    IVec4([i32; 4]),
+    U32(u32),
+    UVec2([u32; 2]),
+    UVec3([u32; 3]),
+    UVec4([u32; 4]),
+    Mat2x2([[f32; 2]; 2]),
+    Mat2x3([[f32; 3]; 2]),
+    Mat2x4([[f32; 4]; 2]),
+    Mat3x2([[f32; 2]; 3]),
+    Mat3x3([[f32; 3]; 3]),
+    Mat3x4([[f32; 4]; 3]),
+    Mat4x2([[f32; 2]; 4]),
+    Mat4x3([[f32; 3]; 4]),
+    Mat4x4([[f32; 4]; 4]),
+    F32Array(Vec<f32>),
+    Vec2Array(Vec<[f32; 2]>),
+    Vec3Array(Vec<[f32; 3]>),
+    Vec4Array(Vec<[f32; 4]>),
+    I32Array(Vec<i32>),
+    U32Array(Vec<u32>),
+    Mat3x3Array(Vec<[[f32; 3]; 3]>),
+    Mat4x4Array(Vec<[[f32; 4]; 4]>),
+}
+
+impl From<Matrix> for UniformValue {
+    fn from(matrix: Matrix) -> Self {
+        Self::Mat3x3([
+            [matrix.a, matrix.b, 0.0],
+            [matrix.c, matrix.d, 0.0],
+            [matrix.tx, matrix.ty, 1.0],
+        ])
+    }
+}
+
+impl UniformValue {
+    /// Same type, and the same length if it is an array.
+    fn same_layout(&self, other: &Self) -> bool {
+        let length = |value: &Self| match value {
+            Self::F32Array(array) => array.len(),
+            Self::Vec2Array(array) => array.len(),
+            Self::Vec3Array(array) => array.len(),
+            Self::Vec4Array(array) => array.len(),
+            Self::I32Array(array) => array.len(),
+            Self::U32Array(array) => array.len(),
+            Self::Mat3x3Array(array) => array.len(),
+            Self::Mat4x4Array(array) => array.len(),
+            _ => 0,
+        };
+        std::mem::discriminant(self) == std::mem::discriminant(other)
+            && length(self) == length(other)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum UniformError {
+    #[error("there is no uniform `{0}`")]
+    Unknown(String),
+    #[error("uniform `{0}` has another type or length")]
+    Type(String),
+    #[error("the uniforms are being read")]
+    InUse,
+}
+
+#[derive(Debug)]
+struct Uniforms {
+    values: Vec<(String, UniformValue)>,
+    revision: Revision,
+}
+
+#[derive(Debug)]
+struct Inner {
+    id: ContentId,
+    uniforms: RefCell<Uniforms>,
+}
+
+/// Uniforms that are uploaded together. They have to be in the order of the struct in the shader. Clones share
+/// them.
+#[derive(Clone, Debug)]
+pub struct UniformGroup(Rc<Inner>);
+
+impl UniformGroup {
+    pub fn new<N: Into<String>>(uniforms: impl IntoIterator<Item = (N, UniformValue)>) -> Self {
+        let values = uniforms
+            .into_iter()
+            .map(|(name, value)| (name.into(), value));
+        Self(Rc::new(Inner {
+            id: ContentId::next(),
+            uniforms: RefCell::new(Uniforms {
+                values: values.collect(),
+                revision: Revision::next(),
+            }),
+        }))
+    }
+
+    pub fn id(&self) -> ContentId {
+        self.0.id
+    }
+
+    pub fn get(&self, name: &str) -> Option<UniformValue> {
+        let uniforms = self.0.uniforms.borrow();
+        let (_, value) = uniforms.values.iter().find(|(other, _)| other == name)?;
+        Some(value.clone())
+    }
+
+    /// Changes a uniform, but neither its type nor its length.
+    pub fn set(&self, name: &str, value: impl Into<UniformValue>) -> Result<(), UniformError> {
+        let value = value.into();
+        let uniforms = self.0.uniforms.try_borrow_mut();
+        let mut uniforms = uniforms.map_err(|_| UniformError::InUse)?;
+        let current = uniforms.values.iter_mut().find(|(other, _)| other == name);
+        let Some((_, current)) = current else {
+            return Err(UniformError::Unknown(name.to_owned()));
+        };
+        if !current.same_layout(&value) {
+            return Err(UniformError::Type(name.to_owned()));
+        }
+        if *current != value {
+            *current = value;
+            uniforms.revision = Revision::next();
+        }
+        Ok(())
+    }
+
+    /// Changes with every uniform. Renderers compare it when they draw, so views need not notice.
+    pub fn revision(&self) -> Revision {
+        self.0.uniforms.borrow().revision
+    }
+
+    /// Lends the uniforms in order.
+    pub fn read<R>(&self, read: impl FnOnce(&[(String, UniformValue)]) -> R) -> R {
+        read(&self.0.uniforms.borrow().values)
+    }
+}
+
+/// Something a shader reads.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub enum ShaderResource {
+    Uniforms(UniformGroup),
+    /// Uniforms in a layout that the application computed.
+    Buffer(Buffer),
+    /// The renderer also binds the sampler of the texture, under the name with `Sampler` appended.
+    Texture(TextureId),
+    /// A sampler for a texture that needs another one than its own.
+    Sampler(SamplerStyle),
+}
+
+/// WGSL source. It has to stay within the limits of WebGL2: 16 textures, each with one sampler, and neither
+/// storage buffers nor compute. Clones share the compiled program.
+#[derive(Clone, Debug)]
+pub struct ShaderSource(Rc<SourceInner>);
+
+#[derive(Debug)]
+struct SourceInner {
+    id: ContentId,
+    label: String,
+    wgsl: String,
+    vertex_entry: String,
+    fragment_entry: String,
+}
+
+impl ShaderSource {
+    /// Uses the entry points `vs_main` and `fs_main`.
+    pub fn new(label: impl Into<String>, wgsl: impl Into<String>) -> Self {
+        Self::with_entry_points(label, wgsl, "vs_main", "fs_main")
+    }
+
+    pub fn with_entry_points(
+        label: impl Into<String>,
+        wgsl: impl Into<String>,
+        vertex: impl Into<String>,
+        fragment: impl Into<String>,
+    ) -> Self {
+        Self(Rc::new(SourceInner {
+            id: ContentId::next(),
+            label: label.into(),
+            wgsl: wgsl.into(),
+            vertex_entry: vertex.into(),
+            fragment_entry: fragment.into(),
+        }))
+    }
+
+    pub fn id(&self) -> ContentId {
+        self.0.id
+    }
+
+    pub fn label(&self) -> &str {
+        &self.0.label
+    }
+
+    pub fn wgsl(&self) -> &str {
+        &self.0.wgsl
+    }
+
+    pub fn vertex_entry(&self) -> &str {
+        &self.0.vertex_entry
+    }
+
+    pub fn fragment_entry(&self) -> &str {
+        &self.0.fragment_entry
+    }
+}
+
+/// A shader with what it reads, matched by the names in the WGSL source.
+#[derive(Clone, Debug)]
+pub struct Shader {
+    pub source: ShaderSource,
+    pub resources: Vec<(String, ShaderResource)>,
+}
+
+impl Shader {
+    pub const fn new(source: ShaderSource) -> Self {
+        Self {
+            source,
+            resources: Vec::new(),
+        }
+    }
+
+    #[must_use]
+    pub fn with(mut self, name: impl Into<String>, resource: ShaderResource) -> Self {
+        self.set(name, resource);
+        self
+    }
+
+    /// Adds or replaces a resource.
+    pub fn set(&mut self, name: impl Into<String>, resource: ShaderResource) {
+        let name = name.into();
+        match self.resources.iter_mut().find(|(other, _)| *other == name) {
+            Some((_, current)) => *current = resource,
+            None => self.resources.push((name, resource)),
+        }
+    }
+
+    pub fn get(&self, name: &str) -> Option<&ShaderResource> {
+        let (_, resource) = self.resources.iter().find(|(other, _)| other == name)?;
+        Some(resource)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn uniforms_keep_their_type_and_count_changes() {
+        let group = UniformGroup::new([
+            ("uAlpha", UniformValue::from(1.0)),
+            ("uWeights", vec![0.5, 0.5].into()),
+        ]);
+        let first = group.revision();
+        group.set("uAlpha", 1.0).unwrap();
+        assert_eq!(group.revision(), first);
+        group.clone().set("uAlpha", 0.5).unwrap();
+        assert!(group.revision() > first);
+        assert_eq!(group.get("uAlpha"), Some(UniformValue::F32(0.5)));
+
+        assert_eq!(
+            group.set("uBeta", 1.0),
+            Err(UniformError::Unknown("uBeta".into()))
+        );
+        assert_eq!(
+            group.set("uAlpha", [1.0, 2.0]),
+            Err(UniformError::Type("uAlpha".into()))
+        );
+        group.read(|_| assert_eq!(group.set("uAlpha", 1.0), Err(UniformError::InUse)));
+        assert_eq!(
+            group.set("uWeights", vec![1.0]),
+            Err(UniformError::Type("uWeights".into()))
+        );
+    }
+}

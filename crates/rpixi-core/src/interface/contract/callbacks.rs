@@ -1,0 +1,133 @@
+use std::cell::Cell;
+use std::rc::Rc;
+
+use super::views::{Part, Puppet};
+use super::{Log, Stage};
+use crate::interface::{NodeId, OnRender, OnRenderContext};
+use crate::scene::Scene;
+
+fn callback(run: impl FnMut(&mut Scene, &OnRenderContext) + 'static) -> Option<OnRender> {
+    Some(Box::new(run))
+}
+
+fn add_part(stage: &mut Stage, log: &Log) -> NodeId {
+    stage.add(Puppet::new("a", log, &[Part::new(0, 0.0)]))
+}
+
+#[test]
+fn changes_made_in_on_render_are_drawn_in_the_same_frame() {
+    let mut stage = Stage::new();
+    let log = Log::default();
+    let node = add_part(&mut stage, &log);
+    let mut time = 0.0;
+    let run = callback(move |scene, ctx| {
+        time += ctx.delta_ms;
+        scene.view_mut::<Puppet>(ctx.node).unwrap().parts[0].x = time;
+        if time > 40.0 {
+            let node = scene.create_view(Puppet::new("new", &Log::default(), &[Part::new(0, 0.0)]));
+            let parent = scene.parent(ctx.node).unwrap();
+            scene.add_child(parent, node).unwrap();
+        }
+    });
+    stage.scene.set_on_render(node, run).unwrap();
+    stage.frame();
+    assert_eq!(stage.element(node, 0).positions[0], [16.0, 0.0]);
+    assert!(!stage.frame());
+    assert_eq!(stage.element(node, 0).positions[0], [32.0, 0.0]);
+    assert!(stage.frame());
+    assert_eq!(stage.renderer.recording().elements().count(), 2);
+}
+
+#[test]
+fn callbacks_run_once_per_frame_for_everything_in_the_scene() {
+    let mut stage = Stage::new();
+    let count = Rc::new(Cell::new(0));
+    let hidden = stage.container();
+    stage.scene.set_visible(hidden, false).unwrap();
+    let group = stage.container();
+    stage.scene.set_render_group(group, true).unwrap();
+    let detached = stage.container();
+    stage.scene.detach(detached).unwrap();
+    for node in [hidden, group, detached] {
+        let count = count.clone();
+        let run = callback(move |scene, ctx| {
+            count.set(count.get() + 1);
+            // Reordering does not make it run again.
+            let parent = scene.parent(ctx.node).unwrap();
+            scene.add_child(parent, ctx.node).unwrap();
+        });
+        stage.scene.set_on_render(node, run).unwrap();
+    }
+    stage.frame();
+    assert_eq!(count.get(), 2);
+    stage.frame();
+    assert_eq!(count.get(), 4);
+}
+
+#[test]
+fn a_callback_can_remove_replace_and_delete_itself() {
+    let mut stage = Stage::new();
+    let log = Log::default();
+    let [removing, replacing, deleting] = [(); 3].map(|()| stage.container());
+
+    let entry = log.clone();
+    let run = callback(move |scene, ctx| {
+        entry.add("removing");
+        scene.set_on_render(ctx.node, None).unwrap();
+    });
+    stage.scene.set_on_render(removing, run).unwrap();
+
+    let entry = log.clone();
+    let run = callback(move |scene, ctx| {
+        entry.add("old");
+        let entry = entry.clone();
+        let run = callback(move |_, _| entry.add("new"));
+        scene.set_on_render(ctx.node, run).unwrap();
+    });
+    stage.scene.set_on_render(replacing, run).unwrap();
+
+    let entry = log.clone();
+    let run = callback(move |scene, ctx| {
+        entry.add("deleting");
+        scene.destroy(ctx.node).unwrap();
+    });
+    stage.scene.set_on_render(deleting, run).unwrap();
+
+    stage.frame();
+    assert_eq!(log.take(), ["removing", "old", "deleting"]);
+    assert!(!stage.scene.contains(deleting));
+    stage.frame();
+    assert_eq!(log.take(), ["new"]);
+}
+
+#[test]
+fn a_node_that_an_earlier_callback_deleted_does_not_run() {
+    let mut stage = Stage::new();
+    let log = Log::default();
+    let (first, second) = (stage.container(), stage.container());
+    let run = callback(move |scene, _| _ = scene.destroy(second));
+    stage.scene.set_on_render(first, run).unwrap();
+    let entry = log.clone();
+    let run = callback(move |_, _| entry.add("second"));
+    stage.scene.set_on_render(second, run).unwrap();
+    stage.frame();
+    assert_eq!(log.take(), [""; 0]);
+}
+
+#[test]
+fn a_first_callback_added_during_the_phase_waits_for_the_next_frame() {
+    let mut stage = Stage::new();
+    let log = Log::default();
+    let (first, second) = (stage.container(), stage.container());
+    let entry = log.clone();
+    let run = callback(move |scene, _| {
+        let entry = entry.clone();
+        let run = callback(move |_, _| entry.add("second"));
+        scene.set_on_render(second, run).unwrap();
+    });
+    stage.scene.set_on_render(first, run).unwrap();
+    stage.frame();
+    assert_eq!(log.take(), [""; 0]);
+    stage.frame();
+    assert_eq!(log.take(), ["second"]);
+}

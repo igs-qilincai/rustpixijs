@@ -1,0 +1,154 @@
+use std::future::Future;
+use std::pin::Pin;
+use std::time::Duration;
+
+use super::{Counters, RenderGroupId, RenderGroups, TextureId, TextureLibrary};
+use crate::math::Matrix;
+
+/// The graphics API that a renderer ended up with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Backend {
+    Metal,
+    Vulkan,
+    Dx12,
+    Gl,
+    WebGpu,
+    WebGl2,
+    /// Draws nothing, for tests.
+    None,
+}
+
+/// What a renderer actually runs on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RendererInfo {
+    pub backend: Backend,
+    /// Name of the GPU and its driver, as far as known.
+    pub adapter: String,
+    /// Backends that were tried before, each with the reason why it failed.
+    pub skipped: Vec<String>,
+    /// Longest side of a texture in pixels.
+    pub max_texture_size: u32,
+}
+
+/// What a renderer draws: the state of a scene after [`Scene::update`](crate::scene::Scene::update).
+///
+/// Any number of renderers can draw the same frame. None of them changes the instructions.
+pub struct RenderFrame<'a> {
+    pub root: RenderGroupId,
+    pub groups: &'a RenderGroups,
+    /// Mutable so that renderers can add targets, such as the textures of filters.
+    pub textures: &'a mut TextureLibrary,
+    /// Pixels per logical unit of the target.
+    pub resolution: f32,
+    /// Work of the views, for the statistics.
+    pub counters: Counters,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum RenderTarget {
+    /// The window or canvas.
+    #[default]
+    Screen,
+    /// A texture from [`TextureLibrary::create_target`].
+    Texture {
+        id: TextureId,
+        mip_level: u32,
+        layer: u32,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RenderOptions {
+    pub target: RenderTarget,
+    /// Straight red, green, blue and alpha. `None` draws on top of what is there.
+    pub clear: Option<[f32; 4]>,
+    /// Applies to the whole frame, for drawing only a part of it.
+    pub transform: Matrix,
+}
+
+impl Default for RenderOptions {
+    fn default() -> Self {
+        Self {
+            target: RenderTarget::Screen,
+            clear: Some([0.0; 4]),
+            transform: Matrix::IDENTITY,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CaptureOptions {
+    /// In pixels.
+    pub width: u32,
+    /// In pixels.
+    pub height: u32,
+    /// Straight red, green, blue and alpha.
+    pub clear: [f32; 4],
+    /// Applies to the whole frame, for drawing only a part of it.
+    pub transform: Matrix,
+    pub antialias: bool,
+    /// How long to wait for the GPU.
+    pub timeout: Duration,
+}
+
+/// 8-bit RGBA with premultiplied alpha, rows from top to bottom without gaps.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CapturedImage {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum RenderError {
+    /// Everything on the GPU is gone. A new renderer can draw the same scene, because the texture library and
+    /// the instructions are still there.
+    #[error("the GPU device was lost: {0}")]
+    Lost(String),
+    #[error("the renderer was destroyed")]
+    Destroyed,
+    #[error("the renderer has no window or canvas")]
+    NoScreen,
+    #[error("{0:?} is no texture that can be drawn into")]
+    Target(TextureId),
+    #[error("an image of {width}x{height} pixels is not possible")]
+    Size { width: u32, height: u32 },
+    #[error("the GPU did not answer within {0:?}")]
+    Timeout(Duration),
+    #[error("the GPU reported: {0}")]
+    Gpu(String),
+}
+
+/// A future that stays on its thread, because browsers have no other.
+pub type LocalFuture<'a, T> = Pin<Box<dyn Future<Output = T> + 'a>>;
+
+/// Draws scenes.
+pub trait Renderer {
+    fn info(&self) -> &RendererInfo;
+
+    /// Why the device was lost, if it was. From then on the other methods fail.
+    fn lost(&self) -> Option<String>;
+
+    fn render(
+        &mut self,
+        frame: &mut RenderFrame<'_>,
+        options: &RenderOptions,
+    ) -> Result<(), RenderError>;
+
+    /// Uploads the textures and buffers that a frame needs without drawing it. Nothing else about the frame is
+    /// kept, because its groups can be temporary.
+    fn upload(&mut self, frame: &mut RenderFrame<'_>) -> Result<(), RenderError>;
+
+    /// Draws into an image instead of a target. The scene can change while the image is on its way.
+    fn capture<'a>(
+        &'a mut self,
+        frame: &mut RenderFrame<'_>,
+        options: &CaptureOptions,
+    ) -> LocalFuture<'a, Result<CapturedImage, RenderError>>;
+
+    /// Frees everything on the GPU. Calling it again does nothing, the other methods fail afterwards.
+    fn destroy(&mut self);
+}

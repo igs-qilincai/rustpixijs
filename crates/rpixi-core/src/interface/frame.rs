@@ -1,0 +1,72 @@
+use super::{FrameError, NodeId, RenderFrame, RenderGroupId, RenderGroups, TextureLibrary};
+use crate::scene::Scene;
+
+/// What the application says about a frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FrameInput {
+    /// The node to draw with everything below it.
+    pub root: NodeId,
+    /// Pixels per logical unit of the target.
+    pub resolution: f32,
+    /// Time since the last frame, for `onRender`.
+    pub delta_ms: f32,
+}
+
+/// Expensive work that views did. Everyone who does such work counts it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Counters {
+    /// Shapes that were divided into triangles.
+    pub triangulations: u32,
+    /// Glyph images that were made.
+    pub glyph_rasterizations: u32,
+}
+
+/// What happened during a frame before anything was drawn.
+#[derive(Debug, Default)]
+pub struct FrameReport {
+    pub errors: Vec<FrameError>,
+    pub counters: Counters,
+    /// Render groups whose instructions were written from scratch.
+    pub rebuilt_groups: Vec<RenderGroupId>,
+    /// Views that changed their part of the instructions in place.
+    pub updated_views: Vec<NodeId>,
+    /// Something changed too late for this frame, so another one should follow even if nothing else happens.
+    pub needs_frame: bool,
+}
+
+/// Instructions of nodes that are not shown yet, for [`Renderer::upload`](super::Renderer::upload).
+pub struct Preload {
+    /// Counters and errors of the views.
+    pub report: FrameReport,
+    pub(crate) groups: RenderGroups,
+    pub(crate) root: RenderGroupId,
+    pub(crate) resolution: f32,
+}
+
+impl Preload {
+    /// What to upload. `textures` is the library of the scene.
+    pub const fn frame<'a>(&'a self, textures: &'a mut TextureLibrary) -> RenderFrame<'a> {
+        RenderFrame {
+            root: self.root,
+            groups: &self.groups,
+            textures,
+            resolution: self.resolution,
+            counters: self.report.counters,
+        }
+    }
+}
+
+/// What an `onRender` callback is told.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OnRenderContext {
+    pub node: NodeId,
+    /// Time since the last frame. The place to advance animations.
+    pub delta_ms: f32,
+    pub resolution: f32,
+}
+
+/// Runs once per frame before anything else, for every node in the scene that has one, visible or not. It may
+/// change the scene in any way, including its own node.
+///
+/// A node that gets its first callback during this phase runs it from the next frame on.
+pub type OnRender = Box<dyn FnMut(&mut Scene, &OnRenderContext)>;

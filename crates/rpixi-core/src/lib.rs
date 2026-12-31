@@ -4,6 +4,7 @@ pub mod bounds;
 pub mod color;
 pub mod graphics;
 pub mod hit_test;
+pub mod interface;
 pub mod math;
 pub mod scene;
 pub mod shapes;

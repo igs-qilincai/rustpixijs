@@ -1,0 +1,530 @@
+use super::{
+    BlendMode, Custom, ElementColor, ElementDesc, ElementKey, ElementRef, GeometryRef, Instruction,
+    MaterialId, NodeSlot, NodeState, Payload, Section, SectionIndex, SectionKind, TextureId,
+    Topology,
+};
+use crate::bounds::Bounds;
+use crate::interface::{ContractError, Filter, Revision};
+use crate::math::{Matrix, Point};
+use crate::shapes::Rectangle;
+
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Shape {
+    Quad(u32),
+    Mesh {
+        first_vertex: u32,
+        vertex_count: u32,
+        first_index: u32,
+        index_count: u32,
+    },
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) enum StoredColor {
+    Uniform([f32; 4]),
+    /// Position of the first color.
+    PerVertex(u32),
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct Element {
+    pub slot: NodeSlot,
+    pub key: ElementKey,
+    pub shape: Shape,
+    pub texture: Option<TextureId>,
+    pub color: StoredColor,
+    pub blend: BlendMode,
+    /// Whether `blend` was inherited from the node.
+    pub blend_inherited: bool,
+    pub material: MaterialId,
+    pub topology: Topology,
+    pub first_extra: u32,
+    pub extra_length: u32,
+    /// When it was last put on the list of changes.
+    pub listed: Option<Revision>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Quad {
+    pub rect: Rectangle,
+    pub uvs: [[f32; 2]; 4],
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Item {
+    Element(u32),
+    Custom(u32),
+    Polygon(SectionIndex),
+}
+
+/// Something with a key. The items of a node are linked, because items of its children lie in between.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Keyed {
+    pub key: ElementKey,
+    pub item: Item,
+    pub next: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct NodeItems {
+    pub first: Option<u32>,
+    pub last: Option<u32>,
+    /// Where the next search starts. Views update their items in the order in which they emitted them.
+    pub cursor: Option<u32>,
+    pub listed: Option<Revision>,
+}
+
+/// What changed in the last frame that changed anything, without a new structure. Nothing is listed twice.
+#[derive(Clone, Debug)]
+pub struct Changes {
+    since: Revision,
+    /// Elements with new vertices, colors, extra data or texture.
+    pub elements: Vec<u32>,
+    /// Nodes with a new transform, tint or alpha. It concerns everything they emitted.
+    pub nodes: Vec<NodeSlot>,
+    /// Sections with new bounds, filters or polygons.
+    pub sections: Vec<SectionIndex>,
+    /// Custom instructions with a new payload.
+    pub customs: Vec<u32>,
+}
+
+/// What a renderer has to do to catch up with an instruction set.
+#[derive(Clone, Copy, Debug)]
+pub enum PendingChanges<'a> {
+    Nothing,
+    /// The structure is the one the renderer knows, only this is new.
+    Changes(&'a Changes),
+    /// The structure is new, or the renderer missed a frame.
+    Everything,
+}
+
+/// The instructions of a render group with the data they refer to.
+///
+/// It is written by an [`InstructionWriter`](super::InstructionWriter) and then changed in place until the
+/// structure changes. Renderers only read it. They remember [`InstructionSet::revision`] and ask with it for
+/// [`InstructionSet::pending`] changes, so any number of them can draw the same set.
+#[derive(Clone, Debug)]
+pub struct InstructionSet {
+    pub(super) instructions: Vec<Instruction>,
+    pub(super) elements: Vec<Element>,
+    pub(super) quads: Vec<Quad>,
+    pub(super) positions: Vec<[f32; 2]>,
+    pub(super) uvs: Vec<[f32; 2]>,
+    pub(super) indices: Vec<u32>,
+    pub(super) colors: Vec<[f32; 4]>,
+    pub(super) extras: Vec<u8>,
+    pub(super) nodes: Vec<NodeState>,
+    pub(super) items: Vec<NodeItems>,
+    pub(super) keyed: Vec<Keyed>,
+    pub(super) customs: Vec<Custom>,
+    pub(super) sections: Vec<Section>,
+    structure: Revision,
+    revision: Revision,
+    changes: Changes,
+}
+
+impl Default for InstructionSet {
+    fn default() -> Self {
+        let revision = Revision::next();
+        Self {
+            instructions: Vec::new(),
+            elements: Vec::new(),
+            quads: Vec::new(),
+            positions: Vec::new(),
+            uvs: Vec::new(),
+            indices: Vec::new(),
+            colors: Vec::new(),
+            extras: Vec::new(),
+            nodes: Vec::new(),
+            items: Vec::new(),
+            keyed: Vec::new(),
+            customs: Vec::new(),
+            sections: Vec::new(),
+            structure: revision,
+            revision,
+            changes: Changes {
+                since: revision,
+                elements: Vec::new(),
+                nodes: Vec::new(),
+                sections: Vec::new(),
+                customs: Vec::new(),
+            },
+        }
+    }
+}
+
+/// For renderers.
+impl InstructionSet {
+    pub fn instructions(&self) -> &[Instruction] {
+        &self.instructions
+    }
+
+    pub const fn element_count(&self) -> usize {
+        self.elements.len()
+    }
+
+    pub fn element(&self, index: u32) -> Option<ElementRef<'_>> {
+        let element = self.elements.get(index as usize)?;
+        let geometry = self.geometry(element.shape)?;
+        let extras = element.first_extra as usize..;
+        Some(ElementRef {
+            slot: element.slot,
+            node: self.nodes.get(element.slot.index())?,
+            key: element.key,
+            geometry,
+            texture: element.texture,
+            color: match element.color {
+                StoredColor::Uniform(color) => ElementColor::Uniform(color),
+                StoredColor::PerVertex(first) => ElementColor::PerVertex(
+                    self.colors
+                        .get(first as usize..)?
+                        .get(..geometry.vertex_count())?,
+                ),
+            },
+            blend: element.blend,
+            material: element.material,
+            extras: self
+                .extras
+                .get(extras)?
+                .get(..element.extra_length as usize)?,
+            topology: element.topology,
+        })
+    }
+
+    fn geometry(&self, shape: Shape) -> Option<GeometryRef<'_>> {
+        Some(match shape {
+            Shape::Quad(index) => {
+                let Quad { rect, uvs } = *self.quads.get(index as usize)?;
+                GeometryRef::Quad { rect, uvs }
+            }
+            Shape::Mesh {
+                first_vertex,
+                vertex_count,
+                first_index,
+                index_count,
+            } => {
+                let vertices = first_vertex as usize..(first_vertex + vertex_count) as usize;
+                let indices = first_index as usize..(first_index + index_count) as usize;
+                GeometryRef::Mesh {
+                    positions: self.positions.get(vertices.clone())?,
+                    uvs: self.uvs.get(vertices)?,
+                    indices: self.indices.get(indices)?,
+                }
+            }
+        })
+    }
+
+    pub fn nodes(&self) -> &[NodeState] {
+        &self.nodes
+    }
+
+    /// The elements a node emitted itself, in order.
+    pub fn elements_of(&self, slot: NodeSlot) -> impl Iterator<Item = u32> {
+        self.items_of(slot).filter_map(|keyed| match keyed.item {
+            Item::Element(index) => Some(index),
+            _ => None,
+        })
+    }
+
+    pub fn customs(&self) -> &[Custom] {
+        &self.customs
+    }
+
+    pub fn sections(&self) -> &[Section] {
+        &self.sections
+    }
+
+    pub fn sections_with_index(&self) -> impl Iterator<Item = (SectionIndex, &Section)> {
+        (0..).map(SectionIndex).zip(&self.sections)
+    }
+
+    pub fn section(&self, index: SectionIndex) -> Option<&Section> {
+        self.sections.get(index.index())
+    }
+
+    pub const fn revision(&self) -> Revision {
+        self.revision
+    }
+
+    /// When the set was last written from scratch.
+    pub const fn structure_revision(&self) -> Revision {
+        self.structure
+    }
+
+    /// What is new for a renderer that last saw the revision `seen`, or nothing yet.
+    pub fn pending(&self, seen: Option<Revision>) -> PendingChanges<'_> {
+        match seen {
+            Some(seen) if seen == self.revision => PendingChanges::Nothing,
+            Some(seen) if seen == self.changes.since && seen >= self.structure => {
+                PendingChanges::Changes(&self.changes)
+            }
+            _ => PendingChanges::Everything,
+        }
+    }
+
+    pub(super) fn items_of(&self, slot: NodeSlot) -> impl Iterator<Item = &Keyed> {
+        let first = self.items.get(slot.index()).and_then(|items| items.first);
+        let get = |index: Option<u32>| self.keyed.get(index? as usize);
+        std::iter::successors(get(first), move |keyed| get(keyed.next))
+    }
+}
+
+/// For the scene.
+impl InstructionSet {
+    /// Starts a new list of changes. The scene calls it once per frame for every set it keeps, before the
+    /// first change.
+    pub fn begin_frame(&mut self) {
+        self.changes.since = self.revision;
+        self.changes.elements.clear();
+        self.changes.nodes.clear();
+        self.changes.sections.clear();
+        self.changes.customs.clear();
+    }
+
+    /// Moves, tints or fades everything a node emitted.
+    pub fn set_node(
+        &mut self,
+        slot: NodeSlot,
+        transform: Matrix,
+        tint: [u8; 3],
+        alpha: f32,
+        round_pixels: bool,
+    ) {
+        let Some(&current) = self.nodes.get(slot.index()) else {
+            return;
+        };
+        let state = NodeState {
+            transform,
+            tint,
+            alpha,
+            round_pixels,
+            ..current
+        };
+        if state != current {
+            self.nodes[slot.index()] = state;
+            let revision = self.touch();
+            if self.items[slot.index()].listed.replace(revision) != Some(revision) {
+                self.changes.nodes.push(slot);
+            }
+        }
+    }
+
+    /// Replaces the vertices, colors, extra data and texture of an element. Everything else in `desc` has to
+    /// be as it was emitted.
+    pub fn update_element(
+        &mut self,
+        slot: NodeSlot,
+        desc: &ElementDesc<'_>,
+    ) -> Result<(), ContractError> {
+        let Some(Item::Element(index)) = self.find(slot, desc.key) else {
+            return Err(ContractError::UnknownKey(desc.key));
+        };
+        self.check_unchanged(index, desc)?;
+        let element = &mut self.elements[index as usize];
+        element.texture = desc.texture;
+        match (element.shape, desc.geometry) {
+            (Shape::Quad(quad), GeometryRef::Quad { rect, uvs }) => {
+                self.quads[quad as usize] = Quad { rect, uvs };
+            }
+            (Shape::Mesh { first_vertex, .. }, GeometryRef::Mesh { positions, uvs, .. }) => {
+                overwrite(&mut self.positions, first_vertex, positions);
+                overwrite(&mut self.uvs, first_vertex, uvs);
+            }
+            _ => {}
+        }
+        match (&mut element.color, desc.color) {
+            (StoredColor::Uniform(color), ElementColor::Uniform(new)) => *color = new,
+            (StoredColor::PerVertex(first), ElementColor::PerVertex(colors)) => {
+                overwrite(&mut self.colors, *first, colors);
+            }
+            _ => {}
+        }
+        overwrite(&mut self.extras, element.first_extra, desc.extras);
+
+        let revision = self.touch();
+        if self.elements[index as usize].listed.replace(revision) != Some(revision) {
+            self.changes.elements.push(index);
+        }
+        Ok(())
+    }
+
+    fn check_unchanged(&self, index: u32, desc: &ElementDesc<'_>) -> Result<(), ContractError> {
+        let element = &self.elements[index as usize];
+        let changed = |part| {
+            Err(ContractError::StructureChanged {
+                key: desc.key,
+                part,
+            })
+        };
+        match (self.geometry(element.shape), desc.geometry) {
+            (Some(GeometryRef::Quad { .. }), GeometryRef::Quad { .. }) => {}
+            (
+                Some(GeometryRef::Mesh {
+                    positions, indices, ..
+                }),
+                GeometryRef::Mesh {
+                    positions: new_positions,
+                    uvs: new_uvs,
+                    indices: new_indices,
+                },
+            ) => {
+                if positions.len() != new_positions.len() || positions.len() != new_uvs.len() {
+                    return changed("number of vertices");
+                }
+                if indices != new_indices {
+                    return changed("indices");
+                }
+            }
+            _ => return changed("kind of geometry"),
+        }
+        let same_colors = match (element.color, desc.color) {
+            (StoredColor::Uniform(_), ElementColor::Uniform(_)) => true,
+            (StoredColor::PerVertex(_), ElementColor::PerVertex(colors)) => {
+                colors.len() == desc.geometry.vertex_count()
+            }
+            _ => false,
+        };
+        if !same_colors {
+            return changed("number of colors");
+        }
+        if element.extra_length as usize != desc.extras.len() {
+            return changed("amount of extra data");
+        }
+        if element.blend_inherited != (desc.blend == BlendMode::Inherit)
+            || element.blend != desc.blend.or(element.blend)
+        {
+            return changed("blend mode");
+        }
+        if element.material != desc.material {
+            return changed("material");
+        }
+        if element.topology != desc.topology {
+            return changed("topology");
+        }
+        Ok(())
+    }
+
+    /// Replaces the payload of a custom instruction.
+    pub fn update_custom(
+        &mut self,
+        slot: NodeSlot,
+        key: ElementKey,
+        payload: Payload,
+    ) -> Result<(), ContractError> {
+        let Some(Item::Custom(index)) = self.find(slot, key) else {
+            return Err(ContractError::UnknownKey(key));
+        };
+        self.customs[index as usize].payload = payload;
+        self.touch();
+        if !self.changes.customs.contains(&index) {
+            self.changes.customs.push(index);
+        }
+        Ok(())
+    }
+
+    /// Replaces the points of a polygon mask. Their number may change.
+    pub fn update_polygon(
+        &mut self,
+        slot: NodeSlot,
+        key: ElementKey,
+        points: &[Point],
+    ) -> Result<(), ContractError> {
+        let Some(Item::Polygon(index)) = self.find(slot, key) else {
+            return Err(ContractError::UnknownKey(key));
+        };
+        if let SectionKind::PolygonMask {
+            points: current, ..
+        } = &mut self.sections[index.index()].kind
+        {
+            current.clear();
+            current.extend_from_slice(points);
+        }
+        self.section_changed(index);
+        Ok(())
+    }
+
+    /// Replaces the filters of a filter section by other ones. Adding the first or removing the last filter of
+    /// a node changes the structure instead.
+    pub fn set_filters(&mut self, index: SectionIndex, new: std::rc::Rc<[Filter]>) {
+        if let Some(Section {
+            kind: SectionKind::Filter { filters },
+            ..
+        }) = self.sections.get_mut(index.index())
+        {
+            *filters = new;
+            self.section_changed(index);
+        }
+    }
+
+    pub fn set_section_bounds(&mut self, index: SectionIndex, bounds: Bounds, mask_bounds: Bounds) {
+        let Some(section) = self.sections.get_mut(index.index()) else {
+            return;
+        };
+        if section.bounds != bounds || section.mask_bounds != mask_bounds {
+            section.bounds = bounds;
+            section.mask_bounds = mask_bounds;
+            self.section_changed(index);
+        }
+    }
+
+    fn section_changed(&mut self, index: SectionIndex) {
+        self.touch();
+        if !self.changes.sections.contains(&index) {
+            self.changes.sections.push(index);
+        }
+    }
+
+    fn touch(&mut self) -> Revision {
+        if self.revision == self.changes.since {
+            self.revision = Revision::next();
+        }
+        self.revision
+    }
+
+    fn find(&mut self, slot: NodeSlot, key: ElementKey) -> Option<Item> {
+        let items = self.items.get_mut(slot.index())?;
+        let start = items.cursor.or(items.first)?;
+        let mut index = start;
+        loop {
+            let keyed = self.keyed.get(index as usize)?;
+            let next = keyed.next.or(items.first)?;
+            if keyed.key == key {
+                items.cursor = Some(next);
+                return Some(keyed.item);
+            }
+            if next == start {
+                return None;
+            }
+            index = next;
+        }
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.instructions.clear();
+        self.elements.clear();
+        self.quads.clear();
+        self.positions.clear();
+        self.uvs.clear();
+        self.indices.clear();
+        self.colors.clear();
+        self.extras.clear();
+        self.nodes.clear();
+        self.items.clear();
+        self.keyed.clear();
+        self.customs.clear();
+        self.sections.clear();
+    }
+
+    pub(super) fn finish_structure(&mut self) {
+        self.structure = Revision::next();
+        self.revision = self.structure;
+        self.begin_frame();
+    }
+}
+
+fn overwrite<T: Copy>(target: &mut [T], first: u32, data: &[T]) {
+    let first = first as usize;
+    if let Some(target) = target.get_mut(first..first + data.len()) {
+        target.copy_from_slice(data);
+    }
+}

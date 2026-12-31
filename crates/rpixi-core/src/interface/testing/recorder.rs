@@ -1,0 +1,639 @@
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::Duration;
+
+use crate::bounds::Bounds;
+use crate::interface::{
+    Backend, BlendMode, CaptureOptions, CapturedImage, Changes, ElementKey, ElementRef,
+    Instruction, InstructionSet, LocalFuture, MaterialId, NodeId, NodeSlot, NodeState, Payload,
+    Pending, PendingChanges, PipeId, RenderError, RenderFrame, RenderGroup, RenderGroupId,
+    RenderOptions, RenderTarget, Renderer, RendererInfo, Revision, Section, SectionIndex,
+    SectionKind, TextureContent, TextureId, TextureLibrary, TextureRegion, TextureSource,
+};
+use crate::math::{Matrix, Point};
+
+/// An element as it would appear on the target.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DrawnElement {
+    pub node: NodeId,
+    pub key: ElementKey,
+    /// In coordinates of the target.
+    pub positions: Vec<[f32; 2]>,
+    pub uvs: Vec<[f32; 2]>,
+    pub indices: Vec<u32>,
+    /// Straight colors for each vertex, with tint and alpha. Inside of an isolated section, the alpha of the node
+    /// is left out.
+    pub colors: Vec<[f32; 4]>,
+    pub texture: Option<TextureId>,
+    pub blend: BlendMode,
+    pub material: MaterialId,
+    pub extras: Vec<u8>,
+}
+
+/// What a renderer does, in order.
+#[derive(Clone, Debug)]
+pub enum Step {
+    BeginGroup(RenderGroupId),
+    EndGroup,
+    Element(DrawnElement),
+    Custom {
+        node: NodeId,
+        key: ElementKey,
+        pipe: PipeId,
+        blend: BlendMode,
+        payload: Payload,
+    },
+    BeginSection {
+        node: NodeId,
+        kind: SectionKind,
+        bounds: Bounds,
+        mask_bounds: Bounds,
+    },
+    MaskReady,
+    /// `alpha` is that of the node, including the render group. Isolated sections are drawn with it.
+    EndSection {
+        alpha: f32,
+    },
+}
+
+/// Pixels that a renderer sends to the GPU.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Upload {
+    Texture(TextureId),
+    Region(TextureId, TextureRegion),
+}
+
+/// What happened during the last [`Renderer::render`] or [`Renderer::upload`].
+#[derive(Clone, Debug, Default)]
+pub struct Recording {
+    pub steps: Vec<Step>,
+    pub uploads: Vec<Upload>,
+    /// Groups whose data was read from scratch.
+    pub full_reads: Vec<RenderGroupId>,
+    /// Elements that were read again because they were listed as changed.
+    pub changed_elements: usize,
+    /// Nodes that were read again because they were listed as changed.
+    pub changed_nodes: usize,
+    /// Textures that were freed.
+    pub released: Vec<TextureId>,
+    /// Elements that were left out because their texture does not exist.
+    pub skipped_elements: usize,
+}
+
+impl Recording {
+    pub fn elements(&self) -> impl Iterator<Item = &DrawnElement> {
+        self.steps.iter().filter_map(|step| match step {
+            Step::Element(element) => Some(element),
+            _ => None,
+        })
+    }
+
+    /// The nodes and keys of all elements, in the order in which they are drawn.
+    pub fn order(&self) -> Vec<(NodeId, u64)> {
+        self.elements()
+            .map(|element| (element.node, element.key.0))
+            .collect()
+    }
+}
+
+/// A copy of the data of an element.
+#[derive(Clone, Debug, PartialEq)]
+struct StoredElement {
+    slot: NodeSlot,
+    key: ElementKey,
+    positions: Vec<[f32; 2]>,
+    uvs: Vec<[f32; 2]>,
+    indices: Vec<u32>,
+    colors: Vec<[f32; 4]>,
+    texture: Option<TextureId>,
+    blend: BlendMode,
+    material: MaterialId,
+    extras: Vec<u8>,
+}
+
+impl StoredElement {
+    fn new(element: &ElementRef<'_>) -> Self {
+        let count = element.geometry.vertex_count();
+        let vertices = (0..count).filter_map(|index| element.geometry.vertex(index));
+        let (positions, uvs) = vertices.unzip();
+        Self {
+            slot: element.slot,
+            key: element.key,
+            positions,
+            uvs,
+            indices: element.geometry.indices().to_vec(),
+            colors: (0..count).map(|index| element.color.at(index)).collect(),
+            texture: element.texture,
+            blend: element.blend,
+            material: element.material,
+            extras: element.extras.to_vec(),
+        }
+    }
+}
+
+/// What a real renderer would have on the GPU for a render group.
+#[derive(Default)]
+struct Mirror {
+    seen: Option<Revision>,
+    elements: Vec<StoredElement>,
+    nodes: Vec<NodeState>,
+    sections: Vec<Section>,
+    payloads: Vec<Payload>,
+}
+
+impl Mirror {
+    fn read(set: &InstructionSet) -> Self {
+        Self {
+            seen: Some(set.revision()),
+            elements: read_elements(set),
+            nodes: set.nodes().to_vec(),
+            sections: set.sections().to_vec(),
+            payloads: read_payloads(set),
+        }
+    }
+
+    fn apply(&mut self, set: &InstructionSet, changes: &Changes) {
+        for &index in &changes.elements {
+            let stored = self.elements.get_mut(index as usize);
+            if let (Some(stored), Some(element)) = (stored, set.element(index)) {
+                *stored = StoredElement::new(&element);
+            }
+        }
+        for slot in &changes.nodes {
+            let stored = self.nodes.get_mut(slot.index());
+            if let (Some(stored), Some(state)) = (stored, set.nodes().get(slot.index())) {
+                *stored = *state;
+            }
+        }
+        for index in &changes.sections {
+            let stored = self.sections.get_mut(index.index());
+            if let (Some(stored), Some(section)) = (stored, set.section(*index)) {
+                *stored = section.clone();
+            }
+        }
+        for &index in &changes.customs {
+            let stored = self.payloads.get_mut(index as usize);
+            if let (Some(stored), Some(custom)) = (stored, set.customs().get(index as usize)) {
+                *stored = custom.payload.clone();
+            }
+        }
+        self.seen = Some(set.revision());
+    }
+
+    fn is_complete(&self, set: &InstructionSet) -> bool {
+        let payloads = read_payloads(set);
+        self.elements == read_elements(set)
+            && self.nodes == set.nodes()
+            && self.sections.len() == set.sections().len()
+            && self.sections.iter().zip(set.sections()).all(same_section)
+            && self.payloads.len() == payloads.len()
+            && self
+                .payloads
+                .iter()
+                .zip(&payloads)
+                .all(|(a, b)| a.same_as(b))
+    }
+}
+
+fn read_payloads(set: &InstructionSet) -> Vec<Payload> {
+    let customs = set.customs().iter();
+    customs.map(|custom| custom.payload.clone()).collect()
+}
+
+/// Only compares what can change without a new structure.
+fn same_section((a, b): (&Section, &Section)) -> bool {
+    let same_kind = match (&a.kind, &b.kind) {
+        (
+            SectionKind::PolygonMask { points: a, .. },
+            SectionKind::PolygonMask { points: b, .. },
+        ) => a == b,
+        (SectionKind::Filter { filters: a }, SectionKind::Filter { filters: b }) => {
+            Rc::ptr_eq(a, b)
+        }
+        _ => true,
+    };
+    same_kind && a.bounds == b.bounds && a.mask_bounds == b.mask_bounds
+}
+
+struct MirroredTexture {
+    seen: Revision,
+    levels: Vec<Vec<u8>>,
+}
+
+/// A renderer that draws nothing and writes down what it is told.
+///
+/// Like a real renderer, it keeps copies of instructions and textures and only reads again what is listed as
+/// changed. If its copy then differs from the original, a change was not listed and rendering fails.
+pub struct RecordingRenderer {
+    info: RendererInfo,
+    lost: Option<String>,
+    destroyed: bool,
+    groups: HashMap<RenderGroupId, Mirror>,
+    textures: HashMap<TextureId, MirroredTexture>,
+    recording: Recording,
+    transform: Matrix,
+}
+
+impl Default for RecordingRenderer {
+    fn default() -> Self {
+        Self {
+            info: RendererInfo {
+                backend: Backend::None,
+                adapter: "recording".to_owned(),
+                skipped: Vec::new(),
+                max_texture_size: 2048,
+            },
+            lost: None,
+            destroyed: false,
+            groups: HashMap::new(),
+            textures: HashMap::new(),
+            recording: Recording::default(),
+            transform: Matrix::IDENTITY,
+        }
+    }
+}
+
+impl RecordingRenderer {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub const fn recording(&self) -> &Recording {
+        &self.recording
+    }
+
+    /// Textures that would be on the GPU.
+    pub fn live_textures(&self) -> usize {
+        self.textures.len()
+    }
+
+    /// Behaves from now on as if the device was lost.
+    pub fn lose(&mut self, reason: &str) {
+        self.lost = Some(reason.to_owned());
+    }
+
+    fn check_usable(&self) -> Result<(), RenderError> {
+        if self.destroyed {
+            return Err(RenderError::Destroyed);
+        }
+        match &self.lost {
+            Some(reason) => Err(RenderError::Lost(reason.clone())),
+            None => Ok(()),
+        }
+    }
+
+    fn release_textures(&mut self, library: &TextureLibrary) {
+        let released = &mut self.recording.released;
+        self.textures.retain(|id, texture| {
+            let keep = library
+                .get(*id)
+                .is_some_and(|source| !source.is_unloaded(texture.seen));
+            if !keep {
+                released.push(*id);
+            }
+            keep
+        });
+    }
+
+    fn upload_texture(
+        &mut self,
+        id: TextureId,
+        library: &TextureLibrary,
+    ) -> Result<(), RenderError> {
+        let Some(source) = library.get(id) else {
+            return Ok(());
+        };
+        let TextureContent::Pixels(pixels) = source.content() else {
+            return Ok(());
+        };
+        let seen = self.textures.get(&id).map(|texture| texture.seen);
+        let uploads = &mut self.recording.uploads;
+        match (source.pending(seen), self.textures.get_mut(&id)) {
+            (Pending::Nothing, _) => {}
+            (Pending::Parts(parts), Some(texture)) => {
+                for (_, region) in parts {
+                    uploads.push(Upload::Region(id, *region));
+                    copy_region(source, region, &mut texture.levels);
+                }
+                texture.seen = source.revision();
+            }
+            _ => {
+                uploads.push(Upload::Texture(id));
+                let texture = MirroredTexture {
+                    seen: source.revision(),
+                    levels: pixels.clone(),
+                };
+                self.textures.insert(id, texture);
+            }
+        }
+        if self
+            .textures
+            .get(&id)
+            .is_none_or(|texture| texture.levels != *pixels)
+        {
+            return Err(incomplete(format!("texture {id:?}")));
+        }
+        Ok(())
+    }
+
+    fn read_group(&mut self, id: RenderGroupId, set: &InstructionSet) -> Result<(), RenderError> {
+        let mirror = self.groups.entry(id).or_default();
+        match set.pending(mirror.seen) {
+            PendingChanges::Nothing => {}
+            PendingChanges::Changes(changes) => {
+                mirror.apply(set, changes);
+                self.recording.changed_elements += changes.elements.len();
+                self.recording.changed_nodes += changes.nodes.len();
+            }
+            PendingChanges::Everything => {
+                *mirror = Mirror::read(set);
+                self.recording.full_reads.push(id);
+            }
+        }
+        if !mirror.is_complete(set) {
+            return Err(incomplete(format!("render group {id:?}")));
+        }
+        Ok(())
+    }
+
+    fn draw_group(
+        &mut self,
+        id: RenderGroupId,
+        frame: &RenderFrame<'_>,
+        parents: &mut Vec<RenderGroupId>,
+    ) -> Result<(), RenderError> {
+        let Some(group) = frame.groups.get(id) else {
+            return Err(RenderError::Gpu(format!("there is no render group {id:?}")));
+        };
+        if parents.contains(&id) {
+            return Err(RenderError::Gpu(format!("{id:?} contains itself")));
+        }
+        parents.push(id);
+        let set = &group.instructions;
+        self.read_group(id, set)?;
+        self.recording.steps.push(Step::BeginGroup(id));
+        let mut open = Vec::new();
+        for instruction in set.instructions() {
+            match instruction {
+                Instruction::Elements(range) => {
+                    for index in range.clone() {
+                        if let Some(element) = set.element(index) {
+                            self.draw_element(&element, group, &open, set, frame.textures)?;
+                        }
+                    }
+                }
+                Instruction::Custom(index) => {
+                    if let Some(custom) = set.customs().get(*index as usize)
+                        && let Some(state) = set.nodes().get(custom.slot.index())
+                    {
+                        self.recording.steps.push(Step::Custom {
+                            node: state.node,
+                            key: custom.key,
+                            pipe: custom.pipe,
+                            blend: custom.blend,
+                            payload: custom.payload.clone(),
+                        });
+                    }
+                }
+                Instruction::Group(inner) => self.draw_group(*inner, frame, parents)?,
+                Instruction::Begin(index) => {
+                    open.push(*index);
+                    if let Some(section) = set.section(*index)
+                        && let Some(state) = set.nodes().get(section.slot.index())
+                    {
+                        self.recording.steps.push(Step::BeginSection {
+                            node: state.node,
+                            kind: section.kind.clone(),
+                            bounds: section.bounds.clone(),
+                            mask_bounds: section.mask_bounds.clone(),
+                        });
+                    }
+                }
+                Instruction::MaskReady(index) => {
+                    if open.last() != Some(index) {
+                        return Err(RenderError::Gpu("a mask is not nested properly".into()));
+                    }
+                    self.recording.steps.push(Step::MaskReady);
+                }
+                Instruction::End(index) => {
+                    if open.pop() != Some(*index) {
+                        return Err(RenderError::Gpu("a section is not nested properly".into()));
+                    }
+                    let alpha = set
+                        .section(*index)
+                        .and_then(|section| set.nodes().get(section.slot.index()))
+                        .map_or(1.0, |state| state.alpha);
+                    self.recording.steps.push(Step::EndSection {
+                        alpha: alpha * group_alpha(group),
+                    });
+                }
+            }
+        }
+        if !open.is_empty() {
+            return Err(RenderError::Gpu("a section was not ended".into()));
+        }
+        self.recording.steps.push(Step::EndGroup);
+        parents.pop();
+        Ok(())
+    }
+
+    fn draw_element(
+        &mut self,
+        element: &ElementRef<'_>,
+        group: &RenderGroup,
+        open: &[SectionIndex],
+        set: &InstructionSet,
+        textures: &TextureLibrary,
+    ) -> Result<(), RenderError> {
+        if let Some(texture) = element.texture {
+            if !textures.contains(texture) {
+                self.recording.skipped_elements += 1;
+                return Ok(());
+            }
+            self.upload_texture(texture, textures)?;
+        }
+        let isolated = open
+            .iter()
+            .filter_map(|index| set.section(*index))
+            .any(|section| {
+                section.slot == element.slot && matches!(section.kind, SectionKind::Isolated { .. })
+            });
+        let alpha = if isolated {
+            1.0
+        } else {
+            element.node.alpha * group_alpha(group)
+        };
+        // Without the transforms of cached groups, in which the texture would be drawn.
+        let mut transform = Matrix::IDENTITY;
+        if group.cache.is_none() {
+            transform = self.transform;
+            transform.append(&group.transform);
+        }
+        transform.append(&element.node.transform);
+        let mut stored = StoredElement::new(element);
+        for [x, y] in &mut stored.positions {
+            let point = transform.apply(Point::new(*x, *y));
+            (*x, *y) = (point.x, point.y);
+        }
+        for color in &mut stored.colors {
+            for (channel, tint) in element.node.tint.iter().enumerate() {
+                let group_tint = if group.cache.is_some() {
+                    255
+                } else {
+                    group.tint[channel]
+                };
+                color[channel] *= f32::from(*tint) / 255.0 * f32::from(group_tint) / 255.0;
+            }
+            color[3] *= alpha;
+        }
+        self.recording.steps.push(Step::Element(DrawnElement {
+            node: element.node.node,
+            key: stored.key,
+            positions: stored.positions,
+            uvs: stored.uvs,
+            indices: stored.indices,
+            colors: stored.colors,
+            texture: stored.texture,
+            blend: stored.blend,
+            material: stored.material,
+            extras: stored.extras,
+        }));
+        Ok(())
+    }
+}
+
+const fn group_alpha(group: &RenderGroup) -> f32 {
+    if group.cache.is_some() {
+        1.0
+    } else {
+        group.alpha
+    }
+}
+
+fn read_elements(set: &InstructionSet) -> Vec<StoredElement> {
+    (0..set.element_count() as u32)
+        .filter_map(|index| set.element(index))
+        .map(|element| StoredElement::new(&element))
+        .collect()
+}
+
+fn copy_region(source: &TextureSource, region: &TextureRegion, levels: &mut [Vec<u8>]) {
+    let descriptor = source.descriptor();
+    let block = descriptor.format.block_size();
+    let (width, height) = descriptor.level_size(region.mip_level);
+    let stride = width.div_ceil(block.width) as usize * block.bytes;
+    let layer = stride * height.div_ceil(block.height) as usize * region.layer as usize;
+    let start = layer
+        + (region.y / block.height) as usize * stride
+        + (region.x / block.width) as usize * block.bytes;
+    let Some(level) = levels.get_mut(region.mip_level as usize) else {
+        return;
+    };
+    for (index, row) in source.rows(region).enumerate() {
+        let first = start + index * stride;
+        if let Some(target) = level.get_mut(first..first + row.len()) {
+            target.copy_from_slice(row);
+        }
+    }
+}
+
+fn incomplete(what: String) -> RenderError {
+    RenderError::Gpu(format!("not all changes of {what} were listed"))
+}
+
+impl Renderer for RecordingRenderer {
+    fn info(&self) -> &RendererInfo {
+        &self.info
+    }
+
+    fn lost(&self) -> Option<String> {
+        self.lost.clone()
+    }
+
+    fn render(
+        &mut self,
+        frame: &mut RenderFrame<'_>,
+        options: &RenderOptions,
+    ) -> Result<(), RenderError> {
+        self.check_usable()?;
+        if let RenderTarget::Texture { id, .. } = options.target {
+            let source = frame.textures.get(id);
+            if !source.is_some_and(|source| *source.content() == TextureContent::Gpu) {
+                return Err(RenderError::Target(id));
+            }
+        }
+        self.recording = Recording::default();
+        self.transform = options.transform;
+        self.release_textures(frame.textures);
+        self.groups.retain(|id, _| frame.groups.contains(*id));
+        self.draw_group(frame.root, frame, &mut Vec::new())
+    }
+
+    fn upload(&mut self, frame: &mut RenderFrame<'_>) -> Result<(), RenderError> {
+        self.check_usable()?;
+        self.recording = Recording::default();
+        for (_, group) in frame.groups.iter() {
+            let set = &group.instructions;
+            let elements = (0..set.element_count() as u32).filter_map(|index| set.element(index));
+            for texture in elements.filter_map(|element| element.texture) {
+                self.upload_texture(texture, frame.textures)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Returns an image filled with the clear color.
+    fn capture<'a>(
+        &'a mut self,
+        frame: &mut RenderFrame<'_>,
+        options: &CaptureOptions,
+    ) -> LocalFuture<'a, Result<CapturedImage, RenderError>> {
+        let result = self.capture_now(frame, options);
+        Box::pin(std::future::ready(result))
+    }
+
+    fn destroy(&mut self) {
+        self.destroyed = true;
+        self.groups.clear();
+        self.textures.clear();
+        self.recording = Recording::default();
+    }
+}
+
+impl RecordingRenderer {
+    fn capture_now(
+        &mut self,
+        frame: &mut RenderFrame<'_>,
+        options: &CaptureOptions,
+    ) -> Result<CapturedImage, RenderError> {
+        self.check_usable()?;
+        let CaptureOptions {
+            width,
+            height,
+            clear,
+            transform,
+            timeout,
+            ..
+        } = *options;
+        let limit = self.info.max_texture_size;
+        if !(1..=limit).contains(&width) || !(1..=limit).contains(&height) {
+            return Err(RenderError::Size { width, height });
+        }
+        if timeout == Duration::ZERO {
+            return Err(RenderError::Timeout(timeout));
+        }
+        let options = RenderOptions {
+            transform,
+            ..RenderOptions::default()
+        };
+        self.render(frame, &options)?;
+        let [red, green, blue, alpha] = clear;
+        let pixel = [red * alpha, green * alpha, blue * alpha, alpha]
+            .map(|value| (value * 255.0).round() as u8);
+        Ok(CapturedImage {
+            width,
+            height,
+            pixels: pixel.repeat(width as usize * height as usize),
+        })
+    }
+}
