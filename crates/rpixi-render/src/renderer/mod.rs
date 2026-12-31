@@ -766,12 +766,14 @@ impl WgpuRenderer {
 }
 
 /// Targets hold premultiplied colors, and the interface has straight ones.
-fn clear_color([red, green, blue, alpha]: [f32; 4]) -> wgpu::Color {
-    let alpha = f64::from(alpha);
+fn clear_color(color: [f32; 4]) -> wgpu::Color {
+    // wgpu panics in the browser if a number is not finite.
+    let finite = |value: f32| if value.is_finite() { value.into() } else { 0.0 };
+    let [red, green, blue, alpha]: [f64; 4] = color.map(finite);
     wgpu::Color {
-        r: f64::from(red) * alpha,
-        g: f64::from(green) * alpha,
-        b: f64::from(blue) * alpha,
+        r: red * alpha,
+        g: green * alpha,
+        b: blue * alpha,
         a: alpha,
     }
 }

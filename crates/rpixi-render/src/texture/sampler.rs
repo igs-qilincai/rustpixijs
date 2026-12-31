@@ -25,8 +25,16 @@ impl Key {
         } else {
             [style.mag_filter, style.min_filter, style.mipmap_filter]
         };
-        let min = style.lod_min_clamp.max(0.0);
-        let max = style.lod_max_clamp.max(min);
+        // No texture has more levels. In the browser, wgpu panics if a number is not finite.
+        let limited = |lod: f32| {
+            if lod.is_nan() {
+                0.0
+            } else {
+                lod.clamp(0.0, 32.0)
+            }
+        };
+        let min = limited(style.lod_min_clamp);
+        let max = limited(style.lod_max_clamp).max(min);
         Self {
             wrap: style.wrap,
             filters,
@@ -112,5 +120,13 @@ mod tests {
         assert_eq!(descriptor.mipmap_filter, wgpu::MipmapFilterMode::Linear);
         assert_eq!(descriptor.lod_min_clamp, 0.0);
         assert_eq!(descriptor.lod_max_clamp, 0.0);
+        let style = SamplerStyle {
+            lod_min_clamp: f32::NEG_INFINITY,
+            lod_max_clamp: f32::INFINITY,
+            ..style
+        };
+        let descriptor = super::descriptor(&Key::new(&style));
+        assert_eq!(descriptor.lod_min_clamp, 0.0);
+        assert_eq!(descriptor.lod_max_clamp, 32.0);
     }
 }

@@ -97,7 +97,9 @@ impl PipelineKey {
         self.depth_write = state.depth_write;
         self.culling = state.culling;
         self.clockwise = state.clockwise_front_face;
-        self.polygon_offset = state.polygon_offset.to_bits();
+        // In the browser, wgpu panics if it is not finite.
+        let offset = Some(state.polygon_offset).filter(|offset| offset.is_finite());
+        self.polygon_offset = offset.unwrap_or_default().to_bits();
     }
 }
 
