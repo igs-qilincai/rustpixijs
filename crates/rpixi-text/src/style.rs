@@ -23,6 +23,7 @@ pub enum WhiteSpace {
     PreLine,
 }
 
+#[cfg(feature = "text")]
 impl WhiteSpace {
     pub(crate) fn collapses_spaces(self) -> bool {
         self != Self::Pre

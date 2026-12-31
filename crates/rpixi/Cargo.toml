@@ -9,9 +9,13 @@ publish.workspace = true
 workspace = true
 
 [features]
-default = ["webgpu", "webgl"]
+default = ["webgpu", "webgl", "text", "bitmap-text"]
 webgpu = ["rpixi-render/webgpu"]
 webgl = ["rpixi-render/webgl"]
+# Text in fonts loaded at run time, about 500 KB of a gzipped WASM build.
+text = ["rpixi-text/text"]
+# Text in fonts prepared as images.
+bitmap-text = ["rpixi-text/bitmap-text"]
 
 [dependencies]
 image = { workspace = true, features = ["jpeg", "webp"] }

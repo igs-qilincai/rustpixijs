@@ -25,7 +25,7 @@ rpixi = { path = "crates/rpixi", default-features = false }
 rpixi-core = { path = "crates/rpixi-core" }
 rpixi-render = { path = "crates/rpixi-render", default-features = false }
 rpixi-spine = { path = "crates/rpixi-spine" }
-rpixi-text = { path = "crates/rpixi-text" }
+rpixi-text = { path = "crates/rpixi-text", default-features = false }
 
 bytemuck = { version = "=1.25.2", features = ["derive"] }
 image = { version = "=0.25.10", default-features = false, features = ["png"] }
@@ -44,6 +44,7 @@ console_log = "=1.1.0"
 js-sys = "=0.3.108"
 wasm-bindgen = "=0.2.131"
 wasm-bindgen-futures = "=0.4.81"
+wasm-bindgen-test = "=0.3.81"
 web-sys = "=0.3.108"
 
 # For measuring the size of the WASM build.
