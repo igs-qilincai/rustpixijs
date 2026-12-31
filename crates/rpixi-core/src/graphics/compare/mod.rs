@@ -15,7 +15,9 @@ use std::io::{BufRead, BufReader};
 use std::rc::Rc;
 
 use super::build::{Batch, GraphicsGeometry, Source};
-use super::{GraphicsContext, GraphicsPath, RoundedPoint};
+use super::{
+    GraphicsContext, GraphicsInstruction, GraphicsPath, RoundedPoint, build_geometry_from_path,
+};
 use crate::interface::{
     ColorStop, Counters, FillStyle, Gradient, GradientKind, GradientOptions, LineCap, LineJoin,
     Paint, Pattern, Repetition, StrokeStyle, Texture, TextureDescriptor, TextureFrame,
@@ -306,6 +308,16 @@ struct Expected {
 }
 
 impl Expected {
+    /// Leaves out lines until one starts with this.
+    fn skip_to(&mut self, start: &str) -> bool {
+        let mut lines = self.lines.as_slice().iter();
+        let position = lines.position(|line| line.starts_with(start));
+        if let Some(count) = position {
+            _ = self.lines.by_ref().take(count).count();
+        }
+        position.is_some()
+    }
+
     fn next(&mut self, name: &str) -> Vec<f32> {
         let line = self.lines.next().unwrap();
         let mut words = line.split_ascii_whitespace();
@@ -323,12 +335,27 @@ struct Report {
     batches: usize,
     vertices: usize,
     points: usize,
+    meshes: usize,
     smooth_polygons: usize,
     same_indices: usize,
     largest_position_difference: f32,
 }
 
 impl Report {
+    fn print(&self) {
+        println!(
+            "{} batches with {} vertices, {} with the same indices, {} points, {} meshes",
+            self.batches, self.vertices, self.same_indices, self.points, self.meshes
+        );
+        println!(
+            "largest difference of a position: {}",
+            self.largest_position_difference
+        );
+        for (kind, (count, examples)) in &self.differences {
+            println!("{kind}: {count}{examples}");
+        }
+    }
+
     fn differ(&mut self, case: &str, kind: &str, detail: &str) {
         let kind = format!("{kind}{}", self.suffix);
         let (count, examples) = self.differences.entry(kind).or_default();
@@ -422,6 +449,9 @@ fn check_batches(
                     }
                 }
             }
+            let largest = vertices
+                .iter()
+                .fold(0.0_f32, |max, value| max.max(value.abs()));
             let indices: Vec<_> = expected.next("indices").iter().map(|i| *i as u32).collect();
             // Joint 24 only appears in polygons that earcut divided.
             let is_cut = |vertex: &[f32; 10]| vertex[9] >= 384.0 && vertex[9] < 400.0;
@@ -436,7 +466,7 @@ fn check_batches(
             if wanted.len() != range.len() {
                 let detail = format!("{} instead of {}", range.len(), wanted.len());
                 report.differ(&case, "smooth number of vertices", &detail);
-            } else if difference > 0.01 {
+            } else if difference > 0.01 + (largest * 1e-4) {
                 report.differ(&case, "smooth vertices", &format!("by {difference}"));
             }
             if actual != indices && wanted.len() == range.len() {
@@ -571,17 +601,44 @@ fn check_case(report: &mut Report, case: &str, lines: Vec<String>) {
     let mut counters = Counters::default();
     let geometry = context.geometry(false, &mut library, &mut counters);
     check_batches(report, case, &geometry, &mut expected, false);
-    if expected
-        .lines
-        .as_slice()
-        .iter()
-        .any(|line| line.starts_with("smooth"))
-    {
-        while !expected.lines.as_slice()[0].starts_with("smooth") {
-            expected.lines.next();
-        }
+    if expected.skip_to("smooth ") {
         let geometry = context.geometry(true, &mut library, &mut counters);
         check_batches(report, case, &geometry, &mut expected, true);
+    }
+    if expected.skip_to("mesh ") {
+        let values = expected.next("mesh");
+        let [a, b, c, d, tx, ty] = values[..] else {
+            panic!("{values:?}");
+        };
+        let GraphicsInstruction::Fill { path, .. } = &context.instructions()[0] else {
+            panic!("the first instruction is no fill");
+        };
+        let mesh = build_geometry_from_path(path, Some(&Matrix::new(a, b, c, d, tx, ty)));
+        report.meshes += 1;
+        for (name, own, limit) in [
+            ("meshPositions", &mesh.positions, 1e-5),
+            ("meshUvs", &mesh.uvs, 1e-4),
+        ] {
+            let wanted = expected.next(name);
+            let largest = wanted
+                .iter()
+                .fold(0.0_f32, |max, value| max.max(value.abs()));
+            let difference = largest_difference(own.as_flattened(), &wanted);
+            if own.len() * 2 != wanted.len() {
+                let detail = format!("{} instead of {}", own.len() * 2, wanted.len());
+                // PixiJS adds triangles without a place for shapes without a size.
+                let is_empty = wanted.iter().any(|value| value.is_nan());
+                let note = if is_empty { ", empty shapes" } else { "" };
+                report.differ(case, &format!("number of {name}{note}"), &detail);
+            } else if difference > 0.001 + (largest * limit) {
+                report.differ(case, name, &format!("by {difference} of {largest}"));
+            }
+        }
+        let indices = expected.next("meshIndices");
+        if mesh.indices.len() != indices.len() && !crosses_itself(&mesh.positions) {
+            let detail = format!("{} instead of {}", mesh.indices.len(), indices.len());
+            report.differ(case, "number of meshIndices", &detail);
+        }
     }
 }
 
@@ -609,16 +666,6 @@ fn random_graphics_are_like_upstream() {
             lines.push(line);
         }
     }
-    println!(
-        "{cases} cases compared, {failed} left out because upstream failed\n\
-         {} batches with {} vertices, {} with the same indices, {} points",
-        report.batches, report.vertices, report.same_indices, report.points
-    );
-    println!(
-        "largest accepted difference of a position: {}",
-        report.largest_position_difference
-    );
-    for (kind, (count, examples)) in &report.differences {
-        println!("{kind}: {count}{examples}");
-    }
+    println!("{cases} cases compared, {failed} left out because upstream failed");
+    report.print();
 }

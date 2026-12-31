@@ -113,6 +113,34 @@ function drawGradient(options) {
     return [a, b, c, d, tx, ty, width, height, toBase64(data)];
 }
 
+/** Runs in the page. Returns what PixiJS makes of a document in the format of upstream.mjs. */
+function describeDocument(text) {
+    const context = new PIXI.GraphicsContext();
+    const graphics = { batches: [], geometryData: { vertices: [], uvs: [], indices: [] } };
+    try {
+        context.svg(text);
+        PIXI.buildContextBatches(context, graphics);
+    }
+    catch (error) {
+        return `failed ${error.message}`;
+    }
+    const { minX, minY, maxX, maxY } = context.bounds;
+    const { vertices, uvs, indices } = graphics.geometryData;
+    const lines = [`bounds ${[minX, minY, maxX, maxY].join(' ')}`, `batches ${graphics.batches.length}`];
+    for (const batch of graphics.batches) {
+        const { attributeOffset: first, attributeSize, indexOffset, indexSize } = batch;
+        const corners = (list) => Array.from(list.slice(first * 2, (first + attributeSize) * 2)).join(' ');
+        const triangles = indices.slice(indexOffset, indexOffset + indexSize);
+        lines.push(
+            `batch 0 ${batch.baseColor} ${batch.alpha}`,
+            `positions ${corners(vertices)}`,
+            `uvs ${corners(uvs)}`,
+            `indices ${triangles.map((index) => index - first).join(' ')}`,
+        );
+    }
+    return lines.join('\n');
+}
+
 function toBase64(data) {
     let text = '';
     for (let start = 0; start < data.length; start += 8192) {
@@ -161,7 +189,7 @@ mkdirSync(output, { recursive: true });
 const chrome = await Chrome.launch();
 try {
     const page = await chrome.newPage();
-    await page.evaluate(`${readFileSync(library, 'utf8')};${drawDocument};${drawGradient};${toBase64};0`);
+    await page.evaluate(`${readFileSync(library, 'utf8')};${drawDocument};${drawGradient};${describeDocument};${toBase64};0`);
     const call = (name, values) => page.evaluate(`${name}(${values.map((v) => JSON.stringify(v) ?? 'undefined')})`);
     const save = (name, pixels) => writeFileSync(join(output, name), Buffer.from(pixels, 'base64'));
 
@@ -170,6 +198,7 @@ try {
         const values = await call('drawDocument', [text, ...size]);
         save(`${name}.rgba`, values.pop());
         writeFileSync(join(output, `${name}.svg`), text);
+        writeFileSync(join(output, `${name}.upstream`), await call('describeDocument', [text]));
         lines.push([name, ...values].join(' '));
     }
     writeFileSync(join(output, 'documents.txt'), lines.join('\n'));

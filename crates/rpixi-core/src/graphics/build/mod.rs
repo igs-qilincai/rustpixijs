@@ -594,6 +594,10 @@ pub fn build_geometry_from_path(
     let mut scratch = SCRATCH.take();
     let shapes = path.shapes();
     for shape in shapes.shapes() {
+        // As upstream, the matrix also changes for the shapes that follow.
+        if let (Some(matrix), Some(transform)) = (&mut matrix, &shape.transform) {
+            *matrix = Affine::from(transform).inverse().then(matrix);
+        }
         scratch.points.clear();
         if !outline(shapes, &shape.shape, &mut scratch.points) {
             continue;
@@ -601,14 +605,8 @@ pub fn build_geometry_from_path(
         transform(&mut scratch.points, shape.transform.as_ref());
         let first = out.positions.len();
         triangulate(&shape.shape, &mut scratch, &mut out);
-        match &mut matrix {
-            Some(matrix) => {
-                // As upstream, the matrix also changes for the shapes that follow.
-                if let Some(transform) = &shape.transform {
-                    *matrix = Affine::from(transform).inverse().then(matrix);
-                }
-                geometry.uvs.extend(uvs(&out.positions[first..], matrix));
-            }
+        match &matrix {
+            Some(matrix) => geometry.uvs.extend(uvs(&out.positions[first..], matrix)),
             None => geometry.uvs.resize(out.positions.len(), [0.0; 2]),
         }
     }

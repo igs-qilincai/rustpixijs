@@ -10,6 +10,7 @@
 
 use std::path::{Path, PathBuf};
 
+use super::{Expected, Report, check_batches, largest_difference};
 use crate::graphics::build::{GraphicsGeometry, Source};
 use crate::graphics::{GraphicsContext, SvgDocument, gradient};
 use crate::interface::{
@@ -253,6 +254,46 @@ fn documents_look_like_in_chrome() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+#[ignore = "needs the output of browser.mjs"]
+fn documents_are_turned_into_graphics_like_upstream() {
+    let directory = directory();
+    let list = std::fs::read_to_string(directory.join("documents.txt")).unwrap();
+    let mut report = Report::default();
+    let mut failures = 0;
+    for line in list.lines() {
+        let name = line.split(' ').next().unwrap();
+        let text = std::fs::read_to_string(directory.join(format!("{name}.svg"))).unwrap();
+        let wanted = std::fs::read_to_string(directory.join(format!("{name}.upstream"))).unwrap();
+        let context = GraphicsContext::new();
+        let result = context.svg(&text);
+        if let Some(reason) = wanted.strip_prefix("failed") {
+            println!("{name}: {result:?}, upstream:{reason}");
+            failures += 1;
+            continue;
+        }
+        if let Err(error) = result {
+            report.differ(name, "error", &error.to_string());
+            continue;
+        }
+        let lines: Vec<_> = wanted.lines().map(str::to_owned).collect();
+        let mut expected = Expected {
+            lines: lines.into_iter(),
+        };
+        let bounds = context.bounds();
+        let own = [bounds.min_x, bounds.min_y, bounds.max_x, bounds.max_y];
+        let wanted = expected.next("bounds");
+        if largest_difference(&own, &wanted) > 0.01 {
+            report.differ(name, "bounds", &format!("{own:?} instead of {wanted:?}"));
+        }
+        let mut counters = Counters::default();
+        let geometry = context.geometry(false, &mut TextureLibrary::default(), &mut counters);
+        check_batches(&mut report, name, &geometry, &mut expected, false);
+    }
+    println!("upstream failed {failures} times");
+    report.print();
 }
 
 #[test]

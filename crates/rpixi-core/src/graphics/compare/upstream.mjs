@@ -282,6 +282,15 @@ for (let index = 0; index < Number(count); index++) {
         write('hits', ...points.map(([x, y]) => flag(context.containsPoint({ x, y }))));
         writeBatches('batches', graphics.batches, graphics.geometryData);
         if (hasSmooth) writeBatches('smooth', smooth, null);
+        else if (context.instructions[0]?.action === 'fill') {
+            const values = matrix();
+            const { path } = context.instructions[0].data;
+            const mesh = PIXI.buildGeometryFromPath({ path, textureMatrix: toMatrix(values) });
+            write('mesh', ...values);
+            write('meshPositions', ...list(mesh.positions));
+            write('meshUvs', ...list(mesh.uvs));
+            write('meshIndices', ...mesh.indices);
+        }
     }
     catch (error) {
         const reason = String(error.message).split('\n')[0];
