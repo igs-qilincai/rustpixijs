@@ -19,6 +19,9 @@ pub type LayerOrder = Rc<dyn Fn(&Scene, NodeId, NodeId) -> Ordering>;
 ///
 /// Those nodes still get transform, tint, alpha and visibility from their parents, but not their masks and filters.
 /// They need a parent to be drawn, and removing them from it also takes them out of the layer.
+///
+/// As in PixiJS, only the place of the layer in the scene counts. Its nodes are drawn even if the layer itself is hidden,
+/// but not if something around it is, and it cannot be a render group or be cached.
 #[derive(Default)]
 pub struct RenderLayer {
     children: Children,
@@ -111,7 +114,7 @@ impl Scene {
     /// Draws a node on top of the others in a layer instead of at its own place, and takes it out of another layer.
     pub fn attach_to_layer(&mut self, layer: NodeId, node: NodeId) -> Result<(), SceneError> {
         self.node(node)?;
-        if !matches!(self.node(layer)?.kind, NodeKind::RenderLayer(_)) {
+        if !self.node(layer)?.is_layer() {
             return Err(SceneError::NoChildrenAllowed(layer));
         }
         if self.layer_of(node) == Some(layer) {

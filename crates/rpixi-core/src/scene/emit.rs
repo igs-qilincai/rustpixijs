@@ -528,7 +528,7 @@ impl<'a> Emitter<'a> {
             sections: 0,
             inserted: HashSet::new(),
         };
-        if matches!(node.kind, NodeKind::RenderLayer(_)) {
+        if node.is_layer() {
             // As in PixiJS, its masks and filters do nothing.
             self.open.push(Open {
                 stage: Stage::Layer,

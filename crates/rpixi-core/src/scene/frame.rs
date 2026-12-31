@@ -41,7 +41,13 @@ impl Scene {
         let mut report = std::mem::take(&mut self.pending);
         self.frame = None;
         self.run_callbacks(input);
-        if let Err(error) = self.set_render_group(input.root, true) {
+        if let Some(last) = self.root.filter(|last| *last != input.root)
+            && self.nodes.get(last).is_some_and(Node::is_layer)
+        {
+            // Layers only have a render group while they are the root.
+            _ = self.change_render_group(last, false);
+        }
+        if let Err(error) = self.change_render_group(input.root, true) {
             report.errors.push(FrameError {
                 node: None,
                 kind: error.into(),

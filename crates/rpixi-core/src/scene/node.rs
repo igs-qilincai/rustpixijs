@@ -358,6 +358,16 @@ impl Node {
         self.flags.intersection(RELEVANT).bits() == DISPLAYED.bits()
     }
 
+    pub const fn is_layer(&self) -> bool {
+        matches!(self.kind, NodeKind::RenderLayer(_))
+    }
+
+    /// Whether everything below the node or in it can be drawn. As in PixiJS, a layer that is hidden itself does not hide
+    /// its nodes.
+    pub const fn shows_content(&self) -> bool {
+        self.is_displayed() || self.is_layer() && !self.has(Flags::PLACED_HIDDEN)
+    }
+
     /// Whether it counts for bounds. As in PixiJS, nodes that are culled or not renderable do.
     pub const fn is_visible(&self) -> bool {
         self.has(Flags::VISIBLE) && !self.has(Flags::PLACED_HIDDEN)

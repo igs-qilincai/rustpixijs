@@ -136,9 +136,9 @@ Every deviation is listed here and confirmed in review.
 ## Depth of the scene
 
 - **Upstream:** has no limit. Drawing about 5,100 nested containers overflows the stack of JavaScript.
-- **rpixi:** at most 8,192 levels can be below a node, and at most 256 of them can be render groups, masks or views
-  other than sprites and graphics, because those need the stack. More returns `SceneError::TooDeep` and changes
-  nothing.
+- **rpixi:** at most 8,192 levels can be below a node, and at most 256 of them can be render groups, masks, nodes with
+  a mask, or views other than sprites and graphics, because those need the stack. More returns `SceneError::TooDeep`
+  and changes nothing.
 - **Example:** a rope of 1,000 containers, each a child of the one before, works in both.
 - **Ported test:** none covers this. The tests in `crates/rpixi-core/tests/scene/frames.rs` do.
 
@@ -186,6 +186,16 @@ Every deviation is listed here and confirmed in review.
 - **Ported test:** the cases with `skipUpdate = true` in `getGlobalAlpha.test.ts`, `getGlobalTint.test.ts` and
   `getGlobalPosition.test.ts` expect these values.
 
+## Tint and alpha from a former parent
+
+- **Upstream:** if a render group ends, or a node leaves its parent and is the root of a frame, what was drawn there
+  keeps the tint and the alpha that it had before, until something sets them again (`updateColorBlendVisibility` in
+  `src/scene/container/utils/updateRenderGroupTransforms.ts` only looks at nodes that are marked).
+- **rpixi:** every frame has the present values.
+- **Example:** a container with the alpha 0.5 is a render group and contains a sprite. After `disableRenderGroup()`,
+  the sprite still has the alpha 0.5. Upstream draws it with 1.
+- **Ported test:** none covers this. The tests in `crates/rpixi-core/tests/scene/random.rs` do.
+
 ## Bounds of nothing
 
 - **Upstream:** nodes without content have bounds from (0, 0) to (0, 0).
@@ -194,13 +204,44 @@ Every deviation is listed here and confirmed in review.
 - **Example:** a container without children.
 - **Ported test:** all cases that expect such bounds check both.
 
-## Hidden render layers
+## Render layers as masks or in other layers
 
-- **Upstream:** a layer that is hidden, culled or used as a mask still draws its nodes, because only its place in the
-  list of children counts (`collectRenderables` in `src/scene/layers/RenderLayer.ts`).
-- **rpixi:** hides them with the layer, as for any other node. A layer that is used as a mask masks with nothing.
-- **Example:** `layer.visible = false` hides what is in the layer.
-- **Ported test:** none covers this. No scene and no example of PixiJS hides a layer.
+- **Upstream:** a layer that is used as a mask or is attached to another layer also draws its nodes at its own place.
+  The mask or the other layer draws them even if something around the layer is hidden (`collectRenderables` in
+  `src/scene/layers/RenderLayer.ts` checks neither).
+- **rpixi:** draws them only in the mask or in the other layer, and not if something around the layer is hidden, as for
+  any other node.
+- **Example:** a sprite with the alpha 0.5 in a layer that is attached to another one looks as it does without layers.
+  Upstream draws it twice.
+- **Ported test:** none covers this, and no scene and no example of PixiJS uses layers in this way. The tests in
+  `crates/rpixi-core/tests/scene/layers.rs` do.
+
+## Fast global bounds of hidden nodes in layers
+
+- **Upstream:** `getFastGlobalBounds` counts a node in a layer that is not drawn because something around the node is
+  hidden (`src/scene/container/container-mixins/getFastGlobalBoundsMixin.ts`).
+- **rpixi:** only what was drawn counts.
+- **Example:** the bounds of a layer are empty if everything in it is hidden with its parents.
+- **Ported test:** none covers this. The tests in `crates/rpixi-core/tests/scene/layers.rs` do.
+
+## Stencil masks outside of a render group
+
+- **Upstream:** if a node in a render group, or the group itself, has a mask outside of it, the transform of the group
+  applies to the mask as well, because the mask is among the instructions of the group (`StencilMaskPipe.ts` in
+  `src/rendering/mask/stencil`). Sprites as alpha masks are at the right place.
+- **rpixi:** all masks are at their own place.
+- **Example:** a render group at x = 100 has a `Graphics` beside it as its mask, which is at x = 100, too. Upstream
+  masks at x = 200.
+- **Ported test:** none covers this. The tests in `crates/rpixi-core/tests/scene/masks.rs` do.
+
+## Masks below a sprite that is a mask
+
+- **Upstream:** they mask with nothing if they are no sprites themselves, because `AlphaMask` sets `renderable` of the
+  sprite around them to `false` (`src/rendering/mask/alpha/AlphaMask.ts`).
+- **rpixi:** they mask as anywhere else.
+- **Example:** a sprite is the mask of one node, and a `Graphics` that is a child of the sprite is the mask of another
+  one. Upstream hides the other node.
+- **Ported test:** none covers this. The tests in `crates/rpixi-core/tests/scene/masks.rs` do.
 
 ## Tint and alpha of views that are render groups
 

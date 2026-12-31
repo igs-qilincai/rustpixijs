@@ -233,14 +233,26 @@ impl Scene {
         }
     }
 
-    /// Gives a node its own instructions, or merges them with those of the parent.
+    /// Gives a node its own instructions, or merges them with those of the parent. As in PixiJS, a
+    /// [`RenderLayer`](super::RenderLayer) is drawn as if it had none, so this does nothing for it.
     pub fn set_render_group(&mut self, node: NodeId, enabled: bool) -> Result<(), SceneError> {
+        if self.node(node)?.is_layer() {
+            return Ok(());
+        }
+        self.change_render_group(node, enabled)
+    }
+
+    pub(super) fn change_render_group(
+        &mut self,
+        node: NodeId,
+        enabled: bool,
+    ) -> Result<(), SceneError> {
         let current = self.node(node)?;
         if self.group_id(current).is_some() == enabled {
             return Ok(());
         }
         if enabled {
-            self.reserve_group_depth(node)?;
+            self.reserve_nesting(node)?;
         } else {
             self.heights_exact = false;
         }
@@ -513,7 +525,7 @@ impl Scene {
         let node = self.nodes.get_mut(id)?;
 
         let was_shown = node.has(Flags::SHOWN);
-        let shown = around.shown && node.is_displayed();
+        let shown = around.shown && node.shows_content();
         if !shown {
             if was_shown {
                 node.flags.remove(Flags::SHOWN);
@@ -764,7 +776,7 @@ impl Scene {
                     // The view around it has no say.
                     owner.has(Flags::VISIBLE)
                 } else {
-                    owner.is_displayed()
+                    owner.shows_content()
                 };
                 outer = State {
                     transform: owner.local,

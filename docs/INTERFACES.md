@@ -149,7 +149,7 @@ Nothing panics. Everything in this table is reported in `FrameReport::errors` or
 | Lengths or indices that do not fit | The element is left out |
 | A node that is no child, or a child inserted twice | Ignored |
 | A node inside of itself, also through masks | `SceneError::Cycle`, the scene stays as it is |
-| Too many levels | `SceneError::TooDeep`, the scene stays as it is. `MAX_DEPTH` limits all of them, `MAX_NESTED` render groups, masks and views other than sprites and graphics |
+| Too many levels | `SceneError::TooDeep`, the scene stays as it is. `MAX_DEPTH` limits all of them, `MAX_NESTED` render groups, masks, nodes with a mask, and views other than sprites and graphics |
 | A child for a `RenderLayer`, or a layer that is none | `SceneError::NoChildrenAllowed`, the scene stays as it is |
 | A child for a view that does not expect any | Drawn after the view, with one warning in the log |
 | Transforms with NaN or infinity | Passed on as they are |
@@ -270,8 +270,9 @@ application. Of culling, it has the `culled` flag of each node, but nothing sets
    `node tests/visual/run.mjs test --release -p rpixi-core --test scene_speed -- --include-ignored`.
 3. **Masks of another render group** are drawn in the right place, with transform, tint and alpha relative to the group
    of the node that uses them. The same goes for nodes in layers.
-4. **`SceneError::TooDeep`** limits the nesting, so that no scene overflows the 1 MB stack of a browser. Renderers need
-   the stack only for nested render groups, and there are at most `MAX_NESTED` of them.
+4. **`SceneError::TooDeep`** limits the nesting, so that no scene overflows the 1 MB stack of a browser, not even in a
+   debug build. Native debug builds need slightly more, and have at least 2 MB in every thread that Rust starts.
+   Renderers need the stack only for nested render groups, and there are at most `MAX_NESTED` of them.
 5. **Masks without a parent** are told `removed` when the last node that uses them is deleted or gets another mask.
 6. **Masks that are used in layers** cost no more than drawing them does.
 

@@ -176,6 +176,11 @@ fn the_deepest_scenes_fit_into_a_small_stack() {
     let mask: Nest = |world, outer, inner| {
         world.set_mask(outer, Some(Mask::new(inner))).unwrap();
     };
+    let masked: Nest = |world, outer, inner| {
+        let mask = world.create(Sprite::default());
+        world.add(outer, [inner, mask]);
+        world.set_mask(outer, Some(Mask::new(mask))).unwrap();
+    };
     let mask_with_group: Nest = |world, outer, inner| {
         world.set_mask(outer, Some(Mask::new(inner))).unwrap();
         world.set_render_group(inner, true).unwrap();
@@ -185,9 +190,15 @@ fn the_deepest_scenes_fit_into_a_small_stack() {
         world.add(outer, [inner, layer]);
         world.attach_to_layer(layer, inner).unwrap();
     };
+    let group_in_layer: Nest = |world, outer, inner| {
+        let layer = world.create(RenderLayer::new());
+        world.add(outer, [inner, layer]);
+        world.attach_to_layer(layer, inner).unwrap();
+        world.set_render_group(inner, true).unwrap();
+    };
     let sprite = |world: &mut World| world.create(Sprite::default());
     let view = |world: &mut World| world.create_view(Frame::default());
-    let cases: [(&str, u32, Create, Nest); 8] = [
+    let cases: [(&str, u32, Create, Nest); 10] = [
         ("containers", MAX_DEPTH, World::container, child),
         ("sprites", MAX_DEPTH, sprite, child),
         ("layers", MAX_DEPTH / 4, World::container, layer),
@@ -195,11 +206,18 @@ fn the_deepest_scenes_fit_into_a_small_stack() {
         ("groups", MAX_NESTED, World::container, group),
         ("groups of views", MAX_NESTED, view, group),
         ("masks", MAX_NESTED, World::square, mask),
+        ("masked nodes", MAX_NESTED, World::container, masked),
         (
             "groups in masks",
             MAX_NESTED,
             World::square,
             mask_with_group,
+        ),
+        (
+            "groups in layers",
+            MAX_NESTED,
+            World::container,
+            group_in_layer,
         ),
     ];
     for (name, count, create, nest) in cases {
@@ -213,6 +231,10 @@ fn the_deepest_scenes_fit_into_a_small_stack() {
                 nodes.push(outer);
             }
             let root = nodes[nodes.len() - 1];
+            if name == "layers" {
+                // The scene has to find out where it is.
+                world.set_render_group(nodes[0], true).unwrap();
+            }
             for _ in 0..2 {
                 world.frame(root);
                 // The recording renderer needs more for each level of groups.
@@ -311,6 +333,9 @@ fn views_groups_and_masks_can_be_nested_less_deeply() {
     assert_eq!(world.set_render_group(between, true), too_deep);
     let cache = Some(CacheOptions::default());
     assert_eq!(world.set_cache(between, cache), too_deep);
+    let other = world.container();
+    assert_eq!(world.set_mask(between, Some(Mask::new(other))), too_deep);
+    assert!(world.mask(between).is_none());
     assert!(world.render_group(between).is_none());
     world.set_render_group(top, true).unwrap();
     world.frame(top);
@@ -324,6 +349,24 @@ fn views_groups_and_masks_can_be_nested_less_deeply() {
     world.set_render_group(between, false).unwrap();
     world.add(holder, [last]);
     world.frame(top);
+}
+
+/// Bounds are measured with the stack as well where there is a mask, whatever the mask is.
+#[test]
+fn nodes_with_masks_can_be_nested_less_deeply() {
+    let mut world = World::new();
+    let [root, mask, mut top] = world.containers();
+    for _ in 0..MAX_NESTED {
+        let outer = world.container();
+        world.add(outer, [top]);
+        world.set_mask(outer, Some(Mask::new(mask))).unwrap();
+        top = outer;
+    }
+    let too_deep = Err(SceneError::TooDeep(top));
+    assert_eq!(world.add_child(root, top), too_deep);
+    world.set_mask(top, None).unwrap();
+    world.add(root, [top]);
+    world.frame(root);
 }
 
 /// The scene only looks again when something seems to be too deep.

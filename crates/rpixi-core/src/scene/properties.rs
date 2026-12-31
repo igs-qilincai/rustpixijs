@@ -500,9 +500,9 @@ impl Scene {
         let Some(entry) = self.nodes.get_mut(node) else {
             return;
         };
-        let was_displayed = entry.is_displayed();
+        let was_shown = entry.shows_content();
         entry.flags.set(flag, value);
-        if entry.is_displayed() != was_displayed {
+        if entry.shows_content() != was_shown {
             self.state_changed(node);
             self.appearance_changed(node);
         }
@@ -532,6 +532,7 @@ impl Scene {
                 return Err(SceneError::Cycle(mask.node));
             }
             self.reserve_mask_depth(node, mask.node)?;
+            self.reserve_nesting(node)?;
         }
         let old = self.mask(node);
         if old == mask {
@@ -690,13 +691,17 @@ impl Scene {
     }
 
     /// Lets the renderer draw the node with everything below it from a texture, or ends that together with
-    /// the render group. Every call with options asks for a new texture, whatever their revision is.
+    /// the render group. Every call with options asks for a new texture, whatever their revision is. Like
+    /// [`Scene::set_render_group`], this does nothing for layers.
     pub fn set_cache(
         &mut self,
         node: NodeId,
         options: Option<CacheOptions>,
     ) -> Result<(), SceneError> {
         self.set_render_group(node, options.is_some())?;
+        if self.node(node)?.is_layer() {
+            return Ok(());
+        }
         self.work = true;
         if let Some(group) = self.render_group(node)
             && let Some(group) = self.groups.get_mut(group)

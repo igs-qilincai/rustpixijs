@@ -1,6 +1,6 @@
 // Ported from PixiJS v8.24.0 src/scene/layers/__tests__/RenderLayer.test.ts (MIT, see THIRD_PARTY_NOTICES.md).
 
-use rpixi_core::interface::{Mask, NodeId, NodeKind, SceneError};
+use rpixi_core::interface::{CacheOptions, Mask, NodeId, NodeKind, SceneError};
 use rpixi_core::scene::{RenderLayer, Scene};
 
 use crate::support::World;
@@ -351,5 +351,164 @@ fn a_node_disappears_from_its_layer_with_everything_around_it() {
         world.set_visible(container, visible).unwrap();
         world.frame(root);
         assert_eq!(drawn(&world, root).contains(&node), visible);
+        let bounds = world.fast_global_bounds(layer, true).unwrap();
+        assert_eq!(bounds.is_empty(), !visible);
     }
+}
+
+/// As in PixiJS, only the nodes around the layer count.
+#[test]
+fn a_hidden_layer_draws_its_nodes() {
+    let hide: [fn(&mut World, NodeId, bool); 3] = [
+        |world, node, is_hidden| world.set_visible(node, !is_hidden).unwrap(),
+        |world, node, is_hidden| world.set_renderable(node, !is_hidden).unwrap(),
+        |world, node, is_hidden| world.set_culled(node, is_hidden).unwrap(),
+    ];
+    for hide in hide {
+        for is_early in [false, true] {
+            let mut world = World::new();
+            let [root, holder] = world.containers();
+            let node = world.square();
+            let layer = world.create(RenderLayer::new());
+            world.add(root, [node, holder]);
+            world.add(holder, [layer]);
+            world.attach_to_layer(layer, node).unwrap();
+            if !is_early {
+                world.frame(root);
+            }
+            hide(&mut world, layer, true);
+            assert!(!world.is_renderable(layer));
+            assert_eq!(world.rebuilds(root), is_early);
+            assert_eq!(drawn(&world, root), [node]);
+            for is_hidden in [true, false] {
+                hide(&mut world, holder, is_hidden);
+                world.frame(root);
+                assert_eq!(drawn(&world, root).is_empty(), is_hidden);
+            }
+            hide(&mut world, node, true);
+            world.frame(root);
+            assert_eq!(drawn(&world, root), []);
+        }
+    }
+}
+
+/// PixiJS also draws them at the place of the inner layer.
+#[test]
+fn a_layer_in_a_layer_draws_its_nodes_once() {
+    let mut world = World::new();
+    let root = world.container();
+    let [node, other] = world.squares();
+    let [inner, outer] = [(); 2].map(|()| world.create(RenderLayer::new()));
+    world.add(root, [node, inner, other, outer]);
+    world.attach_to_layer(inner, node).unwrap();
+    world.attach_to_layer(outer, inner).unwrap();
+    world.set_visible(inner, false).unwrap();
+    world.frame(root);
+    assert_eq!(drawn(&world, root), [other, node]);
+}
+
+/// Its nodes are only drawn as a part of the mask.
+#[test]
+fn a_hidden_layer_is_a_mask() {
+    for has_parent in [false, true] {
+        let mut world = World::new();
+        let [root, holder] = world.containers();
+        let [node, shape] = world.squares();
+        let layer = world.create(RenderLayer::new());
+        world.add(root, [node, holder]);
+        world.add(holder, [shape]);
+        if has_parent {
+            world.add(holder, [layer]);
+        }
+        world.attach_to_layer(layer, shape).unwrap();
+        world.set_visible(layer, false).unwrap();
+        world.set_mask(node, Some(Mask::new(layer))).unwrap();
+        world.frame(root);
+        assert_eq!(drawn(&world, root), [node, shape]);
+    }
+}
+
+/// As in PixiJS, the group is ignored. It would hide the nodes here, because nothing of the layer itself can be seen.
+#[test]
+fn a_layer_is_no_render_group() {
+    let mut world = World::new();
+    let root = world.container();
+    let node = world.square();
+    let layer = world.create(RenderLayer::new());
+    world.add(root, [node, layer]);
+    world.attach_to_layer(layer, node).unwrap();
+    world.set_scale(layer, (0.0, 0.0)).unwrap();
+    world.set_alpha(layer, 0.0).unwrap();
+    let check = |world: &mut World| {
+        world.frame(root);
+        assert!(world.render_group(layer).is_none());
+        assert_eq!(world.group_of(node), world.render_group(root).unwrap());
+        assert_eq!(world.state(node).alpha, 1.0);
+    };
+    world.set_render_group(layer, true).unwrap();
+    check(&mut world);
+    let options = CacheOptions::default();
+    world.set_cache(layer, Some(options)).unwrap();
+    check(&mut world);
+
+    // It needs one as the root of a frame, but only there.
+    world.frame(layer);
+    assert_eq!(drawn(&world, layer), []);
+    world.set_cache(layer, Some(options)).unwrap();
+    assert!(world.cache(layer).is_none());
+    check(&mut world);
+}
+
+/// It draws itself where the other one is.
+#[test]
+fn a_sortable_layer_in_a_layer() {
+    let mut world = World::new();
+    let root = world.container();
+    let [source, first, second] = [(); 3].map(|()| world.group());
+    let [a, b] = world.squares();
+    let inner = world.create(from_left_to_right());
+    let outer = world.create(RenderLayer::new());
+    let holder = world.container();
+    world.add(root, [source, first, second]);
+    world.add(source, [a, b]);
+    world.add(first, [holder]);
+    world.add(holder, [inner]);
+    world.add(second, [outer]);
+    world.attach_to_layer(outer, holder).unwrap();
+    for node in [a, b] {
+        world.attach_to_layer(inner, node).unwrap();
+    }
+    world.frame(root);
+    assert_eq!(drawn(&world, second), [a, b]);
+    world.move_to(a, 1.0, 0.0);
+    let new = world.square();
+    world.add(second, [new]);
+    world.frame(root);
+    assert_eq!(drawn(&world, second), [b, a, new]);
+}
+
+/// Everything in a layer counts for the depth of what is around the layer, even if it was attached before.
+#[test]
+fn what_grows_in_a_layer_counts() {
+    let mut world = World::new();
+    let top = world.container();
+    let layer = world.create(RenderLayer::new());
+    let source = world.container();
+    world.add(top, [layer]);
+    let mut last = world.container();
+    world.add(source, [last]);
+    world.attach_to_layer(layer, last).unwrap();
+    let mut above = top;
+    for _ in 0..200 {
+        let outer = world.group();
+        world.add(outer, [above]);
+        above = outer;
+    }
+    let is_refused = (0..200).any(|_| {
+        let inner = world.group();
+        let result = world.add_child(last, inner);
+        last = inner;
+        result.is_err()
+    });
+    assert!(is_refused);
 }

@@ -94,6 +94,21 @@ fn the_deepest_scenes_fit_into_the_stack() {
     let mask: Nest = |scene, outer, inner| {
         scene.set_mask(outer, Some(Mask::new(inner))).unwrap();
     };
+    let masked: Nest = |scene, outer, inner| {
+        let mask = scene.create(Sprite::default());
+        scene.add_child(outer, inner).unwrap();
+        scene.add_child(outer, mask).unwrap();
+        scene.set_mask(outer, Some(Mask::new(mask))).unwrap();
+    };
+    let apart: Nest = |scene, outer, inner| {
+        let mut last = outer;
+        for _ in 1..MAX_DEPTH / MAX_NESTED {
+            let next = scene.create(NodeKind::Container);
+            scene.add_child(last, next).unwrap();
+            last = next;
+        }
+        scene.add_child(last, inner).unwrap();
+    };
     let container: fn() -> NodeKind = || NodeKind::Container;
     let sprite: fn() -> NodeKind = || Sprite::default().into();
     let view: fn() -> NodeKind = || NodeKind::Custom(Box::new(Frame::default()));
@@ -103,6 +118,9 @@ fn the_deepest_scenes_fit_into_the_stack() {
         (MAX_NESTED, view, child),
         (MAX_NESTED, view, group),
         (MAX_NESTED, sprite, mask),
+        (MAX_NESTED, container, masked),
+        // Together, that is everything that is allowed.
+        (MAX_NESTED - 1, view, apart),
     ] {
         let mut scene = Scene::new();
         let first = scene.create(Sprite::default());

@@ -5,6 +5,7 @@ use rpixi_core::interface::{
     ElementDesc, ElementKey, EmitContext, GeometryRef, Mask, NodeId, Placement, PrepareContext,
     Structure, TextureDescriptor, TextureId, UpdateContext, ValidateContext, View,
 };
+use rpixi_core::scene::RenderLayer;
 use rpixi_core::shapes::Rectangle;
 
 use crate::support::{Block, World, assert_bounds};
@@ -307,5 +308,23 @@ fn local_bounds_follow_masks_of_masks_wherever_they_are() {
         world.move_to(outside, x, 0.0);
         let expected = [x, 0.0, 100.0, 100.0];
         assert_bounds(&world.local_bounds(root).unwrap(), expected);
+    }
+}
+
+/// It draws nothing if it is hidden by what is around it, and a view is.
+#[test]
+fn a_view_can_hide_a_layer() {
+    let mut world = World::new();
+    let root = world.container();
+    let shelf = world.create_view(Shelf::default());
+    let layer = world.create(RenderLayer::new());
+    let block = world.square();
+    world.add(root, [shelf, block]);
+    world.add(shelf, [layer]);
+    world.attach_to_layer(layer, block).unwrap();
+    for visible in [true, false, true] {
+        world.view_mut::<Shelf>(shelf).unwrap().0.visible = visible;
+        world.frame(root);
+        assert_eq!(world.emitted(block).is_some(), visible);
     }
 }

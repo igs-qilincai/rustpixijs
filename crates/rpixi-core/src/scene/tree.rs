@@ -545,7 +545,7 @@ impl Scene {
             self.listening_nodes -= 1;
         }
         // As in PixiJS, nodes in a layer that is gone are not drawn until they are detached from it.
-        self.lists_outdated |= matches!(node.kind, NodeKind::RenderLayer(_));
+        self.lists_outdated |= node.is_layer();
         if node.has(Flags::IS_MASK)
             && let Some(extras) = &node.extras
         {
@@ -701,7 +701,9 @@ impl Scene {
 
     /// Whether drawing a node needs the stack once more.
     fn is_nested(&self, node: &Node) -> bool {
-        matches!(node.kind, NodeKind::Custom(_)) || self.group_id(node).is_some()
+        matches!(node.kind, NodeKind::Custom(_))
+            || node.has(Flags::MASKED)
+            || self.group_id(node).is_some()
     }
 
     /// Makes sure that `lower` can become a child of `upper` or be drawn in that layer.
@@ -718,8 +720,8 @@ impl Scene {
         self.reserve(&[user], mask, true)
     }
 
-    /// Makes sure that a node can have a render group.
-    pub(super) fn reserve_group_depth(&mut self, node: NodeId) -> Result<(), SceneError> {
+    /// Makes sure that a node can have a render group or a mask.
+    pub(super) fn reserve_nesting(&mut self, node: NodeId) -> Result<(), SceneError> {
         let entry = self.node(node)?;
         // Masks count in any case.
         let uppers: Vec<_> = entry.parent.into_iter().chain(entry.layer()).collect();
