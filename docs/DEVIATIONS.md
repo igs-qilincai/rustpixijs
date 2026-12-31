@@ -35,6 +35,14 @@ Every deviation is listed here and confirmed in review.
   `src/scene/container/__tests__/getGlobalFastBounds.test.ts` have no transform on the group and stay the same. The
   tests in `crates/rpixi-core/tests/scene/fast_bounds.rs` cover the rest.
 
+## Local bounds with a new bounds area
+
+- **Upstream:** `getLocalBounds` keeps its old result when a node gets another `boundsArea`, until something below it
+  changes, because that is a plain property (`src/scene/container/container-mixins/measureMixin.ts`).
+- **rpixi:** the new area counts at once.
+- **Example:** `node.getLocalBounds()` is the area after `node.boundsArea = area`, even if it was called before.
+- **Ported test:** none covers this. The tests in `crates/rpixi-core/tests/scene/bounds.rs` do.
+
 ## Transform of a node with an origin
 
 - **Upstream:** `setFromMatrix` ignores the `origin`, which then applies on top of the matrix (`decompose` in

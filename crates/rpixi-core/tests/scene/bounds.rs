@@ -176,6 +176,7 @@ fn a_bounds_area_replaces_the_content() {
     world.set_bounds_area(container, None).unwrap();
     assert_local(&mut world, container, [0.0, 0.0, 1000.0, 1000.0]);
     world.set_bounds_area(child, Some(AREA)).unwrap();
+    assert_local(&mut world, container, [0.0, 0.0, 500.0, 500.0]);
     world.set_scale(child, (0.5, 0.5)).unwrap();
     assert_global(&mut world, container, [100.0, 0.0, 350.0, 250.0]);
     assert_local(&mut world, container, [0.0, 0.0, 250.0, 250.0]);

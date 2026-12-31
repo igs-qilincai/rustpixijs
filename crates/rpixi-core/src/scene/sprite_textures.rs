@@ -303,6 +303,14 @@ mod tests {
         assert_eq!(textures.layout(ids[0]).unwrap().frame.x, 2.0);
         textures.find(&c, None, &library);
         assert_eq!(textures.find(&a, None, &library), (ids[0], false));
+
+        // A window that moves over its source is still one texture.
+        let count = textures.known.len();
+        for step in 0..100 {
+            a.set_frame(part(step as f32 / 32.0));
+            textures.refresh(ids[0], &library);
+        }
+        assert_eq!(textures.known.len(), count);
     }
 
     #[test]
