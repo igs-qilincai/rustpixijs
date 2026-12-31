@@ -2777,7 +2777,7 @@ backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 reference = { metal = "webgl2", webgpu = "webgl2" }
 max_diff = 650
-reason = "The webgpu picture does not follow from the scene source: it shows blue and cyan where the source gives red and yellow. The webgl2 one matches the source."
+reason = "The faces are BufferImageSource without a format, which means bgra8unorm. WebGPU takes the bytes as such and shows blue and cyan, while WebGL uploads them as RGBA and shows the red and yellow that the source intends. A port has to ask for Rgba8Unorm explicitly."
 note = "Renderer option depth: true. Deliberate deviation from upstream: port the scene with the front face reversed, on every backend, and say so in its source. Ported unchanged, wgpu culls the outside of the cube and draws the inside, which matches neither upstream picture."
 
 [[scene]]

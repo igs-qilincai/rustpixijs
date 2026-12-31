@@ -29,6 +29,10 @@ Largest difference per channel, on a scale of 0 to 255:
 | Chrome and Metal | 1 in 2 of 65,536 pixels (rotated, scaled and blended sprites); other scenes identical |
 | Chrome WebGL2 on SwiftShader and Metal | up to 255 in 78 pixels at sprite edges, otherwise at most 2 |
 
+A few pixels can differ from PixiJS where an edge, or the border between two texels, goes exactly through the center of a
+pixel. The texture coordinates and positions are rounded in another order there. In 480 random scenes with groups, many of
+them cached, that happened in 4: up to 27 pixels, all inside of cached groups with a resolution or scale of their own.
+
 ## Speed
 
 Milliseconds per frame with 100,000 sprites, unless the case says otherwise. The first number is the CPU time of the
