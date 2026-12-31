@@ -1,8 +1,10 @@
-use super::{Callback, Inherited, Scene, Values};
+use std::collections::HashSet;
+
+use super::{Callback, Inherited, Node, Scene, Values};
 use crate::interface::{
     Counters, FrameError, FrameErrorKind, FrameInput, FrameReport, InstructionSet, NodeId,
     NodeKind, OnRenderContext, Pending, Preload, PrepareContext, RenderFrame, RenderGroup,
-    RenderGroupId, RenderGroups, SceneError, Structure, TextureId, UpdateContext, ValidateContext,
+    RenderGroups, Revision, SceneError, Structure, TextureId, UpdateContext, ValidateContext,
     ViewInputs, ViewServices,
 };
 use crate::math::Matrix;
@@ -38,10 +40,11 @@ impl Scene {
 
         let shown = self.prepare(input.root, Some(input.root), false, &mut report);
         self.inherit(&shown, true);
+        self.find_masks(&shown);
         self.move_instructions(&shown);
         self.validate(&shown, Some(input.root), &mut report);
         self.write_instructions(&shown, &mut report);
-        self.update_sections(&shown);
+        self.update_sections(&shown, input.root);
 
         self.report_late_changes(&mut report);
         self.frame = Some(CurrentFrame {
@@ -56,7 +59,7 @@ impl Scene {
     /// stay as it is.
     pub fn render_frame(&mut self) -> Option<RenderFrame<'_>> {
         let frame = self.frame?;
-        let root = self.nodes.get(frame.root).filter(|root| root.is_shown())?;
+        let root = self.nodes.get(frame.root).filter(|root| root.visible)?;
         Some(RenderFrame {
             root: root.group?,
             groups: &self.groups,
@@ -75,16 +78,15 @@ impl Scene {
         self.node(node)?;
         let mut report = FrameReport::default();
         self.collect_changes();
-        let mut around = self.prepare_parents(node, &mut report);
+        let mut around = self.prepare_parents(node, None, &mut report);
         let nodes = self.prepare(node, None, true, &mut report);
         around.extend(&nodes);
         self.inherit(&around, false);
         self.validate(&nodes, None, &mut report);
         self.report_late_changes(&mut report);
 
-        let frame = nodes.into_iter().collect();
         let old = InstructionSet::default();
-        let (instructions, _) = self.emit(old, node, &frame, true, &mut report);
+        let (instructions, _) = self.emit(old, node, true, &mut report);
         let mut groups = RenderGroups::default();
         let root = groups.insert(RenderGroup {
             instructions,
@@ -103,7 +105,7 @@ impl Scene {
         self.node(node)?;
         let mut report = std::mem::take(&mut self.pending);
         self.collect_changes();
-        self.prepare_parents(node, &mut report);
+        self.prepare_parents(node, None, &mut report);
         self.prepare(node, None, true, &mut report);
         self.pending = report;
         Ok(())
@@ -123,13 +125,10 @@ impl Scene {
             let Some(node) = self.nodes.get_mut(id) else {
                 continue;
             };
-            let mut callback = match std::mem::replace(&mut node.on_render, Callback::Running) {
-                Callback::Set(callback) => callback,
-                other => {
-                    node.on_render = other;
-                    continue;
-                }
+            let Callback::Set(mut callback) = std::mem::take(&mut node.on_render) else {
+                continue;
             };
+            node.on_render = Callback::Running;
             callback(
                 self,
                 &OnRenderContext {
@@ -206,13 +205,19 @@ impl Scene {
                 });
     }
 
-    /// Returns the parents, topmost first.
-    fn prepare_parents(&mut self, node: NodeId, report: &mut FrameReport) -> Vec<NodeId> {
+    /// Prepares the views that decide where a node is. Returns its parents up to `top`, topmost first.
+    fn prepare_parents(
+        &mut self,
+        node: NodeId,
+        top: Option<NodeId>,
+        report: &mut FrameReport,
+    ) -> Vec<NodeId> {
+        let parent = |node: NodeId| self.parent(node).filter(|_| Some(node) != top);
         let mut parents: Vec<_> =
-            std::iter::successors(self.parent(node), |node| self.parent(*node)).collect();
+            std::iter::successors(parent(node), |node| parent(*node)).collect();
         parents.reverse();
         for &parent in &parents {
-            self.prepare_view(parent, None, report);
+            self.prepare_view(parent, top, report);
         }
         parents
     }
@@ -226,24 +231,34 @@ impl Scene {
         hidden: bool,
         report: &mut FrameReport,
     ) -> Vec<NodeId> {
+        self.current = Revision::next();
         let mut done = Vec::new();
+        let mut masks = HashSet::new();
+        let mut followed = Vec::new();
         let mut stack = vec![start];
         while let Some(id) = stack.pop() {
-            if !self
-                .nodes
-                .get(id)
-                .is_some_and(|node| hidden || node.is_shown())
-            {
+            // Whether the view around the first node shows it does not matter here.
+            let is_shown =
+                |node: &Node| hidden || node.visible && (id == start || node.placement.visible);
+            if !self.nodes.get(id).is_some_and(is_shown) {
                 continue;
             }
             self.prepare_view(id, top, report);
             done.push(id);
-            if let Some(node) = self.nodes.get(id) {
+            if let Some(node) = self.nodes.get_mut(id) {
+                node.shown_in = Some(self.current);
                 stack.extend(node.children.iter().rev());
-                stack.extend(node.effects.mask.map(|mask| mask.node).filter(|mask| {
-                    self.parent(*mask).is_none() && !done.contains(mask) && !stack.contains(mask)
+                let filters = node.effects.filters.as_deref().unwrap_or_default();
+                followed.extend(filters.iter().filter_map(|filter| filter.follow));
+                let mask = node.effects.mask.map(|mask| mask.node);
+                stack.extend(mask.filter(|mask| {
+                    self.parent(*mask).is_none() && *mask != start && masks.insert(*mask)
                 }));
             }
+        }
+        for node in followed {
+            // It may be hidden.
+            self.prepare_parents(node, top, report);
         }
         done
     }
@@ -284,7 +299,8 @@ impl Scene {
             resolution: self.resolution,
         };
         let children = nodes.get(id).map_or(&[][..], |node| &node.children);
-        let mut ctx = PrepareContext::new(id, services, &world_transform, children);
+        let is_child = |child| nodes.get(child).is_some_and(|node| node.parent == Some(id));
+        let mut ctx = PrepareContext::new(id, services, &world_transform, children, &is_child);
         if let Some(view) = kind.view_mut() {
             view.prepare(&mut ctx);
         }
@@ -321,7 +337,8 @@ impl Scene {
         }
     }
 
-    /// Computes transforms, tint, alpha and blend modes. The first node inherits nothing.
+    /// Computes transforms, tint, alpha and blend modes. The first node inherits nothing, and is not placed by the
+    /// view around it either.
     fn inherit(&mut self, nodes: &[NodeId], update_groups: bool) {
         for &id in nodes {
             let Some(node) = self.nodes.get(id) else {
@@ -333,8 +350,11 @@ impl Scene {
                 .filter(|_| !is_first)
                 .and_then(|parent| self.nodes.get(parent))
                 .map_or_else(Inherited::default, |parent| parent.inherited);
-            let local = node.local_transform();
-            let alpha = node.placement.alpha * node.alpha;
+            let (local, alpha) = if is_first {
+                (node.transform, node.alpha)
+            } else {
+                (node.local_transform(), node.placement.alpha * node.alpha)
+            };
             let mut own = Inherited {
                 world_transform: from.world_transform,
                 surface_transform: from.surface_transform,
@@ -381,27 +401,50 @@ impl Scene {
         }
     }
 
-    /// Passes transforms, tint and alpha on to the instructions that stay.
-    fn move_instructions(&mut self, nodes: &[NodeId]) {
-        for group in self.groups_in(nodes) {
-            if let Some(group) = self.groups.get_mut(group) {
-                group.instructions.begin_frame();
+    /// Masks can appear and disappear together with the nodes around them.
+    fn find_masks(&mut self, nodes: &[NodeId]) {
+        for &id in nodes {
+            let mask = self.nodes.get(id).and_then(|node| node.effects.mask);
+            let has_mask = mask.is_some_and(|mask| self.is_current(mask.node));
+            if let Some(node) = self.nodes.get_mut(id)
+                && std::mem::replace(&mut node.has_mask, has_mask) != has_mask
+            {
+                self.structure_changed(id);
             }
         }
+    }
+
+    /// Whether the node takes part in the current frame.
+    pub(super) fn is_current(&self, node: NodeId) -> bool {
+        let node = self.nodes.get(node);
+        node.is_some_and(|node| node.shown_in == Some(self.current))
+    }
+
+    /// Passes transforms, tint and alpha on to the instructions that stay. Another blend mode needs new ones.
+    fn move_instructions(&mut self, nodes: &[NodeId]) {
+        for (_, group) in self.groups.iter_mut() {
+            group.instructions.begin_frame();
+        }
         for node in nodes.iter().filter_map(|id| self.nodes.get(*id)) {
-            for (group, slot) in &node.view.slots {
-                if !self.outdated.contains(group)
-                    && let Some(group) = self.groups.get_mut(*group)
-                {
-                    let Inherited {
-                        transform,
-                        tint,
-                        alpha,
-                        ..
-                    } = node.inherited;
-                    let round = node.round_pixels;
-                    let set = &mut group.instructions;
-                    set.set_node(*slot, transform, tint, alpha, round);
+            for (id, slot) in &node.view.slots {
+                if self.outdated.contains(id) {
+                    continue;
+                }
+                let Some(group) = self.groups.get_mut(*id) else {
+                    continue;
+                };
+                let Inherited {
+                    transform,
+                    tint,
+                    alpha,
+                    blend,
+                    ..
+                } = node.inherited;
+                let set = &mut group.instructions;
+                if set.nodes().get(slot.index()).map(|state| state.blend) == Some(blend) {
+                    set.set_node(*slot, transform, tint, alpha, node.round_pixels);
+                } else {
+                    self.outdated.insert(*id);
                 }
             }
         }
@@ -463,17 +506,14 @@ impl Scene {
     }
 
     fn write_instructions(&mut self, nodes: &[NodeId], report: &mut FrameReport) {
-        for group in self.groups_in(nodes) {
-            if !self.outdated.contains(&group) {
-                self.update_group(group, nodes, report);
-            }
+        for &id in nodes {
+            self.update_view(id, report);
         }
-        let frame = nodes.iter().copied().collect();
         for &id in nodes {
             if let Some(group) = self.render_group(id)
                 && self.outdated.remove(&group)
             {
-                self.emit_group(group, id, &frame, report);
+                self.emit_group(group, id, report);
                 report.rebuilt_groups.push(group);
             }
         }
@@ -484,38 +524,34 @@ impl Scene {
         }
     }
 
-    fn update_group(&mut self, id: RenderGroupId, nodes: &[NodeId], report: &mut FrameReport) {
-        let Some(group) = self.groups.get_mut(id) else {
+    /// Lets a view write into the instructions that contain it already.
+    fn update_view(&mut self, id: NodeId, report: &mut FrameReport) {
+        let Some(node) = self.nodes.get(id).filter(|node| !node.view.written) else {
             return;
         };
-        for &node_id in nodes {
-            let Some(node) = self.nodes.get(node_id).filter(|node| !node.view.written) else {
+        let Some(view) = node.kind.view() else {
+            return;
+        };
+        for (group_id, slot) in &node.view.slots {
+            if self.outdated.contains(group_id) {
                 continue;
-            };
-            let Some(view) = node.kind.view() else {
-                continue;
-            };
-            for (_, slot) in node.view.slots.iter().filter(|(group, _)| *group == id) {
-                let mut ctx = UpdateContext::new(node_id, *slot, &mut group.instructions);
-                view.update(&mut ctx);
-                let failed = ctx.finish();
-                if !failed.is_empty() {
-                    self.outdated.insert(id);
-                }
-                report
-                    .errors
-                    .extend(failed.into_iter().map(|error| FrameError {
-                        node: Some(node_id),
-                        kind: error.into(),
-                    }));
-                report.updated_views.push(node_id);
             }
+            let Some(group) = self.groups.get_mut(*group_id) else {
+                continue;
+            };
+            let mut ctx = UpdateContext::new(id, *slot, &mut group.instructions);
+            view.update(&mut ctx);
+            let failed = ctx.finish();
+            if !failed.is_empty() {
+                self.outdated.insert(*group_id);
+            }
+            let failed = failed.into_iter().map(|error| FrameError {
+                node: Some(id),
+                kind: error.into(),
+            });
+            report.errors.extend(failed);
+            report.updated_views.push(id);
         }
-    }
-
-    pub(super) fn groups_in(&self, nodes: &[NodeId]) -> Vec<RenderGroupId> {
-        let groups = nodes.iter().filter_map(|id| self.render_group(*id));
-        groups.collect()
     }
 }
 

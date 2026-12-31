@@ -37,16 +37,28 @@ impl Sprite {
         self.anchor = anchor;
     }
 
-    fn element(&self) -> Option<ElementDesc<'static>> {
-        let texture = self.texture.as_ref()?;
+    /// Empty without a texture, so that a texture can be set later without a new structure.
+    fn element(&self) -> ElementDesc<'static> {
         let geometry = GeometryRef::Quad {
             rect: self.quad,
             uvs: self.uvs,
         };
-        Some(ElementDesc {
-            texture: Some(texture.source()),
+        ElementDesc {
+            texture: self.texture.as_ref().map(Texture::source),
             ..ElementDesc::new(ElementKey(0), geometry)
-        })
+        }
+    }
+
+    fn observe(&mut self, texture: &Texture, ctx: &PrepareContext<'_>) {
+        if let Some((observed, _)) = &self.observed
+            && observed.same_as(texture)
+        {
+            return;
+        }
+        self.stop_observing();
+        let notifier = ctx.notifier();
+        texture.observe(&notifier);
+        self.observed = Some((texture.clone(), notifier));
     }
 
     fn stop_observing(&mut self) {
@@ -58,16 +70,13 @@ impl Sprite {
 
 impl View for Sprite {
     fn prepare(&mut self, ctx: &mut PrepareContext<'_>) {
-        self.stop_observing();
         self.bounds = Bounds::default();
         self.quad = Rectangle::EMPTY;
-        let Some(texture) = &self.texture else {
+        let Some(texture) = self.texture.clone() else {
             return;
         };
-        let notifier = ctx.notifier();
-        texture.observe(&notifier);
-        self.observed = Some((texture.clone(), notifier));
-        if let Some(layout) = ctx.textures().layout(texture) {
+        self.observe(&texture, ctx);
+        if let Some(layout) = ctx.textures().layout(&texture) {
             let left = -self.anchor.x * layout.orig.width;
             let top = -self.anchor.y * layout.orig.height;
             let size = Rectangle::new(left, top, layout.orig.width, layout.orig.height);
@@ -88,15 +97,11 @@ impl View for Sprite {
     }
 
     fn emit(&self, ctx: &mut EmitContext<'_>) {
-        if let Some(element) = self.element() {
-            ctx.element(&element);
-        }
+        ctx.element(&self.element());
     }
 
     fn update(&self, ctx: &mut UpdateContext<'_>) {
-        if let Some(element) = self.element() {
-            ctx.element(&element);
-        }
+        ctx.element(&self.element());
     }
 
     fn removed(&mut self, _ctx: &mut RemoveContext<'_>) {

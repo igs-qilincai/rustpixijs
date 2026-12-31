@@ -64,6 +64,7 @@ pub enum SceneError {
     UnknownNode(NodeId),
     #[error("{0:?} cannot have children")]
     NoChildrenAllowed(NodeId),
+    /// Masks count as well: nothing can be drawn as a part of itself. Views and renderers rely on it.
     #[error("{0:?} would be inside of itself")]
     Cycle(NodeId),
     /// The limit is up to the scene, whose walk over the tree may be recursive.

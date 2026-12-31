@@ -121,6 +121,12 @@ struct Node {
     visible: bool,
     round_pixels: bool,
     effects: Effects,
+    /// The nodes that use this one as their mask.
+    masked: HashSet<NodeId>,
+    /// Whether the instructions were written while its own mask took part in the frame.
+    has_mask: bool,
+    /// When it last took part in a frame.
+    shown_in: Option<Revision>,
     on_render: Callback,
     /// Set by the view of the parent.
     placement: Placement,
@@ -142,6 +148,9 @@ impl Node {
             visible: true,
             round_pixels: false,
             effects: Effects::default(),
+            masked: HashSet::new(),
+            has_mask: false,
+            shown_in: None,
             on_render: Callback::None,
             placement: Placement::default(),
             group: None,
@@ -174,6 +183,8 @@ pub struct Scene {
     versions: Vec<(ResourceKey, Option<ResourceVersion>)>,
     layouts: Revision,
     resolution: f32,
+    /// Changes with every frame and query.
+    current: Revision,
     frame: Option<CurrentFrame>,
     /// What queries between frames had to report. The next frame passes it on.
     pending: FrameReport,
@@ -192,6 +203,7 @@ impl Default for Scene {
             queue: ChangeQueue::default(),
             versions: Vec::new(),
             resolution: 1.0,
+            current: Revision::next(),
             frame: None,
             pending: FrameReport::default(),
         }
@@ -226,17 +238,19 @@ impl Scene {
     }
 
     /// Adds a node on top of the other children. A node that has a parent already changes to the new one
-    /// without leaving the scene.
+    /// without leaving the scene. Nothing can become a part of itself, not even through a mask.
     pub fn add_child(&mut self, parent: NodeId, child: NodeId) -> Result<(), SceneError> {
         self.node(child)?;
         if !self.node(parent)?.kind.accepts_children() {
             return Err(SceneError::NoChildrenAllowed(parent));
         }
-        if self.is_inside(parent, child) {
+        if self.is_part_of(parent, child) {
             return Err(SceneError::Cycle(child));
         }
         self.unlink(child);
-        self.node_mut(parent)?.children.push(child);
+        let entry = self.node_mut(parent)?;
+        entry.children.push(child);
+        entry.view.prepared = false;
         self.node_mut(child)?.parent = Some(parent);
         self.structure_changed(child);
         Ok(())
@@ -257,11 +271,15 @@ impl Scene {
         self.unlink(node);
         self.notify_removed(node);
         for id in self.subtree(node) {
-            if let Some(node) = self.nodes.remove(id)
-                && let Some(group) = node.group
-            {
-                self.groups.remove(group);
-                self.outdated.remove(&group);
+            let Some(node) = self.nodes.remove(id) else {
+                continue;
+            };
+            self.release_mask(id, node.effects.mask);
+            for user in node.masked {
+                self.structure_changed(user);
+            }
+            if let Some(group) = node.group {
+                self.remove_group(group);
             }
         }
         Ok(())
@@ -277,6 +295,17 @@ impl Scene {
             && let Some(parent) = self.nodes.get_mut(parent)
         {
             parent.children.retain(|child| *child != node);
+            parent.view.prepared = false;
+        }
+    }
+
+    /// Without another user, the mask is drawn like any other node.
+    fn release_mask(&mut self, user: NodeId, mask: Option<Mask>) {
+        if let Some(mask) = mask
+            && let Some(entry) = self.nodes.get_mut(mask.node)
+        {
+            entry.masked.remove(&user);
+            self.structure_changed(mask.node);
         }
     }
 
@@ -295,7 +324,10 @@ impl Scene {
                     &self.queue,
                 ));
             }
-            node.view = ViewState::default();
+            // Its view starts over, even if the instructions around it stay.
+            let state = std::mem::take(&mut node.view);
+            self.outdated
+                .extend(state.slots.into_iter().map(|(group, _)| group));
         }
     }
 
@@ -312,6 +344,27 @@ impl Scene {
 
     fn is_inside(&self, node: NodeId, ancestor: NodeId) -> bool {
         std::iter::successors(Some(node), |node| self.parent(*node)).any(|node| node == ancestor)
+    }
+
+    /// Whether `whole` cannot be drawn without `part`, which is somewhere below it or in one of the masks.
+    fn is_part_of(&self, part: NodeId, whole: NodeId) -> bool {
+        let mut masks = HashSet::new();
+        let mut users = Vec::new();
+        // Goes upwards, because a node has only one parent.
+        let mut next = Some(part);
+        while let Some(id) = next.or_else(|| users.pop()) {
+            if id == whole {
+                return true;
+            }
+            let node = self.nodes.get(id);
+            if let Some(node) = node.filter(|node| !node.masked.is_empty())
+                && masks.insert(id)
+            {
+                users.extend(&node.masked);
+            }
+            next = node.and_then(|node| node.parent);
+        }
+        false
     }
 
     fn node(&self, node: NodeId) -> Result<&Node, SceneError> {
@@ -357,19 +410,24 @@ impl Scene {
 
     pub fn set_blend(&mut self, node: NodeId, blend: BlendMode) -> Result<(), SceneError> {
         self.node_mut(node)?.blend = blend;
-        self.everything_changed();
         Ok(())
     }
 
     pub fn set_mask(&mut self, node: NodeId, mask: Option<Mask>) -> Result<(), SceneError> {
+        self.node(node)?;
         if let Some(mask) = &mask {
             self.node(mask.node)?;
-            if self.is_inside(node, mask.node) {
+            if self.is_part_of(node, mask.node) {
                 return Err(SceneError::Cycle(mask.node));
             }
         }
-        self.node_mut(node)?.effects.mask = mask;
-        self.everything_changed();
+        self.structure_changed(node);
+        let old = std::mem::replace(&mut self.node_mut(node)?.effects.mask, mask);
+        self.release_mask(node, old);
+        if let Some(mask) = mask {
+            self.node_mut(mask.node)?.masked.insert(node);
+            self.structure_changed(mask.node);
+        }
         Ok(())
     }
 
@@ -403,11 +461,9 @@ impl Scene {
         if current.is_some() == enabled {
             return Ok(());
         }
-        self.structure_changed(node);
         match current {
             Some(group) => {
-                self.groups.remove(group);
-                self.outdated.remove(&group);
+                self.remove_group(group);
                 self.node_mut(node)?.group = None;
             }
             None => {
@@ -461,29 +517,43 @@ impl Scene {
         &self.groups
     }
 
+    fn remove_group(&mut self, id: RenderGroupId) {
+        self.outdated.remove(&id);
+        let Some(group) = self.groups.remove(id) else {
+            return;
+        };
+        for state in group.instructions.nodes() {
+            if let Some(node) = self.nodes.get_mut(state.node) {
+                node.view.slots.retain(|(group, _)| *group != id);
+            }
+        }
+    }
+
     fn group_mut(&mut self, node: NodeId) -> Option<&mut RenderGroup> {
         self.groups.get_mut(self.nodes.get(node)?.group?)
     }
 
     /// Marks the render groups that contain instructions of the node, or will contain them.
     fn structure_changed(&mut self, node: NodeId) {
-        let Some(entry) = self.nodes.get(node) else {
-            return;
-        };
-        self.outdated
-            .extend(entry.view.slots.iter().map(|(group, _)| *group));
-        self.outdated.extend(entry.group);
-        let around = std::iter::successors(entry.parent, |node| self.parent(*node))
-            .find_map(|node| self.nodes.get(node)?.group);
-        match around {
-            Some(group) => _ = self.outdated.insert(group),
-            // It may be a mask that is used anywhere.
-            None => self.everything_changed(),
+        let mut masks = HashSet::new();
+        let mut users = Vec::new();
+        let mut next = Some(node);
+        while let Some(id) = next.or_else(|| users.pop()) {
+            next = None;
+            let Some(entry) = self.nodes.get(id) else {
+                continue;
+            };
+            // A mask is drawn wherever it is used.
+            if !entry.masked.is_empty() && masks.insert(id) {
+                users.extend(&entry.masked);
+            }
+            next = entry.parent;
+            if let Some(group) = entry.group {
+                self.outdated.insert(group);
+                // What changes inside of a group does not concern those around it.
+                next = next.filter(|_| id == node);
+            }
         }
-    }
-
-    fn everything_changed(&mut self) {
-        self.outdated.extend(self.groups.iter().map(|(id, _)| id));
     }
 }
 
@@ -550,15 +620,21 @@ impl Scene {
         bounds
     }
 
-    /// From the local coordinates of a node to those around `top`, or around its topmost parent.
+    /// From the local coordinates of a node to those around `top`, or around its topmost parent. The view
+    /// around `top` has no say.
     fn world_transform(nodes: &SlotMap<NodeId, Node>, node: NodeId, top: Option<NodeId>) -> Matrix {
         let mut transform = Matrix::IDENTITY;
         let mut next = Some(node);
         while let Some(id) = next
             && let Some(node) = nodes.get(id)
         {
-            transform.prepend(&node.local_transform());
-            next = node.parent.filter(|_| Some(id) != top);
+            let is_top = Some(id) == top;
+            transform.prepend(&if is_top {
+                node.transform
+            } else {
+                node.local_transform()
+            });
+            next = node.parent.filter(|_| !is_top);
         }
         transform
     }

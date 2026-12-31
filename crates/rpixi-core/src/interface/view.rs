@@ -34,8 +34,8 @@ pub enum Structure {
 /// 3. `emit` for every view of a render group if the structure of one of them changed, otherwise `update` for
 ///    those that ran `validate`
 ///
-/// A view counts as changed when someone accessed it mutably, when a [`ChangeNotifier`] was triggered, or when
-/// something changed that it has read from a context in `prepare` or `validate`. Reading is subscribing: a
+/// A view counts as changed when someone accessed it mutably, when a [`ChangeNotifier`] was triggered, when the
+/// node got or lost a child, or when something changed that it has read from a context in `prepare` or `validate`. Reading is subscribing: a
 /// view that reads the resolution runs again when that changes. The subscription lasts until the node leaves
 /// the scene. A change of something that was read only in `validate` does not cause a `prepare`.
 ///
@@ -213,6 +213,7 @@ impl Default for Placement {
 pub struct PrepareContext<'a> {
     view: ViewContext<'a>,
     children: &'a [NodeId],
+    is_child: &'a dyn Fn(NodeId) -> bool,
     placements: Vec<(NodeId, Placement)>,
 }
 
@@ -222,10 +223,12 @@ impl<'a> PrepareContext<'a> {
         services: ViewServices<'a>,
         world_transform: &'a dyn Fn() -> Matrix,
         children: &'a [NodeId],
+        is_child: &'a dyn Fn(NodeId) -> bool,
     ) -> Self {
         Self {
             view: ViewContext::new(node, services, world_transform),
             children,
+            is_child,
             placements: Vec::new(),
         }
     }
@@ -235,17 +238,19 @@ impl<'a> PrepareContext<'a> {
         self.placements
     }
 
+    /// The view runs again whenever a child is added or removed.
     pub const fn children(&self) -> &'a [NodeId] {
         self.children
     }
 
-    /// Places a direct child until this is called again or the child gets another parent.
+    /// Places a direct child until this is called again or the child gets another parent. It does not count
+    /// in a frame that has the child as its root.
     pub fn place_child(
         &mut self,
         child: NodeId,
         placement: Placement,
     ) -> Result<(), ContractError> {
-        if !self.children.contains(&child) {
+        if !(self.is_child)(child) {
             return Err(ContractError::NotAChild(child));
         }
         self.placements.push((child, placement));
@@ -449,7 +454,8 @@ impl<'a> UpdateContext<'a> {
         self.node
     }
 
-    /// Replaces an element. Elements that did not change can be left out.
+    /// Replaces an element. Elements that did not change can be left out. The order does not matter, but the one
+    /// of `emit` is the fastest.
     pub fn element(&mut self, desc: &ElementDesc<'_>) {
         let result = self.set.update_element(self.slot, desc);
         self.failed.extend(result.err());
