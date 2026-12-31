@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { captureInChrome, serveScenes } from './driver/scenes.mjs';
-import { HARNESS, ROOT, findWasmBindgen, run, runOrThrow } from './driver/tools.mjs';
+import { HARNESS, ROOT, buildWeb, run, runOrThrow, targetDirectory } from './driver/tools.mjs';
 
 const USAGE = `usage: node tests/visual/run.mjs <command> [options]
 
@@ -28,6 +28,7 @@ options of scenes:
 Exit codes: 0 everything passed, 1 something failed, 2 there is no verdict.`;
 
 const BACKENDS = ['metal', 'webgpu', 'webgl2'];
+const WEB_BINARY = { crate: 'rpixi-visual', bin: 'visual' };
 const NO_VERDICT = 2;
 /** `visual capture` stopped at a scene that never finished. */
 const INTERRUPTED = 3;
@@ -36,21 +37,6 @@ async function buildNative(release) {
     const profile = release ? ['--release'] : [];
     await runOrThrow('cargo', ['build', '--quiet', '-p', 'rpixi-visual', '--bin', 'visual', ...profile]);
     return join(await targetDirectory(), release ? 'release' : 'debug', 'visual');
-}
-
-async function buildWeb(release, directory) {
-    const profile = release ? ['--release'] : [];
-    const target = 'wasm32-unknown-unknown';
-    const args = ['build', '--quiet', '-p', 'rpixi-visual', '--bin', 'visual', '--target', target];
-    await runOrThrow('cargo', [...args, ...profile]);
-    const wasm = join(await targetDirectory(), target, release ? 'release' : 'debug', 'visual.wasm');
-    const options = ['--target', 'web', '--no-typescript', '--out-dir', directory];
-    await runOrThrow(findWasmBindgen('wasm-bindgen'), [wasm, ...options]);
-}
-
-async function targetDirectory() {
-    const args = ['metadata', '--no-deps', '--format-version', '1'];
-    return JSON.parse(await runOrThrow('cargo', args, { capture: true })).target_directory;
 }
 
 const repeat = (name, values) => values.flatMap((value) => [name, value]);
@@ -74,7 +60,7 @@ async function runScenes(options) {
     );
     if (Object.keys(jobs).length > 0) {
         const pkg = builds?.pkg ?? join(out, 'pkg');
-        if (!builds) await buildWeb(release, pkg);
+        if (!builds) await buildWeb({ ...WEB_BINARY, release, directory: pkg });
         const version = await captureInChrome({ suite, jobs, pkg, out, fault, timeout });
         console.log(`Browser: ${version}`);
     }
@@ -140,7 +126,7 @@ async function selftest({ timeout }) {
     try {
         const pkg = join(directory, 'pkg');
         const builds = { native: await buildNative(false), pkg };
-        await buildWeb(false, pkg);
+        await buildWeb({ ...WEB_BINARY, directory: pkg });
         const attempt = async (suite, name, options = {}) => {
             console.log(`\n==> self-test: ${suite}, ${name}`);
             const out = join(directory, `${suite}-${name}`);

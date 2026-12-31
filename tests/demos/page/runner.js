@@ -21,6 +21,7 @@
 import { differs } from '/driver/compare.mjs';
 import { changedRuns } from '/driver/runs.mjs';
 import { Pointer } from './input.js';
+import { readCanvas, registerWorker } from './shared.js';
 
 const STEP = 1000 / 60;
 const query = new URLSearchParams(location.search);
@@ -54,15 +55,6 @@ function fail() {
     if (shell.errors.length > 0) throw new Error(shell.errors.join('\n'));
 }
 
-async function registerWorker() {
-    if (navigator.serviceWorker.controller) return;
-    const controlled = new Promise((resolve) => {
-        navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true });
-    });
-    await navigator.serviceWorker.register('/sw.js');
-    await controlled;
-}
-
 async function prepare(number) {
     if (number !== lastStep + 1) throw new Error(`step ${number} does not follow ${lastStep}`);
     lastStep = number;
@@ -94,18 +86,7 @@ async function step(number, take = false) {
     return result;
 }
 
-const surface = document.createElement('canvas');
-
-function takePixels() {
-    const { canvas } = shell.view;
-    const { width, height } = canvas;
-    if (surface.width !== width) surface.width = width;
-    if (surface.height !== height) surface.height = height;
-    const context = surface.getContext('2d', { willReadFrequently: true });
-    context.clearRect(0, 0, width, height);
-    context.drawImage(canvas, 0, 0);
-    return context.getImageData(0, 0, width, height).data;
-}
+const takePixels = () => readCanvas(shell.view.canvas);
 
 function takePicture() {
     // The canvas would be empty or show what the browser kept of an older frame.

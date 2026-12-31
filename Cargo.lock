@@ -787,8 +787,22 @@ checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
 name = "demos"
 version = "0.1.0"
 dependencies = [
+ "console_error_panic_hook",
+ "console_log",
+ "image",
+ "log",
+ "pollster",
+ "rpixi",
+ "rpixi-core",
+ "rpixi-render",
+ "rpixi-text",
  "serde",
+ "serde_json",
+ "thiserror 2.0.28",
  "toml",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]

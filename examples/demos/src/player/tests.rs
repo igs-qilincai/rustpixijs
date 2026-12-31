@@ -1,0 +1,229 @@
+use rpixi::app::testing::TestRenderer;
+use rpixi_core::math::Point;
+
+use super::*;
+use crate::demo::DemoResult;
+use input::InputKind;
+
+type Log = Rc<RefCell<Vec<String>>>;
+
+thread_local! {
+    /// What the demo of a test has done.
+    static LOG: Log = Log::default();
+}
+
+fn note(what: impl Into<String>) {
+    LOG.with(|log| log.borrow_mut().push(what.into()));
+}
+
+fn take_notes() -> Vec<String> {
+    LOG.with(|log| log.take())
+}
+
+fn open(start: Start, copies: u32, input: Vec<InputEvent>) -> Player {
+    let clock = Rc::new(StepClock::default());
+    let mut app = App::with_renderer(TestRenderer::new(), Rc::<StepClock>::clone(&clock));
+    app.context().app.ticker.start();
+    let mut player = Player::new(app, clock, input);
+    player.watch_drawing(true, None);
+    pollster::block_on(player.start(start, copies)).unwrap();
+    player
+}
+
+fn step(player: &mut Player, number: u32) {
+    pollster::block_on(player.prepare(number)).unwrap();
+    player.frame().unwrap();
+    pollster::block_on(player.settled());
+}
+
+fn event(step: u32, kind: InputKind, place: Option<[f64; 2]>) -> InputEvent {
+    InputEvent {
+        step,
+        until: None,
+        kind,
+        x: place.map(|[x, _]| x),
+        y: place.map(|[_, y]| y),
+        to: None,
+        target: None,
+        value: None,
+    }
+}
+
+fn note_everything(cx: &mut Context<'_>, demo: &DemoApp) -> DemoResult {
+    let name = |what: &str, cx: &Context<'_>| format!("{what} {:.1}", cx.app.now_ms());
+    demo.set_timeout(0.0, move |cx| {
+        note(name("loaded", cx));
+        Ok(())
+    });
+    demo.set_timeout(20.0, move |cx| {
+        note(name("timeout", cx));
+        Ok(())
+    });
+    demo.set_interval(10.0, move |cx| {
+        note(name("interval", cx));
+        Ok(())
+    });
+    demo.on_tick(cx, move |cx, tick| {
+        note(name(&format!("tick {:.1}", tick.delta_time), cx));
+        Ok(())
+    });
+    let app = demo.clone();
+    demo.on_mouse_move(move |cx, place| {
+        note(name(&format!("mouse {} {}", place.x, place.y), cx));
+        let file = std::future::ready(Ok::<_, std::io::Error>(()));
+        app.wait_for(cx, file, move |cx, ()| {
+            note(name("file", cx));
+            Ok(())
+        });
+        Ok(())
+    });
+    Ok(())
+}
+
+/// As in `tests/demos/page/takeover.js` and `runner.js`.
+#[test]
+fn a_step_has_the_order_of_the_original() {
+    let input = vec![
+        event(2, InputKind::Move, Some([10.0, 20.0])),
+        event(2, InputKind::Move, Some([11.6, 20.4])),
+    ];
+    let mut player = open(note_everything, 1, input);
+    assert_eq!(take_notes(), ["loaded 0.0"]);
+    step(&mut player, 1);
+    assert_eq!(take_notes(), ["interval 10.0", "tick 1.0 16.7"]);
+    assert!(player.has_drawn());
+    step(&mut player, 2);
+    let expected = [
+        "mouse 10 20 33.3",
+        "file 33.3",
+        "mouse 11 20 33.3",
+        "file 33.3",
+        "timeout 20.0",
+        "interval 20.0",
+        "interval 30.0",
+        "tick 1.0 33.3",
+    ];
+    assert_eq!(take_notes(), expected);
+}
+
+#[test]
+fn steps_cannot_be_left_out() {
+    let mut player = open(|_, _| Ok(()), 1, Vec::new());
+    step(&mut player, 1);
+    let result = pollster::block_on(player.prepare(3));
+    let expected = PlayerError::Step { step: 3, last: 1 };
+    assert_eq!(result.unwrap_err().to_string(), expected.to_string());
+}
+
+#[test]
+fn a_stopped_ticker_draws_nothing() {
+    let mut player = open(|_, _| Ok(()), 1, Vec::new());
+    step(&mut player, 1);
+    assert!(player.has_drawn());
+    player.app().context().app.ticker.stop();
+    step(&mut player, 2);
+    assert!(!player.has_drawn());
+}
+
+#[test]
+fn timers_can_remove_each_other() {
+    fn start(_: &mut Context<'_>, demo: &DemoApp) -> DemoResult {
+        let app = demo.clone();
+        let own = Rc::new(Cell::new(None));
+        let id = Rc::clone(&own);
+        let other = demo.set_timeout(30.0, |_| {
+            note("other");
+            Ok(())
+        });
+        own.set(Some(demo.set_interval(5.0, move |_| {
+            note("interval");
+            app.clear_timer(other);
+            if let Some(id) = id.get() {
+                app.clear_timer(id);
+            }
+            Ok(())
+        })));
+        Ok(())
+    }
+    let mut player = open(start, 1, Vec::new());
+    for number in 1..4 {
+        step(&mut player, number);
+    }
+    assert_eq!(take_notes(), ["interval"]);
+}
+
+#[test]
+fn copies_fill_a_grid_and_have_the_same_numbers() {
+    fn start(cx: &mut Context<'_>, demo: &DemoApp) -> DemoResult {
+        let place = cx.scene.to_global(demo.stage(), Point::new(80.0, 60.0))?;
+        note(format!("{} {} {:.3}", place.x, place.y, demo.random()));
+        assert_eq!(demo.screen().width, 800.0);
+        demo.on_mouse_move(|_, place| {
+            note(format!("{} {}", place.x, place.y));
+            Ok(())
+        });
+        Ok(())
+    }
+    let input = vec![event(1, InputKind::Move, Some([500.0, 301.0]))];
+    let mut player = open(start, 4, input);
+    let expected = [
+        "40 30 0.710",
+        "440 30 0.710",
+        "40 330 0.710",
+        "440 330 0.710",
+    ];
+    assert_eq!(take_notes(), expected);
+    // The canvas belongs to all of them.
+    step(&mut player, 1);
+    assert_eq!(take_notes(), ["250 150"; 4]);
+}
+
+#[test]
+fn a_movement_goes_along_a_line() {
+    let movement = InputEvent {
+        until: Some(4),
+        to: Some([40.0, 0.0]),
+        ..event(2, InputKind::Move, Some([0.0, 20.0]))
+    };
+    let start = |_: &mut Context<'_>, demo: &DemoApp| {
+        demo.on_mouse_move(|_, place| {
+            note(format!("{} {}", place.x, place.y));
+            Ok(())
+        });
+        Ok(())
+    };
+    let mut player = open(start, 1, vec![movement]);
+    for number in 1..6 {
+        step(&mut player, number);
+    }
+    assert_eq!(take_notes(), ["0 20", "20 10", "40 0"]);
+}
+
+#[test]
+fn controls_get_the_values_of_the_script() {
+    let mut player = open(
+        |_, demo| {
+            demo.on_control("#size", |_, value| {
+                note(value);
+                Ok(())
+            });
+            Ok(())
+        },
+        1,
+        Vec::new(),
+    );
+    let set = |target: &str| InputEvent {
+        target: Some(target.to_owned()),
+        value: Some("12".to_owned()),
+        ..event(1, InputKind::Set, None)
+    };
+    let shared = Rc::clone(&player.shared);
+    let mut cx = player.app.context();
+    assert!(input::apply(&set("#size"), 1, 1.0, &mut cx, &shared).is_ok());
+    assert_eq!(take_notes(), ["12"]);
+    let result = input::apply(&set("#other"), 1, 1.0, &mut cx, &shared);
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "the demo has no control #other"
+    );
+}

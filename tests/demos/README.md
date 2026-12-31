@@ -21,7 +21,9 @@ node tests/demos/run.mjs pixi --demo events_click --cell p_gl
 node tests/demos/run.mjs pixi --copies 4                # do the demos also run and react to input enlarged?
 node tests/demos/run.mjs patches                        # why do pictures of WebGPU need patches and corrections?
 node tests/demos/run.mjs copies --demo misc_slots --copies 64    # how many copies does PixiJS finish?
-node tests/demos/run.mjs rpixi --demo events_click      # draw with the web build of rpixi
+node tests/demos/run.mjs build                          # build examples/demos for the browser
+node tests/demos/run.mjs rpixi --demo events_click      # draw with that build
+cargo run -p demos -- --demo events_click               # draw on the desktop
 node tests/demos/run.mjs compare --demo events_click    # rpixi against PixiJS
 node tests/demos/run.mjs view                           # both sides next to each other
 node --test "tests/demos/tests/*.test.mjs"              # does the harness catch mistakes?
@@ -54,7 +56,8 @@ backends differ.
 1. Look the demo up in `tests/demos.toml`. Its `features` have to be there already. Watch the original with
    `run.mjs view`. If the source is below `pixijs-site`, it has no license: do not translate it. Write the demo anew
    after its picture and behavior, with sizes and times you may measure in the viewer.
-2. Fill in `examples/demos/src/<group>/<id in snake case>.rs`, which exists. Name the source in the first line:
+2. Fill in `examples/demos/src/<group>/<id in snake case>.rs`, which exists. The README of `examples/demos` says how the
+   code there works. Name the source in the first line:
    `// Ported from PixiJS v8.24.0 examples/events_click.ts.` If the entry has `origin`, handle that code as section 6
    of `PLAN.md` says. The `mod.rs` files stay as they are.
 3. Follow the rules below. Take easing, timelines, the drop shadow and the scenery of `shared/setup.ts` from
@@ -63,7 +66,9 @@ backends differ.
 
    ```sh
    node tests/demos/run.mjs pixi --demo <id>
+   node tests/demos/run.mjs build
    node tests/demos/run.mjs rpixi --demo <id>
+   cargo run -p demos -- --demo <id>
    node tests/demos/run.mjs compare --demo <id>
    ```
 
@@ -191,9 +196,10 @@ HTML like everything else. The desktop compares the canvas alone.
 
 The limits are in `driver/compare.mjs`. They are not loosened for a demo.
 
-## What a port has to provide
+## What both programs of the ports provide
 
-In the browser, `run.mjs rpixi` and the viewer open the web build in `target/demos/rpixi/pkg`:
+`examples/demos` does all of this for every port. In the browser, `run.mjs rpixi` and the viewer open the web build in
+`target/demos/rpixi/pkg`:
 
 - `ported.json`: the ids of the demos it contains, as a list.
 - `index.html?demo=<id>&backend=<webgpu|webgl2>&copies=<N>&input=<JSON>&texts=<0|1>`, which offers `globalThis.demo`

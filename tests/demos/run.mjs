@@ -6,6 +6,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
+import { buildRpixi } from './driver/build.mjs';
 import { capture } from './driver/capture.mjs';
 import { compare, textShare } from './driver/compare.mjs';
 import { findCopies, recordCopies } from './driver/copies.mjs';
@@ -31,7 +32,8 @@ const USAGE = `usage: node tests/demos/run.mjs <command> [options]
   pixi       draw the demos with PixiJS twice, and check that both runs give the same pictures
   patches    prove why the pictures of WebGPU need patches, or differ from those of WebGL
   copies     go down from --copies until PixiJS finishes a measurement on both backends
-  rpixi      draw the demos with the web build of rpixi in target/demos/rpixi/pkg
+  build      build examples/demos for the browser into target/demos/rpixi/pkg
+  rpixi      draw the demos with that build
   compare    compare the pictures of rpixi with those of PixiJS
   view       show both sides next to each other, until Ctrl+C
 
@@ -41,6 +43,7 @@ options:
   --copies <n>       1, 4, 16, 64 or 256. pixi: enlarge the demos, and only check that they run and repeat;
                      copies: where to start
   --write            copies: write the result to tests/demos.toml
+  --release          build: with optimizations
   --workers <n>      browsers at the same time, default 4
   --port <n>         view: default is any free port
 
@@ -147,9 +150,17 @@ async function finishDemo(manifest, cells, { copies, counts }) {
     }
 }
 
+async function build(_, { release }) {
+    const ids = await buildRpixi({ release });
+    console.log(`${ids.length} demos are ported: ${ids.join(', ')}`);
+    return 0;
+}
+
 /** Only draws what the build contains. The command `compare` reports the rest as not ported. */
 async function rpixi(manifest, { demos, cells, workers }) {
-    const ported = JSON.parse(await readFile(join(RPIXI, 'ported.json'), 'utf8'));
+    const list = join(RPIXI, 'ported.json');
+    if (!existsSync(list)) throw new Error('there is no web build; run the command build first');
+    const ported = JSON.parse(await readFile(list, 'utf8'));
     const jobs = manifest.demo
         .filter(({ id }) => ported.includes(id) && (demos.length === 0 || demos.includes(id)))
         .flatMap((demo) => cells.map((cell) => ({ demo, cell, backend: BACKEND_OF[cell] })))
@@ -270,11 +281,12 @@ async function main() {
             cell: { type: 'string', multiple: true },
             copies: { type: 'string' },
             write: { type: 'boolean', default: false },
+            release: { type: 'boolean', default: false },
             workers: { type: 'string', default: '4' },
             port: { type: 'string', default: '0' },
         },
     });
-    const commands = { check, pixi, patches, copies, rpixi, compare: compareRpixi, view };
+    const commands = { check, pixi, patches, copies, build, rpixi, compare: compareRpixi, view };
     if (!Object.hasOwn(commands, command ?? '')) throw new Error(USAGE);
     const known = CELLS[command] ?? PIXI_CELLS;
     const cells = values.cell ?? known;
@@ -289,7 +301,8 @@ async function main() {
     const manifest = await readManifest();
     const missing = values.demo.find((id) => !manifest.demo.some((demo) => demo.id === id));
     if (missing) throw new Error(`there is no demo ${missing}`);
-    return commands[command](manifest, { demos: values.demo, cells, copies: level, workers, port, write: values.write });
+    const { demo: demos, write, release } = values;
+    return commands[command](manifest, { demos, cells, copies: level, workers, port, write, release });
 }
 
 main().then(

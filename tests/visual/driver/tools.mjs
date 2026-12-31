@@ -58,6 +58,21 @@ export function run(program, args, { env, capture = false } = {}) {
     });
 }
 
+/** Builds a binary for the browser. Its modules go into `directory`. */
+export async function buildWeb({ crate, bin, release, directory }) {
+    const target = 'wasm32-unknown-unknown';
+    const args = ['build', '--quiet', '-p', crate, '--bin', bin, '--target', target];
+    await runOrThrow('cargo', [...args, ...(release ? ['--release'] : [])]);
+    const wasm = join(await targetDirectory(), target, release ? 'release' : 'debug', `${bin}.wasm`);
+    const options = ['--target', 'web', '--no-typescript', '--out-dir', directory];
+    await runOrThrow(findWasmBindgen('wasm-bindgen'), [wasm, ...options]);
+}
+
+export async function targetDirectory() {
+    const args = ['metadata', '--no-deps', '--format-version', '1'];
+    return JSON.parse(await runOrThrow('cargo', args, { capture: true })).target_directory;
+}
+
 export async function runOrThrow(program, args, options) {
     const { code, output } = await run(program, args, options);
     if (code !== 0) throw new Error(`${program} ${args[0]} failed with exit code ${code}`);
