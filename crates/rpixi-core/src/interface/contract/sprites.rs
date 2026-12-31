@@ -164,7 +164,10 @@ fn a_sprite_can_get_its_texture_later() {
     let mut stage = Stage::new();
     let sprite = add_sprite(&mut stage, Sprite::default());
     stage.frame();
-    assert!(stage.scene.local_bounds(sprite).unwrap().is_empty());
+    // It has the size of the empty texture of PixiJS, but shows nothing.
+    let bounds = stage.scene.local_bounds(sprite).unwrap();
+    assert_eq!(bounds.rectangle(), Rectangle::new(0.0, 0.0, 1.0, 1.0));
+    assert_eq!(stage.element(sprite, 0).positions[2], [0.0, 0.0]);
 
     let id = texture(&mut stage, 4);
     let view = stage.scene.view_mut::<Sprite>(sprite).unwrap();

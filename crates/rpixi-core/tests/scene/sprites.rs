@@ -29,6 +29,32 @@ fn a_sprite_can_be_without_a_texture() {
     world.frame(node);
 }
 
+/// As with `Texture.EMPTY` in PixiJS, and with a `Texture` whose source was destroyed
+#[test]
+fn a_sprite_without_a_picture_has_a_size() {
+    let mut world = World::new();
+    let node = world.create(Sprite::default());
+    sprite(&mut world, node).set_anchor(Point::splat(0.5));
+    let [local, global] = [world.local_bounds(node), world.global_bounds(node)];
+    for bounds in [local.unwrap(), global.unwrap()] {
+        assert_bounds(&bounds, [-0.5, -0.5, 0.5, 0.5]);
+    }
+    assert_eq!(world.size(node), Ok(Point::splat(1.0)));
+    assert_eq!(world.view_contains(node, Point::ZERO), Ok(true));
+
+    let frame = TextureFrame {
+        frame: Some(Rectangle::new(0.0, 0.0, 8.0, 6.0)),
+        ..TextureFrame::default()
+    };
+    let node = trimmed(&mut world, frame, 10);
+    world.frame(node);
+    let source = sprite(&mut world, node).texture().unwrap().source();
+    assert!(world.textures.destroy(source));
+    world.frame(node);
+    assert_bounds(&world.local_bounds(node).unwrap(), [0.0, 0.0, 8.0, 6.0]);
+    assert_eq!(world.record().elements().count(), 0);
+}
+
 /// "should not throw when destroyed", "should not throw when destroying it context"
 #[test]
 fn a_sprite_can_be_deleted_before_its_texture_and_after_it() {

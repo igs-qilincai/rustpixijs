@@ -4,22 +4,27 @@
 use crate::bounds::Bounds;
 use crate::interface::{
     ChangeNotifier, ElementDesc, ElementKey, EmitContext, GeometryRef, PrepareContext,
-    RemoveContext, Structure, Texture, TextureLayout, UpdateContext, ValidateContext, View,
+    RemoveContext, Structure, Texture, TextureFrame, UpdateContext, ValidateContext, View,
 };
 use crate::math::Point;
 use crate::shapes::Rectangle;
 
-/// Draws a texture.
+/// The size of `Texture.EMPTY` in PixiJS, which sprites have there until they get a texture.
+const EMPTY_TEXTURE: Rectangle = Rectangle::new(0.0, 0.0, 1.0, 1.0);
+
+/// Draws a texture. Without one, it draws nothing, but it is 1 by 1 large as in PixiJS.
 #[derive(Debug, Default)]
 pub struct Sprite {
     texture: Option<Texture>,
     anchor: Point,
     /// The texture that is being observed.
     observed: Option<(Texture, ChangeNotifier)>,
-    /// The untrimmed texture relative to the anchor. Empty without a texture.
+    /// The untrimmed texture relative to the anchor.
     area: Rectangle,
-    /// What is drawn of it.
+    /// The part of it that is not transparent.
     quad: Rectangle,
+    /// Whether there is something to draw.
+    has_source: bool,
     uvs: [[f32; 2]; 4],
     /// The size that the application asked for, zero if it did not.
     wanted: Point,
@@ -62,8 +67,8 @@ impl Sprite {
         self.anchor
     }
 
-    /// Where something is drawn, in local coordinates. In contrast to the other bounds, this leaves out what was
-    /// trimmed from the texture. It is known after the first frame, or after asking the scene for bounds.
+    /// Where the texture is, in local coordinates. In contrast to the other bounds, this leaves out what was trimmed
+    /// from it. It is known after the first frame, or after asking the scene for bounds.
     pub fn visual_bounds(&self) -> Bounds {
         let mut bounds = Bounds::default();
         if self.quad != Rectangle::EMPTY {
@@ -72,11 +77,7 @@ impl Sprite {
         bounds
     }
 
-    /// Without a texture, it is the one of the empty texture of PixiJS.
     pub(super) const fn unscaled_size(&self) -> Point {
-        if self.texture.is_none() {
-            return Point::splat(1.0);
-        }
         Point::new(self.area.width, self.area.height)
     }
 
@@ -100,7 +101,11 @@ impl Sprite {
     /// Empty without a texture, so that a texture can be set later without a new structure.
     fn element(&self) -> ElementDesc<'static> {
         let geometry = GeometryRef::Quad {
-            rect: self.quad,
+            rect: if self.has_source {
+                self.quad
+            } else {
+                Rectangle::EMPTY
+            },
             uvs: self.uvs,
         };
         ElementDesc {
@@ -128,11 +133,11 @@ impl Sprite {
     }
 }
 
-/// The untrimmed area of a texture around an anchor, and the part of it that is drawn.
-fn quad(layout: &TextureLayout, anchor: Point) -> (Rectangle, Rectangle) {
-    let Rectangle { width, height, .. } = layout.orig;
+/// The untrimmed area of a texture around an anchor, and the part of it that is not transparent.
+fn quad(orig: &Rectangle, trim: Option<Rectangle>, anchor: Point) -> (Rectangle, Rectangle) {
+    let Rectangle { width, height, .. } = *orig;
     let area = Rectangle::new(-anchor.x * width, -anchor.y * height, width, height);
-    let quad = layout.trim.map_or(area, |trim| {
+    let quad = trim.map_or(area, |trim| {
         Rectangle::new(area.x + trim.x, area.y + trim.y, trim.width, trim.height)
     });
     (area, quad)
@@ -140,15 +145,25 @@ fn quad(layout: &TextureLayout, anchor: Point) -> (Rectangle, Rectangle) {
 
 impl View for Sprite {
     fn prepare(&mut self, ctx: &mut PrepareContext<'_>) {
-        (self.area, self.quad) = (Rectangle::EMPTY, Rectangle::EMPTY);
+        self.has_source = false;
         let Some(texture) = self.texture.clone() else {
+            (self.area, self.quad) = quad(&EMPTY_TEXTURE, None, self.anchor);
             return;
         };
         self.observe(&texture, ctx);
         if let Some(layout) = ctx.textures().layout(&texture) {
-            (self.area, self.quad) = quad(&layout, self.anchor);
+            (self.area, self.quad) = quad(&layout.orig, layout.trim, self.anchor);
             self.uvs = layout.uvs;
+            self.has_source = true;
+            return;
         }
+        // As in PixiJS, the size outlives the source. That of a whole source is not known any more.
+        let TextureFrame {
+            frame, orig, trim, ..
+        } = texture.frame();
+        (self.area, self.quad) = orig
+            .or(frame)
+            .map_or_else(Default::default, |orig| quad(&orig, trim, self.anchor));
     }
 
     fn bounds(&self) -> Bounds {

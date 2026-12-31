@@ -231,9 +231,9 @@ Each line needs only the frozen types and the test tools in `interface/testing`,
 `RecordingRenderer` keeps copies like a real renderer and fails if a change was not listed. That tests (a) and (c) for
 the mistakes that only show up on a GPU.
 
-`Scene` is the smallest version that keeps the contracts. Line (a) replaces what is inside of it. The methods the
-contract tests use stay. Still missing: render layers, sorting, culling, hit testing and notifications for the
-application.
+Line (a) has replaced the smallest version of `Scene` that keeps the contracts. The present one also has render layers,
+sorting, hit testing and notifications for the application. Of culling, it has the `culled` flag of each node, but
+nothing sets it yet. In the list below, "at present" and "the present scene" still mean the version before it.
 
 ### Acceptance of line (a)
 
