@@ -121,7 +121,10 @@ async fn depth_and_culling_follow_the_state(backend: Backends) {
         };
         let front = mesh([0.0, 0.0, 2.0, 1.0], 0.2, OPAQUE_RED, deep);
         let behind = mesh([1.0, 0.0, 2.0, 1.0], 0.6, OPAQUE_GREEN, deep);
-        let without_test = mesh([3.0, 0.0, 1.0, 1.0], 0.9, [0.0, 0.0, 1.0, 1.0], deep);
+        // Content without the test leaves no depth behind, so it does not hide what comes after it.
+        let corner = [3.0, 0.0, 1.0, 1.0];
+        let without_test = mesh(corner, 0.0, OPAQUE_GREEN, State::default());
+        let after_it = mesh(corner, 0.9, [0.0, 0.0, 1.0, 1.0], deep);
         // Seen from the front, the strip goes around like a clock... unless it is told otherwise.
         let culling = |clockwise_front_face| State {
             culling: true,
@@ -134,6 +137,7 @@ async fn depth_and_culling_follow_the_state(backend: Backends) {
             front,
             behind,
             without_test,
+            after_it,
             mesh(one, 0.0, OPAQUE_RED, culling(false)),
             mesh(two, 0.0, OPAQUE_RED, culling(true)),
         ];

@@ -74,6 +74,23 @@ Every deviation is listed here and confirmed in review.
 - **Ported test:** the cases of `src/rendering/renderers/__tests__/Extract.test.ts` with translucent pixels expect the
   divided colors. `captures_have_straight_alpha` in `crates/rpixi-render/tests/gpu/calls.rs` covers backgrounds.
 
+## Depth without a depth test
+
+- **Upstream:** what has `depthMask` but no `depthTest` writes depth on WebGPU, but not on WebGL, where the test also turns
+  off writing (`src/rendering/renderers/gpu/pipeline/PipelineSystem.ts`). Sprites are among it.
+- **rpixi:** nothing is written without the test, on any backend.
+- **Example:** a mesh with a depth test on top of a sprite. The sprite has depth 0, so on WebGPU upstream the mesh
+  disappears.
+- **Ported test:** none covers this. `depth_and_culling_follow_the_state` in `crates/rpixi-render/tests/gpu/shaders.rs`
+  does.
+
+## BGRA textures with WebGL2
+
+- **Upstream:** `mapFormatToGlFormat.ts` uploads `bgra8unorm` as RGBA, so red and blue are swapped on WebGL only.
+- **rpixi:** the renderer reorders the channels for WebGL2, and every backend shows the same colors.
+- **Example:** the bytes 255, 0, 0, 255 are blue on WebGPU, but red on WebGL upstream.
+- **Ported test:** none covers this. `other_formats_can_be_shown` in `crates/rpixi-render/tests/gpu/textures.rs` does.
+
 ## Callbacks added during onRender
 
 - **Upstream:** they run in the same frame or in the next one, depending on their render group, and removing one can
