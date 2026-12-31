@@ -83,7 +83,11 @@ examples/             桌面與 Web 共用範例
 6. **Batcher**：頂點格式必須可自訂。graphics-smooth 與 Spine 雙色染色都需要額外屬性。
 7. **向量圖形**：移植 Pixi 自己的路徑建構、線條與 fill 演算法，三角化用 `earcut` crate。不用 lyon。漸層貼圖自行產生，上游是用 Canvas 2D。
 8. **文字**：`cosmic-text` 只負責單行塑形與 bidi；斷行、字距、對齊、行高依 Pixi 規則自行實作。預設換行模式與 Pixi 相同，另提供適合中文的 Unicode 模式，中文範例使用後者。自建 glyph atlas，使用中的項目不移動或以版本號通知；繼承 alpha 小於 1 或非 normal 混色，且有描邊、陰影或字形重疊時，改用整塊合成的貼圖；漸層、pattern、模糊陰影與套用 filter 的文字也是。字型一律由資源載入，不內嵌進 WASM，執行時不支援 WOFF2。BitmapText 與完整文字以 Cargo feature 分開。測試使用固定字型檔。
-9. **事件**：沿用捕獲／目標／冒泡語意。handler 以 id 登記，取得事件與 context，呼叫期間取出再放回。context 可存取 `&mut Scene`，並可同步 render 到貼圖或啟動擷取，與上游相同；ticker callback 取得同樣的 context。`EventHandler` 的簽名由 W2.5 據此修正。呼叫後若節點已刪除就丟棄；若已被換掉就保留新的；派發途中的新增與移除不得遺失。
+9. **事件**：沿用捕獲／目標／冒泡語意。handler 以 id 登記，簽名為 `FnMut(&mut Context<'_>, &mut FederatedEvent)`，呼叫期間取出再放回；ticker callback 取得同樣的 context。context 提供 `&mut Scene`、畫面尺寸、ticker 啟停，以及：
+   - 同步 render：對指定節點執行一次完整的 `Scene::update`（`delta_ms` 為 0，解析度取目標貼圖的），再呼叫 `Renderer::render`。與上游相同，該節點會成為 RenderGroup，子樹的 `onRender` 也會執行。報告中的錯誤、計數與 `needs_frame` 併入下一個畫面幀。畫面幀一律重新 `update` 主根後才繪製。
+   - 非同步工作（擷取、資源載入）：由應用層持有並推進，完成時以新的 context 回呼，等待期間照常更新與繪製。
+
+   事件與 ticker 只在 `Scene::update` 之外執行，`onRender` 不提供 render，在其中呼叫 `Scene::update` 會回報錯誤。W2.5 修正 `EventHandler` 與 `notify_listeners`，並建立含 scene 與 render 的 context；其餘方法由 W3 (d) 加入，不再改簽名。呼叫後若節點已刪除就丟棄；若已被換掉就保留新的；派發途中的新增與移除不得遺失。
 10. **Spine**：見第 7 節。
 11. **錯誤處理**：library 不因使用者輸入而 panic，回傳 `Result`。
 
@@ -105,7 +109,7 @@ examples/             桌面與 Web 共用範例
 | M2 Graphics | 路徑、fill、stroke、漸層、pattern、SVG path 與 SVG 文件解析、GraphicsContext、graphics-smooth | — |
 | M3 特效 | scissor／stencil／alpha／color mask、filter 管線、內建 filter 與自訂 WGSL filter、進階混色、cacheAsTexture | — |
 | M4 文字 | Text、BitmapText、由字型檔動態產生 BitmapFont、SplitText、SDF | 列出 text-bitmap 中使用預製字型、可比對上游的場景；其餘自建基準圖；中英文換行測試 |
-| M5 應用層 | Application、主執行緒的 OffscreenCanvas、ticker、事件、自訂游標圖片、資源載入、SVG 檔載入為貼圖（兩平台都由 Graphics 離屏繪製；套用元素的 transform 與 viewBox，與 `parseAsGraphicsContext` 照上游不套用者分開）、spritesheet、AnimatedSprite、壓縮貼圖、擷取結果編碼為 PNG | 桌面與 Web 都能玩的小遊戲範例；事件語意測試 |
+| M5 應用層 | Application、主執行緒的 OffscreenCanvas、ticker、事件、自訂游標圖片、資源載入、SVG 檔載入為貼圖（兩平台都由 Graphics 離屏繪製；套用元素的 transform 與 viewBox，沒有寬高時尺寸以鎖定的 Chrome 實測為準；與 `parseAsGraphicsContext` 照上游不套用者分開）、spritesheet、AnimatedSprite、壓縮貼圖、擷取結果編碼為 PNG | 桌面與 Web 都能玩的小遊戲範例；事件語意測試 |
 | M6 其餘物件 | Mesh、Rope、Plane、PerspectiveMesh、TilingSprite、NineSliceSprite、ParticleContainer、culling、自訂 Shader／UniformGroup／Geometry／State、MRT、3D／array／cube 貼圖、prepare、GC、math-extras、SVG 匯出 | — |
 | M7 收尾 | 效能調校、API 文件、範例 | 調校前後的數據與改動說明；全部里程碑的場景、demo 與測試重跑通過 |
 | M8 Spine | skeleton、atlas、動畫、skin、mesh attachment、clipping、混色、雙色染色、slot 物件（在指定 slot 插入節點）、動畫事件、hit test | 骨架姿勢與頂點對照官方 runtime 的輸出；桌面與 Web 播放正確 |
@@ -256,7 +260,7 @@ PixiJS 端逐字執行上游原始檔，只在外層（`tests/demos/**`）接管
 | W2.5 | 單一子代理：M1 整合與驗收，並記錄 sprite 場景的初步幀時間，供日後發現效能退步；另移植至少 3 個 demo 並通過驗證 | W2 |
 | W3 | (a) M2：`rpixi-render/src/graphics/**`、`rpixi-core/src/graphics/**`；(b) filter、混色、cacheAsTexture：`rpixi-render/src/{filter,render_group}/**`；(c) 排版與字型解析：`rpixi-text/**`；(d) 事件、Application、ticker：`rpixi/src/{events,app}/**`、`rpixi-core/src/hit_test/**` | W2.5 |
 | W3.5 | (a) mask 與 M3 驗收：`rpixi-render/src/{mask,filter,render_group}/**`；(b) 文字渲染與 M4 驗收：`rpixi-render/src/text/**`、`rpixi-text/**`；(c) 性能測試工具：`benchmarks/**`（可改根 `Cargo.toml` 的成員與 `scripts/check.sh`）；完成 harness，以及 sprite、巢狀樹、混色、Graphics、filter、hit test 場景的兩端實作，並預先建立其餘場景的目錄 | W3 |
-| W4 | (a) M6a 物件與工具：TilingSprite、NineSliceSprite、ParticleContainer、culling、prepare、GC、math-extras、SVG 匯出；(b) M6b Mesh 與材質：Mesh、Rope、Plane、PerspectiveMesh、自訂 Shader 的公開 API、MRT、3D／array／cube 貼圖；(c) M8；(d) M5 其餘與 M5 驗收：AnimatedSprite、壓縮貼圖、小遊戲，以及 demo 共用模組 `examples/demos/src/common/**`（easing 與 easeEach、含標籤、`call` 與相對位置參數的 timeline、stagger 含 amount、keyframe、yoyo、repeatDelay、set、fromTo 與 immediateRender、quickTo、函式值與 random、getProperty、restart／paused／kill／timeScale、onUpdate／onComplete、PixiPlugin 屬性、Physics2D、Inertia、DropShadowFilter、DustMotesFilter，以及 1280×720 設計尺寸的共用 `setup`；後兩者以 PixiJS repo 的 MIT 版本 `examples/shared/` 為準，不取官網 repo 的版本）。各線在 `benchmarks/scenes/<名稱>/**` 補上兩端場景：(a) ParticleContainer、TilingSprite、NineSliceSprite；(b) Mesh；(c) Spine；(d) mask、Text、BitmapText | W3.5 |
+| W4 | (a) M6a 物件與工具：TilingSprite、NineSliceSprite、ParticleContainer、culling、prepare、GC、math-extras、SVG 匯出；(b) M6b Mesh 與材質：Mesh、Rope、Plane、PerspectiveMesh、自訂 Shader 的公開 API、MRT、3D／array／cube 貼圖；(c) M8；(d) M5 其餘與 M5 驗收：AnimatedSprite、壓縮貼圖、小遊戲，以及 demo 共用模組 `examples/demos/src/common/**`（easing 與 easeEach、含標籤、`call`、`defaults` 與相對位置參數的 timeline、stagger 含 amount、keyframe、yoyo、repeatDelay、set、from、fromTo 與 immediateRender、quickTo、函式值與 random、getProperty、restart／paused／kill／timeScale、onUpdate／onComplete、PixiPlugin 屬性、Physics2D、Inertia、DropShadowFilter、DustMotesFilter，以及 1280×720 設計尺寸的共用 `setup`；後兩者以 PixiJS repo 的 MIT 版本 `examples/shared/` 為準，不取官網 repo 的版本）。各線在 `benchmarks/scenes/<名稱>/**` 補上兩端場景：(a) ParticleContainer、TilingSprite、NineSliceSprite；(b) Mesh；(c) Spine；(d) mask、Text、BitmapText | W3.5 |
 | W4.5 | (a) M9：GIF、HTMLText、DOM 疊層、accessibility、VideoSource。官網 demo 三線，範圍為 `examples/demos/<分組>/**`：(b) gsap，以及其餘 graphics、container、sprite；(c) text、events、assets、文件頁與官網 repo 的 demo；(d) mesh、filters、rendering、misc，以及所有依賴 M9 的 demo。未列的類別由主 session 平衡數量。引擎缺陷由主 session 指派給其中一線修正，不另開第五線 | W4 |
 | W5 | MD 驗收（全部 demo 重跑一次），接著 M7 | W4.5 |
 | W6 | M10：由未參與調校的子代理單獨執行，期間不得有其他工作線在跑 | W5 |
@@ -267,7 +271,7 @@ W1.5 凍結的介面：`NodeId`／`NodeKind`／`View`、InstructionSet 與元素
 
 所有 render 模組都經由登記表建立 GPU 資源；W4 (a) 只加回收策略與公開 API。不能依賴 wgpu 的內部計數，WebGPU 後端固定回傳預設值。
 
-凍結分兩級。W2 會用到的型別必須有可編譯的定義與契約測試。事件簽名，以及 filter、Shader、UniformGroup、Geometry、State 的描述先定簽名，W3 開工前可依 W2 的結果修正一次，由 W2.5 執行。
+凍結分兩級。W2 會用到的型別必須有可編譯的定義與契約測試。事件簽名，以及 filter、Shader、UniformGroup、Geometry、State 的描述先定簽名，W3 開工前可依 W2 的結果修正一次，由 W2.5 執行。`Renderer::capture` 例外，由 W2 (b) 現在修改，範圍限 `interface/renderer.rs`、`testing/recorder.rs` 與對應的契約測試：回傳 `LocalFuture<'static, …>`；返回前完成編碼與 submit，內容以呼叫當下為準；等待期間 renderer 可照常使用；裝置遺失或 renderer 銷毀時回傳錯誤。
 
 共用型別集中在 `rpixi-core/src/interface/**`，W2 各線只能使用，不得修改。W1.5 (b) 另提供記錄指令的假 renderer 與手工建立 InstructionSet 的工具：W2 的 (a)、(c) 用前者測試，(b) 用後者測試，(d) 直接對貼圖庫測試。這些工具放在 `rpixi-core/src/interface/**`，不另設 Cargo feature。比對工具的 `Engine` 改接正式場景圖，由 W2.5 完成。
 
