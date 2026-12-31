@@ -1,0 +1,100 @@
+# Files that the demos of the PixiJS website need besides the PixiJS sources. scripts/fetch-reference.sh puts
+# them below the ignored directory `reference` and refuses everything that does not have the hash given here.
+# None of them may be committed: the website declares no license, and GSAP has a license of its own.
+#
+# site  <git blob> <bytes> <path>      from github.com/pixijs/pixijs.com at the commit in the script
+# font  <git blob> <bytes> <path>      from github.com/google/fonts at the commit in the script (OFL)
+# cjk   <git blob> <bytes> <path>      from github.com/notofonts/noto-cjk, tag Sans2.004 (OFL)
+# emoji <git blob> <bytes> <path>      from github.com/googlefonts/noto-emoji (OFL)
+# npm   <integrity> <version> <name>   from registry.npmjs.org. gsap, pixi-filters and three are the
+#                                      versions in PixiJS's package-lock.json, pixi.js is the tested release
+
+site 77ff05b0f8b5d35037b96508faf431637edf5613 3545 blog/examples/events_visible-changed/index.js
+site 204961cb2e3995a428a00af0a27b90764211249b 4063 blog/examples/filters_blur-legacy/index.js
+site 4ff6cc3b27054ce04b49b2ceea7f6edfd8d42c9d 4230 blog/examples/graphics_fill-pattern-space/index.js
+site 486bf3c03cda75bbba84cb223a7bf083081bbb6f 3696 blog/examples/graphics_svg-export/index.js
+site 65811a1d257f940e98504654a44624f8d27df2fc 4337 blog/examples/particle-container_blend-mode/index.js
+site 01a7399b711992730079d366a85522453ead58f6 7191 blog/examples/shared/DustMotesFilter.js
+site ecab0934a6eeb6761802d13be2dbbcc0b190ae58 1661 blog/examples/shared/setup.js
+site e66c260056062e3ed05e9cef94ddab2caaa624e0 5164 blog/examples/sprite_mask-channel/index.js
+site a332d43d0f8c6bdc5689323ca0a1636d9aacbb03 10979 blog/examples/text_alignment/index.js
+site 1e86481ea63ff92f4f15c5e546e0a1fa453ad852 1545 blog/examples/text_split-text-tags/index.js
+site 5eaa39f67104f54d51b3d8eff81973c086645cde 53145 static/assets/chew.gif
+site 202c4222b6f4ba52efb444d01869cc232e4cce2c 57572 static/assets/standard/bg-3.png
+site b8afca0506052a5b795e1ec1507e437c6a83267a 15267 static/assets/standard/circle/circle-blue-fill.png
+site 6dc3b5c6583a2731bb8c78656179d139149fd32a 8322 static/assets/standard/circle/circle-blue-stroke.png
+site 3544dc30799d855ed79ed4da6f25a628abb77cbf 15376 static/assets/standard/circle/circle-green-fill.png
+site 406150ab2b73be97edde6b377a1500a46438353f 8211 static/assets/standard/circle/circle-green-stroke.png
+site ea497357abaea9c217596ed2294b006c20129681 14960 static/assets/standard/circle/circle-orange-fill.png
+site cebb9839a1803ccbe67e8e725b0b12279330a828 8154 static/assets/standard/circle/circle-orange-stroke.png
+site 5a3b7195e899dc473e8b1890fb31c766a2be6a16 15169 static/assets/standard/circle/circle-pink-fill.png
+site 4862572be439c526a420a5d7c30b0887886cf211 8241 static/assets/standard/circle/circle-pink-stroke.png
+site 9270e0fc783fdb8190f0f8b4a4c5cb7cc81eb4c7 15849 static/assets/standard/circle/circle-purple-fill.png
+site 281cb8e263febb8b1637e709b42d66e733e6cb9e 8495 static/assets/standard/circle/circle-purple-stroke.png
+site b663b3738510a1dd7b80fcfa198e566d5f033c5b 18135 static/assets/standard/pentagon/pentagon-blue-fill.png
+site 5a02fa131439c0eca2f3018b55cc33a9df35feb3 10925 static/assets/standard/pentagon/pentagon-blue-stroke.png
+site 8afe113b08c3586045ed733853f4a1a61cb14731 17940 static/assets/standard/pentagon/pentagon-green-fill.png
+site cecaed79dc0957aa4f8fa51c888ef9dac0a12f2c 10831 static/assets/standard/pentagon/pentagon-green-stroke.png
+site 0e2d0b9c7e86ebf9a0d7c499759453378aeeec7b 17576 static/assets/standard/pentagon/pentagon-orange-fill.png
+site ed61f1a0db448fa296a8c041f7b725b2fa47badf 10684 static/assets/standard/pentagon/pentagon-orange-stroke.png
+site 85547702bf1f09274af4ba4526ba1f69e33b5ecd 17860 static/assets/standard/pentagon/pentagon-pink-fill.png
+site 0b29e212b838d8ee9d5b9665619f15758c7977bc 10814 static/assets/standard/pentagon/pentagon-pink-stroke.png
+site 0dd01ac5993b3ba263b25f1d4009395f57a7803a 18602 static/assets/standard/pentagon/pentagon-purple-fill.png
+site 1183ed519c542ff71efd3d6eedb819ea6f73aa86 11154 static/assets/standard/pentagon/pentagon-purple-stroke.png
+site 27fccce941b787506073a290a33b5e05992ae82c 3390 static/assets/standard/ring.png
+site d685e74592810e908ac1427c77fac06b3c8b6e68 153000 static/assets/standard/sono.ttf
+site 3b235d0ea760e7df67ebe6b48487b0c87c74dd10 18191 static/assets/standard/square/square-blue-fill.png
+site 218809dd01348257a6e99ad8ad83fc96f10378c1 8157 static/assets/standard/square/square-blue-stroke.png
+site 2900d9b186ce77a30d6e2def20163af8c55334e7 18147 static/assets/standard/square/square-green-fill.png
+site 1bdeb0137bd2171d953bdbec4be7e0562c51ecc8 8030 static/assets/standard/square/square-green-stroke.png
+site 94a157a29e3bd3e4569f21d5e9b908d786b6eb2b 17349 static/assets/standard/square/square-orange-fill.png
+site a0411d17b5a13a6b7878d9e956b0837c0a821f85 7867 static/assets/standard/square/square-orange-stroke.png
+site cc7eab690f2ffda3aa7b9a812eb044c15513c989 17851 static/assets/standard/square/square-pink-fill.png
+site b14cf8434266bd935eacf56a21ba14ddc01d17d1 8027 static/assets/standard/square/square-pink-stroke.png
+site af1068e74c59b23525e1bdfbcca358a74ccb9ae3 18880 static/assets/standard/square/square-purple-fill.png
+site 0f60e9663aee68e1d4489df1994f53bf2df124b6 8271 static/assets/standard/square/square-purple-stroke.png
+site eb78ed548bf1707e8ac09ba37a376d3bdd54ea07 16526 static/assets/standard/star/star-blue-fill.png
+site bcd611dae336a78edd10158fde5f7f8d984a7062 13054 static/assets/standard/star/star-blue-stroke.png
+site 8ddbf2c923e6a831fda8b20be46c3c4060ae3b1c 16364 static/assets/standard/star/star-green-fill.png
+site e161d563be35913bfabff6a14a32a1fab8696598 12948 static/assets/standard/star/star-green-stroke.png
+site 139c52e0b203ba1e73b452c9921f68093f7369c6 16178 static/assets/standard/star/star-orange-fill.png
+site 0f7486a8f0bda2ab43a5be3e4e2c0d8bca32ffe6 12699 static/assets/standard/star/star-orange-stroke.png
+site 1eba956bc309f55576c7c546659571af547538fa 16365 static/assets/standard/star/star-pink-fill.png
+site e6431eaf3c3b8f8a307c1c3928ae377736b27bee 12950 static/assets/standard/star/star-pink-stroke.png
+site efc9568ac9aa0bec778bd18fb6b46735aaafb50b 16959 static/assets/standard/star/star-purple-fill.png
+site fbc1bd2eb876e5c58af77ee7a029f7244b3e71d6 13229 static/assets/standard/star/star-purple-stroke.png
+site 73455683818c32e5b9453d7ec2410f1ca80cacc3 15622 static/assets/standard/triangle/triangle-blue-fill.png
+site 127d963b137852b4eeea600cf8ebc9d7269f18de 10730 static/assets/standard/triangle/triangle-blue-stroke.png
+site cb5e06c41aae284e8460b06036619bbcda875dd9 15485 static/assets/standard/triangle/triangle-green-fill.png
+site 9212c34c0f705068ee9a0e12ff0cdf2444f791e5 10561 static/assets/standard/triangle/triangle-green-stroke.png
+site 1f8aba099e50e6a77b5a6895a956fd08fb00d850 15233 static/assets/standard/triangle/triangle-orange-fill.png
+site e03304e90034484078660f4838e69cab1bef384e 10286 static/assets/standard/triangle/triangle-orange-stroke.png
+site d88ae7bbf840a61ec6099877692eabaf310dd245 15388 static/assets/standard/triangle/triangle-pink-fill.png
+site 93411c3b1784e245cb53db0e3fcdd17930e16c8c 10561 static/assets/standard/triangle/triangle-pink-stroke.png
+site f09f96fe8b0d339145cc03c83a2ccec762529b35 16355 static/assets/standard/triangle/triangle-purple-fill.png
+site 0c4973140d1b7d6c05eaa1e3bbfb56fefbd8a402 10838 static/assets/standard/triangle/triangle-purple-stroke.png
+
+font 2d2519e651227ab7c6bb6c9d1722529291a1f626 543196 ofl/arimo/Arimo-Italic[wght].ttf
+font 428b8cb4539e4910832f64384b53ae73de91e423 496268 ofl/arimo/Arimo[wght].ttf
+font d610cd5937b2dad697afc36c3853626b034dc62d 4384 ofl/arimo/OFL.txt
+font 966b5bdb8b94770baa7bb72ac269095946418f80 298048 ofl/cousine/Cousine-Bold.ttf
+font 2c8731f8a5ab7aa32b966b162d8dc60993dca8e6 308292 ofl/cousine/Cousine-BoldItalic.ttf
+font e40f400320afdf8ae0d34181e8ac5e98ca51fc14 306880 ofl/cousine/Cousine-Italic.ttf
+font e01ff6f05338a180c65ebadb5617f732d941e961 296856 ofl/cousine/Cousine-Regular.ttf
+font 08e54ce12f944a1c1f785855fbfd0a98d0eaf5ca 4387 ofl/cousine/OFL.txt
+font 9c48e05a24fa2267e207ecf17560291b5621c197 4394 ofl/roboto/OFL.txt
+font a122c13964daac37f1186a22603a5180d2dba5d6 530944 ofl/roboto/Roboto-Italic[wdth,wght].ttf
+font 5522a368d9072fd88c299916e61fcff369949061 488584 ofl/roboto/Roboto[wdth,wght].ttf
+font ff5969466d1a1f53519fc230ee01d1ce0c815f37 4401 ofl/shortstack/OFL.txt
+font 68ea9a22ca94108783cfe0534af270f1d544f78d 68152 ofl/shortstack/ShortStack-Regular.ttf
+font 10361cb7cd2df1d4d4e933dfb596b16957baee83 4392 ofl/snippet/OFL.txt
+font 6d08ee690d2d13d73b3c5a69f5208942f8ad86cc 39284 ofl/snippet/Snippet.ttf
+cjk d952d62c065f3f35fb83a173496e90b21525aef3 4301 LICENSE
+cjk 63c3422382411b4d132644794fd432c53faa2882 5683368 Sans/SubsetOTF/TC/NotoSansTC-Regular.otf
+emoji d952d62c065f3f35fb83a173496e90b21525aef3 4301 2D/fonts/LICENSE
+emoji e605743d05f261634f0b3f68a439d9b557d8f335 10730124 2D/fonts/NotoColorEmoji.ttf
+
+npm sha512-P8/mMxVLU7o4+55+1TCnQrPmgjPKnwkzkXOK1asnR9Jg2lna4tEY5qBJjMmAaOBDDZWtlRjBXjLa0w53G/uBLA== 3.14.2 gsap
+npm sha512-7RiwAqZAtePa9t52rQkeP/thD6uvfo+mN3/ysJAdTvfYmYhB9Oe7DtDrQ0CZrM03j4dVUC5UbI2VBtGFY1potw== 8.24.0 pixi.js
+npm sha512-Ewb/J+kxAbaNN+0/ATJbglAJG+skGJfh7BIDP3ILIDdD6wWk1p0pGa25pVf1T8hGBOQSUNVAmwwJBwkj+cyLLA== 6.1.5 pixi-filters
+npm sha512-GbHabT+Irv+ihI1/f5kIIsZ+Ef9Sl5A1Y7imvS5RQjWgtTPfPnZ43JmlYI7NtCRDK9zir20lQpfg8/9Yd02OvQ== 0.182.0 three
