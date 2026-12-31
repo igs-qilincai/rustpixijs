@@ -138,7 +138,7 @@ milestone = "M5"
 handling = "port"
 platform = "both"
 cases = 18
-note = "document.fonts becomes the rpixi font registry (family, style and weight after load, absent after unload) and the WOFF2 fixture is one of our own. The two warning cases are kept as a logged or returned diagnostic plus the fallback load that still succeeds. preferCreateImageBitmap selects a browser decode path and is left out, which reduces that case to 'a missing file returns an error'. The retry case needs an injectable delay. The SVG case is not ported in full yet: a stand-in gets the text of the file, so the bounds of 512 x 512 have to be checked with the parser of Graphics (W2c)."
+note = "document.fonts becomes the rpixi font registry (family, style and weight after load, absent after unload) and the WOFF2 fixture is one of our own. The two warning cases are kept as a logged or returned diagnostic plus the fallback load that still succeeds. preferCreateImageBitmap selects a browser decode path and is left out, which reduces that case to 'a missing file returns an error'. The retry case needs an injectable delay. The SVG case uses a file of our own with the bounds of the upstream one, 512 x 512."
 
 [[test]]
 path = "src/assets/loader/__tests__/WorkerManager.test.ts"

@@ -73,6 +73,16 @@ impl AssetData {
     }
 }
 
+/// Whether a condition with this value holds in JavaScript.
+pub(super) fn is_truthy(value: &Value) -> bool {
+    match value {
+        Value::Null | Value::Bool(false) => false,
+        Value::Number(number) => number.as_f64() != Some(0.0),
+        Value::String(text) => !text.is_empty(),
+        _ => true,
+    }
+}
+
 impl From<Map<String, Value>> for AssetData {
     fn from(values: Map<String, Value>) -> Self {
         Self {

@@ -14,6 +14,7 @@ use serde_json::Value;
 
 use crate::assets::cache::CacheParser;
 use crate::assets::task::all;
+use crate::assets::types::is_truthy;
 use crate::assets::url::{copy_search_params, parse_float};
 use crate::assets::{
     Asset, AssetData, AssetError, FromAsset, LoadContext, LoaderParser, LocalFuture, ResolvedAsset,
@@ -401,13 +402,7 @@ impl LoaderParser for LoadSpritesheet {
     }
 
     fn test_parse(&self, asset: &Asset, resolved: &ResolvedAsset) -> bool {
-        let is_present = |frames: &Value| match frames {
-            Value::Null | Value::Bool(false) => false,
-            Value::Number(number) => number.as_f64() != Some(0.0),
-            Value::String(text) => !text.is_empty(),
-            _ => true,
-        };
-        matches!(asset, Asset::Json(json) if json.get("frames").is_some_and(is_present))
+        matches!(asset, Asset::Json(json) if json.get("frames").is_some_and(is_truthy))
             && !resolved.src.starts_with("data:")
             && path::extname(&resolved.src).eq_ignore_ascii_case(".json")
     }

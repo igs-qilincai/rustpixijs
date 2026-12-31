@@ -5,6 +5,7 @@ use std::rc::Rc;
 use rpixi_core::graphics::GraphicsContext;
 
 use super::texture::unload_textures;
+use crate::assets::types::is_truthy;
 use crate::assets::url::{has_extension, is_data_url_of, resolution_of_url};
 use crate::assets::{
     Asset, AssetError, LoadContext, LoaderParser, LocalFuture, ResolvedAsset, SvgOptions,
@@ -38,7 +39,7 @@ impl LoaderParser for LoadSvg {
     ) -> LocalFuture<Result<Asset, AssetError>> {
         let (ctx, asset, url) = (ctx.clone(), asset.clone(), url.to_owned());
         let default = ctx.shared.preferences.get().parse_as_graphics_context;
-        let own = asset.data.flag("parseAsGraphicsContext");
+        let own = asset.data.get("parseAsGraphicsContext").map(is_truthy);
         let is_context = own.unwrap_or(default);
         Box::pin(async move {
             let source = ctx.fetch_text(&url).await?;

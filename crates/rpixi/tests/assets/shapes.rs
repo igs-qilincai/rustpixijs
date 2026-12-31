@@ -278,13 +278,23 @@ async fn preferences_apply_to_files_without_a_choice() {
         let src = format!("picture.svg?{name}");
         asset(json!({"alias": name, "src": src, "data": {"parseAsGraphicsContext": choice}}))
     };
-    world.load::<Texture>(choose("no", json!(false))).await;
+    for (index, choice) in [json!(false), json!(0), json!("")].into_iter().enumerate() {
+        let name = format!("no{index}");
+        world.load::<Texture>(choose(&name, choice)).await;
+    }
     world
         .load::<GraphicsContext>(choose("null", json!(null)))
         .await;
+    // What counts is the preference at the time of the call.
+    let loading = world.assets.load::<GraphicsContext>("picture.svg?early");
     world.assets.set_preferences(AssetsPreferences::default());
+    world.wait(loading).await.unwrap();
     world.load::<Texture>(choose("null2", json!(null))).await;
     world.load::<Texture>("picture.svg").await;
+    for (index, choice) in [json!(1), json!("x"), json!([])].into_iter().enumerate() {
+        let name = format!("yes{index}");
+        world.load::<GraphicsContext>(choose(&name, choice)).await;
+    }
 }
 
 #[async_test]

@@ -426,7 +426,8 @@ impl Assets {
         self.shared().cache.borrow_mut().set(&[name.into()], asset);
     }
 
-    /// Forgets an asset and frees its textures or fonts. If it is still being loaded, this waits until then.
+    /// Forgets an asset and frees its textures or fonts, or empties its graphics context. If it is still being
+    /// loaded, this waits until then.
     pub fn unload(&self, name: &str) -> Loading<()> {
         self.unload_all([name])
     }
