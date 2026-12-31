@@ -604,6 +604,26 @@ fn textures_that_fill_shapes_repeat_unless_they_are_mirrored() {
     }
 }
 
+/// They start a run of their own, which is removed again.
+#[test]
+fn shapes_without_triangles_do_not_change_the_next_ones() {
+    let mut library = TextureLibrary::default();
+    let texture = new_texture(&mut library, 4, 4);
+    let context = GraphicsContext::new();
+    context.rect(0.0, 0.0, 10.0, 10.0).fill("red");
+    context.move_to(0.0, 0.0).line_to(5.0, 5.0).fill(&texture);
+    context.rect(20.0, 0.0, 10.0, 10.0).fill("red");
+    for is_smooth in [false, true] {
+        let parts = parts_in(&context, is_smooth, &mut library);
+        let last = parts.last().unwrap();
+        assert!((last.area() - 100.0).abs() < 1.0e-3 || is_smooth);
+        assert!(last.positions.iter().all(|[x, _]| *x >= 20.0));
+        let largest = last.indices.iter().max().copied();
+        assert_eq!(largest, Some(last.positions.len() as u32 - 1));
+        assert_eq!(last.indices.iter().min(), Some(&0));
+    }
+}
+
 /// Position, extra numbers up to the joint
 type SmoothVertex = [f32; 10];
 

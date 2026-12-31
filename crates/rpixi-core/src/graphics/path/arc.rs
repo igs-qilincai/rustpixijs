@@ -49,11 +49,15 @@ pub(super) fn sweep(
     }
 }
 
-/// Rounds the corner at `corner` on the way from the last point to `end`.
-pub(super) fn arc_to(points: &mut Vec<Vertex>, corner: Vertex, end: Vertex, radius: f64) {
-    let Some(&[from_x, from_y]) = points.last() else {
-        return;
-    };
+/// Rounds the corner at `corner` on the way from `start`, which is the last point, to `end`.
+pub(super) fn arc_to(
+    points: &mut Vec<Vertex>,
+    start: Vertex,
+    corner: Vertex,
+    end: Vertex,
+    radius: f64,
+) {
+    let [from_x, from_y] = start;
     let before = [from_x - corner[0], from_y - corner[1]];
     let after = [end[0] - corner[0], end[1] - corner[1]];
     let cross = (before[0] * after[1]) - (before[1] * after[0]);
@@ -61,7 +65,7 @@ pub(super) fn arc_to(points: &mut Vec<Vertex>, corner: Vertex, end: Vertex, radi
     // could lead to a huge arc.
     let lengths = before[0].hypot(before[1]) * after[0].hypot(after[1]);
     if cross.abs() < 1.0e-8 || cross.abs() < 1.0e-6 * lengths || radius == 0.0 {
-        if [from_x, from_y] != corner {
+        if start != corner {
             points.push(corner);
         }
         return;
@@ -103,16 +107,12 @@ pub(super) struct SvgArc {
     pub end: Vertex,
 }
 
-/// Adds an elliptical arc from the last point, converted to cubic curves.
-pub(super) fn arc_to_svg(points: &mut Vec<Vertex>, arc: &SvgArc) {
-    let Some(&start) = points.last() else {
-        return;
-    };
+/// Adds an elliptical arc from `start`, which is the last point, converted to cubic curves.
+pub(super) fn arc_to_svg(points: &mut Vec<Vertex>, start: Vertex, arc: &SvgArc) {
+    let mut from = start;
     for [control1, control2, end] in svg_arc_to_curves(start, arc) {
-        let Some(&from) = points.last() else {
-            return;
-        };
         bezier(points, [from, control1, control2, end], None);
+        from = end;
     }
 }
 

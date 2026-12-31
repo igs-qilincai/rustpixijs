@@ -136,7 +136,7 @@ impl ShapePath {
                 sweep,
                 end,
             } => {
-                self.last_or_start();
+                let start = self.last_or_start();
                 let arc = arc::SvgArc {
                     radii: wide(*radii),
                     rotation: f64::from(*rotation),
@@ -144,7 +144,7 @@ impl ShapePath {
                     sweep: *sweep,
                     end: wide(*end),
                 };
-                arc::arc_to_svg(&mut self.points, &arc);
+                arc::arc_to_svg(&mut self.points, start, &arc);
             }
             PathInstruction::ClosePath => self.end_polygon(true),
             PathInstruction::AddPath { path, transform } => {
@@ -232,8 +232,8 @@ impl ShapePath {
     }
 
     fn arc_to(&mut self, corner: Vertex, end: Vertex, radius: f64) {
-        self.last_or_start();
-        arc::arc_to(&mut self.points, corner, end, radius);
+        let start = self.last_or_start();
+        arc::arc_to(&mut self.points, start, corner, end, radius);
     }
 
     pub(super) fn sweep(

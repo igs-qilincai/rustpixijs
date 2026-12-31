@@ -286,6 +286,9 @@ impl GraphicsGeometry {
             self.batches.pop();
             if self.runs.last().is_some_and(|run| run.vertices.is_empty()) {
                 self.runs.pop();
+                // The next shape can go on with the run before.
+                let start = self.runs.last().map_or(0, |run| run.vertices.start);
+                self.triangles.run_start = start as usize;
             }
             return;
         }

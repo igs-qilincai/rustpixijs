@@ -450,6 +450,19 @@ fn paths_do_not_change_after_they_were_added_to_another() {
     assert_eq!(path.bounds(), Bounds::new(10.0, 0.0, 15.0, 5.0));
 }
 
+/// An arc with a negative radius starts a polygon without a point, from which nothing can go on.
+#[test]
+fn arcs_do_not_start_at_the_shape_before() {
+    let mut path = GraphicsPath::new();
+    path.rect(0.0, 0.0, 10.0, 10.0);
+    path.poly([20.0, 0.0, 30.0, 0.0, 30.0, 10.0], true);
+    path.arc(0.0, 0.0, -5.0, 0.0, 1.0, false);
+    path.arc_to(50.0, 0.0, 50.0, 50.0, 5.0);
+    path.arc_to_svg(5.0, 5.0, 0.0, false, false, 60.0, 60.0);
+    assert_eq!(path.shapes().shapes().len(), 2);
+    assert_eq!(path.bounds(), Bounds::new(0.0, 0.0, 30.0, 10.0));
+}
+
 #[test]
 fn curves_that_go_back_on_a_line_are_divided() {
     let points = outline(|path| {
