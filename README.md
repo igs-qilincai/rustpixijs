@@ -9,12 +9,13 @@ it is not published to crates.io.
 
 ## Status
 
-Early development; nothing is drawn on screen yet.
+Early development. There is no usable engine yet.
 
-- Done: math, shapes, bounds and colors, with unit tests partly ported from PixiJS, and the tool that compares
-  pictures with those of PixiJS.
-- Not started: scene graph, rendering, text, assets, events and Spine. Their modules are empty, and so is
-  `examples/spike`.
+- Done: math, shapes, bounds and colors, with unit tests partly ported from PixiJS; the tool that compares
+  pictures with those of PixiJS; an experiment that draws sprites on Metal, WebGPU and WebGL2; and an adapter
+  for Spine 4.3 skeletons that does not draw anything yet.
+- In progress: text layout.
+- Not started: scene graph, the real renderer, assets and events.
 
 There are no performance results yet. A benchmark against PixiJS is planned as the last step.
 [PLAN.md](PLAN.md) (in Traditional Chinese) has the full scope and milestones.
