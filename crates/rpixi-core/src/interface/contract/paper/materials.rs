@@ -12,7 +12,7 @@ fn push_floats(out: &mut Vec<u8>, floats: &[f32]) {
     out.extend(floats.iter().flat_map(|value| value.to_le_bytes()));
 }
 
-/// Position, texture coordinates, premultiplied color and texture index, as in the default material.
+/// Position, texture coordinates, straight color and texture index, as in the default material.
 fn push_common(element: &ElementRef<'_>, vertex: usize, place: &BatchPlacement, out: &mut Vec<u8>) {
     let Some(([x, y], uv)) = element.geometry.vertex(vertex) else {
         return;
@@ -23,10 +23,9 @@ fn push_common(element: &ElementRef<'_>, vertex: usize, place: &BatchPlacement, 
     }
     push_floats(out, &[position.x, position.y, uv[0], uv[1]]);
     let color = element.color.at(vertex);
-    let alpha = color[3] * place.alpha;
     let tint = element.node.tint.map(f32::from);
-    out.extend((0..3).map(|channel| (color[channel] * alpha * tint[channel]) as u8));
-    out.push((alpha * 255.0) as u8);
+    out.extend((0..3).map(|channel| (color[channel] * tint[channel]) as u8));
+    out.push((color[3] * place.alpha * 255.0) as u8);
     out.extend(u32::from(place.texture_slot).to_le_bytes());
 }
 
@@ -159,7 +158,7 @@ fn a_material_adds_a_second_color_to_the_vertex() {
     );
     let first = &vertices[..28];
     assert_eq!(first[..4], 10.0_f32.to_le_bytes());
-    assert_eq!(first[16..20], [127, 0, 0, 127]);
+    assert_eq!(first[16..20], [255, 0, 0, 127]);
     assert_eq!(first[20..24], [3, 0, 0, 0]);
     assert_eq!(first[24..], [1, 2, 3, 0]);
 }
