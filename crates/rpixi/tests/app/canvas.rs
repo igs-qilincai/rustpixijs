@@ -11,7 +11,9 @@ use rpixi_render::registry::{Clock, ManualClock, SystemClock};
 use rpixi_render::wgpu::Backends;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
-use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement, Window};
+use web_sys::{
+    CanvasRenderingContext2d, HtmlCanvasElement, WebGl2RenderingContext, WebglLoseContext, Window,
+};
 
 use crate::drawing::{on_all_backends, options, rows};
 use crate::support::{Log, square};
@@ -142,9 +144,44 @@ async fn the_browser_calls_for_frames(backends: Backends) {
     app.destroy();
 }
 
+/// Nothing panics, and nothing goes on in the background. Going on with a new device is left to whoever opened it.
+async fn a_lost_device_ends_the_application(backends: Backends) {
+    let canvas = new_canvas();
+    let count = Rc::new(Cell::new(0));
+    let frames = count.clone();
+    let app = WebApp::open(canvas.clone(), options(backends), move |cx| {
+        square(cx.scene, cx.app.stage(), 1, [255, 0, 0, 255]);
+        cx.app.ticker.add(move |_, _| frames.set(frames.get() + 1));
+    });
+    let app = app.await.unwrap();
+    while count.get() < 2 {
+        next_frame().await;
+    }
+    if backends == Backends::GL {
+        let context = canvas.get_context("webgl2").unwrap().unwrap();
+        let context: WebGl2RenderingContext = context.unchecked_into();
+        let extension = context.get_extension("WEBGL_lose_context");
+        let extension: WebglLoseContext = extension.unwrap().unwrap().unchecked_into();
+        extension.lose_context();
+    } else {
+        app.with(|cx| cx.app.wgpu().unwrap().gpu().device().destroy())
+            .unwrap();
+    }
+    while app.with(|_| ()).is_some() {
+        next_frame().await;
+    }
+    let last = count.get();
+    next_frame().await;
+    next_frame().await;
+    assert_eq!(count.get(), last);
+    app.settled().await;
+    app.destroy();
+}
+
 on_all_backends!(
     a_step_draws_everything_at_once,
-    the_browser_calls_for_frames
+    the_browser_calls_for_frames,
+    a_lost_device_ends_the_application
 );
 
 #[wasm_bindgen_test::wasm_bindgen_test]
