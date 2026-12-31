@@ -80,21 +80,30 @@ impl TargetFormat {
     }
 }
 
+/// How many textures a shader can read. Unused slots have to be bound too, which costs time in every draw call.
+pub(super) const TEXTURE_CLASSES: [usize; 5] = [1, 2, 4, 8, MAX_TEXTURES];
+
+/// Position of the smallest class with room for this many textures.
+pub(super) fn texture_class(textures: usize) -> u8 {
+    let smaller = TEXTURE_CLASSES.iter().filter(|class| **class < textures);
+    smaller.count().min(TEXTURE_CLASSES.len() - 1) as u8
+}
+
 /// The part of a pipeline that depends on the batch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct BatchFormat {
     pub material: u16,
-    /// Whether the shader can read more than one texture.
-    pub many: bool,
+    /// Position in [`TEXTURE_CLASSES`].
+    pub class: u8,
     pub blend: Blend,
     pub topology: Topology,
 }
 
 struct Layouts {
     globals: wgpu::BindGroupLayout,
-    /// For one texture and for all of them.
-    textures: [wgpu::BindGroupLayout; 2],
-    pipelines: [wgpu::PipelineLayout; 2],
+    /// For each of [`TEXTURE_CLASSES`].
+    textures: [wgpu::BindGroupLayout; TEXTURE_CLASSES.len()],
+    pipelines: [wgpu::PipelineLayout; TEXTURE_CLASSES.len()],
 }
 
 struct CachedBindGroup {
@@ -138,7 +147,7 @@ impl Layouts {
                 count: None,
             }],
         });
-        let textures = [1, MAX_TEXTURES as u32].map(|count| {
+        let textures = TEXTURE_CLASSES.map(|count| {
             let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
                 binding,
                 visibility: wgpu::ShaderStages::FRAGMENT,
@@ -151,7 +160,7 @@ impl Layouts {
                 multisampled: false,
             };
             let sampler = wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering);
-            let entries: Vec<_> = (0..count)
+            let entries: Vec<_> = (0..count as u32)
                 .flat_map(|slot| [entry(slot * 2, texture), entry(slot * 2 + 1, sampler)])
                 .collect();
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -214,11 +223,11 @@ impl Pipelines {
         target: &TargetFormat,
     ) -> Option<wgpu::RenderPipeline> {
         let material = materials.get_mut(batch.material)?;
-        let module = material.module(gpu, batch.many).clone();
+        let module = material.module(gpu, batch.class).clone();
         let topology = primitive_topology(batch.topology);
         let blendable = wgpu::TextureFormatFeatureFlags::BLENDABLE;
         let can_blend = gpu.format_features(target.format).flags.contains(blendable);
-        let layout = &layouts.pipelines[usize::from(batch.many)];
+        let layout = &layouts.pipelines[usize::from(batch.class)];
         Some(
             gpu.device()
                 .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -276,9 +285,8 @@ impl Pipelines {
             cached.last_asked = round;
             return cached.bind_group.clone();
         }
-        let many = keys.len() > 1;
-        let count = if many { MAX_TEXTURES } else { 1 };
-        let entries: Vec<_> = (0..count)
+        let class = usize::from(texture_class(keys.len()));
+        let entries: Vec<_> = (0..TEXTURE_CLASSES[class])
             .flat_map(|slot| {
                 let bound = textures.get(slot).copied().unwrap_or(white);
                 [
@@ -293,7 +301,7 @@ impl Pipelines {
                 ]
             })
             .collect();
-        let layout = &self.layouts(gpu).textures[usize::from(many)];
+        let layout = &self.layouts(gpu).textures[class];
         let bind_group = gpu.device().create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("batch textures"),
             layout,
@@ -336,5 +344,19 @@ impl Pipelines {
         self.bind_groups
             .retain(|_, cached| round.wrapping_sub(cached.last_asked) < 2);
         self.round = round.wrapping_add(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classes_have_room_for_their_textures() {
+        let classes: Vec<_> = (0..=17).map(texture_class).collect();
+        assert_eq!(
+            classes,
+            [0, 0, 1, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+        );
     }
 }

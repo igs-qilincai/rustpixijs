@@ -9,7 +9,7 @@ use rpixi_core::interface::{
 };
 use rpixi_core::math::Matrix;
 
-use super::MAX_TEXTURES;
+use super::pipeline::TEXTURE_CLASSES;
 use crate::gpu::Gpu;
 use crate::registry::Extensions;
 use crate::shader::default_batch_shader;
@@ -120,8 +120,8 @@ pub(super) struct Loaded {
     pub stride: usize,
     pub extra_stride: usize,
     attributes: Vec<wgpu::VertexAttribute>,
-    /// For one texture and for all of them.
-    modules: [Option<wgpu::ShaderModule>; 2],
+    /// For each of [`TEXTURE_CLASSES`].
+    modules: [Option<wgpu::ShaderModule>; TEXTURE_CLASSES.len()],
 }
 
 impl Loaded {
@@ -150,7 +150,7 @@ impl Loaded {
             stride,
             extra_stride: material.extra_stride(),
             attributes,
-            modules: [None, None],
+            modules: Default::default(),
             material,
         })
     }
@@ -159,11 +159,12 @@ impl Loaded {
         &self.attributes
     }
 
-    /// The compiled shader for batches with only one or with more textures.
-    pub fn module(&mut self, gpu: &Gpu, many: bool) -> &wgpu::ShaderModule {
+    /// The compiled shader for batches with as many textures as this one of [`TEXTURE_CLASSES`] has.
+    pub fn module(&mut self, gpu: &Gpu, class: u8) -> &wgpu::ShaderModule {
         let material = &self.material;
-        self.modules[usize::from(many)].get_or_insert_with(|| {
-            let max_textures = if many { MAX_TEXTURES } else { 1 };
+        let class = usize::from(class);
+        self.modules[class].get_or_insert_with(|| {
+            let max_textures = TEXTURE_CLASSES[class];
             gpu.device()
                 .create_shader_module(wgpu::ShaderModuleDescriptor {
                     label: Some(material.id().0),

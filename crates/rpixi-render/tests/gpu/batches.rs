@@ -222,6 +222,11 @@ async fn batches_reuse_their_textures(backend: Backends) {
         assert_eq!(rows(&shown), [expected]);
         assert_eq!(stage.renderer.stats().draw_calls, draws);
     };
+    // The shader has 1, 2, 4, 8 or 16 slots.
+    for count in 1..=16 {
+        let expected = &"RGBW".repeat(4)[..count];
+        check(&stripes(&textures[..count]), expected, 1).await;
+    }
     // The 17th texture opens a batch, and the elements after it stay in it.
     let mut many = textures[..17].to_vec();
     many.extend([textures[16]; 3]);

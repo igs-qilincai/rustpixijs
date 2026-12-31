@@ -219,7 +219,7 @@ impl Batcher {
     ) {
         let format = BatchFormat {
             material: BUILT_IN,
-            many: false,
+            class: 0,
             blend,
             topology: Topology::TriangleList,
         };

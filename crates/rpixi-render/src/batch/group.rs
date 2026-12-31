@@ -8,7 +8,7 @@ use rpixi_core::interface::{
 };
 
 use super::material::{Materials, pack_default};
-use super::pipeline::{BatchFormat, Pipelines, TargetFormat};
+use super::pipeline::{BatchFormat, Pipelines, TargetFormat, texture_class};
 use super::{BatchContext, MAX_TEXTURES, key_of};
 use crate::buffer::MirroredBuffer;
 use crate::gpu::Gpu;
@@ -399,7 +399,7 @@ impl GroupGeometry {
             return true;
         }
         let known = batch.textures.iter().position(|texture| *texture == new);
-        // Without the second search, an animation would fill a slot with every image and change the shader for it.
+        // Without the second search, an animation would fill a slot with every image and need larger and larger shaders.
         let unused = |texture: &u32| self.textures[*texture as usize].uses == 0;
         let slot = match known.or_else(|| batch.textures.iter().position(unused)) {
             Some(slot) => {
@@ -597,7 +597,7 @@ impl GroupGeometry {
             };
             let wanted = BatchFormat {
                 material: current.material,
-                many: batch.textures.len() > 1,
+                class: texture_class(batch.textures.len()),
                 blend: batch.blend,
                 topology: batch.topology,
             };
