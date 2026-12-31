@@ -274,6 +274,9 @@ impl Shader {
 mod tests {
     use super::*;
 
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
+
     #[test]
     fn uniforms_keep_their_type_and_count_changes() {
         let group = UniformGroup::new([

@@ -83,6 +83,9 @@ impl<T> ChangeLog<T> {
 mod tests {
     use super::*;
 
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
+
     #[test]
     fn every_reader_catches_up_on_its_own() {
         let mut log = ChangeLog::new();

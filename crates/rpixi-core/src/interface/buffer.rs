@@ -159,6 +159,9 @@ impl Buffer {
 mod tests {
     use super::*;
 
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
+
     #[test]
     fn renderers_upload_only_what_changed() {
         let buffer = Buffer::new(BufferUsage::Vertex, vec![0; 8]);

@@ -10,6 +10,9 @@ use crate::interface::{
     UpdateContext, ValidateContext, VertexFormat, View,
 };
 
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
+
 /// Uses the batcher as long as it has no shader. The positions are in a buffer that others can change.
 struct Mesh {
     geometry: Geometry,

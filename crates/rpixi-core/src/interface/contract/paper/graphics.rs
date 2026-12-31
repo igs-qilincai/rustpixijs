@@ -14,6 +14,9 @@ use crate::interface::{
 use crate::math::Point;
 use crate::shapes::Rectangle;
 
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
+
 struct Shape {
     rect: Rectangle,
     fill: FillStyle,

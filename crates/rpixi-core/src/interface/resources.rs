@@ -227,6 +227,9 @@ impl<'a> TrackedResources<'a> {
 mod tests {
     use super::*;
 
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
+
     #[derive(Debug, PartialEq)]
     struct Fonts(u64);
 

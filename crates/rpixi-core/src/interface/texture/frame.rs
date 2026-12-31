@@ -150,6 +150,9 @@ impl TextureLayout {
 mod tests {
     use super::*;
 
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
+
     #[test]
     fn texture_coordinates_follow_the_frame_and_its_rotation() {
         let mut frame = TextureFrame::default();

@@ -548,6 +548,9 @@ impl TextureDescriptor {
 mod tests {
     use super::*;
 
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
+
     fn descriptor(width: u32, height: u32) -> TextureDescriptor {
         TextureDescriptor::new(width, height)
     }

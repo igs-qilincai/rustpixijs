@@ -11,6 +11,9 @@ use crate::interface::{
     TextureId, UpdateContext, ValidateContext, View,
 };
 
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
+
 /// The payload stays the same, so frames only touch the buffer.
 struct Particles {
     texture: RefCell<Option<TextureId>>,

@@ -13,6 +13,9 @@ use crate::interface::{
 use crate::math::{Matrix, Point};
 use crate::scene::Scene;
 
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
+
 struct Slot {
     /// Moves with the time.
     x: f32,
