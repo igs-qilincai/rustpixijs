@@ -2,10 +2,10 @@ use std::time::Duration;
 
 use super::Stage;
 use super::views::{Part, Puppet};
-use crate::interface::testing::{FrameBuilder, RecordingRenderer, Upload};
+use crate::interface::testing::{FrameBuilder, RecordingRenderer, Step, Upload};
 use crate::interface::{
-    CaptureOptions, ElementDesc, ElementKey, GeometryRef, RenderError, RenderOptions, RenderTarget,
-    Renderer, TextureDescriptor, TextureId, TextureRegion,
+    CacheOptions, CaptureOptions, ElementDesc, ElementKey, GeometryRef, RenderError, RenderOptions,
+    RenderTarget, Renderer, TextureDescriptor, TextureId, TextureRegion,
 };
 use crate::math::Matrix;
 use crate::shapes::Rectangle;
@@ -128,7 +128,7 @@ fn capturing_reports_what_went_wrong() {
         width: 2,
         height: 1,
         clear: [1.0, 0.0, 0.0, 0.5],
-        transform: Matrix::IDENTITY,
+        transform: None,
         antialias: false,
         timeout: Duration::from_secs(1),
     };
@@ -175,7 +175,7 @@ fn only_targets_can_be_drawn_into() {
                 layer: 0,
             },
             clear: None,
-            transform: Matrix::new(2.0, 0.0, 0.0, 2.0, 0.0, 0.0),
+            transform: Some(Matrix::new(2.0, 0.0, 0.0, 2.0, 0.0, 0.0)),
         };
         let mut frame = stage.scene.render_frame().unwrap();
         stage.renderer.render(&mut frame, &options)
@@ -184,4 +184,58 @@ fn only_targets_can_be_drawn_into() {
     assert_eq!(render(texture), Err(RenderError::Target(texture)));
     assert_eq!(render(target), Ok(()));
     assert_eq!(stage.element(node, 0).positions[2], [20.0, 20.0]);
+}
+
+#[test]
+fn a_transform_for_drawing_replaces_that_of_the_root() {
+    let mut stage = Stage::new();
+    let part = [Part::new(0, 0.0)];
+    let puppet = || Puppet::new("", &Default::default(), &part);
+    let direct = stage.add(puppet());
+    let group = stage.container();
+    stage.scene.set_render_group(group, true).unwrap();
+    let grouped = stage.add_to(group, puppet());
+    let cached = stage.add_to(group, puppet());
+    let options = Some(CacheOptions::default());
+    stage.scene.set_cache(cached, options).unwrap();
+    let inside = stage.add_to(cached, puppet());
+    stage.scene.set_render_group(inside, true).unwrap();
+    stage.move_to(group, 10.0, 0.0);
+    stage.move_to(cached, 5.0, 0.0);
+    stage.move_to(inside, 1.0, 0.0);
+
+    let mut draw = |root: Matrix, transform| {
+        stage.scene.set_transform(stage.root, root).unwrap();
+        assert!(stage.update().errors.is_empty());
+        let mut frame = stage.scene.render_frame().unwrap();
+        // A new renderer draws the cached texture again.
+        let mut renderer = RecordingRenderer::new();
+        let options = RenderOptions {
+            transform,
+            ..RenderOptions::default()
+        };
+        renderer.render(&mut frame, &options).unwrap();
+        let recording = renderer.recording();
+        let left = |node| {
+            let mut elements = recording.elements();
+            elements
+                .find(|element| element.node == node)
+                .unwrap()
+                .positions[0][0]
+        };
+        let texture = recording.steps.iter().find_map(|step| match step {
+            Step::Cache { transform, .. } => Some(transform.tx),
+            _ => None,
+        });
+        let nodes = [direct, grouped, cached, inside].map(left);
+        (nodes, texture.unwrap())
+    };
+    let to_x = |x| Matrix::new(1.0, 0.0, 0.0, 1.0, x, 0.0);
+    let moved = to_x(100.0);
+    assert_eq!(draw(moved, None), ([100.0, 110.0, 0.0, 1.0], 115.0));
+    let replaced = ([-3.0, 7.0, 0.0, 1.0], 12.0);
+    assert_eq!(draw(moved, Some(to_x(-3.0))), replaced);
+    // Even if the root alone would show nothing.
+    let nothing = Matrix::new(0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    assert_eq!(draw(nothing, Some(to_x(-3.0))), replaced);
 }

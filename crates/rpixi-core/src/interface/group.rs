@@ -34,8 +34,9 @@ impl Default for CacheOptions {
 #[derive(Clone, Debug)]
 pub struct RenderGroup {
     pub instructions: InstructionSet,
-    /// From the coordinates of the group to those of what it is drawn into: the target or the texture of a
-    /// cached group around it. Tint and alpha are inherited from there on as well.
+    /// From the coordinates of the group to those of the closest cached group around it, or else of the root.
+    /// The transform of the root itself leads to the target, unless
+    /// [`RenderOptions::transform`](super::RenderOptions::transform) replaces it.
     pub transform: Matrix,
     /// Applies to all elements, including what the group inherits.
     pub tint: [u8; 3],

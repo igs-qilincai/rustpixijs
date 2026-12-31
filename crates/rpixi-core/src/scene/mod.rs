@@ -83,7 +83,7 @@ impl Values {
 #[derive(Clone, Copy)]
 struct Inherited {
     world_transform: Matrix,
-    /// Relative to what the render group is drawn into, see [`RenderGroup::transform`].
+    /// Relative to the closest cached group or the root, see [`RenderGroup::transform`].
     surface_transform: Matrix,
     /// Relative to the render group.
     transform: Matrix,

@@ -64,8 +64,9 @@ pub struct RenderOptions {
     pub target: RenderTarget,
     /// Straight red, green, blue and alpha. `None` draws on top of what is there.
     pub clear: Option<[f32; 4]>,
-    /// Applies to the whole frame, for drawing only a part of it.
-    pub transform: Matrix,
+    /// Replaces the transform of the root, for drawing only a part of the scene. `None` keeps it. Views still
+    /// see the one of the root in their world transform.
+    pub transform: Option<Matrix>,
 }
 
 impl Default for RenderOptions {
@@ -73,7 +74,7 @@ impl Default for RenderOptions {
         Self {
             target: RenderTarget::Screen,
             clear: Some([0.0; 4]),
-            transform: Matrix::IDENTITY,
+            transform: None,
         }
     }
 }
@@ -86,8 +87,8 @@ pub struct CaptureOptions {
     pub height: u32,
     /// Straight red, green, blue and alpha.
     pub clear: [f32; 4],
-    /// Applies to the whole frame, for drawing only a part of it.
-    pub transform: Matrix,
+    /// See [`RenderOptions::transform`].
+    pub transform: Option<Matrix>,
     pub antialias: bool,
     /// How long to wait for the GPU.
     pub timeout: Duration,

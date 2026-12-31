@@ -327,9 +327,10 @@ impl Scene {
             let Some(node) = self.nodes.get(id) else {
                 continue;
             };
+            let is_first = Some(&id) == nodes.first();
             let from = node
                 .parent
-                .filter(|_| Some(&id) != nodes.first())
+                .filter(|_| !is_first)
                 .and_then(|parent| self.nodes.get(parent))
                 .map_or_else(Inherited::default, |parent| parent.inherited);
             let local = node.local_transform();
@@ -362,6 +363,11 @@ impl Scene {
                     }
                 } else {
                     Inherited {
+                        surface_transform: if is_first {
+                            Matrix::IDENTITY
+                        } else {
+                            own.surface_transform
+                        },
                         transform: Matrix::IDENTITY,
                         tint: [255; 3],
                         alpha: 1.0,

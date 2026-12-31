@@ -58,6 +58,8 @@ pub enum Step {
     /// again.
     Cache {
         group: RenderGroupId,
+        /// From the coordinates of the group to those of the target.
+        transform: Matrix,
         /// Those with which the texture was drawn.
         bounds: Bounds,
     },
@@ -246,7 +248,6 @@ pub struct RecordingRenderer {
     caches: HashMap<RenderGroupId, CacheTexture>,
     textures: HashMap<TextureId, MirroredTexture>,
     recording: Recording,
-    transform: Matrix,
 }
 
 impl Default for RecordingRenderer {
@@ -264,7 +265,6 @@ impl Default for RecordingRenderer {
             caches: HashMap::new(),
             textures: HashMap::new(),
             recording: Recording::default(),
-            transform: Matrix::IDENTITY,
         }
     }
 }
@@ -372,9 +372,11 @@ impl RecordingRenderer {
         Ok(())
     }
 
+    /// `base` is where the transforms of groups lead to.
     fn draw_group(
         &mut self,
         id: RenderGroupId,
+        base: Matrix,
         frame: &RenderFrame<'_>,
         parents: &mut Vec<RenderGroupId>,
     ) -> Result<(), RenderError> {
@@ -384,9 +386,13 @@ impl RecordingRenderer {
         if parents.contains(&id) {
             return Err(RenderError::Gpu(format!("{id:?} contains itself")));
         }
+        let mut transform = base;
+        if !parents.is_empty() {
+            transform.append(&group.transform);
+        }
         let Some(options) = group.cache else {
             self.caches.remove(&id);
-            return self.draw_content(id, group, frame, parents);
+            return self.draw_content(id, group, transform, base, frame, parents);
         };
         let resolution = options.resolution.unwrap_or(frame.resolution);
         let known = self
@@ -396,7 +402,8 @@ impl RecordingRenderer {
         let bounds = match known {
             Some(cache) => cache.bounds.clone(),
             None => {
-                self.draw_content(id, group, frame, parents)?;
+                let own = Matrix::IDENTITY;
+                self.draw_content(id, group, own, own, frame, parents)?;
                 let cache = CacheTexture {
                     options,
                     resolution,
@@ -406,7 +413,11 @@ impl RecordingRenderer {
                 group.bounds.clone()
             }
         };
-        self.recording.steps.push(Step::Cache { group: id, bounds });
+        self.recording.steps.push(Step::Cache {
+            group: id,
+            transform,
+            bounds,
+        });
         Ok(())
     }
 
@@ -414,6 +425,8 @@ impl RecordingRenderer {
         &mut self,
         id: RenderGroupId,
         group: &RenderGroup,
+        transform: Matrix,
+        base: Matrix,
         frame: &RenderFrame<'_>,
         parents: &mut Vec<RenderGroupId>,
     ) -> Result<(), RenderError> {
@@ -427,7 +440,7 @@ impl RecordingRenderer {
                 Instruction::Elements(range) => {
                     for index in range.clone() {
                         if let Some(element) = set.element(index) {
-                            self.draw_element(&element, group, &open, set, frame.textures)?;
+                            self.draw_element(&element, group, transform, &open, frame.textures)?;
                         }
                     }
                 }
@@ -444,7 +457,7 @@ impl RecordingRenderer {
                         });
                     }
                 }
-                Instruction::Group(inner) => self.draw_group(*inner, frame, parents)?,
+                Instruction::Group(inner) => self.draw_group(*inner, base, frame, parents)?,
                 Instruction::Begin(index) => {
                     open.push(*index);
                     if let Some(section) = set.section(*index)
@@ -490,8 +503,8 @@ impl RecordingRenderer {
         &mut self,
         element: &ElementRef<'_>,
         group: &RenderGroup,
+        mut transform: Matrix,
         open: &[SectionIndex],
-        set: &InstructionSet,
         textures: &TextureLibrary,
     ) -> Result<(), RenderError> {
         if let Some(texture) = element.texture {
@@ -503,7 +516,7 @@ impl RecordingRenderer {
         }
         let isolated = open
             .iter()
-            .filter_map(|index| set.section(*index))
+            .filter_map(|index| group.instructions.section(*index))
             .any(|section| {
                 section.slot == element.slot && matches!(section.kind, SectionKind::Isolated { .. })
             });
@@ -512,12 +525,6 @@ impl RecordingRenderer {
         } else {
             element.node.alpha * group_alpha(group)
         };
-        // Without the transforms of cached groups, in which the texture would be drawn.
-        let mut transform = Matrix::IDENTITY;
-        if group.cache.is_none() {
-            transform = self.transform;
-            transform.append(&group.transform);
-        }
         transform.append(&element.node.transform);
         let mut stored = StoredElement::new(element);
         for [x, y] in &mut stored.positions {
@@ -612,11 +619,12 @@ impl Renderer for RecordingRenderer {
             }
         }
         self.recording = Recording::default();
-        self.transform = options.transform;
         self.release_textures(frame.textures);
         self.groups.retain(|id, _| frame.groups.contains(*id));
         self.caches.retain(|id, _| frame.groups.contains(*id));
-        self.draw_group(frame.root, frame, &mut Vec::new())
+        let root = frame.groups.get(frame.root).map(|root| root.transform);
+        let base = options.transform.or(root).unwrap_or(Matrix::IDENTITY);
+        self.draw_group(frame.root, base, frame, &mut Vec::new())
     }
 
     fn upload(&mut self, frame: &mut RenderFrame<'_>) -> Result<(), RenderError> {
