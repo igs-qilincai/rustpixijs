@@ -11,7 +11,7 @@ use rpixi_core::math::Matrix;
 use rpixi_core::scene::{RenderLayer, Sprite};
 use rpixi_core::shapes::Rectangle;
 
-use crate::support::World;
+use crate::support::{World, assert_bounds};
 
 #[derive(Debug, PartialEq)]
 enum Drawn {
@@ -544,6 +544,24 @@ fn only_the_sprite_itself_is_an_alpha_mask() {
     assert!(!world.state(mask).round_pixels);
 }
 
+/// PixiJS hides everything below a sprite that is a mask, even if it is another mask.
+#[test]
+fn a_mask_can_be_below_a_sprite_that_is_a_mask() {
+    let mut world = World::new();
+    let root = world.container();
+    let [first, second, below] = world.squares();
+    let texture = world.texture(8, 8);
+    let sprite = world.create(Sprite::new(texture));
+    world.add(root, [first, second, sprite]);
+    world.add(sprite, [below]);
+    world.set_mask(first, Some(Mask::new(sprite))).unwrap();
+    world.set_mask(second, Some(Mask::new(below))).unwrap();
+    world.frame(root);
+    let recording = world.record();
+    let nodes = recording.elements().map(|element| element.node);
+    assert_eq!(nodes.collect::<Vec<_>>(), [sprite, first, below, second]);
+}
+
 /// Nobody needs to know where a mask is if nothing is drawn with it.
 #[test]
 fn views_around_unused_masks_do_not_run() {
@@ -631,5 +649,135 @@ fn bounds_of_masks_depend_on_what_the_frame_contains() {
         world.frame(mask);
         assert_eq!(mask_bounds(&mut world, user), [[0.0, 0.0, 8.0, 16.0]]);
         assert_eq!(mask_bounds(&mut world, root), [[0.0, 0.0, 4.0, 4.0]]);
+    }
+}
+
+/// A hidden sprite limits what it masks, and that is itself a mask here.
+#[test]
+fn bounds_of_a_mask_with_a_hidden_mask() {
+    let mut world = World::new();
+    let root = world.container();
+    let user = world.square();
+    let [mask, inner] = [(8, 16), (4, 4)].map(|(width, height)| {
+        let texture = world.texture(width, height);
+        world.create(Sprite::new(texture))
+    });
+    world.add(root, [user, mask, inner]);
+    world.set_renderable(inner, false).unwrap();
+    world.set_mask(user, Some(Mask::new(mask))).unwrap();
+    world.set_mask(mask, Some(Mask::new(inner))).unwrap();
+    assert_eq!(mask_bounds(&mut world, root)[0], [0.0, 0.0, 4.0, 4.0]);
+}
+
+/// Nothing is drawn where it is, so only the mask itself can tell where that is.
+#[test]
+fn a_hidden_mask_without_a_parent_moves() {
+    for is_group in [false, true] {
+        let mut world = World::new();
+        let root = world.container();
+        let user = world.square();
+        let texture = world.texture(8, 8);
+        let mask = world.create(Sprite::new(texture));
+        world.add(root, [user]);
+        world.set_render_group(mask, is_group).unwrap();
+        world.set_renderable(mask, false).unwrap();
+        world.set_mask(user, Some(Mask::new(mask))).unwrap();
+        for x in [2.0, 5.0] {
+            world.move_to(mask, x, 0.0);
+            assert_eq!(mask_bounds(&mut world, root), [[x, 0.0, x + 8.0, 8.0]]);
+            let (corners, _) = sprite_mask(&mut world, root, mask).unwrap();
+            assert_eq!(corners, [[x, 0.0], [x + 8.0, 8.0]]);
+        }
+    }
+}
+
+/// As a stencil, a hidden sprite masks everything, but its texture still counts for the other user.
+#[test]
+fn a_hidden_sprite_can_be_two_kinds_of_masks() {
+    let methods = [MaskMethod::Alpha, MaskMethod::Stencil];
+    for order in [[0, 1], [1, 0]] {
+        let mut world = World::new();
+        let [root, cached] = world.containers();
+        let first = world.block(0.0, 0.0, 2.0, 2.0);
+        let second = world.block(4.0, 4.0, 2.0, 2.0);
+        let texture = world.texture(8, 8);
+        let mask = world.create(Sprite::new(texture));
+        world.add(root, [cached, mask]);
+        world.add(cached, order.map(|index| [first, second][index]));
+        world.set_renderable(mask, false).unwrap();
+        for (user, method) in [first, second].into_iter().zip(methods) {
+            let mask = Mask {
+                method: Some(method),
+                ..Mask::new(mask)
+            };
+            world.set_mask(user, Some(mask)).unwrap();
+        }
+        let options = CacheOptions::default();
+        world.set_cache(cached, Some(options)).unwrap();
+        world.frame(root);
+        let group = world.render_group(cached).unwrap();
+        let bounds = &world.render_groups().get(group).unwrap().bounds;
+        assert_bounds(bounds, [0.0, 0.0, 2.0, 2.0]);
+    }
+}
+
+/// Before the first frame, nobody knows what the mask does.
+#[test]
+fn a_preload_contains_masks_that_were_never_drawn() {
+    let mut world = World::new();
+    let root = world.container();
+    let user = world.square();
+    let texture = world.texture(8, 8);
+    let mask = world.create(Sprite::new(texture));
+    world.add(root, [user, mask]);
+    world.set_mask(user, Some(Mask::new(mask))).unwrap();
+    let preload = world.preload(root).unwrap();
+    let frame = preload.frame(&mut world.textures);
+    let nodes = frame.groups.get(frame.root).unwrap().instructions.nodes();
+    let nodes: Vec<_> = nodes.iter().map(|state| state.node).collect();
+    assert_eq!(nodes, [user, mask]);
+}
+
+/// A container with a square is used by something that is used by something else, which is in a cached group. The users
+/// are layers if they do not use it as a mask.
+fn nested_users(world: &mut World, masks: [bool; 2]) -> (NodeId, Vec<NodeId>) {
+    let [root, cached, inner] = world.containers();
+    let shape = world.square();
+    world.add(root, [cached, inner]);
+    world.add(inner, [shape]);
+    world.move_to(cached, 100.0, 0.0);
+    world.move_to(inner, 30.0, 0.0);
+    let options = CacheOptions::default();
+    world.set_cache(cached, Some(options)).unwrap();
+    let mut nodes = vec![cached, inner, shape];
+    let mut used = inner;
+    for (is_mask, parent) in masks.into_iter().zip([root, cached]) {
+        let (holder, user) = (world.container(), world.square());
+        world.add(parent, [holder]);
+        world.add(holder, [user]);
+        nodes.extend([holder, user]);
+        if is_mask {
+            world.set_mask(user, Some(Mask::new(used))).unwrap();
+        } else {
+            let layer = world.create(RenderLayer::new());
+            world.add(holder, [layer]);
+            world.attach_to_layer(layer, used).unwrap();
+        }
+        used = holder;
+    }
+    (root, nodes)
+}
+
+#[test]
+fn groups_are_drawn_where_the_users_of_their_users_are() {
+    let steps: [Change<'_>; 3] = [
+        &|world, nodes| world.move_to(nodes[0], 90.0, 0.0),
+        &|world, nodes| world.move_to(nodes[1], 20.0, 0.0),
+        &|world, nodes| world.set_render_group(nodes[0], false).unwrap(),
+    ];
+    for masks in [[true, true], [true, false], [false, true], [false, false]] {
+        compare(|world| nested_users(world, masks), &[1], &steps);
+        compare(|world| nested_users(world, masks), &[3], &steps);
+        compare(|world| nested_users(world, masks), &[1, 3], &steps);
     }
 }

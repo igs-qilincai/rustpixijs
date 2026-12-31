@@ -26,8 +26,19 @@ pub(super) enum Drawn {
 struct Places {
     /// Each group itself, and what is in it.
     known: HashMap<u32, (Drawn, Drawn)>,
+    /// Masks and nodes in layers, together with everything below them.
+    portals: HashMap<NodeId, Drawn>,
     /// Everything comes after those it is drawn in.
     order: Vec<u32>,
+}
+
+/// What decides where a node is drawn.
+#[derive(Clone, Copy)]
+enum Anchor {
+    /// The space around it.
+    Space(u32),
+    /// The users of the mask or the layer of the node that it belongs to.
+    Portal(NodeId),
 }
 
 impl Drawn {
@@ -155,37 +166,75 @@ impl Scene {
     }
 
     fn drawn(&self, index: u32, places: &mut Places) -> Drawn {
-        let Some(space) = self.spaces.get(index) else {
-            return Drawn::Nowhere;
-        };
-        let mut next = Some(space.owner);
-        let mut is_owner = true;
+        let owner = self.spaces.get(index).map(|space| space.owner);
+        match owner.and_then(|owner| self.anchor(owner, true)) {
+            Some(Anchor::Space(space)) => self.find_place(space, places).1,
+            Some(Anchor::Portal(portal)) => self.portal_place(portal, places),
+            None => Drawn::Nowhere,
+        }
+    }
+
+    /// Looks for the closest node around a node that decides where it is drawn. That can be the node itself, but its own
+    /// space only counts for what is in it, not for the owner.
+    fn anchor(&self, node: NodeId, is_owner: bool) -> Option<Anchor> {
+        let mut next = Some(node);
+        let mut is_inside = !is_owner;
         while let Some(id) = next
             && let Some(node) = self.nodes.get(id)
         {
-            if node.has(Flags::OWNER) && !is_owner {
-                return self.find_place(node.space, places).1;
+            if is_inside && node.has(Flags::OWNER) {
+                return Some(Anchor::Space(node.space));
             }
             if node.flags.intersects(Flags::IS_MASK | Flags::LAYERED) {
-                let top = self.chain(index).1;
-                let users = node.masked().iter().copied().chain(node.layer());
-                return users.fold(Drawn::Nowhere, |drawn, user| {
-                    let user = self.nodes.get(user).filter(|_| self.is_drawn(user));
-                    let place = user.map_or(Drawn::Nowhere, |user| {
-                        self.drawn_for(user.space, top, places)
-                    });
-                    drawn.and(place)
-                });
+                return Some(Anchor::Portal(id));
             }
-            is_owner = false;
+            is_inside = true;
             next = node.parent;
         }
-        Drawn::Nowhere
+        None
     }
 
-    /// Where something in the tree of the space `top` is drawn if it is used in the space `user`.
-    fn drawn_for(&self, user: u32, top: u32, places: &mut Places) -> Drawn {
-        let content = self.find_place(user, places).1;
+    /// Where a mask or a node in a layer is drawn.
+    fn portal_place(&self, portal: NodeId, places: &mut Places) -> Drawn {
+        // Without recursion, because layers can be nested very deeply.
+        let mut waiting = vec![portal];
+        while let Some(&id) = waiting.last() {
+            if places.portals.contains_key(&id) {
+                waiting.pop();
+                continue;
+            }
+            let count = waiting.len();
+            let mut drawn = Drawn::Nowhere;
+            if let Some(node) = self.nodes.get(id) {
+                let top = self.chain(node.space).1;
+                for user in node.masked().iter().copied().chain(node.layer()) {
+                    let Some(entry) = self.nodes.get(user).filter(|_| self.is_drawn(user)) else {
+                        continue;
+                    };
+                    let around = match self.anchor(user, false) {
+                        Some(Anchor::Space(space)) => self.find_place(space, places).1,
+                        Some(Anchor::Portal(other)) => match places.portals.get(&other) {
+                            Some(place) => *place,
+                            None => {
+                                waiting.push(other);
+                                continue;
+                            }
+                        },
+                        None => Drawn::Nowhere,
+                    };
+                    drawn = drawn.and(self.drawn_for(entry.space, around, top, places));
+                }
+            }
+            if waiting.len() == count {
+                places.portals.insert(id, drawn);
+            }
+        }
+        places.portals.get(&portal).copied().unwrap_or_default()
+    }
+
+    /// Where something in the tree of the space `top` is drawn if a node in the space `user` uses it, which is drawn at
+    /// `content` itself.
+    fn drawn_for(&self, user: u32, content: Drawn, top: u32, places: &mut Places) -> Drawn {
         let Drawn::Once { surface, around } = content else {
             return content;
         };

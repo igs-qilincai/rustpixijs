@@ -510,3 +510,89 @@ fn a_changed_scene_behaves_like_a_new_one() {
         }
     }
 }
+
+/// A scene that is the same for the same seed, apart from render groups. Returns its root and all nodes.
+fn portals(world: &mut World, seed: u64, has_groups: bool) -> (NodeId, Vec<NodeId>) {
+    const COUNT: usize = 14;
+    let mut random = Random::new(seed);
+    let root = world.container();
+    let mut nodes = vec![root];
+    let is_layer = |world: &World, node| matches!(world.kind(node), Some(NodeKind::RenderLayer(_)));
+    while nodes.len() < COUNT {
+        let node = match random.below(6) {
+            0..3 => world.container(),
+            3..5 => world.square(),
+            _ => world.create(RenderLayer::new()),
+        };
+        world.move_to(node, random.below(9) as f32 * 8.0, 0.0);
+        let mut parent = random.pick(&nodes);
+        while is_layer(world, parent) {
+            parent = random.pick(&nodes);
+        }
+        world.add(parent, [node]);
+        nodes.push(node);
+    }
+    // Some of this is refused.
+    for _ in 0..3 {
+        let [user, mask] = [(); 2].map(|()| random.pick(&nodes[1..]));
+        if !is_layer(world, user) {
+            _ = world.set_mask(user, Some(Mask::new(mask)));
+        }
+    }
+    for _ in 0..6 {
+        let [layer, node] = [(); 2].map(|()| random.pick(&nodes[1..]));
+        _ = world.attach_to_layer(layer, node);
+    }
+    for &node in &nodes {
+        // As in PixiJS, it is drawn twice if something above it is in the same layer, but not through a render group.
+        let mut above = world.parent(node);
+        while let Some(other) = above {
+            if world.layer_of(node).is_some() && world.layer_of(other) == world.layer_of(node) {
+                world.detach_from_layer(node).unwrap();
+            }
+            above = world.parent(other);
+        }
+    }
+    for _ in 0..2 {
+        let options = CacheOptions::default();
+        world
+            .set_cache(random.pick(&nodes[1..]), Some(options))
+            .unwrap();
+    }
+    for _ in 0..3 {
+        let node = random.pick(&nodes[1..]);
+        if has_groups && world.cache(node).is_none() {
+            world.set_render_group(node, true).unwrap();
+        }
+    }
+    (root, nodes)
+}
+
+/// Whatever masks and layers they are in, and wherever those are used.
+#[test]
+fn render_groups_change_nothing_about_where_random_nodes_are_drawn() {
+    for seed in seeds() {
+        let [plain, grouped] = [false, true].map(|has_groups| {
+            let mut world = World::new();
+            let (root, nodes) = portals(&mut world, seed, has_groups);
+            let mut random = Random::new(seed);
+            [(); 3].map(|()| {
+                world.frame(root);
+                let recording = world.record();
+                let steps = recording.steps.iter().filter_map(|step| match step {
+                    Step::Element(element) => {
+                        let index = nodes.iter().position(|node| *node == element.node);
+                        Some((index, Point::from(element.positions[0])))
+                    }
+                    Step::Cache { transform, .. } => Some((None, transform.apply(Point::ZERO))),
+                    _ => None,
+                });
+                let steps: Vec<_> = steps.collect();
+                let x = random.below(9) as f32 * 8.0;
+                world.move_to(random.pick(&nodes), x, 0.0);
+                steps
+            })
+        });
+        assert_eq!(plain, grouped, "seed {seed}");
+    }
+}
