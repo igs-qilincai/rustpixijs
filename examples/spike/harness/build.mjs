@@ -1,6 +1,6 @@
 // Builds the spike for the desktop and the browser.
 import { execFile } from 'node:child_process';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { promisify } from 'node:util';
@@ -52,6 +52,8 @@ export const buildDesktop = () => run('cargo', ['build', '--release', '--locked'
 export async function buildWeb(variant, { optLevel = 'z', names = false } = {}) {
     const id = [variant, `o${optLevel}`, ...(names ? ['names'] : [])].join('-');
     const directory = join(WEB_BUILDS, id);
+    // Scripts of crates are stored under names that can change.
+    await rm(directory, { recursive: true, force: true });
     await mkdir(directory, { recursive: true });
     const target = 'wasm32-unknown-unknown';
     await run(
@@ -74,5 +76,5 @@ export async function buildWeb(variant, { optLevel = 'z', names = false } = {}) 
     await run(join(TOOLS, 'binaryen/bin/wasm-opt'), [
         WASM_OPT_LEVEL[optLevel], ...WASM_FEATURES, ...(names ? ['-g'] : []), bindgen, '-o', optimized,
     ]);
-    return { id, bindgen, optimized, glue: join(directory, 'spike.js') };
+    return { id, directory, bindgen, optimized };
 }

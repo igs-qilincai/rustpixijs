@@ -19,3 +19,5 @@ mod owners;
 mod shaders;
 mod targets;
 mod textures;
+#[cfg(target_arch = "wasm32")]
+mod webgl;

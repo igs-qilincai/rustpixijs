@@ -11,11 +11,22 @@ use std::sync::Arc;
 
 use js_sys::{Function, Object, Reflect, WeakMap};
 use wasm_bindgen::closure::Closure;
+use wasm_bindgen::prelude::wasm_bindgen;
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{Event, EventTarget, WebGl2RenderingContext, WebglLoseContext};
 
 use super::{Condition, Screen};
 use crate::web::sleep;
+
+/// Drops calls that change nothing. A file of its own because every call would otherwise enter and leave WebAssembly
+/// once more.
+#[wasm_bindgen(module = "/src/gpu/webgl_filter.js")]
+extern "C" {
+    #[wasm_bindgen(js_name = install)]
+    fn install_filter(context: &WebGl2RenderingContext);
+    #[wasm_bindgen(js_name = uninstall)]
+    fn uninstall_filter(context: &WebGl2RenderingContext);
+}
 
 pub(super) const LOST: &str = "the WebGL2 context was lost";
 
@@ -71,8 +82,8 @@ pub(super) struct Claim {
 }
 
 impl Claim {
-    /// `None` if the canvas is not known.
-    pub async fn new(screen: &Screen<'_>) -> Result<Option<Self>, String> {
+    /// `None` if the canvas is not known. `filter` tells whether to drop calls that change nothing.
+    pub async fn new(screen: &Screen<'_>, filter: bool) -> Result<Option<Self>, String> {
         // The same attributes as in wgpu, because the first call decides.
         let attributes = Object::new();
         _ = Reflect::set(&attributes, &"antialias".into(), &JsValue::FALSE);
@@ -113,6 +124,9 @@ impl Claim {
         }
         claim.record.set(Record::RELEASED, &JsValue::UNDEFINED);
         claim.use_first_corner();
+        if filter {
+            install_filter(&claim.context);
+        }
         Ok(Some(claim))
     }
 
@@ -151,6 +165,7 @@ impl Claim {
     fn give_up(&self) {
         if self.is_owner() {
             self.record.set(Record::OWNER, &JsValue::UNDEFINED);
+            uninstall_filter(&self.context);
         }
     }
 
@@ -161,12 +176,14 @@ impl Claim {
     pub fn watch(self, condition: &Arc<Condition>) -> Context {
         let condition = Arc::clone(condition);
         let (record, token) = (self.record.clone(), self.token.clone());
+        let context = self.context.clone();
         let listener = Closure::<dyn Fn(Event)>::new(move |event: Event| {
             // Otherwise the browser never restores it.
             event.prevent_default();
             condition.lose(|| LOST.to_owned());
             if record.owner().is_some_and(|owner| owner == token) {
                 record.set(Record::OWNER, &JsValue::UNDEFINED);
+                uninstall_filter(&context);
             }
         });
         let function = listener.as_ref().unchecked_ref();

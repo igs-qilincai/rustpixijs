@@ -66,6 +66,8 @@ pub fn options(backends: Backends) -> RendererOptions<'static> {
     RendererOptions {
         gpu: GpuOptions {
             backends,
+            #[cfg(target_arch = "wasm32")]
+            filter_webgl_calls: crate::webgl::filter(),
             ..GpuOptions::default()
         },
         ..RendererOptions::default()

@@ -1,0 +1,225 @@
+//! The calls that reach WebGL2.
+//!
+//! All tests of this crate can also run in two other ways. With `RPIXI_WEBGL_CALLS=check` at compile time, every draw
+//! call and every upload compares the state of the context with what was asked for. With `RPIXI_WEBGL_CALLS=all` the
+//! filter is off.
+
+use std::sync::Once;
+
+use js_sys::{Function, Object, Reflect};
+use rpixi_core::interface::{BlendMode, ElementDesc, Renderer};
+use rpixi_render::gpu::Screen;
+use rpixi_render::wgpu::Backends;
+use rpixi_render::{RendererOptions, WgpuRenderer};
+use wasm_bindgen::prelude::wasm_bindgen;
+use wasm_bindgen::{JsCast, JsValue};
+use wasm_bindgen_test::wasm_bindgen_test;
+use web_sys::{OffscreenCanvas, WebGl2RenderingContext};
+
+use crate::browser::{lose_context_extension, sleep};
+use crate::harness::*;
+
+#[wasm_bindgen(module = "/src/gpu/webgl_filter.js")]
+extern "C" {
+    #[wasm_bindgen(thread_local_v2, js_name = install)]
+    static INSTALL: Function;
+    #[wasm_bindgen(thread_local_v2, js_name = uninstall)]
+    static UNINSTALL: Function;
+}
+
+#[wasm_bindgen(module = "/tests/gpu/webgl.js")]
+extern "C" {
+    #[wasm_bindgen(js_name = checkAll)]
+    fn check_all();
+    fn check(context: &WebGl2RenderingContext);
+    fn count(context: &WebGl2RenderingContext) -> Object;
+    #[wasm_bindgen(catch, js_name = compareRandomCalls)]
+    fn compare_random_calls(
+        install: &Function,
+        uninstall: &Function,
+        seed: u32,
+        steps: u32,
+    ) -> Result<Vec<f64>, JsValue>;
+}
+
+/// Prepares the way the tests were asked to run in. Returns whether to filter.
+pub fn filter() -> bool {
+    static CHECK: Once = Once::new();
+    match option_env!("RPIXI_WEBGL_CALLS") {
+        None => true,
+        Some("check") => {
+            CHECK.call_once(check_all);
+            true
+        }
+        Some("all") => false,
+        Some(other) => panic!("RPIXI_WEBGL_CALLS cannot be {other}"),
+    }
+}
+
+fn context(canvas: &OffscreenCanvas) -> WebGl2RenderingContext {
+    let attributes = Object::new();
+    Reflect::set(&attributes, &"antialias".into(), &false.into()).unwrap();
+    let context = canvas.get_context_with_context_options("webgl2", &attributes);
+    context.unwrap().unwrap().unchecked_into()
+}
+
+fn number(counts: &Object, name: &str) -> f64 {
+    let value = Reflect::get(counts, &name.into()).unwrap();
+    value.as_f64().unwrap()
+}
+
+fn on(canvas: &OffscreenCanvas, filter: bool) -> RendererOptions<'static> {
+    let mut options = RendererOptions {
+        screen: Some(Screen::OffscreenCanvas(canvas.clone())),
+        width: 4.0,
+        height: 4.0,
+        ..options(Backends::GL)
+    };
+    options.gpu.filter_webgl_calls = filter;
+    options
+}
+
+#[wasm_bindgen_test]
+fn random_calls_have_the_same_effect() {
+    let (mut made, mut arrived) = (0.0, 0.0);
+    for seed in 0..20 {
+        let calls = INSTALL.with(|install| {
+            UNINSTALL.with(|uninstall| compare_random_calls(install, uninstall, seed, 1000))
+        });
+        let calls = calls.unwrap_or_else(|error| panic!("seed {seed}: {error:?}"));
+        made += calls[0];
+        arrived += calls[1];
+    }
+    assert!(arrived < made * 0.98, "{arrived} of {made}");
+}
+
+/// How often the browser is called for each additional batch.
+async fn calls_per_batch(filter: bool, describe: fn(&mut ElementDesc<'static>, usize)) -> [f64; 4] {
+    const BATCHES: usize = 20;
+    let canvas = OffscreenCanvas::new(4, 4).unwrap();
+    let counts = count(&context(&canvas));
+    let mut stage = Stage::with(on(&canvas, filter)).await;
+    let mut totals = Vec::new();
+    for batches in [BATCHES, 2 * BATCHES] {
+        let library = &mut stage.builder.textures;
+        let textures: Vec<_> = (0..32).map(|_| texture(library, 1, &[RED])).collect();
+        let elements: Vec<_> = (0..batches * 16)
+            .map(|index| {
+                let area = [(index % 4) as f32, 0.0, 1.0, 1.0];
+                let mut element = sprite(index as u64, area, textures[index % 32]);
+                describe(&mut element, index / 16);
+                element
+            })
+            .collect();
+        let node = stage.builder.node();
+        stage.write(|writer| draw(writer, node, &elements));
+        stage.capture(4, 4).await;
+        let names = [
+            "all",
+            "useProgram",
+            "texParameteri",
+            "drawElementsInstanced",
+        ];
+        let before = names.map(|name| number(&counts, name));
+        stage.capture(4, 4).await;
+        let after = names.map(|name| number(&counts, name));
+        totals.push(std::array::from_fn::<_, 4, _>(|index| {
+            after[index] - before[index]
+        }));
+    }
+    std::array::from_fn(|index| (totals[1][index] - totals[0][index]) / BATCHES as f64)
+}
+
+#[wasm_bindgen_test]
+async fn calls_that_change_nothing_are_dropped() {
+    let same_blend: fn(&mut ElementDesc<'static>, usize) = |_, _| {};
+    let blend_in_turn: fn(&mut ElementDesc<'static>, usize) = |element, batch| {
+        element.texture = None;
+        if batch % 2 == 1 {
+            element.blend = BlendMode::Add;
+        }
+    };
+    // For each of 16 textures, a unit is selected and the texture is bound.
+    assert_eq!(
+        calls_per_batch(true, same_blend).await,
+        [33.0, 0.0, 0.0, 1.0]
+    );
+    // Only the blend function changes.
+    assert_eq!(
+        calls_per_batch(true, blend_in_turn).await,
+        [2.0, 0.0, 0.0, 1.0]
+    );
+    let all = calls_per_batch(false, blend_in_turn).await;
+    assert!(all[0] > 25.0 && all[1] == 1.0, "{all:?}");
+    let all = calls_per_batch(false, same_blend).await;
+    assert!(all[0] > 80.0 && all[2] == 32.0, "{all:?}");
+}
+
+#[wasm_bindgen_test]
+async fn the_filter_is_there_once_and_as_long_as_the_renderer() {
+    let canvas = OffscreenCanvas::new(4, 4).unwrap();
+    let context = context(&canvas);
+    let prototype = Object::get_prototype_of(&context);
+    let layers = || {
+        let mut current = Object::get_prototype_of(&context);
+        let mut layers = 0;
+        while current != prototype {
+            current = Object::get_prototype_of(&current);
+            layers += 1;
+        }
+        layers
+    };
+    let mut stage = Stage::with(on(&canvas, true)).await;
+    assert_eq!(layers(), 1);
+    for _ in 0..2 {
+        // The renderer restores the context by itself.
+        stage.renderer.destroy();
+        assert_eq!(layers(), 0);
+        let screen = Screen::OffscreenCanvas(canvas.clone());
+        stage.renderer.reopen(Some(screen)).await.unwrap();
+        assert_eq!(layers(), 1);
+    }
+    let extension = lose_context_extension(&canvas);
+    extension.lose_context();
+    sleep(20).await;
+    assert_eq!(layers(), 0);
+    extension.restore_context();
+    sleep(20).await;
+    let second = WgpuRenderer::new(on(&canvas, true)).await.unwrap();
+    assert_eq!(layers(), 1);
+    // The first one has lost the context and must not take the filter away.
+    stage.renderer.destroy();
+    assert_eq!(layers(), 1);
+    drop(second);
+    assert_eq!(layers(), 0);
+    let _third = WgpuRenderer::new(on(&canvas, false)).await.unwrap();
+    assert_eq!(layers(), 0);
+}
+
+/// The check has to be able to fail.
+#[wasm_bindgen_test]
+fn the_check_notices_a_wrong_state() {
+    let canvas = OffscreenCanvas::new(4, 4).unwrap();
+    let context = context(&canvas);
+    check(&context);
+    let call = |name: &str, values: &[JsValue]| {
+        let function: Function = Reflect::get(&context, &name.into())
+            .unwrap()
+            .unchecked_into();
+        function.apply(&context, &values.iter().collect())
+    };
+    let draw = || {
+        let points = WebGl2RenderingContext::POINTS;
+        call("drawArrays", &[points.into(), 0.into(), 0.into()])
+    };
+    let blend = WebGl2RenderingContext::BLEND;
+    call("enable", &[blend.into()]).unwrap();
+    draw().unwrap();
+    // Goes around the check, as a filter would by dropping the call above.
+    let prototype = Object::get_prototype_of(&context);
+    let disable: Function = Reflect::get(&prototype, &"disable".into())
+        .unwrap()
+        .unchecked_into();
+    disable.call1(&context, &blend.into()).unwrap();
+    assert!(draw().is_err());
+}

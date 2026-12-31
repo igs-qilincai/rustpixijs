@@ -66,6 +66,9 @@ pub struct GpuOptions {
     pub optional_features: wgpu::Features,
     /// Which GPU to prefer if there are several. Like PixiJS, the default leaves it to the system.
     pub power_preference: wgpu::PowerPreference,
+    /// Whether to drop WebGL2 calls that change nothing, of which wgpu makes many. Only turn this off to find out
+    /// whether it makes a difference. It has no effect on [`Screen::Surface`].
+    pub filter_webgl_calls: bool,
 }
 
 impl Default for GpuOptions {
@@ -74,6 +77,7 @@ impl Default for GpuOptions {
             backends: wgpu::Backends::all(),
             optional_features: wgpu::Features::empty(),
             power_preference: wgpu::PowerPreference::None,
+            filter_webgl_calls: true,
         }
     }
 }
@@ -508,7 +512,7 @@ async fn open_backend(
                 &own
             }
         };
-        let claim = webgl::Claim::new(screen).await?;
+        let claim = webgl::Claim::new(screen, options.filter_webgl_calls).await?;
         let surface = create_surface(&instance, screen)?;
         let mut inner = request_device(&instance, options, Some(&surface)).await?;
         inner.context = claim.map(|claim| claim.watch(&inner.condition));

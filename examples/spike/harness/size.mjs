@@ -1,5 +1,6 @@
 // Measures the download size of each build and what it consists of.
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
+import { join } from 'node:path';
 import { brotliCompressSync, constants, gzipSync } from 'node:zlib';
 
 import { VARIANTS, WASM_OPT_LEVEL, buildWeb } from './build.mjs';
@@ -10,9 +11,17 @@ const gzip = (data) => gzipSync(data, { level: 9 }).length;
 const brotli = (data) =>
     brotliCompressSync(data, { params: { [constants.BROTLI_PARAM_SIZE_HINT]: data.length } }).length;
 
+/** The code of `wasm-bindgen` and the files of the crates that it copies. */
+async function readScripts(directory) {
+    const files = await readdir(directory, { recursive: true });
+    return Buffer.concat(
+        await Promise.all(files.filter((file) => file.endsWith('.js')).sort().map((file) => readFile(join(directory, file)))),
+    );
+}
+
 async function measure(variant, optLevel) {
-    const { bindgen, optimized, glue } = await buildWeb(variant, { optLevel });
-    const [before, wasm, js] = await Promise.all([bindgen, optimized, glue].map((file) => readFile(file)));
+    const { bindgen, optimized, directory } = await buildWeb(variant, { optLevel });
+    const [before, wasm, js] = await Promise.all([readFile(bindgen), readFile(optimized), readScripts(directory)]);
     return {
         variant,
         optLevel,
