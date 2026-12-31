@@ -23,6 +23,8 @@ const FLAGS = [
     '--disable-sync',
     '--force-color-profile=srgb',
     '--force-device-scale-factor=1',
+    // The pages come from local servers. Nothing else can be reached, so no test depends on it unnoticed.
+    '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1',
     '--metrics-recording-only',
     '--mute-audio',
     '--password-store=basic',
