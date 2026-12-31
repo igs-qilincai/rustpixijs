@@ -1,9 +1,9 @@
 # rpixi：以 Rust 重寫 PixiJS 的實作計畫
 
-狀態：v17，已通過子代理複核（2026-12-31）
+狀態：v18 草案（SVG 圖片與 earcut 版本），待複核
 基準版本：PixiJS 8.24.0（tag `v8.24.0`，MIT）
 工具鏈：Rust 1.101.0，targets `aarch64-apple-darwin`、`wasm32-unknown-unknown`
-鎖定版本：wgpu 31.0.1、winit 0.30.13（不用 0.31 beta）、accesskit_winit 0.34.3、cosmic-text 0.19.0、earcut 0.4.13
+鎖定版本：wgpu 31.0.1、winit 0.30.13（不用 0.31 beta）、accesskit_winit 0.34.3、cosmic-text 0.19.0、earcut 0.4.10（與上游鎖定的 earcut 3.0.2 演算法相同）
 
 ## 1. 目標與範圍
 
@@ -109,7 +109,7 @@ examples/             桌面與 Web 共用範例
 | M2 Graphics | 路徑、fill、stroke、漸層、pattern、SVG path 與 SVG 文件解析、GraphicsContext、graphics-smooth | — |
 | M3 特效 | scissor／stencil／alpha／color mask、filter 管線、內建 filter 與自訂 WGSL filter、進階混色、cacheAsTexture | — |
 | M4 文字 | Text、BitmapText、由字型檔動態產生 BitmapFont、SplitText、SDF | 列出 text-bitmap 中使用預製字型、可比對上游的場景；其餘自建基準圖；中英文換行測試 |
-| M5 應用層 | Application、主執行緒的 OffscreenCanvas、ticker、事件、自訂游標圖片、資源載入、SVG 檔載入為貼圖（兩平台都由 Graphics 離屏繪製；套用元素的 transform 與 viewBox，沒有寬高時尺寸以鎖定的 Chrome 實測為準；與 `parseAsGraphicsContext` 照上游不套用者分開）、spritesheet、AnimatedSprite、壓縮貼圖、擷取結果編碼為 PNG | 桌面與 Web 都能玩的小遊戲範例；事件語意測試 |
+| M5 應用層 | Application、主執行緒的 OffscreenCanvas、ticker、事件、自訂游標圖片、資源載入、SVG 檔載入為貼圖（Web 照上游由瀏覽器的 `Image` 與 2D canvas 點陣化；桌面用 `resvg`，只在桌面編入，以 Cargo feature `svg` 控制，預設開啟；沒有寬高時尺寸以鎖定的 Chrome 實測為準；`parseAsGraphicsContext` 則由 Graphics 解析，照上游不套用 transform）、spritesheet、AnimatedSprite、壓縮貼圖、擷取結果編碼為 PNG | 桌面與 Web 都能玩的小遊戲範例；事件語意測試 |
 | M6 其餘物件 | Mesh、Rope、Plane、PerspectiveMesh、TilingSprite、NineSliceSprite、ParticleContainer、culling、自訂 Shader／UniformGroup／Geometry／State、MRT、3D／array／cube 貼圖、prepare、GC、math-extras、SVG 匯出 | — |
 | M7 收尾 | 效能調校、API 文件、範例 | 調校前後的數據與改動說明；全部里程碑的場景、demo 與測試重跑通過 |
 | M8 Spine | skeleton、atlas、動畫、skin、mesh attachment、clipping、混色、雙色染色、slot 物件（在指定 slot 插入節點）、動畫事件、hit test | 骨架姿勢與頂點對照官方 runtime 的輸出；桌面與 Web 播放正確 |
