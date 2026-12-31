@@ -39,6 +39,14 @@ fn sorting_can_be_turned_off_before_the_frame() {
     world.frame(root);
     assert_eq!(world.children(root), [second, first]);
     assert!(!world.sort_dirty(root));
+
+    // Another z index turns it on again.
+    world.set_z_index(second, 2.0).unwrap();
+    world.set_sortable_children(root, false).unwrap();
+    world.frame(root);
+    world.set_z_index(second, 3.0).unwrap();
+    world.frame(root);
+    assert_eq!(world.children(root), [first, second]);
 }
 
 #[test]

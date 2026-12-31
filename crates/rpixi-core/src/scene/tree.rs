@@ -12,9 +12,11 @@ use super::{ChildError, Scene};
 use crate::interface::{NodeId, NodeKind, Placement, RemoveContext, SceneError, View};
 use crate::math::Matrix;
 
-/// How deeply nodes can be nested, counting children, masks and layers. Views that insert children, and
-/// renderers with nested render groups, use the stack for every level.
-pub const MAX_DEPTH: u32 = 512;
+/// How many levels there can be below a node, counting children, masks and layers.
+///
+/// Most of the scene does without recursion, but views that insert children and renderers with nested render groups
+/// use the stack for every level. This is what fits into the 1 MB of a browser without optimizations.
+pub const MAX_DEPTH: u32 = 256;
 
 impl Scene {
     pub fn new() -> Self {

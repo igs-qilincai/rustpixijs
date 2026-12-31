@@ -462,7 +462,8 @@ impl Scene {
             self.state_changed(node);
             self.appearance_changed(node);
         }
-        // Filters measure only what is displayed.
+        // Filters measure only what is displayed. The root of a frame is drawn if it is visible, whatever else is set.
+        self.work = true;
         let parent = self.parent(node);
         self.bounds_changed(parent);
     }

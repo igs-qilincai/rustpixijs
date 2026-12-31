@@ -234,7 +234,9 @@ impl Scene {
                 parent.content_state().with(&space.outer)
             });
         };
-        if let Some(parent) = parent.filter(|parent| parent.content == drawn) {
+        if let Some(parent) =
+            parent.filter(|parent| parent.group.is_some() && parent.content == drawn)
+        {
             return parent.content_state().with(&space.outer);
         }
         let (transform, top) = self.chain(index);

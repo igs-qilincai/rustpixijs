@@ -90,9 +90,7 @@ impl Scene {
             self.restructure(layer);
         }
         if let Some(parent) = parent {
-            if let Some(entry) = self.nodes.get_mut(parent) {
-                entry.flags.insert(Flags::SORTABLE);
-            }
+            _ = self.set_sortable_children(parent, true);
             self.needs_sort(parent);
         }
     }
@@ -114,8 +112,10 @@ impl Scene {
         sortable: bool,
     ) -> Result<(), SceneError> {
         let entry = self.node_mut(node)?;
+        let was_sortable = entry.has(Flags::SORTABLE);
         entry.flags.set(Flags::SORTABLE, sortable);
-        if sortable && entry.has(Flags::SORT_DIRTY) {
+        // Frames forget about nodes that are not sortable.
+        if sortable && !was_sortable && entry.has(Flags::SORT_DIRTY) {
             self.unsorted.push(node);
             self.work = true;
         }

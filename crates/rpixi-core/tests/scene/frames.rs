@@ -2,10 +2,15 @@
 
 use std::time::{Duration, Instant};
 
-use rpixi_core::interface::{Mask, NodeId, SceneError};
+use rpixi_core::bounds::Bounds;
+use rpixi_core::interface::{
+    EmitContext, Mask, NodeId, Placement, PrepareContext, SceneError, Structure, UpdateContext,
+    ValidateContext, View,
+};
+use rpixi_core::math::Point;
 use rpixi_core::scene::{MAX_DEPTH, RenderLayer};
 
-use crate::support::World;
+use crate::support::{Block, World};
 
 /// 300 containers with 100 squares each.
 fn large_scene() -> (World, NodeId, Vec<NodeId>) {
@@ -76,6 +81,26 @@ fn roots_can_take_turns_without_any_work() {
     }
 }
 
+/// The other flags are for those around it.
+#[test]
+fn a_root_only_has_to_be_visible() {
+    let mut world = World::new();
+    let root = world.container();
+    let square = world.square();
+    world.add(root, [square]);
+    world.set_renderable(root, false).unwrap();
+    world.frame(root);
+    world.set_visible(root, false).unwrap();
+    world.set_tint(root, [255, 0, 0]).unwrap();
+    world.frame(root);
+    assert!(world.render_frame().is_none());
+    world.set_visible(root, true).unwrap();
+    world.frame(root);
+    let recording = world.record();
+    let element = recording.elements().next().unwrap();
+    assert_eq!(element.colors[0], [1.0, 0.0, 0.0, 1.0]);
+}
+
 #[test]
 fn a_static_scene_is_not_walked() {
     let (mut world, root, containers) = large_scene();
@@ -98,6 +123,104 @@ fn chain(world: &mut World, length: u32) -> Vec<NodeId> {
         world.add(pair[0], [pair[1]]);
     }
     nodes
+}
+
+/// Draws its children itself.
+#[derive(Default)]
+struct Frame {
+    children: Vec<NodeId>,
+}
+
+impl View for Frame {
+    fn prepare(&mut self, ctx: &mut PrepareContext<'_>) {
+        self.children = ctx.children().to_vec();
+        for child in &self.children {
+            ctx.place_child(*child, Placement::default()).unwrap();
+        }
+    }
+
+    fn bounds(&self) -> Bounds {
+        Bounds::default()
+    }
+
+    fn validate(&mut self, _ctx: &mut ValidateContext<'_>) -> Structure {
+        Structure::Unchanged
+    }
+
+    fn emit(&self, ctx: &mut EmitContext<'_>) {
+        for child in &self.children {
+            ctx.child(*child);
+        }
+    }
+
+    fn update(&self, _ctx: &mut UpdateContext<'_>) {}
+
+    fn accepts_children(&self) -> bool {
+        true
+    }
+}
+
+/// Puts one node into another one.
+type Nest = fn(&mut World, NodeId, NodeId);
+
+/// In browsers, there is 1 MB for the stack.
+#[test]
+fn the_deepest_scenes_fit_into_a_small_stack() {
+    let child: Nest = |world, outer, inner| world.add(outer, [inner]);
+    let group: Nest = |world, outer, inner| {
+        world.add(outer, [inner]);
+        world.set_render_group(inner, true).unwrap();
+    };
+    let mask: Nest = |world, outer, inner| {
+        world.set_mask(outer, Some(Mask::new(inner))).unwrap();
+    };
+    let mask_with_group: Nest = |world, outer, inner| {
+        world.set_mask(outer, Some(Mask::new(inner))).unwrap();
+        world.set_render_group(inner, true).unwrap();
+    };
+    let view = |world: &mut World| world.create_view(Frame::default());
+    let cases: [(&str, fn(&mut World) -> NodeId, Nest); 6] = [
+        ("containers", World::container, child),
+        ("views", view, child),
+        ("groups", World::container, group),
+        ("groups of views", view, group),
+        ("masks", World::square, mask),
+        ("groups in masks", World::square, mask_with_group),
+    ];
+    for (name, create, nest) in cases {
+        println!("{name}");
+        let run = move || {
+            let mut world = World::new();
+            let mut nodes = vec![world.square()];
+            for _ in 0..MAX_DEPTH {
+                let outer = create(&mut world);
+                nest(&mut world, outer, nodes[nodes.len() - 1]);
+                nodes.push(outer);
+            }
+            let root = nodes[nodes.len() - 1];
+            for _ in 0..2 {
+                world.frame(root);
+                // The recording renderer needs more for each level of groups.
+                if !name.starts_with("groups") {
+                    assert!(world.record().elements().count() > 0);
+                }
+                world.global_bounds(root).unwrap();
+                world.fast_global_bounds(root, true).unwrap();
+                world.hit_test_all(root, Point::new(50.0, 50.0)).unwrap();
+                world.preload(root).unwrap();
+                world.global_transform(nodes[0]).unwrap();
+                // Everything once more, from scratch.
+                world.move_to(nodes[0], 1.0, 0.0);
+                world.view_mut::<Block>(nodes[0]).unwrap().area.width += 1.0;
+                world.set_visible(nodes[1], false).unwrap();
+                world.frame(root);
+                world.set_visible(nodes[1], true).unwrap();
+            }
+            world.destroy(root).unwrap();
+        };
+        let thread = std::thread::Builder::new().stack_size(1 << 20);
+        thread.spawn(run).unwrap().join().unwrap();
+    }
 }
 
 #[test]

@@ -403,6 +403,8 @@ impl Run {
         assert_eq!(groups(&self.world), groups(&new), "render groups");
         self.compare_queries(&mut new, &copies);
 
+        self.check_places(root);
+
         let FrameReport {
             rebuilt_groups,
             updated_views,
@@ -417,6 +419,26 @@ impl Run {
             let children: HashSet<_> = self.world.children(*node).iter().copied().collect();
             let heard = heard.get(node).cloned().unwrap_or_default();
             assert_eq!(heard, children, "events of {node:?}");
+        }
+    }
+
+    /// Whatever draws them, and in whatever render group: everything in the tree of the root is at its own place.
+    fn check_places(&mut self, root: NodeId) {
+        let world = &mut self.world;
+        let has_cache = self.nodes.iter().any(|node| world.cache(*node).is_some());
+        if has_cache || world.parent(root).is_some() {
+            return;
+        }
+        for element in world.record().elements() {
+            let node = element.node;
+            if !world.is_inside(node, root) {
+                continue;
+            }
+            let area = world.view::<Block>(node).unwrap().area;
+            let place = world.global_transform(node).unwrap();
+            let expected = place.apply(Point::new(area.x, area.y));
+            let actual = Point::from(element.positions[0]);
+            assert_eq!(actual, expected, "place of {node:?}");
         }
     }
 

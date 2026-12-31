@@ -190,6 +190,47 @@ fn a_mask_from_another_group_is_drawn_where_it_belongs() {
     assert_eq!(left(&mut world), 150.0);
 }
 
+/// A mask whose own content has a mask from the tree in which the first one is used.
+#[test]
+fn a_mask_within_a_mask_is_at_its_own_place_too() {
+    let build = |world: &mut World| {
+        let [root, outer, user] = world.containers();
+        let [first, second, inner, loose] = world.squares();
+        world.add(root, [outer]);
+        world.add(outer, [user, second]);
+        world.add(user, [first]);
+        world.add(loose, [inner]);
+        world.move_to(outer, 8.0, -24.0);
+        world.move_to(second, 8.0, 32.0);
+        world.move_to(user, 50.0, 0.0);
+        world.move_to(loose, 5.0, 0.0);
+        world.set_mask(first, Some(Mask::new(loose))).unwrap();
+        world.set_mask(inner, Some(Mask::new(second))).unwrap();
+        (root, vec![outer, user, first, second, inner, loose])
+    };
+    let steps: [&dyn Fn(&mut World, &[NodeId]); 3] = [
+        &|world, nodes| world.move_to(nodes[0], 0.0, 10.0),
+        &|world, nodes| world.move_to(nodes[3], 0.0, 0.0),
+        &|world, nodes| world.move_to(nodes[4], 7.0, 7.0),
+    ];
+    for groups in [&[4][..], &[3, 4], &[3, 4, 5]] {
+        compare(build, groups, &steps);
+    }
+
+    // The mask without a parent follows the group of its user, but the other one does not.
+    let mut world = World::new();
+    let (root, nodes) = build(&mut world);
+    for index in [0, 4] {
+        world.set_render_group(nodes[index], true).unwrap();
+    }
+    let drawn = draw(&mut world, root, &nodes);
+    let corner = drawn.iter().find_map(|drawn| match drawn {
+        Drawn::Element(3, corners, _) => Some(corners[0]),
+        _ => None,
+    });
+    assert_eq!(corner, Some([16.0, 8.0]));
+}
+
 #[test]
 fn a_mask_without_a_parent_is_told_when_nobody_uses_it_any_more() {
     let mut world = World::new();
