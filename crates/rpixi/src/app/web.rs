@@ -8,7 +8,6 @@ use rpixi_render::RendererOptions;
 use rpixi_render::gpu::{GpuError, Screen};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
-use web_sys::HtmlCanvasElement;
 
 use super::{App, AppOptions, Context};
 
@@ -20,6 +19,8 @@ struct Runner {
     callback: RefCell<Option<FrameCallback>>,
     /// The frame that the browser was asked for.
     requested: Cell<Option<i32>>,
+    /// Whether to end after the callback that runs.
+    is_ending: Cell<bool>,
 }
 
 /// An application on a canvas, which draws whenever the browser does. Clones refer to the same one.
@@ -32,14 +33,16 @@ pub struct WebApp(Rc<Runner>);
 impl WebApp {
     /// The canvas gets the size in pixels that follows from the options. How large it is on the page is for the page to
     /// say. `start` can fill the stage and add callbacks.
+    ///
+    /// Takes an `HtmlCanvasElement` or an `OffscreenCanvas` of the page, which replaces the screen in the options.
     pub async fn open(
-        canvas: HtmlCanvasElement,
+        canvas: impl Into<Screen<'static>>,
         options: AppOptions<'_>,
         start: impl FnOnce(&mut Context<'_>),
     ) -> Result<Self, GpuError> {
         let mut app = App::open(AppOptions {
             renderer: RendererOptions {
-                screen: Some(Screen::Canvas(canvas)),
+                screen: Some(canvas.into()),
                 ..options.renderer
             },
             ..options
@@ -50,6 +53,7 @@ impl WebApp {
             app: RefCell::new(Some(app)),
             callback: RefCell::default(),
             requested: Cell::new(None),
+            is_ending: Cell::new(false),
         });
         let this = Rc::clone(&runner);
         let callback = Closure::new(move |now_ms| this.draw(now_ms));
@@ -93,9 +97,11 @@ impl WebApp {
         .await;
     }
 
-    /// Ends the application and frees everything. The canvas stays as it is.
+    /// Ends the application and frees everything, or does so after the present frame if a callback of the application
+    /// calls this. The canvas stays as it is.
     pub fn destroy(&self) {
-        self.with(|cx| cx.app.exit());
+        self.0.is_ending.set(true);
+        self.with(|_| ());
     }
 }
 
@@ -105,7 +111,7 @@ impl Runner {
         let mut slot = self.app.try_borrow_mut().ok()?;
         let app = slot.as_mut()?;
         let result = action(app);
-        if app.has_ended() {
+        if app.has_ended() || self.is_ending.get() {
             let app = slot.take();
             // Dropping it runs code of the application.
             drop(slot);

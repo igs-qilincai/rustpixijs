@@ -178,14 +178,38 @@ async fn a_lost_device_ends_the_application(backends: Backends) {
     app.destroy();
 }
 
+async fn a_callback_can_destroy_the_application_from_outside(backends: Backends) {
+    let count = Rc::new(Cell::new(0));
+    let frames = count.clone();
+    let canvas = web_sys::OffscreenCanvas::new(4, 2).unwrap();
+    let app = WebApp::open(canvas, options(backends), |_| ())
+        .await
+        .unwrap();
+    let handle = app.clone();
+    app.with(|cx| {
+        cx.app.ticker.add(move |_, _| {
+            frames.set(frames.get() + 1);
+            handle.destroy();
+        })
+    });
+    while app.with(|_| ()).is_some() {
+        next_frame().await;
+    }
+    next_frame().await;
+    assert_eq!(count.get(), 1);
+}
+
 on_all_backends!(
     a_step_draws_everything_at_once,
     the_browser_calls_for_frames,
-    a_lost_device_ends_the_application
+    a_lost_device_ends_the_application,
+    a_callback_can_destroy_the_application_from_outside,
 );
 
 #[wasm_bindgen_test::wasm_bindgen_test]
 async fn the_clock_is_that_of_frames() {
+    // The first frame can have begun long ago if the page was busy.
+    next_frame().await;
     let clock = SystemClock::default();
     let before = clock.now_ms();
     let time = Promise::new(&mut |resolve: Function, _| {

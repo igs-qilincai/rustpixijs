@@ -29,6 +29,20 @@ pub enum Screen<'a> {
     Surface(&'a CreateSurface<'a>),
 }
 
+#[cfg(target_arch = "wasm32")]
+impl From<web_sys::HtmlCanvasElement> for Screen<'_> {
+    fn from(canvas: web_sys::HtmlCanvasElement) -> Self {
+        Self::Canvas(canvas)
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl From<web_sys::OffscreenCanvas> for Screen<'_> {
+    fn from(canvas: web_sys::OffscreenCanvas) -> Self {
+        Self::OffscreenCanvas(canvas)
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum GpuError {
