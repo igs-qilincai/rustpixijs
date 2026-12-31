@@ -1,6 +1,10 @@
 use super::views::{Part, Puppet};
 use super::{Log, Stage};
-use crate::interface::NodeKind;
+use crate::interface::{NodeKind, TextureDescriptor};
+use crate::scene::Sprite;
+
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 
 #[test]
 fn views_are_told_when_they_leave_the_scene() {
@@ -78,4 +82,25 @@ fn removing_a_node_drops_its_render_group() {
     stage.scene.destroy(group).unwrap();
     assert_eq!(stage.scene.render_groups().len(), 1);
     assert!(stage.frame());
+}
+
+#[test]
+fn a_view_inside_of_a_group_starts_over_as_well() {
+    let mut stage = Stage::new();
+    let descriptor = TextureDescriptor::new(1, 1);
+    let texture = stage.scene.textures.create(descriptor, vec![0; 4]).unwrap();
+    let outer = stage.container();
+    let group = stage.container();
+    stage.scene.add_child(outer, group).unwrap();
+    stage.scene.set_render_group(group, true).unwrap();
+    let sprite = stage.scene.create(Sprite::new(texture));
+    stage.scene.add_child(group, sprite).unwrap();
+    stage.frame();
+
+    stage.scene.detach(outer).unwrap();
+    stage.scene.add_child(stage.root, outer).unwrap();
+    stage.frame();
+    stage.scene.textures.set_resolution(texture, 0.5).unwrap();
+    stage.frame();
+    assert_eq!(stage.element(sprite, 0).positions[2], [2.0, 2.0]);
 }

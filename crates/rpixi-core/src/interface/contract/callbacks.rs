@@ -3,8 +3,14 @@ use std::rc::Rc;
 
 use super::views::{Part, Puppet};
 use super::{Log, Stage};
-use crate::interface::{NodeId, OnRender, OnRenderContext};
-use crate::scene::Scene;
+use crate::interface::{
+    NodeId, OnRender, OnRenderContext, Texture, TextureDescriptor, TextureFrame,
+};
+use crate::scene::{Scene, Sprite};
+use crate::shapes::Rectangle;
+
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 
 fn callback(run: impl FnMut(&mut Scene, &OnRenderContext) + 'static) -> Option<OnRender> {
     Some(Box::new(run))
@@ -36,6 +42,30 @@ fn changes_made_in_on_render_are_drawn_in_the_same_frame() {
     assert_eq!(stage.element(node, 0).positions[0], [32.0, 0.0]);
     assert!(stage.frame());
     assert_eq!(stage.renderer.recording().elements().count(), 2);
+}
+
+#[test]
+fn shared_content_can_change_in_on_render() {
+    let mut stage = Stage::new();
+    let descriptor = TextureDescriptor::new(4, 4);
+    let id = stage.scene.textures.create(descriptor, vec![0; 64]);
+    let texture = Texture::from(id.unwrap());
+    let node = stage.scene.create(Sprite::new(texture.clone()));
+    stage.scene.add_child(stage.root, node).unwrap();
+    let mut width = 0.0;
+    let run = callback(move |_, _| {
+        width += 1.0;
+        texture.set_frame(TextureFrame {
+            frame: Some(Rectangle::new(0.0, 0.0, width, 1.0)),
+            ..TextureFrame::default()
+        });
+    });
+    stage.scene.set_on_render(stage.root, run).unwrap();
+    for width in [1.0, 2.0, 3.0] {
+        assert!(!stage.update().needs_frame);
+        stage.draw();
+        assert_eq!(stage.element(node, 0).positions[2], [width, 1.0]);
+    }
 }
 
 #[test]
@@ -101,17 +131,19 @@ fn a_callback_can_remove_replace_and_delete_itself() {
 }
 
 #[test]
-fn a_node_that_an_earlier_callback_deleted_does_not_run() {
-    let mut stage = Stage::new();
-    let log = Log::default();
-    let (first, second) = (stage.container(), stage.container());
-    let run = callback(move |scene, _| _ = scene.destroy(second));
-    stage.scene.set_on_render(first, run).unwrap();
-    let entry = log.clone();
-    let run = callback(move |_, _| entry.add("second"));
-    stage.scene.set_on_render(second, run).unwrap();
-    stage.frame();
-    assert_eq!(log.take(), [""; 0]);
+fn a_node_that_an_earlier_callback_removed_does_not_run() {
+    for remove in [Scene::destroy, Scene::detach] {
+        let mut stage = Stage::new();
+        let log = Log::default();
+        let (first, second) = (stage.container(), stage.container());
+        let run = callback(move |scene, _| _ = remove(scene, second));
+        stage.scene.set_on_render(first, run).unwrap();
+        let entry = log.clone();
+        let run = callback(move |_, _| entry.add("second"));
+        stage.scene.set_on_render(second, run).unwrap();
+        stage.frame();
+        assert_eq!(log.take(), [""; 0]);
+    }
 }
 
 #[test]

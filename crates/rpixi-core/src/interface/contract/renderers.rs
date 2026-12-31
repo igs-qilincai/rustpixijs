@@ -4,11 +4,14 @@ use super::Stage;
 use super::views::{Part, Puppet};
 use crate::interface::testing::{FrameBuilder, RecordingRenderer, Step, Upload};
 use crate::interface::{
-    CacheOptions, CaptureOptions, ElementDesc, ElementKey, GeometryRef, RenderError, RenderOptions,
-    RenderTarget, Renderer, TextureDescriptor, TextureId, TextureRegion,
+    AlphaMode, CacheOptions, CaptureOptions, ElementDesc, ElementKey, GeometryRef, RenderError,
+    RenderOptions, RenderTarget, Renderer, TextureDescriptor, TextureId, TextureRegion,
 };
 use crate::math::Matrix;
 use crate::shapes::Rectangle;
+
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 
 const REGION: TextureRegion = TextureRegion {
     mip_level: 0,
@@ -65,6 +68,35 @@ fn several_renderers_can_draw_the_same_scene() {
     }
     draw(&mut stage, &mut second).unwrap();
     assert_eq!(second.recording().full_reads.len(), 1);
+}
+
+#[test]
+fn textures_inside_of_groups_can_be_uploaded_ahead() {
+    let (mut stage, node, texture) = textured_stage();
+    let hidden = stage.container();
+    stage.scene.set_visible(hidden, false).unwrap();
+    stage.scene.add_child(hidden, node).unwrap();
+    stage.scene.set_render_group(node, true).unwrap();
+    let preload = stage.scene.preload(hidden).unwrap();
+    let mut frame = preload.frame(&mut stage.scene.textures);
+    stage.renderer.upload(&mut frame).unwrap();
+    let uploads = &stage.renderer.recording().uploads;
+    assert_eq!(uploads[..], [Upload::Texture(texture)]);
+}
+
+#[test]
+fn another_alpha_mode_uploads_the_texture_again() {
+    let (mut stage, _, texture) = textured_stage();
+    stage.frame();
+    for (mode, uploads) in [
+        (AlphaMode::Premultiplied, &[Upload::Texture(texture)][..]),
+        (AlphaMode::Premultiplied, &[]),
+        (AlphaMode::Straight, &[Upload::Texture(texture)]),
+    ] {
+        stage.scene.textures.set_alpha_mode(texture, mode).unwrap();
+        stage.frame();
+        assert_eq!(stage.renderer.recording().uploads, uploads);
+    }
 }
 
 #[test]

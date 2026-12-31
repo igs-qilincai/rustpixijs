@@ -1,8 +1,12 @@
-use super::views::{Part, Puppet};
+use super::views::{Part, Puppet, Sketch};
 use super::{Log, Stage};
 use crate::interface::{
-    ContractError, ElementKey, FrameErrorKind, FrameReport, Mask, NodeId, NodeKind, SceneError,
+    BlendMode, ContractError, Effects, ElementKey, FrameErrorKind, FrameReport, Mask, NodeId,
+    NodeKind, Payload, PipeId, SceneError,
 };
+
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 
 fn contract_errors(report: &FrameReport) -> Vec<&ContractError> {
     let errors = report.errors.iter().map(|error| match &error.kind {
@@ -49,6 +53,79 @@ fn a_key_that_is_used_twice_keeps_its_first_element() {
 }
 
 #[test]
+fn polygon_masks_and_elements_share_their_keys() {
+    let mut stage = Stage::new();
+    stage.add(Sketch {
+        data: (),
+        emit: |(), ctx| {
+            for _ in 0..2 {
+                ctx.begin_polygon_mask(ElementKey(1), &[]);
+                ctx.end_section();
+            }
+            ctx.custom(
+                ElementKey(1),
+                PipeId("pipe"),
+                BlendMode::Inherit,
+                Payload::new(()),
+            );
+        },
+        update: |(), _| {},
+    });
+    let report = stage.update();
+    let duplicate = &ContractError::DuplicateKey(ElementKey(1));
+    // The second one could not begin, so there is nothing to end either.
+    assert_eq!(
+        contract_errors(&report),
+        [duplicate, &ContractError::NoOpenSection, duplicate]
+    );
+    stage.draw();
+}
+
+#[test]
+fn views_cannot_end_the_sections_around_them() {
+    let mut stage = Stage::new();
+    let node = stage.add(Sketch {
+        data: (),
+        emit: |(), ctx| ctx.end_section(),
+        update: |(), _| {},
+    });
+    let effects = Effects {
+        color_mask: Some([true; 4]),
+        ..Effects::default()
+    };
+    stage.scene.set_effects(node, effects).unwrap();
+    let report = stage.update();
+    assert_eq!(contract_errors(&report), [&ContractError::NoOpenSection]);
+    stage.draw();
+}
+
+#[test]
+fn nothing_becomes_a_part_of_itself_through_masks() {
+    let mut stage = Stage::new();
+    let [user, mask, inner, other] = [(); 4].map(|()| stage.container());
+    let scene = &mut stage.scene;
+    // A mask can lie inside of what it masks.
+    scene.add_child(user, mask).unwrap();
+    scene.set_mask(user, Some(Mask::new(mask))).unwrap();
+    scene.add_child(mask, inner).unwrap();
+    scene.set_mask(inner, Some(Mask::new(other))).unwrap();
+    for part in [user, mask, inner, other] {
+        let result = scene.set_mask(other, Some(Mask::new(part)));
+        assert_eq!(result, Err(SceneError::Cycle(part)));
+    }
+    assert_eq!(scene.add_child(other, user), Err(SceneError::Cycle(user)));
+    assert_eq!(scene.add_child(other, inner), Err(SceneError::Cycle(inner)));
+    assert_eq!(scene.parent(inner), Some(mask));
+
+    // Nothing remains of a mask that was replaced or whose user was deleted.
+    scene.set_mask(inner, None).unwrap();
+    scene.add_child(other, user).unwrap();
+    scene.destroy(user).unwrap();
+    assert_eq!(scene.children(other), []);
+    stage.frame();
+}
+
+#[test]
 fn only_children_can_be_inserted_and_only_once() {
     let mut stage = Stage::new();
     let log = Log::default();
@@ -64,6 +141,21 @@ fn only_children_can_be_inserted_and_only_once() {
     stage.scene.destroy(stranger).unwrap();
     assert_eq!(stage.update().errors.len(), 1);
     assert_eq!(stage.draw().order(), [(parent, 0)]);
+
+    let twice = stage.add(Sketch {
+        data: NodeId::default(),
+        emit: |child, ctx| (0..2).for_each(|_| ctx.child(*child)),
+        update: |_, _| {},
+    });
+    let child = stage.add_to(twice, Puppet::new("", &log, &[Part::new(0, 0.0)]));
+    stage.scene.view_mut::<Sketch<NodeId>>(twice).unwrap().data = child;
+    stage.scene.destroy(parent).unwrap();
+    let report = stage.update();
+    assert_eq!(
+        contract_errors(&report),
+        [&ContractError::ChildTwice(child)]
+    );
+    assert_eq!(stage.draw().order(), [(child, 0)]);
 }
 
 #[test]

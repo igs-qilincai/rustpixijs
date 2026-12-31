@@ -1,6 +1,9 @@
 use super::views::{Measured, Part, Puppet, Ruler};
 use super::{Log, Stage};
 
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
+
 #[test]
 fn a_frame_runs_in_the_documented_order() {
     let mut stage = Stage::new();
@@ -81,6 +84,22 @@ fn one_new_structure_emits_the_whole_group_but_no_other() {
         [(inside, 0), (outside, 0), (outside, 1), (neighbor, 0)]
     );
     assert_eq!(stage.renderer.recording().full_reads, [root]);
+
+    stage.scene.set_visible(inside, false).unwrap();
+    let group = stage.scene.render_group(group).unwrap();
+    assert_eq!(stage.update().rebuilt_groups, [group]);
+}
+
+#[test]
+fn a_view_can_be_told_to_run_again() {
+    let mut stage = Stage::new();
+    let log = Log::default();
+    let node = stage.add(Puppet::new("a", &log, &[Part::new(0, 0.0)]));
+    stage.frame();
+    log.take();
+    stage.scene.mark_changed(node).unwrap();
+    assert!(!stage.frame());
+    assert_eq!(log.take(), ["prepare a", "validate a", "update a"]);
 }
 
 #[test]

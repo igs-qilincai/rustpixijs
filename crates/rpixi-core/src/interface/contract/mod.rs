@@ -5,12 +5,15 @@
 
 mod callbacks;
 mod changes;
+mod children;
 mod misuse;
 mod order;
 mod paper;
+mod random;
 mod removal;
 mod renderers;
 mod shared;
+mod sprites;
 mod views;
 
 use std::cell::RefCell;

@@ -1,12 +1,16 @@
-use super::views::{Part, Puppet};
+use super::views::{Part, Puppet, Row, Sketch, UVS};
 use super::{Log, Stage};
 use crate::bounds::Bounds;
 use crate::interface::{
-    BlendMode, EmitContext, FrameInput, NodeKind, Structure, TextureDescriptor, UpdateContext,
+    BlendMode, Effects, ElementDesc, ElementKey, EmitContext, Filter, FilterProgram, FrameInput,
+    GeometryRef, NodeKind, Payload, PipeId, Structure, TextureDescriptor, UpdateContext,
     ValidateContext, View,
 };
 use crate::math::Matrix;
-use crate::scene::Sprite;
+use crate::shapes::Rectangle;
+
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 
 #[test]
 fn a_new_texture_updates_by_key_without_a_rebuild() {
@@ -61,6 +65,67 @@ fn moving_tinting_and_fading_leaves_views_alone() {
     // Nothing is left for a frame without changes.
     stage.frame();
     assert_eq!(stage.renderer.recording().changed_nodes, 0);
+}
+
+#[test]
+fn a_node_can_move_in_every_frame() {
+    let mut stage = Stage::new();
+    let node = stage.add(Puppet::new("", &Log::default(), &[Part::new(0, 0.0)]));
+    stage.frame();
+    for x in [1.0, 2.0, 3.0] {
+        stage.move_to(node, x, 0.0);
+        assert!(!stage.frame());
+        assert_eq!(stage.element(node, 0).positions[0], [x, 0.0]);
+        assert_eq!(stage.renderer.recording().changed_nodes, 1);
+    }
+}
+
+#[test]
+fn extra_data_is_updated_with_the_element() {
+    let mut stage = Stage::new();
+    fn desc(data: &[u8; 4]) -> ElementDesc<'_> {
+        let geometry = GeometryRef::Quad {
+            rect: Rectangle::EMPTY,
+            uvs: UVS,
+        };
+        ElementDesc {
+            extras: data,
+            ..ElementDesc::new(ElementKey(0), geometry)
+        }
+    }
+    let node = stage.add(Sketch {
+        data: [1; 4],
+        emit: |data, ctx| ctx.element(&desc(data)),
+        update: |data, ctx| ctx.element(&desc(data)),
+    });
+    stage.frame();
+    let view = stage.scene.view_mut::<Sketch<[u8; 4]>>(node).unwrap();
+    view.data = [1, 2, 3, 4];
+    assert!(!stage.frame());
+    assert_eq!(stage.element(node, 0).extras, [1, 2, 3, 4]);
+}
+
+#[test]
+fn transforms_without_a_meaning_do_no_harm() {
+    let mut stage = Stage::new();
+    let node = stage.add(Puppet::new("", &Log::default(), &[Part::new(0, 0.0)]));
+    let filter = Filter::new(FilterProgram::Pipe {
+        pipe: PipeId("filter"),
+        parameters: Payload::new(()),
+    });
+    let effects = Effects {
+        filters: Some([filter].into()),
+        ..Effects::default()
+    };
+    stage.scene.set_effects(node, effects).unwrap();
+    for value in [f32::NAN, f32::INFINITY, 0.0] {
+        stage.move_to(node, value, 1.0);
+        for _ in 0..2 {
+            stage.frame();
+            let [x, _] = stage.element(node, 0).positions[0];
+            assert_eq!(x.is_finite(), value.is_finite());
+        }
+    }
 }
 
 #[test]
@@ -181,56 +246,22 @@ fn reading_a_value_subscribes_to_it() {
 }
 
 #[test]
-fn sprites_follow_the_size_and_frame_of_their_texture() {
+fn views_do_not_see_what_is_around_the_root() {
     let mut stage = Stage::new();
-    let descriptor = TextureDescriptor::new(2, 2);
-    let id = stage
-        .scene
-        .textures
-        .create(descriptor, vec![0; 16])
-        .unwrap();
-    let texture = crate::interface::Texture::from(id);
-    let sprite = stage.scene.create(Sprite::new(texture.clone()));
-    let other = stage.scene.create(Sprite::new(id));
-    stage.scene.add_child(stage.root, sprite).unwrap();
-    stage.scene.add_child(stage.root, other).unwrap();
-    stage.frame();
-    assert_eq!(stage.element(sprite, 0).positions[2], [2.0, 2.0]);
-
-    // Other textures do not matter, however often they change.
-    let descriptor = TextureDescriptor::new(1, 1);
-    let unrelated = stage.scene.textures.create_target(descriptor).unwrap();
-    for size in 2..200 {
-        let textures = &mut stage.scene.textures;
-        textures.resize_target(unrelated, size, 1).unwrap();
-        if size % 10 == 0 {
-            assert!(stage.update().updated_views.is_empty());
-        }
-    }
-    stage.scene.textures.destroy(unrelated);
-    assert!(stage.update().updated_views.is_empty());
-
-    stage.scene.textures.replace(id, 4, 1, vec![0; 16]).unwrap();
-    assert!(!stage.frame());
-    assert_eq!(stage.element(sprite, 0).positions[2], [4.0, 1.0]);
-    assert_eq!(stage.element(other, 0).positions[2], [4.0, 1.0]);
-
-    // Only those that use the same `Texture` share its frame.
-    texture.set_frame(crate::interface::TextureFrame {
-        frame: Some(crate::shapes::Rectangle::new(2.0, 0.0, 1.0, 1.0)),
-        ..Default::default()
+    let row = stage.add(Row::new(&Log::default()));
+    stage.move_to(row, 100.0, 0.0);
+    let log = Log::default();
+    let [_, node] = [(); 2].map(|()| {
+        let read = |ctx: &ValidateContext<'_>| ctx.world_transform().tx.to_string();
+        let log = log.clone();
+        stage.add_to(row, Reader { log, read })
     });
-    let report = stage.update();
-    assert_eq!(report.updated_views, [sprite]);
-    stage.draw();
-    assert_eq!(stage.element(sprite, 0).positions[2], [1.0, 1.0]);
-    assert_eq!(stage.element(sprite, 0).uvs[0], [0.5, 0.0]);
-
-    // The texture outlives its sprites and does not report to them any more.
-    stage.scene.destroy(sprite).unwrap();
-    texture.set_frame(Default::default());
-    assert!(stage.frame());
-    assert!(!stage.frame());
+    stage.move_to(node, 1.0, 0.0);
+    stage.frame();
+    assert_eq!(log.take(), ["100", "111"]);
+    stage.root = node;
+    stage.frame();
+    assert_eq!(log.take(), ["1"]);
 }
 
 #[test]

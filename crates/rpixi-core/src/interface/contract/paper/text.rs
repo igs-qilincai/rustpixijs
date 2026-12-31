@@ -13,6 +13,9 @@ use crate::interface::{
 use crate::scene::Scene;
 use crate::shapes::Rectangle;
 
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
+
 /// Stands for the font library. Layout and rasterization need it mutably.
 #[derive(Default)]
 struct Fonts {
@@ -308,18 +311,28 @@ fn stroked_text_is_isolated_while_it_is_transparent() {
         });
         alphas.collect::<Vec<_>>()
     };
-    assert_eq!(sections(&stage), []);
+    assert!(sections(&stage).is_empty());
 
     stage.scene.set_alpha(parent, 0.5).unwrap();
     assert!(stage.frame());
     assert_eq!(sections(&stage), [0.5]);
     assert_eq!(stage.element(plain, 0).colors[0][3], 0.5);
     assert_eq!(stage.element(stroked, 0).colors[0][3], 1.0);
-    let isolated = stage.renderer.recording().steps.iter().any(|step| {
-        matches!(step, Step::BeginSection { kind: SectionKind::Isolated { .. }, bounds, .. }
-            if bounds.width() == 9.0)
-    });
-    assert!(isolated);
+    let isolated = |stage: &Stage| {
+        let mut steps = stage.renderer.recording().steps.iter();
+        steps.find_map(|step| match step {
+            Step::BeginSection {
+                kind: SectionKind::Isolated { .. },
+                bounds,
+                ..
+            } => Some([bounds.left(), bounds.right()]),
+            _ => None,
+        })
+    };
+    assert_eq!(isolated(&stage), Some([0.0, 9.0]));
+    stage.move_to(stroked, 5.0, 0.0);
+    assert!(!stage.frame());
+    assert_eq!(isolated(&stage), Some([5.0, 14.0]));
 
     // Fading on neither rebuilds nor updates the elements.
     stage.scene.set_alpha(parent, 0.25).unwrap();
@@ -328,7 +341,7 @@ fn stroked_text_is_isolated_while_it_is_transparent() {
 
     stage.scene.set_alpha(parent, 1.0).unwrap();
     assert!(stage.frame());
-    assert_eq!(sections(&stage), []);
+    assert!(sections(&stage).is_empty());
     stage.scene.set_blend(stroked, BlendMode::Add).unwrap();
     assert!(stage.frame());
     assert_eq!(sections(&stage), [1.0]);

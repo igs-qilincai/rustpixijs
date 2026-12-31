@@ -151,6 +151,82 @@ impl View for Puppet {
     }
 }
 
+/// Draws its data with functions, and never says that its structure changed.
+pub struct Sketch<T> {
+    pub data: T,
+    pub emit: fn(&T, &mut EmitContext<'_>),
+    pub update: fn(&T, &mut UpdateContext<'_>),
+}
+
+impl<T: 'static> View for Sketch<T> {
+    fn bounds(&self) -> Bounds {
+        Bounds::default()
+    }
+
+    fn validate(&mut self, _ctx: &mut ValidateContext<'_>) -> Structure {
+        Structure::Unchanged
+    }
+
+    fn emit(&self, ctx: &mut EmitContext<'_>) {
+        (self.emit)(&self.data, ctx);
+    }
+
+    fn update(&self, ctx: &mut UpdateContext<'_>) {
+        (self.update)(&self.data, ctx);
+    }
+
+    fn accepts_children(&self) -> bool {
+        true
+    }
+}
+
+/// Places its children side by side, 10 units apart, and draws nothing itself.
+pub struct Row {
+    pub log: Log,
+    pub alpha: f32,
+    pub visible: bool,
+}
+
+impl Row {
+    pub fn new(log: &Log) -> Self {
+        Self {
+            log: log.clone(),
+            alpha: 1.0,
+            visible: true,
+        }
+    }
+}
+
+impl View for Row {
+    fn prepare(&mut self, ctx: &mut PrepareContext<'_>) {
+        self.log.add("prepare row");
+        for (index, child) in ctx.children().iter().enumerate() {
+            let placement = Placement {
+                transform: Matrix::new(1.0, 0.0, 0.0, 1.0, index as f32 * 10.0, 0.0),
+                alpha: self.alpha,
+                visible: self.visible,
+            };
+            ctx.place_child(*child, placement).unwrap();
+        }
+    }
+
+    fn bounds(&self) -> Bounds {
+        Bounds::default()
+    }
+
+    fn validate(&mut self, _ctx: &mut ValidateContext<'_>) -> Structure {
+        Structure::Unchanged
+    }
+
+    fn emit(&self, _ctx: &mut EmitContext<'_>) {}
+
+    fn update(&self, _ctx: &mut UpdateContext<'_>) {}
+
+    fn accepts_children(&self) -> bool {
+        true
+    }
+}
+
 /// A shared resource that says how wide things are.
 pub struct Ruler {
     pub log: Log,

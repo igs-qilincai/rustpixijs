@@ -2,15 +2,19 @@
 
 use std::rc::Rc;
 
-use crate::interface::contract::Stage;
-use crate::interface::contract::views::{Part, Puppet};
+use crate::interface::contract::views::{Part, Puppet, Row};
+use crate::interface::contract::{Log, Stage};
 use crate::interface::testing::{RecordingRenderer, Step};
 use crate::interface::{
-    CacheOptions, Effects, Filter, FilterProgram, Mask, MaskMethod, NodeId, Payload, PipeId,
-    SectionKind, Shader, ShaderSource, TextureDescriptor,
+    CacheOptions, Effects, Filter, FilterProgram, Mask, MaskChannel, MaskMethod, NodeId, NodeKind,
+    Payload, PipeId, SectionKind, Shader, ShaderSource, TextureDescriptor,
 };
+use crate::math::Matrix;
 use crate::scene::Sprite;
 use crate::shapes::Rectangle;
+
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 
 fn puppet(stage: &mut Stage, x: f32) -> NodeId {
     stage.add(Puppet::new("", &Default::default(), &[Part::new(0, x)]))
@@ -33,9 +37,15 @@ fn steps(stage: &Stage) -> Vec<String> {
             });
             match kind {
                 SectionKind::Mask {
-                    method, inverse, ..
+                    method,
+                    inverse,
+                    channel,
                 } => {
-                    format!("{method:?} {inverse} {}", bounds.join(" "))
+                    let channel = match channel {
+                        MaskChannel::Red => "",
+                        MaskChannel::Alpha => " of alpha",
+                    };
+                    format!("{method:?}{channel} {inverse} {}", bounds.join(" "))
                 }
                 SectionKind::Filter { filters } => {
                     format!("{} filters {}", filters.len(), bounds[0])
@@ -96,6 +106,7 @@ fn a_mask_is_drawn_before_what_it_masks_and_nowhere_else() {
     assert!(!stage.frame());
     let mask = Mask {
         method: Some(MaskMethod::Scissor),
+        channel: MaskChannel::Alpha,
         ..Mask::new(shape)
     };
     stage.scene.set_mask(a, Some(mask)).unwrap();
@@ -103,7 +114,7 @@ fn a_mask_is_drawn_before_what_it_masks_and_nowhere_else() {
     assert!(stage.frame());
     assert_eq!(
         steps(&stage)[..3],
-        ["draw 0", "Scissor false 10..20 4..14", "draw 4"]
+        ["draw 0", "Scissor of alpha false 10..20 4..14", "draw 4"]
     );
     stage.move_to(shape, 2.0, 0.0);
     assert!(!stage.frame());
@@ -116,13 +127,214 @@ fn a_mask_is_drawn_before_what_it_masks_and_nowhere_else() {
     assert_eq!(steps(&stage), ["draw 0", "draw 10", "draw 20"]);
 }
 
-fn filters(count: usize) -> Option<Rc<[Filter]>> {
-    let blur = FilterProgram::Pipe {
+#[test]
+fn masks_and_color_masks_can_change_later() {
+    let mut stage = Stage::new();
+    let shape = puppet(&mut stage, 3.0);
+    let node = puppet(&mut stage, 10.0);
+    stage.frame();
+    assert_eq!(steps(&stage), ["draw 3", "draw 10"]);
+
+    stage.scene.set_mask(node, Some(Mask::new(shape))).unwrap();
+    assert!(stage.frame());
+    let mask = ["Stencil false 0..0 0..0", "draw 3", "ready"];
+    assert_eq!(steps(&stage), [&mask[..], &["draw 10", "end"]].concat());
+
+    // The mask stays, whatever these effects say about it.
+    for channels in [[true, false, true, true], [false; 4]] {
+        let effects = Effects {
+            color_mask: Some(channels),
+            ..Effects::default()
+        };
+        stage.scene.set_effects(node, effects).unwrap();
+        assert!(stage.frame());
+        let color_mask = format!("{channels:?}");
+        let expected = [&[&color_mask[..]], &mask[..], &["draw 10", "end", "end"]];
+        assert_eq!(steps(&stage), expected.concat());
+    }
+
+    stage.scene.set_effects(node, Effects::default()).unwrap();
+    stage.scene.set_mask(node, None).unwrap();
+    assert!(stage.frame());
+    assert_eq!(steps(&stage), ["draw 3", "draw 10"]);
+}
+
+#[test]
+fn masks_can_come_and_go_with_other_nodes() {
+    let mut stage = Stage::new();
+    let node = puppet(&mut stage, 10.0);
+    // Everything about the mask happens in another render group.
+    let group = stage.container();
+    stage.scene.set_render_group(group, true).unwrap();
+    let around = stage.scene.create(NodeKind::Container);
+    stage.scene.add_child(group, around).unwrap();
+    let square = |x| Puppet::new("", &Default::default(), &[Part::new(0, x)]);
+    let shape = stage.add_to(around, square(3.0));
+    stage.scene.set_mask(node, Some(Mask::new(shape))).unwrap();
+    stage.frame();
+    let mask = |stage: &Stage| {
+        let steps = steps(stage);
+        let ready = steps.iter().position(|step| step == "ready");
+        ready.map(|ready| steps[1..ready].join(", "))
+    };
+    assert_eq!(mask(&stage), Some("draw 3".into()));
+
+    let part = stage.add_to(shape, square(4.0));
+    stage.frame();
+    assert_eq!(mask(&stage), Some("draw 3, draw 4".into()));
+    // A hidden mask shows nothing of the node.
+    stage.scene.set_visible(around, false).unwrap();
+    stage.frame();
+    assert_eq!(mask(&stage), Some(String::new()));
+    stage.scene.set_visible(around, true).unwrap();
+    stage.scene.destroy(part).unwrap();
+    stage.frame();
+    assert_eq!(mask(&stage), Some("draw 3".into()));
+    // Without the mask, all of it is visible.
+    stage.scene.destroy(around).unwrap();
+    stage.frame();
+    assert_eq!(mask(&stage), None);
+    // Even if the mask was not drawn before.
+    let hidden = stage.scene.create(NodeKind::Container);
+    stage.scene.set_visible(hidden, false).unwrap();
+    stage.scene.set_mask(node, Some(Mask::new(hidden))).unwrap();
+    stage.frame();
+    assert_eq!(mask(&stage), Some(String::new()));
+    stage.scene.set_mask(node, None).unwrap();
+    stage.frame();
+    assert_eq!(mask(&stage), None);
+
+    // The mask is drawn like any other node when nobody needs it any more.
+    let shape = puppet(&mut stage, 5.0);
+    stage.scene.set_mask(node, Some(Mask::new(shape))).unwrap();
+    stage.frame();
+    stage.scene.destroy(node).unwrap();
+    stage.frame();
+    assert_eq!(steps(&stage), ["group", "end group", "draw 5"]);
+}
+
+#[test]
+fn a_view_can_place_a_mask_but_not_draw_it() {
+    let mut stage = Stage::new();
+    let parent = puppet(&mut stage, 0.0);
+    let square = |x| Puppet::new("", &Log::default(), &[Part::new(0, x)]);
+    let shape = stage.add_to(parent, square(3.0));
+    let node = stage.add_to(parent, square(10.0));
+    stage.scene.view_mut::<Puppet>(parent).unwrap().child = Some(shape);
+    stage.scene.set_mask(node, Some(Mask::new(shape))).unwrap();
+    stage.frame();
+    let mask = ["Stencil false 0..0 0..0", "draw 8", "ready"];
+    assert_eq!(
+        steps(&stage),
+        [&["draw 0"], &mask[..], &["draw 10", "end"]].concat()
+    );
+}
+
+#[test]
+fn a_mask_for_several_nodes_is_prepared_once() {
+    let mut stage = Stage::new();
+    let log = Log::default();
+    let shape = Puppet::new("mask", &log, &[Part::new(0, 0.0)]);
+    let shape = stage.scene.create_view(shape);
+    for x in [10.0, 20.0] {
+        let node = puppet(&mut stage, x);
+        stage.scene.set_mask(node, Some(Mask::new(shape))).unwrap();
+    }
+    stage.frame();
+    log.take();
+    stage.scene.view_mut::<Puppet>(shape).unwrap().parts[0].x = 5.0;
+    assert!(!stage.frame());
+    // Its elements are there for each of them.
+    let update = ["update mask"; 2];
+    assert_eq!(
+        log.take(),
+        [&["prepare mask", "validate mask"][..], &update].concat()
+    );
+    assert_eq!(stage.renderer.recording().changed_elements, 2);
+}
+
+/// A map that a sprite moves, as for the displacement filter of PixiJS.
+#[test]
+fn a_filter_can_follow_a_node() {
+    let mut stage = Stage::new();
+    let group = stage.container();
+    stage.scene.set_render_group(group, true).unwrap();
+    let node = stage.add_to(
+        group,
+        Puppet::new("", &Default::default(), &[Part::new(0, 0.0)]),
+    );
+    // It is not drawn itself, and its parent moves as well.
+    let around = stage.container();
+    let map = stage.scene.create(NodeKind::Container);
+    stage.scene.add_child(around, map).unwrap();
+    stage.scene.set_visible(map, false).unwrap();
+    let mut filters = [blur(), blur()];
+    filters[1].follow = Some(map);
+    let effects = Effects {
+        filters: Some(filters.into()),
+        ..Effects::default()
+    };
+    stage.scene.set_effects(node, effects.clone()).unwrap();
+    let followed = |stage: &Stage| {
+        let mut steps = stage.renderer.recording().steps.iter();
+        steps.find_map(|step| match step {
+            Step::BeginSection { followed, .. } => Some(followed.clone()),
+            _ => None,
+        })
+    };
+    let at = |x| Some(Matrix::new(1.0, 0.0, 0.0, 1.0, x, 0.0));
+    stage.frame();
+    assert_eq!(followed(&stage), Some(vec![None, at(0.0)]));
+
+    // The transform leads to the render group of the filter, like the bounds.
+    stage.move_to(stage.root, 1000.0, 0.0);
+    stage.move_to(group, 100.0, 0.0);
+    stage.move_to(around, 10.0, 0.0);
+    stage.move_to(map, 1.0, 0.0);
+    assert!(!stage.frame());
+    assert_eq!(followed(&stage), Some(vec![None, at(-89.0)]));
+
+    // It makes no difference what is around the root.
+    let outside = stage.scene.create(NodeKind::Container);
+    stage.move_to(outside, 500.0, 0.0);
+    stage.scene.add_child(outside, stage.root).unwrap();
+    stage.frame();
+    assert_eq!(followed(&stage), Some(vec![None, at(-89.0)]));
+
+    // A view can place it, also if all of it is hidden.
+    let row = stage.add(Row::new(&Default::default()));
+    stage.scene.set_visible(row, false).unwrap();
+    for child in [around, map] {
+        stage.scene.add_child(row, child).unwrap();
+    }
+    stage.frame();
+    assert_eq!(followed(&stage), Some(vec![None, at(-89.0)]));
+    stage.scene.add_child(row, around).unwrap();
+    stage.frame();
+    assert_eq!(followed(&stage), Some(vec![None, at(-99.0)]));
+
+    stage.scene.destroy(map).unwrap();
+    stage.frame();
+    assert_eq!(followed(&stage), Some(vec![None, None]));
+    let effects = Effects {
+        filters: Some([blur()].into()),
+        ..effects
+    };
+    stage.scene.set_effects(node, effects).unwrap();
+    assert!(!stage.frame());
+    assert_eq!(followed(&stage), Some(vec![]));
+}
+
+fn blur() -> Filter {
+    Filter::new(FilterProgram::Pipe {
         pipe: PipeId("blur"),
         parameters: Payload::new(8.0_f32),
-    };
+    })
+}
+
+fn filters(count: usize) -> Option<Rc<[Filter]>> {
     let shader = FilterProgram::Shader(Shader::new(ShaderSource::new("noise", "// WGSL")));
-    Some([blur, shader].map(Filter::new)[..count].into())
+    Some([blur(), Filter::new(shader)][..count].into())
 }
 
 #[test]
