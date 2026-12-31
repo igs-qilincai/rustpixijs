@@ -476,12 +476,33 @@ masks in each other, each used twice, took longer than that and needed 3 GB unti
   | `arcToSvg` without a line before it | `Cannot read properties of null` when drawing | starts at the position of the last shape, as other lines do, or at the origin |
   | a circle with an infinite radius | never ends | nothing is drawn |
   | a number after `z` in path data, as in `M0 0L5 5z 5` | runs out of memory | the number is ignored |
-  | an invalid color of a fill, stroke or texture | `Unable to convert color` | white, with a message in the log |
+  | an invalid color of a fill, stroke or texture | `Unable to convert color` | the default style, which is white, or the texture as it is, with a message in the log |
   | a color stop with an offset outside of 0 to 1 | `addColorStop` throws | the offset is used as it is, or the stop ignored if that is not finite |
   | shapes without a size in `buildGeometryFromPath` | vertices that are not numbers | the shape is left out |
+  | a property without a value in the `style` attribute of SVG, as in `style="fill"` | `Cannot read properties of undefined` | the property is ignored |
 
 - **Example:** `moveTo(5, 5).fill('red').rect(0, 0, 10, 10).cut()` has no shape that could get the hole.
 - **Ported test:** none covers this. `crates/rpixi-core/src/graphics/tests/robustness.rs` does.
+
+## Paths inside of paths
+
+- **Upstream:** `addPath` copies the list of instructions, but not their numbers (`clone` in
+  `src/scene/graphics/shared/path/GraphicsPath.ts`). `transform` changes the numbers, so it also moves the path that was
+  added. A path inside of a path inside of another one is even moved again whenever they are divided into triangles.
+- **rpixi:** the paths do not depend on each other after `add_path`.
+- **Example:** a path with a line is added to another one, which is then moved by 10. Upstream also moves the line of
+  the first path, and once more with every further transform.
+- **Ported test:** none covers this. `crates/rpixi-core/src/graphics/path/tests.rs` does.
+
+## Corners of arcTo that are nearly straight
+
+- **Upstream:** `arcTo` draws a line instead of an arc if the cross product of both sides is less than 0.00000001
+  (`src/scene/graphics/shared/buildCommands/buildArcTo.ts`).
+- **rpixi:** does the same, and also if the sine of the angle between them is less than 0.000001. Coordinates have
+  less precision here, and the rounding of a straight line could otherwise lead to a huge arc.
+- **Example:** `moveTo(0, 0).arcTo(100, 0, 200, 0.00005, 100)` has a corner at (100, 0) instead of an arc with a
+  length of 0.00005.
+- **Ported test:** none covers this. `crates/rpixi-core/src/graphics/path/tests.rs` does.
 
 ## Limits of Graphics
 
@@ -493,7 +514,15 @@ masks in each other, each used twice, took longer than that and needed 3 GB unti
   - Stars and regular polygons have at most 16,384 points or sides.
   - Paths can contain each other 64 levels deep and have 4,194,304 instructions together with those inside of them.
     Others are left out, with a message in the log.
+  - A path has at most about 4,194,304 points, and a drawing about 8,388,608 vertices. What comes later is left out,
+    with a message in the log.
+  - Polygons are left out, with a message in the log, if dividing all of them could take more than about ten seconds.
+    That happens with about 1,200 random points, 85,000 points and a few crossings, or 130,000 points without any.
+  - Holes in path data are only searched until 268,435,456 pairs of points were compared. Later ones are drawn as shapes.
+  - An SVG document has at most about 8,388,608 points. After its first 1,024 radial gradients, others have textures
+    with a width of 32 pixels.
   - Textures of gradients are at most 4,096 pixels wide.
 - **Example:** a circle with a radius of 1,000,000 has 4,096 points at its edge instead of 13,012.
-- **Ported test:** none covers this. `crates/rpixi-core/src/graphics/tests/robustness.rs` and
-  `crates/rpixi-core/src/graphics/path/tests.rs` do.
+- **Ported test:** none covers this. `crates/rpixi-core/src/graphics/tests/robustness.rs`,
+  `crates/rpixi-core/src/graphics/build/effort.rs`, `crates/rpixi-core/src/graphics/path/tests.rs` and
+  `crates/rpixi-core/src/graphics/svg/tests.rs` do.

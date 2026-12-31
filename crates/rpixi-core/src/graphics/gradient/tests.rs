@@ -168,3 +168,30 @@ fn stops_without_a_place_are_ignored() {
     let [with, without] = [Some(nowhere), None].map(|stop| pixels(&radial(0.5, stops(stop))));
     assert_eq!(with, without);
 }
+
+/// The gradient is less high than its texture, so its edge goes through the middle of the first row of pixels.
+#[test]
+fn the_edge_of_a_stretched_radial_gradient_is_mixed_with_the_background() {
+    let kind = GradientKind::Radial {
+        center: Point::splat(0.5),
+        inner_radius: 0.0,
+        outer_center: Point::splat(0.5),
+        outer_radius: 0.5,
+        scale: 0.75,
+        rotation: 0.0,
+    };
+    let options = GradientOptions {
+        texture_size: 4,
+        ..GradientOptions::default()
+    };
+    let pixels = pixels(&Gradient::new(kind, vec![BLUE, RED], options));
+    let pixel = |x: usize, y: usize| pixels.as_chunks::<4>().0[y * 4 + x];
+    // Outside of the circle, there is only the blue of its edge, half of it over the red background.
+    for [red, green, blue, alpha] in [pixel(0, 0), pixel(3, 3)] {
+        assert!((127..=128).contains(&red) && (127..=128).contains(&blue));
+        assert_eq!([green, alpha], [0, 255]);
+    }
+    // The second row is completely inside of the gradient, at (1.5, 0.5 / 0.75) from the center of a circle with the
+    // radius 2.
+    assert_eq!(pixel(0, 1), [46, 0, 209, 255]);
+}

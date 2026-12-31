@@ -194,6 +194,35 @@ fn a_node_can_show_another_context() {
     assert_eq!(stage.scene.local_bounds(node).unwrap().width(), 30.0);
 }
 
+/// Each context counts its own changes, so the same number does not mean the same elements.
+#[test]
+fn a_context_with_other_elements_replaces_all_elements() {
+    let mut stage = Stage::new();
+    let texture = new_texture(&mut stage.scene.textures, 4, 4);
+    let first = GraphicsContext::new();
+    first.rect(0.0, 0.0, 10.0, 10.0).fill(&texture);
+    let second = GraphicsContext::new();
+    second.rect(0.0, 0.0, 10.0, 10.0).fill("red");
+    second.rect(0.0, 0.0, 10.0, 10.0).fill(gradient());
+    let node = stage.add(Graphics::from_context(first));
+    stage.frame();
+    assert_eq!(stage.elements().len(), 1);
+
+    let view = stage.scene.view_mut::<Graphics>(node).unwrap();
+    view.set_context(second);
+    stage.scene.mark_changed(node).unwrap();
+    assert_eq!(stage.frame().rebuilt_groups.len(), 1);
+    assert_eq!(stage.elements().len(), 2);
+
+    // Only the first context used this texture.
+    texture.set_frame(TextureFrame {
+        frame: Some(Rectangle::new(0.0, 0.0, 2.0, 2.0)),
+        ..TextureFrame::default()
+    });
+    let report = stage.frame();
+    assert!(report.updated_views.is_empty() && report.rebuilt_groups.is_empty());
+}
+
 #[test]
 fn removed_nodes_do_not_listen_any_more() {
     let mut stage = Stage::new();
@@ -320,6 +349,13 @@ fn a_scene_without_gradient_textures_reports_it_and_draws_the_color() {
         delta_ms: 16.0,
     });
     assert_eq!(report.errors.len(), 1);
+    let mut frame = stage.scene.render_frame().unwrap();
+    let options = RenderOptions::default();
+    stage.renderer.render(&mut frame, &options).unwrap();
+    let elements = stage.elements();
+    assert_eq!(elements.len(), 1);
+    assert_eq!(elements[0].texture, None);
+    assert_eq!(elements[0].colors, [[1.0; 4]; 4]);
 }
 
 #[test]

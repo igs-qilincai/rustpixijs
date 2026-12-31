@@ -4,6 +4,7 @@ mod bounds;
 mod drawing;
 mod robustness;
 mod styles;
+mod triangles;
 mod views;
 
 use super::{GraphicsContext, GraphicsInstruction, GraphicsPath, PathInstruction};
