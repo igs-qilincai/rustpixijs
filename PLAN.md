@@ -1,6 +1,6 @@
 # rpixi：以 Rust 重寫 PixiJS 的實作計畫
 
-狀態：v12，已通過子代理複核（2026-12-31）
+狀態：v13 草案（demo 盤點後補缺口），待複核
 基準版本：PixiJS 8.24.0（tag `v8.24.0`，MIT）
 工具鏈：Rust 1.101.0，targets `aarch64-apple-darwin`、`wasm32-unknown-unknown`
 鎖定版本：wgpu 31.0.1、winit 0.30.13（不用 0.31 beta）、accesskit_winit 0.34.3、cosmic-text 0.19.0、earcut 0.4.13
@@ -83,7 +83,7 @@ examples/             桌面與 Web 共用範例
 6. **Batcher**：頂點格式必須可自訂。graphics-smooth 與 Spine 雙色染色都需要額外屬性。
 7. **向量圖形**：移植 Pixi 自己的路徑建構、線條與 fill 演算法，三角化用 `earcut` crate。不用 lyon。漸層貼圖自行產生，上游是用 Canvas 2D。
 8. **文字**：`cosmic-text` 只負責單行塑形與 bidi；斷行、字距、對齊、行高依 Pixi 規則自行實作。預設換行模式與 Pixi 相同，另提供適合中文的 Unicode 模式，中文範例使用後者。自建 glyph atlas，使用中的項目不移動或以版本號通知；繼承 alpha 小於 1 或非 normal 混色，且有描邊、陰影或字形重疊時，改用整塊合成的貼圖；漸層、pattern、模糊陰影與套用 filter 的文字也是。字型一律由資源載入，不內嵌進 WASM，執行時不支援 WOFF2。BitmapText 與完整文字以 Cargo feature 分開。測試使用固定字型檔。
-9. **事件**：沿用捕獲／目標／冒泡語意。handler 以 id 登記，取得 `&mut Scene` 與事件，呼叫期間取出再放回。呼叫後若節點已刪除就丟棄；若已被換掉就保留新的；派發途中的新增與移除不得遺失。
+9. **事件**：沿用捕獲／目標／冒泡語意。handler 以 id 登記，取得事件與 context，呼叫期間取出再放回。context 可存取 `&mut Scene`，並可同步 render 到貼圖或啟動擷取，與上游相同；ticker callback 取得同樣的 context。`EventHandler` 的簽名由 W2.5 據此修正。呼叫後若節點已刪除就丟棄；若已被換掉就保留新的；派發途中的新增與移除不得遺失。
 10. **Spine**：見第 7 節。
 11. **錯誤處理**：library 不因使用者輸入而 panic，回傳 `Result`。
 
@@ -105,7 +105,7 @@ examples/             桌面與 Web 共用範例
 | M2 Graphics | 路徑、fill、stroke、漸層、pattern、SVG path 與 SVG 文件解析、GraphicsContext、graphics-smooth | — |
 | M3 特效 | scissor／stencil／alpha／color mask、filter 管線、內建 filter 與自訂 WGSL filter、進階混色、cacheAsTexture | — |
 | M4 文字 | Text、BitmapText、由字型檔動態產生 BitmapFont、SplitText、SDF | 列出 text-bitmap 中使用預製字型、可比對上游的場景；其餘自建基準圖；中英文換行測試 |
-| M5 應用層 | Application、ticker、事件、自訂游標圖片、資源載入、SVG 檔載入為貼圖（兩平台都由 Graphics 離屏繪製）、spritesheet、AnimatedSprite、壓縮貼圖、擷取結果編碼為 PNG | 桌面與 Web 都能玩的小遊戲範例；事件語意測試 |
+| M5 應用層 | Application、主執行緒的 OffscreenCanvas、ticker、事件、自訂游標圖片、資源載入、SVG 檔載入為貼圖（兩平台都由 Graphics 離屏繪製；套用元素的 transform 與 viewBox，與 `parseAsGraphicsContext` 照上游不套用者分開）、spritesheet、AnimatedSprite、壓縮貼圖、擷取結果編碼為 PNG | 桌面與 Web 都能玩的小遊戲範例；事件語意測試 |
 | M6 其餘物件 | Mesh、Rope、Plane、PerspectiveMesh、TilingSprite、NineSliceSprite、ParticleContainer、culling、自訂 Shader／UniformGroup／Geometry／State、MRT、3D／array／cube 貼圖、prepare、GC、math-extras、SVG 匯出 | — |
 | M7 收尾 | 效能調校、API 文件、範例 | 調校前後的數據與改動說明；全部里程碑的場景、demo 與測試重跑通過 |
 | M8 Spine | skeleton、atlas、動畫、skin、mesh attachment、clipping、混色、雙色染色、slot 物件（在指定 slot 插入節點）、動畫事件、hit test | 骨架姿勢與頂點對照官方 runtime 的輸出；桌面與 Web 播放正確 |
@@ -177,7 +177,7 @@ examples/             桌面與 Web 共用範例
 - 預計的 `n/a` 候選：R-N 的 `dom-container_html_text-area` 與 `html-source_interactive_form`。W2-D 盤點後，由主 session 一次詢問使用者。
 - 所需功能若不在任何里程碑內，由主 session 補進計畫。
 
-rpixi 端放在 `examples/demos/**`，每個 demo 一個模組，同一份程式碼在桌面與 Web 執行。`offscreen-canvas` 在主執行緒使用 OffscreenCanvas，要支援；在 Worker 執行仍不做。碰撞等逐步累積的狀態用 f64，與 JS 一致。
+rpixi 端放在 `examples/demos/**`，每個 demo 一個模組，同一份程式碼在桌面與 Web 執行。`offscreen-canvas` 在主執行緒使用 OffscreenCanvas，要支援；在 Worker 執行仍不做。碰撞等逐步累積的狀態用 f64，與 JS 一致。上游 demo 改寫全域預設值（例如 `Filter.defaultOptions`）時，rpixi 端改為逐物件設定；rpixi 不提供全域可變預設值。
 
 後端：外層一律覆寫 `preference`，並以 renderer 回報的實際後端為準，不符即失敗。下列 8 個的 P-GPU 為 `unsupported`：`filters_custom-shader_glsl`、`filters_custom_interactive_blending`、`mesh_custom_texture_uv`、`mesh_shared-shader`、`mesh_shared-geometry`、`mesh_multipass_shader_effects`、`mesh_shader-toy`、`three_basic-integration`。它們的 R-GPU 與 R-N 改與 P-GL 比對畫面；R-GPU 的性能照量並列出，但不計入 WebGPU 的統計。
 
@@ -186,7 +186,7 @@ PixiJS 端逐字執行上游原始檔，只在外層（`tests/demos/**`）接管
 - 時間：`performance.now`、`Date.now`、`requestAnimationFrame`、`setTimeout`、`setInterval`，每步 1/60 秒，素材載入完成後才開始計步。PixiJS、GSAP、GIF 因此同步。影片驗證時每步設定 `currentTime` 並等待 `seeked`。
 - `Math.random`：固定種子，demo 模組載入前重設；兩端呼叫順序相同。
 - 指標與鍵盤輸入由腳本送出。畫布 1280×720、DPR 1。
-- 網路請求一律由本機檔案回應，缺檔即失敗，執行時不連外網。
+- 網路請求一律由本機檔案回應，缺檔即失敗，執行時不連外網。`text_web-font_google` 所載入的 `webfont.js` 由外層以自寫的等效程式回應，只等待本機字型就緒。
 - 字型：兩端使用同一份檔案。demo 自帶字型用原檔；系統字型對應到可再散布的替代字型（Arial 用 Arimo，Courier New 用 Cousine，其餘列表）。PixiJS 端以同名 `@font-face` 提供，demo 開始前載入全部字重；`sans-serif` 等泛型名稱在設定 canvas `font` 時換名。Dotrice（WOFF）與 Crosterian（WOFF2）先轉成 TTF，兩端都用轉檔後的版本。報告註明字型與官網不同。
 
 決定性的驗收：PixiJS 同一組重跑兩次，所有截圖逐像素相同。
@@ -256,7 +256,7 @@ PixiJS 端逐字執行上游原始檔，只在外層（`tests/demos/**`）接管
 | W2.5 | 單一子代理：M1 整合與驗收，並記錄 sprite 場景的初步幀時間，供日後發現效能退步；另移植至少 3 個 demo 並通過驗證 | W2 |
 | W3 | (a) M2：`rpixi-render/src/graphics/**`、`rpixi-core/src/graphics/**`；(b) filter、混色、cacheAsTexture：`rpixi-render/src/{filter,render_group}/**`；(c) 排版與字型解析：`rpixi-text/**`；(d) 事件、Application、ticker：`rpixi/src/{events,app}/**`、`rpixi-core/src/hit_test/**` | W2.5 |
 | W3.5 | (a) mask 與 M3 驗收：`rpixi-render/src/{mask,filter,render_group}/**`；(b) 文字渲染與 M4 驗收：`rpixi-render/src/text/**`、`rpixi-text/**`；(c) 性能測試工具：`benchmarks/**`（可改根 `Cargo.toml` 的成員與 `scripts/check.sh`）；完成 harness，以及 sprite、巢狀樹、混色、Graphics、filter、hit test 場景的兩端實作，並預先建立其餘場景的目錄 | W3 |
-| W4 | (a) M6a 物件與工具：TilingSprite、NineSliceSprite、ParticleContainer、culling、prepare、GC、math-extras、SVG 匯出；(b) M6b Mesh 與材質：Mesh、Rope、Plane、PerspectiveMesh、自訂 Shader 的公開 API、MRT、3D／array／cube 貼圖；(c) M8；(d) M5 其餘與 M5 驗收：AnimatedSprite、壓縮貼圖、小遊戲，以及 demo 共用模組 `examples/demos/src/common/**`（easing、含標籤與 `call` 的 timeline、stagger、keyframe、yoyo、Physics2D、Inertia、DropShadowFilter、DustMotesFilter，以及 1280×720 設計尺寸的共用 `setup`；後兩者以 PixiJS repo 的 MIT 版本 `examples/shared/` 為準，不取官網 repo 的版本）。各線在 `benchmarks/scenes/<名稱>/**` 補上兩端場景：(a) ParticleContainer、TilingSprite、NineSliceSprite；(b) Mesh；(c) Spine；(d) mask、Text、BitmapText | W3.5 |
+| W4 | (a) M6a 物件與工具：TilingSprite、NineSliceSprite、ParticleContainer、culling、prepare、GC、math-extras、SVG 匯出；(b) M6b Mesh 與材質：Mesh、Rope、Plane、PerspectiveMesh、自訂 Shader 的公開 API、MRT、3D／array／cube 貼圖；(c) M8；(d) M5 其餘與 M5 驗收：AnimatedSprite、壓縮貼圖、小遊戲，以及 demo 共用模組 `examples/demos/src/common/**`（easing 與 easeEach、含標籤、`call` 與相對位置參數的 timeline、stagger 含 amount、keyframe、yoyo、repeatDelay、set、fromTo 與 immediateRender、quickTo、函式值與 random、getProperty、restart／paused／kill／timeScale、onUpdate／onComplete、PixiPlugin 屬性、Physics2D、Inertia、DropShadowFilter、DustMotesFilter，以及 1280×720 設計尺寸的共用 `setup`；後兩者以 PixiJS repo 的 MIT 版本 `examples/shared/` 為準，不取官網 repo 的版本）。各線在 `benchmarks/scenes/<名稱>/**` 補上兩端場景：(a) ParticleContainer、TilingSprite、NineSliceSprite；(b) Mesh；(c) Spine；(d) mask、Text、BitmapText | W3.5 |
 | W4.5 | (a) M9：GIF、HTMLText、DOM 疊層、accessibility、VideoSource。官網 demo 三線，範圍為 `examples/demos/<分組>/**`：(b) gsap，以及其餘 graphics、container、sprite；(c) text、events、assets、文件頁與官網 repo 的 demo；(d) mesh、filters、rendering、misc，以及所有依賴 M9 的 demo。未列的類別由主 session 平衡數量。引擎缺陷由主 session 指派給其中一線修正，不另開第五線 | W4 |
 | W5 | MD 驗收（全部 demo 重跑一次），接著 M7 | W4.5 |
 | W6 | M10：由未參與調校的子代理單獨執行，期間不得有其他工作線在跑 | W5 |
