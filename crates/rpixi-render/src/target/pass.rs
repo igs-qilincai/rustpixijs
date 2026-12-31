@@ -6,7 +6,6 @@ use rpixi_core::interface::RenderError;
 
 use super::{Attachments, PassOptions};
 use crate::registry::PipeContext;
-use crate::renderer::clear_color;
 
 /// What to clear in the middle of a frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -94,7 +93,7 @@ impl<'a> DrawPass<'a> {
             return Ok(());
         }
         self.options = PassOptions {
-            clear: clear.color.map(clear_color),
+            clear: clear.color,
             clear_depth: clear.depth,
             clear_stencil: clear.stencil,
             ..self.options

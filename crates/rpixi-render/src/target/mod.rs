@@ -30,8 +30,8 @@ pub(crate) fn sample_count(gpu: &Gpu, format: wgpu::TextureFormat, antialias: bo
 /// How a pass begins and ends.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PassOptions {
-    /// Premultiplied. `None` keeps what is there.
-    pub clear: Option<wgpu::Color>,
+    /// Straight red, green, blue and alpha. `None` keeps what is there.
+    pub clear: Option<[f32; 4]>,
     pub clear_depth: bool,
     pub clear_stencil: bool,
     /// Whether the pass needs depth and stencil.
@@ -85,6 +85,8 @@ pub(crate) struct Attachments {
     /// The part to draw into: left, top, width and height in pixels.
     viewport: [u32; 4],
     samples: u32,
+    /// Whether the pixels are not premultiplied.
+    straight: bool,
     /// Whether nothing is drawn after the last pass of a call without clearing.
     once: bool,
     multisampled: Option<ScratchTexture>,
@@ -110,6 +112,7 @@ impl Attachments {
             height,
             viewport: [0, 0, width, height],
             samples,
+            straight: false,
             once,
             multisampled: None,
             depth_stencil: None,
@@ -132,6 +135,24 @@ impl Attachments {
     /// `None` for everything.
     pub fn set_viewport(&mut self, part: Option<[u32; 4]>) {
         self.viewport = part.unwrap_or([0, 0, self.width, self.height]);
+    }
+
+    pub const fn set_straight(&mut self, straight: bool) {
+        self.straight = straight;
+    }
+
+    /// A straight color as the target holds it.
+    fn stored(&self, color: [f32; 4]) -> wgpu::Color {
+        // wgpu panics in the browser if a number is not finite.
+        let finite = |value: f32| if value.is_finite() { value.into() } else { 0.0 };
+        let [red, green, blue, alpha]: [f64; 4] = color.map(finite);
+        let factor = if self.straight { 1.0 } else { alpha };
+        wgpu::Color {
+            r: red * factor,
+            g: green * factor,
+            b: blue * factor,
+            a: alpha,
+        }
     }
 
     pub const fn samples(&self) -> u32 {
@@ -223,7 +244,7 @@ impl Attachments {
         self.complete(gpu, resources, pool, options);
         let transparent = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
         let load = match options.clear {
-            Some(color) => wgpu::LoadOp::Clear(color),
+            Some(color) => wgpu::LoadOp::Clear(self.stored(color)),
             None if !self.drawn => transparent,
             None => {
                 // Somebody else drew the image, or it was drawn when the target had no samples.

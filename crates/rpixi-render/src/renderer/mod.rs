@@ -618,10 +618,13 @@ impl Renderer for WgpuRenderer {
             }
             _ => return Err(RenderError::NoScreen),
         };
-        let clear = options.clear.map(clear_color);
-        let result = self.draw(frame, attachments, clear, options.transform, |_, _, _| {
-            Ok(())
-        });
+        let result = self.draw(
+            frame,
+            attachments,
+            options.clear,
+            options.transform,
+            |_, _, _| Ok(()),
+        );
         if let Some(attachments) = self.plan.take_target() {
             match place {
                 Target::Texture(place) => {
@@ -710,12 +713,11 @@ impl WgpuRenderer {
         );
         let samples = sample_count(&self.gpu, format, options.antialias);
         let attachments = Attachments::new(texture.view.clone(), (width, height), samples, true);
-        let clear = Some(clear_color(options.clear));
         let mut readback = None;
         let result = self.draw(
             frame,
             attachments,
-            clear,
+            Some(options.clear),
             options.transform,
             |gpu, resources, (encoder, released)| {
                 let source = texture.view.texture().as_image_copy();
@@ -784,19 +786,6 @@ impl WgpuRenderer {
             }
         }
         self.prepare_unseen(frame, &seen)
-    }
-}
-
-/// Targets hold premultiplied colors, and the interface has straight ones.
-pub(crate) fn clear_color(color: [f32; 4]) -> wgpu::Color {
-    // wgpu panics in the browser if a number is not finite.
-    let finite = |value: f32| if value.is_finite() { value.into() } else { 0.0 };
-    let [red, green, blue, alpha]: [f64; 4] = color.map(finite);
-    wgpu::Color {
-        r: red * alpha,
-        g: green * alpha,
-        b: blue * alpha,
-        a: alpha,
     }
 }
 

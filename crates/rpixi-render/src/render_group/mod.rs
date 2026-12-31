@@ -131,7 +131,7 @@ pub(crate) struct Pass {
     /// Position in [`Plan::targets`].
     pub target: usize,
     pub info: TargetInfo,
-    pub clear: Option<wgpu::Color>,
+    pub clear: Option<[f32; 4]>,
     pub resolve: bool,
     pub last: bool,
     /// Whether one of the steps may clear the target, which begins the pass again.
@@ -168,7 +168,7 @@ struct Layer {
     info: TargetInfo,
     /// The write mask with which the current pass began. That of `info` changes with every section.
     first_mask: wgpu::ColorWrites,
-    clear: Option<wgpu::Color>,
+    clear: Option<[f32; 4]>,
     /// Whether one of the steps may clear the target.
     clears: bool,
     steps: Vec<Step>,
@@ -280,14 +280,14 @@ impl Plan {
         }
     }
 
-    /// Plans to draw a frame into `target`. `clear` is premultiplied.
+    /// Plans to draw a frame into `target`. `clear` has straight alpha.
     pub fn build(
         &mut self,
         ctx: &mut PlanContext<'_>,
         frame: &RenderFrame<'_>,
         transform: Option<Matrix>,
         target: Attachments,
-        clear: Option<wgpu::Color>,
+        clear: Option<[f32; 4]>,
     ) -> Result<(), RenderError> {
         self.begin();
         let [_, _, width, height] = target.viewport();
@@ -314,7 +314,7 @@ impl Plan {
         origin: Point,
         resolution: f32,
         area: Rectangle,
-        clear: Option<wgpu::Color>,
+        clear: Option<[f32; 4]>,
     ) {
         let [left, top, width, height] = target.viewport();
         let info = TargetInfo {
@@ -418,7 +418,7 @@ impl Plan {
             return Ok(());
         };
         let origin = Point::new(image.area.x, image.area.y);
-        let clear = Some(wgpu::Color::TRANSPARENT);
+        let clear = Some([0.0; 4]);
         self.open_layer(ctx, target, origin, image.resolution, image.area, clear);
         // Nothing outside may have an effect on the texture.
         self.walk(ctx, frame, id, transform, Matrix::IDENTITY, Some(image))
@@ -797,7 +797,7 @@ impl Plan {
         );
         let target = Attachments::new(texture.view, size, info.sample_count, true);
         let origin = Point::new(area.x, area.y);
-        let clear = Some(wgpu::Color::TRANSPARENT);
+        let clear = Some([0.0; 4]);
         self.open_layer(ctx, target, origin, resolution, area, clear);
         Ok(true)
     }

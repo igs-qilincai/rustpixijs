@@ -506,6 +506,7 @@ impl TextureStore {
         let size = descriptor.level_size(mip_level);
         let samples = sample_count(gpu, entry.allocation.format, descriptor.antialias);
         let mut attachments = Attachments::new(view, size, samples, false);
+        attachments.set_straight(descriptor.alpha_mode == AlphaMode::Straight);
         // Nobody knows what the application did with its own texture.
         if entry.handle.is_none() {
             attachments.assume_content();

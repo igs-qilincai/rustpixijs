@@ -58,7 +58,7 @@ impl WgpuRenderer {
         &mut self,
         frame: &RenderFrame<'_>,
         target: Attachments,
-        clear: Option<wgpu::Color>,
+        clear: Option<[f32; 4]>,
         transform: Option<Matrix>,
         mut finish: impl FnMut(
             &Gpu,
@@ -83,7 +83,7 @@ impl WgpuRenderer {
         &mut self,
         frame: &RenderFrame<'_>,
         target: Attachments,
-        clear: Option<wgpu::Color>,
+        clear: Option<[f32; 4]>,
         transform: Option<Matrix>,
         finish: &mut Finish<'_>,
     ) -> Result<(), RenderError> {

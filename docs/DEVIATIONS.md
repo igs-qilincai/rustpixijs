@@ -79,19 +79,21 @@ Every deviation is listed here and confirmed in review.
 - **Upstream:** `BackgroundSystem.colorRgba` and `renderer.clear` pass straight colors to the GPU, although the target holds
   premultiplied ones. The result is brighter than the color, and has channels above alpha.
 - **rpixi:** `RenderOptions::clear`, `CaptureOptions::clear` and `registry::Clear` take straight colors too, and the
-  renderer multiplies them by alpha. Opaque and fully transparent black backgrounds are the same in both.
+  renderer multiplies them by alpha, except for textures with `AlphaMode::Straight`. Opaque and fully transparent black
+  backgrounds are the same in both.
 - **Example:** with a background of red and alpha 0.5, the target holds 128, 0, 0, 128. Upstream it is 255, 0, 0, 128,
   which looks like opaque red on a black page.
 - **Ported test:** none covers this. `invisible_roots_only_clear` in `crates/rpixi-render/tests/gpu/targets.rs` and
-  `drawing_goes_on_after_clearing` in `clears.rs` next to it do.
+  `drawing_goes_on_after_clearing` and `straight_targets_get_straight_colors` in `clears.rs` next to it do.
 
 ## Depth without a depth test
 
 - **Upstream:** what has `depthMask` but no `depthTest` writes depth on WebGPU, but not on WebGL, where the test also turns
-  off writing (`src/rendering/renderers/gpu/pipeline/PipelineSystem.ts`). Sprites are among it.
+  off writing (`src/rendering/renderers/gpu/pipeline/PipelineSystem.ts`). That concerns meshes with a `new State()` of
+  their own. Sprites, graphics and other meshes use `State.for2d()`, which has no `depthMask`.
 - **rpixi:** nothing is written without the test, on any backend.
-- **Example:** a mesh with a depth test on top of a sprite. The sprite has depth 0, so on WebGPU upstream the mesh
-  disappears.
+- **Example:** two meshes at depth 0, the upper one with a depth test and the lower one with a `new State()` without
+  one. On WebGPU upstream the upper mesh disappears.
 - **Ported test:** none covers this. `depth_and_culling_follow_the_state` in `crates/rpixi-render/tests/gpu/shaders.rs`
   does.
 

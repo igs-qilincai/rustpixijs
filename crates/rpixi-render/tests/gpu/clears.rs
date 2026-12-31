@@ -1,12 +1,12 @@
 //! Clearing in the middle of a frame, like `renderer.clear` of PixiJS in a render container.
 //!
-//! Ported from PixiJS v8.24.0 tests/visual/scenes/custom-render.scene.ts and the parts about clearing in
-//! src/rendering/renderers/__tests__/RenderTargetSystem.test.ts.
+//! Ported from PixiJS v8.24.0 tests/visual/scenes/container/custom-render.scene.ts and the parts about
+//! clearing in src/rendering/renderers/__tests__/RenderTargetSystem.test.ts.
 
 use rpixi_core::color::Color;
 use rpixi_core::interface::{
-    BlendMode, Custom, ElementKey, Payload, PipeId, RenderError, State, TextureDescriptor,
-    TextureId,
+    AlphaMode, BlendMode, Custom, ElementKey, Payload, PipeId, RenderError, State,
+    TextureDescriptor, TextureId,
 };
 use rpixi_core::math::Matrix;
 use rpixi_render::registry::{Clear, CustomItem, CustomPipe, DrawPass, PipeContext, TargetInfo};
@@ -189,6 +189,39 @@ async fn drawing_goes_on_after_clearing(backend: Backends) {
     assert_eq!(stage.renderer.stats().passes, 3);
 }
 
+/// Straight colors are not premultiplied, neither when they are written nor when they are read.
+async fn straight_targets_get_straight_colors(backend: Backends) {
+    let mut stage = clearing_stage(backend).await;
+    let color = [1.0, 0.6, 0.0, 0.5];
+    for (alpha_mode, antialias) in [
+        (AlphaMode::Straight, false),
+        (AlphaMode::Straight, true),
+        (AlphaMode::Premultiplied, false),
+    ] {
+        let descriptor = TextureDescriptor {
+            alpha_mode,
+            antialias,
+            ..TextureDescriptor::new(1, 1)
+        };
+        let id = stage.builder.textures.create_target(descriptor).unwrap();
+        for (background, items) in [
+            (color, vec![]),
+            (OPAQUE_BLUE, vec![Item::Clear(Clear::all(color))]),
+        ] {
+            write(&mut stage, items);
+            stage.render_to(id, Some(background), None).unwrap();
+            let shown = stage.read(id).await;
+            assert_eq!(shown.pixels, [255, 153, 0, 128], "{alpha_mode:?}");
+        }
+        // Something that takes the pixels as they are.
+        let node = stage.builder.node();
+        let copy = sprite(0, [0.0, 0.0, 1.0, 1.0], id);
+        stage.write(|writer| draw(writer, node, &[copy]));
+        let shown = stage.capture(1, 1).await;
+        assert_eq!(shown.pixels, [255, 153, 0, 128], "{alpha_mode:?}");
+    }
+}
+
 async fn undeclared_clears_are_errors(backend: Backends) {
     let mut stage = clearing_stage(backend).await;
     let id = target_of(&mut stage, 1, false);
@@ -242,6 +275,7 @@ async fn render_containers_can_clear_the_scene(backend: Backends) {
 on_all_backends!(
     everything_is_cleared_on_its_own,
     drawing_goes_on_after_clearing,
+    straight_targets_get_straight_colors,
     undeclared_clears_are_errors,
     render_containers_can_clear_the_scene,
 );
