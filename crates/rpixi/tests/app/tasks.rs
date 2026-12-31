@@ -217,6 +217,9 @@ async fn assets_arrive_without_frames() {
 #[cfg(feature = "text")]
 #[async_test]
 async fn fonts_have_a_place() {
+    use rpixi_core::interface::SharedResource;
+    use rpixi_text::font::FontLibrary;
+
     const FONT: &[u8] = include_bytes!("../../../rpixi-text/tests/fonts/RpixiTestSans.ttf");
     let mut stand = Stand::new();
     stand.app.with(|cx| {
@@ -229,6 +232,12 @@ async fn fonts_have_a_place() {
         cx.spawn(font, |cx, font| {
             assert_eq!(font.unwrap().family, "Sans");
             assert!(!cx.with_fonts(|fonts| fonts.is_empty()));
+            // Where text finds them.
+            let fonts = cx.scene.resources.get::<FontLibrary>().unwrap();
+            assert!(!fonts.is_empty() && fonts.version() > 0);
+            drop(fonts);
+            drop(cx.scene.resources.remove::<FontLibrary>());
+            assert!(cx.with_fonts(|fonts| fonts.is_empty()));
             cx.app.exit();
         });
     });

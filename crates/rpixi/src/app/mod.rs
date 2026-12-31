@@ -112,6 +112,8 @@ impl App {
 
     fn with_parts(renderer: impl AppRenderer, clock: Rc<dyn Clock>, assets: Assets) -> Self {
         let mut scene = Scene::new();
+        #[cfg(feature = "text")]
+        scene.resources.insert(rpixi_text::font::FontLibrary::new());
         let stage = scene.create(NodeKind::Container);
         let tasks = Tasks::default();
         let work = Arc::clone(tasks.work());
@@ -123,8 +125,6 @@ impl App {
                 assets,
                 pool: TexturePool::default(),
                 background: default_background(),
-                #[cfg(feature = "text")]
-                fonts: rpixi_text::font::FontLibrary::new(),
                 stage,
                 renderer: Box::new(renderer),
                 clock,

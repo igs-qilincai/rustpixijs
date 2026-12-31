@@ -7,6 +7,7 @@ use cosmic_text::{
     Align, Attrs, AttrsList, Ellipsize, Family, FeatureTag, Font, FontFeatures, FontSystem,
     Hinting, ShapeBuffer, ShapeLine, Shaping, Wrap, fontdb,
 };
+use rpixi_core::interface::SharedResource;
 use swash::scale::ScaleContext;
 use swash::zeno::Bounds;
 use unicode_segmentation::UnicodeSegmentation;
@@ -92,6 +93,14 @@ pub struct FontLibrary {
     shape_buffer: ShapeBuffer,
     pub(crate) scale_context: ScaleContext,
     ink_bounds: HashMap<(FaceId, u16, u16), Option<InkBounds>>,
+    version: u64,
+}
+
+/// Views find the fonts of an application there. Adding and removing faces lets those that used them run again.
+impl SharedResource for FontLibrary {
+    fn version(&self) -> u64 {
+        self.version
+    }
 }
 
 impl Default for FontLibrary {
@@ -110,6 +119,7 @@ impl FontLibrary {
             shape_buffer: ShapeBuffer::default(),
             scale_context: ScaleContext::new(),
             ink_bounds: HashMap::new(),
+            version: 0,
         }
     }
 
@@ -193,6 +203,7 @@ impl FontLibrary {
         if added.is_empty() {
             return Err(TextError::InvalidFont);
         }
+        self.version += 1;
         Ok(added)
     }
 
@@ -201,6 +212,7 @@ impl FontLibrary {
         let Some(face) = self.faces.remove(&id) else {
             return;
         };
+        self.version += 1;
         self.ink_bounds.retain(|key, _| key.0 != id);
         // cosmic-text never closes fonts, so it has to start again. Moving the database keeps its ids.
         let empty = FontSystem::new_with_locale_and_db(String::new(), fontdb::Database::new());

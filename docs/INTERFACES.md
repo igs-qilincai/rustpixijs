@@ -309,7 +309,8 @@ present             once, if anything was drawn into the screen
   `Ticker::count` leaves out the drawing of the stage.
 - **The screen:** `Context::resize` changes it and tells the texture pool. Then the stage has to be drawn, which the next
   frame does if the ticker runs, and `Context::render_stage` at once.
-- **Fonts** are only lent by `Context::with_fonts`, because they may move into the resources of the scene.
+- **Fonts** are a resource of the scene, `rpixi_text::font::FontLibrary`, because text needs them in `View::prepare`.
+  `Context::with_fonts` lends them. Their version changes with every face that is added or removed.
 - **Assets** with a platform or parsers of one's own come with `AppOptions::assets`.
 - **Tests and tools** that drive an application step by step can use `App::context` instead of `App::with`.
 - **Without a GPU:** `App::with_renderer` takes `testing::TestRenderer`, which records what is drawn.

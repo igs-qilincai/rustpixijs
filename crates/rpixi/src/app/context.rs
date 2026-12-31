@@ -38,8 +38,6 @@ pub struct Services {
     pub pool: TexturePool,
     /// What the screen is filled with before the stage is drawn.
     pub background: Color,
-    #[cfg(feature = "text")]
-    pub(super) fonts: FontLibrary,
     pub(super) stage: NodeId,
     pub(super) renderer: Box<dyn AppRenderer>,
     pub(super) clock: Rc<dyn Clock>,
@@ -258,16 +256,29 @@ impl Context<'_> {
             .set_screen_size(textures, SCREEN, width, height, resolution);
     }
 
-    /// Lends the fonts that were loaded.
+    /// Lends the fonts that were loaded. They are a resource of the scene, where text finds them.
     #[cfg(feature = "text")]
     pub fn with_fonts<R>(&mut self, use_fonts: impl FnOnce(&mut FontLibrary) -> R) -> R {
-        use_fonts(&mut self.app.fonts)
+        let resources = &mut self.scene.resources;
+        if resources.get_mut::<FontLibrary>().is_err() {
+            // Somebody has taken them away.
+            resources.insert(FontLibrary::new());
+        }
+        match resources.get_mut::<FontLibrary>() {
+            Ok(mut fonts) => use_fonts(&mut fonts),
+            Err(_) => use_fonts(&mut FontLibrary::new()),
+        }
     }
 
     pub(super) fn update_assets(&mut self) {
+        #[cfg(feature = "text")]
+        let mut fonts = self.scene.resources.get_mut::<FontLibrary>();
         let stores = AssetStores::new(&mut self.scene.textures);
         #[cfg(feature = "text")]
-        let stores = stores.with_fonts(&mut self.app.fonts);
+        let stores = match &mut fonts {
+            Ok(fonts) => stores.with_fonts(fonts),
+            Err(_) => stores,
+        };
         self.app.assets.update(stores);
     }
 }
