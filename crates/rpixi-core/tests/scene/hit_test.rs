@@ -206,6 +206,29 @@ fn masks_can_be_anywhere() {
     assert_eq!(hits(&mut world), (105.0, 195.0));
 }
 
+/// The root of a frame is a render group, but this makes no difference for a layer.
+#[test]
+fn a_layer_that_was_drawn_alone_is_hit_as_before() {
+    let mut world = World::new();
+    let root = world.container();
+    let layer = world.create(RenderLayer::new());
+    let mask = world.square();
+    world.add(root, [layer]);
+    world.move_to(layer, 100.0, 0.0);
+    world.set_event_mode(layer, EventMode::Static).unwrap();
+    world
+        .set_hit_area(layer, area(0.0, 0.0, 300.0, 100.0))
+        .unwrap();
+    world.set_mask(layer, Some(Mask::new(mask))).unwrap();
+    // The mask has no parent, so it is where the root is.
+    world.move_to(mask, 50.0, 0.0);
+    for frame in [root, layer, root] {
+        world.frame(frame);
+        assert_eq!(hit(&mut world, root, Point::new(125.0, 50.0)), Some(layer));
+        assert_eq!(hit(&mut world, root, Point::new(175.0, 50.0)), None);
+    }
+}
+
 #[test]
 fn views_that_changed_are_prepared_first() {
     let (mut world, root, [square]) = squares();

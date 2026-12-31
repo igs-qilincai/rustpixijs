@@ -274,10 +274,12 @@ impl Scene {
         if self.parent(mask).is_some() {
             return self.chain_transform(mask, Some(root));
         }
-        // Without a parent, it is in the coordinates of the render group that contains its user.
+        // Without a parent, it is in the coordinates of the render group that contains its user. A layer counts as none,
+        // even if it was the root of a frame.
         let above = |node: &NodeId| self.parent(*node).filter(|_| *node != root);
+        let is_group = |node: &Node| !node.is_layer() && self.group_id(node).is_some();
         let mut around = std::iter::successors(Some(user), above);
-        let owner = around.find(|node| self.render_group(*node).is_some());
+        let owner = around.find(|node| self.nodes.get(*node).is_some_and(is_group));
         let mut transform = self.chain_transform(owner.unwrap_or(root), Some(root));
         transform.append(&self.transform(mask));
         transform
