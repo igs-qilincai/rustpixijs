@@ -222,8 +222,8 @@ impl Gpu {
                 .ok_or(GpuError::SurfaceFormat)?
         };
         // If a surface was never configured successfully, wgpu panics as soon as it is asked for a
-        // texture, so a failure must not go unnoticed. All backends with that problem report errors
-        // before `configure` returns.
+        // texture, so other failures are returned as errors too. That requires `Gpu::destroy`: after a
+        // direct `device.destroy()` wgpu drops the error. W2 (b) should make `device` private.
         let known_errors = lock(&self.errors).len();
         surface.configure(&self.device, &configuration);
         if let Some(reason) = self.lost_reason() {
