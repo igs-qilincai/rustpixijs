@@ -9,7 +9,7 @@ use rpixi::assets::{
     Asset, AssetError, AssetsOptions, AssetsPreferences, LoadOptions, LoadStrategy, Spritesheet,
     UnresolvedAsset,
 };
-use rpixi_core::graphics::{GradientTextures, Graphics, GraphicsContext};
+use rpixi_core::graphics::{Graphics, GraphicsContext};
 use rpixi_core::interface::testing::RecordingRenderer;
 use rpixi_core::interface::{FrameInput, NodeKind, RenderOptions, Renderer, Texture};
 use rpixi_core::scene::Scene;
@@ -174,7 +174,6 @@ async fn nodes_can_show_a_file() {
     let mut world = world().await;
     let context: GraphicsContext = world.load(shapes("shapes", "picture.svg")).await;
     let mut scene = Scene::new();
-    scene.resources.insert(GradientTextures::new());
     let root = scene.create(NodeKind::Container);
     let nodes = [(); 2].map(|()| {
         let node = scene.create_view(Graphics::from_context(context.clone()));

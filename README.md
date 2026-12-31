@@ -11,10 +11,12 @@ it is not published to crates.io.
 
 Early development. There is no usable engine yet.
 
-- Done: math, shapes, bounds and colors, with unit tests partly ported from PixiJS; the tool that compares
-  pictures with those of PixiJS; an experiment that draws sprites on Metal, WebGPU and WebGL2; and text layout,
-  glyph rasterization and an adapter for Spine 4.3 skeletons, none of which draw anything yet.
-- Not started: scene graph, the real renderer, assets and events.
+- Done, with unit tests partly ported from PixiJS: math, colors and bounds; the scene graph with render groups,
+  layers and hit testing; the triangles of graphics; the renderer for sprites and other batched content on Metal,
+  WebGPU and WebGL2; assets; and a small application with a ticker, in a window or on a canvas.
+- Not connected yet: text layout, glyph rasterization and an adapter for Spine 4.3 skeletons, none of which draw
+  anything; and the tool that compares pictures with those of PixiJS, which does not use the scene graph so far.
+- Not started: masks, the filters of PixiJS, input for events, and the demos.
 
 There are no performance results yet. A benchmark against PixiJS is planned as the last step.
 [PLAN.md](PLAN.md) (in Traditional Chinese) has the full scope and milestones.
