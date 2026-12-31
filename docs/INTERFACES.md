@@ -1,7 +1,8 @@
 # Interfaces
 
 How scene, views, resources and renderer work together. The types are in `rpixi-core/src/interface`, and their
-documentation has the details. The contract tests in `interface/contract` show every rule at work.
+documentation has the details. The contract tests in `interface/contract` show every rule at work. They also run in the
+browser: `node tests/visual/run.mjs test -p rpixi-core --lib`.
 
 ## Overview
 
@@ -39,15 +40,18 @@ sections            bounds and filters of sections
 Renderer::render    reads InstructionSet::pending, uploads what is new, divides into batches
 ```
 
-- **Changed** means: accessed through `Scene::view_mut`, reported by a `ChangeNotifier`, or something changed that the
-  view has read from its context. Reading is subscribing. A text that never reads its alpha is not validated
-  when it fades.
+- **Changed** means: accessed through `Scene::view_mut`, reported by a `ChangeNotifier`, the node got or lost a child,
+  or something changed that the view has read from its context. Reading is subscribing. A text that never reads its
+  alpha is not validated when it fades.
 - **Values from `prepare` and `validate`:** what was read in `prepare` runs `prepare` and then `validate`. What was read
   only in `validate` runs only that.
 - **New structure:** remembered until the group is emitted, however often `validate` runs in between.
 - **Queries** (`local_bounds`, `view_contains`) collect changes and run `prepare` for the parents, the node and
   everything below it. They report with the next frame.
 - **Callbacks:** a node that gets its first `onRender` during that step runs it from the next frame on.
+- **The root of a frame** can be any node. It is drawn as if it had no parent: its own transform, alpha, tint and
+  visibility count, but not what it would inherit, and not the `Placement` that the view of its parent gives it. Views
+  see the same in `world_transform`.
 - **Several canvases:** an application that shows several roots calls `Scene::update` for each of them, so all steps,
   including `maintain`, run several times per displayed frame. Resources cannot count frames in `maintain`. What is
   freed after a while has to go by time.
@@ -66,17 +70,17 @@ Renderer::render    reads InstructionSet::pending, uploads what is new, divides 
 
 - **Versions** are the business of the resource. Borrowing mutably is no change. A version that changes after
   `collect` is reported as `FrameErrorKind::LateVersion`, and the views run again in the next frame.
-- **Textures:** new pixels reach the renderer in the same frame. A new size reaches the views that looked at the texture in
-  the same frame if it changes before `collect`, otherwise in the next one.
-- **Several resources at once:** each is borrowed on its own, and the texture library is separate, so `validate` can hold
-  the font library, the atlas and the textures mutably. Borrowing one twice is an error, not a panic.
-- **The atlas** compacts in `maintain` and nowhere else, then changes its version. All texts that used it validate in the
-  same frame, without a new layout. Between two `maintain` it only grows. `removed` gives glyphs free, but does not
-  move anything.
-- **Uploading ahead (M6a):** `Scene::preload` runs `prepare` and `validate` for a node outside of a frame, also if it is
-  hidden or has no parent. It neither maintains resources nor touches the instructions of the scene, and a structure that
-  `validate` reports is still new in the next frame. The result contains temporary instructions, from which
-  `Renderer::upload` finds the textures and buffers.
+- **Textures:** new pixels reach the renderer in the same frame. A new size reaches the views that looked at the
+  texture in the same frame if it changes before `collect`, otherwise in the next one.
+- **Several resources at once:** each is borrowed on its own, and the texture library is separate, so `validate` can
+  hold the font library, the atlas and the textures mutably. Borrowing one twice is an error, not a panic.
+- **The atlas** compacts in `maintain` and nowhere else, then changes its version. All texts that used it validate in
+  the same frame, without a new layout. Between two `maintain` it only grows. `removed` gives glyphs free, but does
+  not move anything.
+- **Uploading ahead (M6a):** `Scene::preload` runs `prepare` and `validate` for a node outside of a frame, also if it
+  is hidden or has no parent. It neither maintains resources nor touches the instructions of the scene, and a
+  structure that `validate` reports is still new in the next frame. The result contains temporary instructions, from
+  which `Renderer::upload` finds the textures and buffers.
 
 ## Instructions
 
@@ -85,6 +89,7 @@ Renderer::render    reads InstructionSet::pending, uploads what is new, divides 
 - **Structure:** number, order and keys of elements, vertex count, indices, blend mode, material, topology, sections and
   children. **Not structure:** positions, texture coordinates, colors, extra data, textures, payloads, points of polygon
   masks. If a new texture does not fit into its batch, the renderer divides again without another `emit`.
+- **Updates** can come in any order. The order of `emit` is the fastest.
 - **Children:** `EmitContext::child` inserts one. Those that were not inserted follow after the view.
 - **Sections** are nested. The core opens those for color masks, masks and filters around a node. Views can open
   polygon masks and isolated sections. Children cannot be inside of an isolated section, because its elements are drawn
@@ -92,13 +97,19 @@ Renderer::render    reads InstructionSet::pending, uploads what is new, divides 
 - **Changes** are found by revisions, not by flags that someone resets. Several renderers can draw one scene, and a
   renderer that missed a frame, or replaces one that lost its device, reads everything. Revisions are unique in the
   process, so data of another scene or library under the same id is recognized as new.
-- **Vertex formats:** the default vertex has 24 bytes: position, texture coordinates, straight color, texture index and
-  rounding. A `BatchMaterial` defines another one with its shader and packs the vertices itself, from the element and
-  its `extras`. This covers the second color of Spine and the lines of graphics-smooth, whose attributes are partly
-  positions and partly directions.
+- **Vertex formats:** the default vertex has 24 bytes: position, texture coordinates, straight color, texture index
+  and rounding. A `BatchMaterial` defines another one with its shader and packs the vertices itself, from the element
+  and its `extras`, directly into the memory that will be uploaded. This covers the second color of Spine and the
+  lines of graphics-smooth, whose attributes are partly positions and partly directions.
 - **Transforms of render groups** lead to the closest cached group, or else to the root group. The transform of the root
   itself leads to the target, and `RenderOptions::transform` replaces it as in PixiJS. Several renderers can therefore
   show different parts of the same frame. Views still see the transform of the root in their world transform.
+- **No loops:** the scene refuses whatever would make a node a part of itself, be it as a child or through masks, in any
+  number of steps. Renderers can follow `Instruction::Group` without looking for loops.
+- **Filters that follow a node:** `Filter::follow` names one, for example the sprite that moves the map of a
+  displacement filter. `Section::followed` then has its transform for each filter, from the coordinates of the node to
+  those of the render group, like `Section::bounds`. Filters get it as `FilterPass::followed`. The node may be hidden
+  and is not drawn because of this. Moving it lists the section as changed.
 - **Cached groups** keep their texture and its bounds until the application asks for a new one with
   `Scene::update_cache` or `Scene::set_cache`. Changes of the content alone do not show, as in PixiJS. The scene still
   keeps instructions and `RenderGroup::bounds` up to date, so that every renderer can draw the texture at any time.
@@ -117,14 +128,17 @@ Nothing panics. Everything in this table is reported in `FrameReport::errors` or
 | Section not ended, or ended without a begin | Ended after the view, or ignored |
 | Lengths or indices that do not fit | The element is left out |
 | A node that is no child, or a child inserted twice | Ignored |
+| A node inside of itself, also through masks | `SceneError::Cycle`, the scene stays as it is |
+| Transforms with NaN or infinity | Passed on as they are |
+| A filter that follows a deleted node | It gets no transform |
 | Deleted texture | Elements stay, but the renderer leaves them out |
 | Missing or borrowed resource | `ResourceError`; the view runs again when the resource is added |
 | Unregistered pipe or material | Left out and logged by the renderer |
 
 ## Requirements of Spine
 
-From `crates/rpixi-spine/EVALUATION.md`. The sketch in `contract/paper/spine.rs` uses all of them except 11 and 16, which
-`callbacks.rs` and `removal.rs` test.
+From `crates/rpixi-spine/EVALUATION.md`. The sketch in `contract/paper/spine.rs` uses all of them except 11 and 16,
+which `callbacks.rs` and `removal.rs` test.
 
 | | Requirement | Fulfilled by |
 |---|---|---|
@@ -167,10 +181,10 @@ From `crates/rpixi-text/EVALUATION.md`, sketched in `contract/paper/text.rs`.
 
 ## Sketches of the other views
 
-All in `contract/paper`, none needed a change of the interface: `graphics.rs` (a context shared by several nodes, triangles
-computed once), `mesh.rs` (batched, and with its own shader through a pipe), `particles.rs` (a pipe with a buffer that
-changes in every frame), `effects.rs` (masks, filters, color masks, cached groups), `materials.rs` (two colors, smooth lines).
-`Sprite` is real code in `scene/sprite.rs`.
+All in `contract/paper`, none needed a change of the interface: `graphics.rs` (a context shared by several nodes,
+triangles computed once), `mesh.rs` (batched, and with its own shader through a pipe), `particles.rs` (a pipe with a
+buffer that changes in every frame), `effects.rs` (masks, filters, color masks, cached groups), `materials.rs` (two
+colors, smooth lines). `Sprite` is real code in `scene/sprite.rs`.
 
 ## Differences to PixiJS
 
@@ -193,9 +207,6 @@ and materials against it, from W3 on. The signatures are complete as far as know
 - **Filters:** `FilterPass` has the backdrop, the area that the input covers and the size of the whole frame.
   `FilterPass::begin` takes care of clearing and of the masks around the filter.
 
-Still open, by W2.5 at the latest: a filter cannot follow a node, as the displacement filter of PixiJS does with its
-sprite. It needs the transform of that node, which the scene has to pass on through `Filter`.
-
 The trait `Renderer` only has what an application needs from every renderer. Line (b) adds the following to its own
 type:
 
@@ -215,13 +226,30 @@ Each line needs only the frozen types and the test tools in `interface/testing`,
 | (c) graphics | `rpixi-core/src/graphics` | `View`, `Observers`, `ElementDesc`, `FillStyle`, `StrokeStyle`, `Counters` | `RecordingRenderer` with the present `Scene` |
 | (d) assets | `rpixi/src/assets` | `TextureLibrary`, `TextureDescriptor`, `Texture`, `TextureFrame` | the library itself |
 
-`RecordingRenderer` keeps copies like a real renderer and fails if a change was not listed. That tests (a) and (c) for the
-mistakes that only show up on a GPU.
+`RecordingRenderer` keeps copies like a real renderer and fails if a change was not listed. That tests (a) and (c) for
+the mistakes that only show up on a GPU.
 
-`Scene` is the smallest version that keeps the contracts. Line (a) replaces what is inside of it, for instance the walk
-over the whole tree in every frame. The methods the contract tests use stay. Still missing: render layers, sorting,
-culling, hit testing, notifications for the application, masks that belong to another render group, and a limit for
-the nesting of nodes (`SceneError::TooDeep`), because `emit` is recursive.
+`Scene` is the smallest version that keeps the contracts. Line (a) replaces what is inside of it. The methods the
+contract tests use stay. Still missing: render layers, sorting, culling, hit testing and notifications for the
+application.
+
+### Acceptance of line (a)
+
+1. **The contract tests pass unchanged**, natively and on wasm32. One of them,
+   `a_changed_scene_shows_the_same_as_a_new_one`, changes scenes at random and compares every frame with a new scene
+   that has the same content. It takes 300 scenes in every run. Before (a) is merged, it has to pass with many more:
+   `RPIXI_SEEDS=0..20000 cargo test --release -p rpixi-core --lib a_changed_scene`. A failure names the seed.
+2. **Static scenes are not walked.** The cost of a frame depends on what changed, not on the number of nodes. In Chrome,
+   the present scene needs 10.8 ms for 100,000 static sprites and 11.8 ms if 1 % of them move. PixiJS needs less than
+   0.1 ms and 1.0 ms on the same machine. Compare with these numbers.
+3. **Masks of another render group** are drawn in the right place. At present, their instructions are current, but their
+   transform, tint and alpha are relative to the group of the mask, not to that of the node that uses it.
+4. **`SceneError::TooDeep`** limits the nesting, through children and masks. At present, too many levels overflow the
+   stack: with 1 MB, as on wasm32, at about 4,100 levels in release builds and at 500 to 1,000 in debug builds.
+5. **Masks without a parent** are told `removed` when the last node that uses them is deleted or gets another mask. At
+   present, they are only told when they are deleted themselves, and keep what their views share until then.
+6. **Masks that are used in layers** cost no more than drawing them does. At present, each level that is used twice
+   doubles the work, so that a few dozen levels never end.
 
 ## What is final
 
