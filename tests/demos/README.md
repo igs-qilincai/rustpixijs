@@ -160,20 +160,22 @@ texts outside of their bounds:
 Within the bounds of a text, and the padding of its filters around them, the rasterizers differ. So there other things
 are compared:
 
-- The string, size, number of lines, fill, stroke, shadow, styles of tags, alpha and tint have to be the same. For
-  gradients that means the place and color of every stop, for patterns the transform. The position has to be the same
-  within 2 pixels, width and height within 5 %.
+- The string, font (family, weight and style), size, number of lines, fill, stroke, shadow, styles of tags, alpha and
+  tint have to be the same. For gradients that means the place and color of every stop, for patterns the transform. The
+  position has to be the same within 2 pixels, width and height within 5 %.
 - The ink of a pixel is the largest change of a channel between the pictures with and without texts. The sum has to be
-  within 25 %. The average color of the tenth of the pixels with the most ink, at least 20, may be off by 36 per channel.
-- Texts of one color: what these pixels change by, brought to the same strength, may be off by 5 per channel. This
-  notices a wrong color where the one above has to put up with thin strokes.
+  within 25 %. The average color of the tenth of the pixels with the most ink, at least 20, may be off by 40 per channel.
+- Texts of one color on one color: what these pixels change by, brought to the same strength, may be off by 5 per
+  channel. This notices a wrong color where the one above has to put up with thin strokes. It does not apply where a
+  channel of what is behind these pixels varies by more than 32, since the change then depends on which pixels they are.
 - The ink is divided by its sum and blurred by 3 × 3 pixels. With the best shift of up to 2 pixels, at most 12 % of it may
   be elsewhere. This notices other letters and most other fonts.
 
 A `BitmapText` whose font comes from a file (XML or fnt) is no text here, but a node like a sprite.
 
 These limits were tried with the original demos, in which only the glyphs came from `rpixi-text`. All 222 cells passed:
-the color was off by at most 34.5, the hue by 3.0, and 8.2 % of the ink was elsewhere.
+the color was off by at most 34.5, the hue by 1.0, and 8.2 % of the ink was elsewhere. With all glyphs moved by up to a
+quarter of a pixel, as another rounding of their places would, these are 35.8, 3.3 and 10.0 %.
 
 Chrome on macOS makes strokes thicker the brighter a text is, and rpixi does not. So in all pictures of PixiJS, texts get
 the glyphs of black text (`page/takeover.js`). The tests prove that nothing else changes. `<step>-as-chrome.png` is the

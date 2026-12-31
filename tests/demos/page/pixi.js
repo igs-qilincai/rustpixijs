@@ -179,6 +179,7 @@ export function describeTexts(root) {
         return {
             kind,
             text: node.text,
+            font: describeFont(node.style),
             size: node.style.fontSize,
             lines: countLines(kind, node),
             ...describeStyle(node.style),
@@ -189,6 +190,12 @@ export function describeTexts(root) {
             padding: paddingOf(node),
         };
     });
+}
+
+/** Written alike, whatever way the demo has it: `Arial, sans-serif 700 italic`. */
+function describeFont({ fontFamily, fontWeight, fontStyle }) {
+    const weight = { normal: 400, bold: 700 }[fontWeight] ?? fontWeight;
+    return `${[fontFamily].flat().join(', ')} ${weight} ${fontStyle}`;
 }
 
 function describeStyle({ _fill: fill, _stroke: stroke, dropShadow }) {
@@ -206,7 +213,8 @@ function describeTag(options) {
     const described = describeStyle(new PIXI.TextStyle(options));
     const names = [['fill', 'fill'], ['stroke', 'stroke'], ['dropShadow', 'shadow']];
     const changed = names.filter(([option]) => options[option] !== undefined).map(([, name]) => [name, described[name]]);
-    return { size: options.fontSize ?? null, ...Object.fromEntries(changed) };
+    const { fontFamily = null, fontWeight = null, fontStyle = null, fontSize: size = null } = options;
+    return { fontFamily, fontWeight, fontStyle, size, ...Object.fromEntries(changed) };
 }
 
 const listOf = ({ a, b, c, d, tx, ty }) => [a, b, c, d, tx, ty];

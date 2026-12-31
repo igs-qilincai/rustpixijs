@@ -105,6 +105,7 @@ test('an object that is too much fails, also where blocks meet', () => {
 const LABEL = {
     kind: 'Text',
     text: 'Score',
+    font: 'Arial 400 normal',
     size: 20,
     lines: 1,
     fill: '#ffffffff',
@@ -137,6 +138,7 @@ test('texts are compared by their properties', () => {
     const wrong = (change) => failuresOf(drawText(), drawText(change));
     assert.equal(wrong({}), '');
     assert.match(wrong({ text: 'Scope' }), /text is "Scope", not "Score"/);
+    assert.match(wrong({ font: 'Arial 700 normal' }), /font is "Arial 700 normal", not "Arial 400 normal"/);
     assert.match(wrong({ size: 21 }), /size is 21, not 20/);
     assert.match(wrong({ lines: 2 }), /lines is 2, not 1/);
     assert.match(wrong({ fill: '#000000ff' }), /fill is "#000000ff"/);
@@ -180,10 +182,20 @@ test('texts are compared by their ink', () => {
     assert.match(wrong(lettersWith(0.5, RED)), /has 0 % of the ink/);
     // Darker, and with another hue.
     assert.equal(wrong(lettersWith(0.5, [255, 225, 225, 255])), '');
-    assert.match(wrong(lettersWith(0.5, [255, 215, 215, 255])), /its color is 255 215 215 255, not/);
+    assert.match(wrong(lettersWith(0.5, [255, 214, 214, 255])), /its color is 255 214 214 255, not/);
     assert.match(wrong(lettersWith(0.5, [255, 255, 240, 255])), /its hue is off by 8/);
     const { amount, color, change } = inkOf(drawText({ letters: LETTERS.filter(([, , width]) => width === 2) }), LABEL);
     assert.deepEqual([amount, color, change], [2 * 115 * 255, WHITE, [0, 255, 255, 0]]);
+});
+
+test('the hue of a text says nothing if it covers several colors', () => {
+    const letters = lettersWith(0.5, [255, 255, 240, 255]);
+    const over = (blue) => {
+        const behind = [BOX, [90, 40, 50, 100, [255, 0, blue, 255]]];
+        return failuresOf(drawText({ behind }), drawText({ behind, letters }));
+    };
+    assert.match(over(32), /its hue is off by/);
+    assert.equal(over(33), '');
 });
 
 test('texts are compared by the shape of their letters', () => {

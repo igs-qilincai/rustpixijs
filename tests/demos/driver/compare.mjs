@@ -27,9 +27,11 @@ const TEXT = {
     strongest: 0.1,
     strongestPixels: 20,
     /** whose average color may differ by this. */
-    color: 36,
-    /** The same for what they change, once both change as much. Only for texts of one color. */
+    color: 40,
+    /** The same for what they change, once both change as much. Only for texts of one color, */
     hue: 5,
+    /** and only if the channels of what is behind these pixels vary by at most this. Otherwise the hue depends on them. */
+    behind: 32,
     /** How much of the ink may lie elsewhere, after a blur of 3 × 3 pixels and with the best of all shifts */
     shape: 0.12,
     /** by up to so many pixels. */
@@ -37,7 +39,7 @@ const TEXT = {
     margin: 2,
 };
 /** What `describeTexts` in page/pixi.js says about a text, apart from its bounds. */
-const PROPERTIES = ['text', 'size', 'lines', 'fill', 'stroke', 'shadow', 'tags', 'alpha', 'tint'];
+const PROPERTIES = ['text', 'font', 'size', 'lines', 'fill', 'stroke', 'shadow', 'tags', 'alpha', 'tint'];
 /** Between numbers that are equal, but come from other types. */
 const ROUNDING = 1e-3;
 
@@ -211,7 +213,8 @@ export function compareInk(reference, candidate, expected, found = expected) {
     const color = Math.max(...a.color.map((value, c) => Math.abs(value - b.color[c])));
     const ink = a.amount > 0 ? b.amount / a.amount : 1 + b.amount;
     // With several colors, the strongest pixels of the two sides may have different ones.
-    const hue = typeof expected.fill === 'string' && !expected.tags ? hueDistance(a.change, b.change) : 0;
+    const hasHue = typeof expected.fill === 'string' && !expected.tags && a.behind <= TEXT.behind;
+    const hue = hasHue ? hueDistance(a.change, b.change) : 0;
     // Both within the same pixels, so that a shift counts as one.
     const shape = shapeDistance(a.map, inkOf(candidate, expected).map);
     return { ink, color, colors: [b.color, a.color], hue, shape };
@@ -226,7 +229,7 @@ function hueDistance(expected, found) {
 /**
  * What a text adds to the pixels within its bounds: `map` has the largest change of each, and `amount` is their sum.
  * For those that change most, which are the ones inside of strokes, `color` is the average color, and `change` that by
- * how much each channel changes.
+ * how much each channel changes. `behind` is how far apart the colors behind them are.
  */
 export function inkOf({ pixels, plain, width, height }, text) {
     const { left, top, right, bottom } = areaOf(text, { width, height });
@@ -247,7 +250,14 @@ export function inkOf({ pixels, plain, width, height }, text) {
     });
     const [color, before] = [pixels, plain].map(averageOf);
     const change = color.map((value, c) => value - before[c]);
-    return { amount: inked.reduce((sum, [amount]) => sum + amount, 0), color, change, map };
+    const behind = Math.max(...[0, 1, 2, 3].map((c) => {
+        const [low, high] = strongest.reduce(([low, high], [, i]) => {
+            const value = channel(plain, i, c);
+            return [Math.min(low, value), Math.max(high, value)];
+        }, [255, 0]);
+        return high - low;
+    }));
+    return { amount: inked.reduce((sum, [amount]) => sum + amount, 0), color, change, behind, map };
 }
 
 /** Half of the sum of all differences between two maps, each as shares of its ink. */
