@@ -286,6 +286,18 @@ impl Ticker {
         Some(self.tick)
     }
 
+    /// How long [`Ticker::begin`] leaves out updates from now on because of [`Ticker::set_max_fps`]. Browsers call for
+    /// frames themselves.
+    #[cfg(any(test, not(target_arch = "wasm32")))]
+    pub(super) fn wait_ms(&self) -> f64 {
+        if self.min_elapsed_ms == 0.0 {
+            return 0.0;
+        }
+        // Only whole milliseconds count.
+        let due = self.last_frame_ms + self.min_elapsed_ms.ceil();
+        (due - self.clock.now_ms()).max(0.0)
+    }
+
     /// What comes next in an update that [`Ticker::begin`] has begun.
     pub(super) fn next_step(&mut self) -> Option<Step> {
         loop {
@@ -321,5 +333,38 @@ impl Ticker {
     pub(super) const fn end(&mut self, now_ms: f64) {
         self.is_orphaned = false;
         self.last_time_ms = now_ms;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rpixi_render::registry::ManualClock;
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
+
+    use super::*;
+
+    /// Whoever sleeps that long misses nothing, and does not wake for nothing.
+    #[test]
+    fn the_wait_ends_when_the_limit_allows_an_update() {
+        let clock = ManualClock::default();
+        let mut ticker = Ticker::new(Rc::new(clock.clone()));
+        ticker.start();
+        assert_eq!(ticker.wait_ms(), 0.0);
+        for fps in [10.0, 48.0, 60.0, 100.0, 1000.0] {
+            ticker.set_max_fps(fps);
+            for early in [0.25, 0.5, 0.75] {
+                let wait = ticker.wait_ms();
+                assert!((0.0..=1000.0 / fps + 1.0).contains(&wait), "{fps}: {wait}");
+                if wait > early {
+                    clock.advance(wait - early);
+                    assert!(ticker.begin(clock.now_ms()).is_none(), "{fps}");
+                    assert_eq!(ticker.wait_ms(), early);
+                }
+                clock.advance(ticker.wait_ms() + early);
+                assert!(ticker.begin(clock.now_ms()).is_some(), "{fps}");
+                ticker.end(clock.now_ms());
+            }
+        }
     }
 }

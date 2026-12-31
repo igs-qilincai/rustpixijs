@@ -89,7 +89,8 @@ struct Running {
     is_hidden: bool,
 }
 
-/// How long to wait for the next frame if the window had no image to draw into.
+/// How long to wait for the next frame if the window had no image to draw into. Otherwise this would run as fast as it
+/// can, because nothing waits for the display.
 const RETRY: Duration = Duration::from_millis(16);
 
 impl Running {
@@ -147,10 +148,13 @@ impl Running {
         for error in &frame.report.errors {
             log::warn!("{error}");
         }
-        if frame.is_presented {
+        let wait = Duration::try_from_secs_f64(self.app.services.ticker.wait_ms() / 1000.0);
+        let wait = wait.unwrap_or(RETRY);
+        if !wait.is_zero() {
+            event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + wait));
+        } else if frame.is_presented {
             self.go_on();
         } else {
-            // Otherwise this would run as fast as it can, because nothing waits for the display.
             event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + RETRY));
         }
         Ok(())
