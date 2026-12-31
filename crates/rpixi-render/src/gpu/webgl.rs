@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use js_sys::{Object, Reflect, WeakMap};
+use js_sys::{Function, Object, Reflect, WeakMap};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{Event, EventTarget, WebGl2RenderingContext, WebglLoseContext};
@@ -109,7 +109,22 @@ impl Claim {
             claim.restore().await?;
         }
         claim.record.set(Record::RELEASED, &JsValue::UNDEFINED);
+        claim.use_first_corner();
         Ok(Some(claim))
+    }
+
+    /// Takes flat values from the first corner of a triangle, as WebGPU does. WebGL2 takes them from the last one by
+    /// default, for which browsers may have to rewrite the indices of every draw call. A restored context starts with
+    /// the default again.
+    fn use_first_corner(&self) {
+        let Ok(Some(extension)) = self.context.get_extension("WEBGL_provoking_vertex") else {
+            log::debug!("flat values come from the last corner of a triangle");
+            return;
+        };
+        let get = |name: &str| Reflect::get(&extension, &name.into()).unwrap_or_default();
+        if let Ok(function) = get("provokingVertexWEBGL").dyn_into::<Function>() {
+            _ = function.call1(&extension, &get("FIRST_VERTEX_CONVENTION_WEBGL"));
+        }
     }
 
     /// Restores a context that an earlier owner gave up.

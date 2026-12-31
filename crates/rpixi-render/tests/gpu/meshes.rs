@@ -194,6 +194,26 @@ fn fs_main() -> @location(0) vec4f {
 }
 ";
 
+/// Shows the texture coordinates of the corner that flat values come from: black if it is the first one of a triangle.
+pub fn first_corner() -> Mesh {
+    let shader = Shader::new(source(
+        "struct Varying { @builtin(position) position: vec4f, @location(0) @interpolate(flat) corner: vec2f }
+
+        @vertex
+        fn vs_main(@location(0) aUV: vec2f, @location(1) aPosition: vec2f) -> Varying {
+            let place = localUniforms.uTransformMatrix * vec3f(aPosition, 1.0);
+            let clip = globalUniforms.uProjectionMatrix * place;
+            return Varying(vec4f(clip.xy, 0.0, 1.0), aUV);
+        }
+
+        @fragment
+        fn fs_main(in: Varying) -> @location(0) vec4f {
+            return vec4f(in.corner, 0.0, 1.0);
+        }",
+    ));
+    Mesh::new(square(), shader)
+}
+
 /// A rectangle at a depth, once for each shift.
 pub fn flat(
     source: &ShaderSource,

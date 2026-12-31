@@ -1,4 +1,8 @@
 //! Shaders, and how data gets to them.
+//!
+//! Values with `@interpolate(flat)` come from the first corner of a triangle, as WebGPU demands. Native OpenGL and
+//! browsers without the WebGL2 extension `WEBGL_provoking_vertex` take them from the last one. A shader that has to look
+//! the same there gives all corners of a triangle the same value, as the batcher does.
 
 mod bindings;
 mod blend;

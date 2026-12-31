@@ -17,6 +17,7 @@ use web_sys::{
 };
 
 use crate::harness::*;
+use crate::meshes;
 
 pub async fn sleep(ms: i32) {
     let global = js_sys::global();
@@ -258,6 +259,62 @@ async fn a_lost_context_cannot_be_opened_until_it_is_restored() {
     stage.renderer.reopen(Some(screen)).await.unwrap();
     draw_screen(&mut stage, None, 0.0).unwrap();
     assert_eq!(rows(&stage.capture(2, 1).await), ["R."]);
+}
+
+/// It is a setting of the context, which starts from scratch.
+#[wasm_bindgen_test]
+async fn flat_values_are_the_same_in_a_restored_context() {
+    let canvas = OffscreenCanvas::new(4, 4).unwrap();
+    let screen = || Some(Screen::OffscreenCanvas(canvas.clone()));
+    let mut stage = meshes::stage_with(offscreen(&canvas)).await;
+    meshes::show(&mut stage, Matrix::IDENTITY, vec![meshes::first_corner()]);
+    assert_eq!(rows(&stage.capture(2, 2).await), ["KK"; 2]);
+
+    let extension = lose_context_extension(&canvas);
+    extension.lose_context();
+    sleep(20).await;
+    extension.restore_context();
+    sleep(20).await;
+    stage.renderer.reopen(screen()).await.unwrap();
+    assert_eq!(rows(&stage.capture(2, 2).await), ["KK"; 2]);
+    // The renderer restores a context that it gave up itself.
+    stage.renderer.destroy();
+    stage.renderer.reopen(screen()).await.unwrap();
+    assert_eq!(rows(&stage.capture(2, 2).await), ["KK"; 2]);
+}
+
+/// All corners of an element have the same slot, so batches do not care where it comes from.
+#[wasm_bindgen_test]
+async fn batches_do_not_need_the_first_corner() {
+    let canvas = OffscreenCanvas::new(4, 4).unwrap();
+    let context = canvas.get_context("webgl2").unwrap().unwrap();
+    let without = Function::new_with_args(
+        "name",
+        "return name === 'WEBGL_provoking_vertex'
+            ? null
+            : WebGL2RenderingContext.prototype.getExtension.call(this, name);",
+    );
+    Reflect::set(&context, &"getExtension".into(), &without).unwrap();
+    let mut stage = meshes::stage_with(offscreen(&canvas)).await;
+    meshes::show(&mut stage, Matrix::IDENTITY, vec![meshes::first_corner()]);
+    assert_ne!(rows(&stage.capture(2, 2).await), ["KK"; 2]);
+
+    let colors = [RED, GREEN, BLUE, WHITE];
+    for count in [2, 3, 5, 16] {
+        let library = &mut stage.builder.textures;
+        let elements: Vec<_> = (0..count)
+            .map(|index| {
+                let id = texture(library, 1, &[colors[index % 4]]);
+                sprite(index as u64, [index as f32, 0.0, 1.0, 2.0], id)
+            })
+            .collect();
+        let node = stage.builder.node();
+        stage.write(|writer| draw(writer, node, &elements));
+        let shown = rows(&stage.capture(count as u32, 2).await);
+        let expected = "RGBW".repeat(4)[..count].to_owned();
+        assert_eq!(shown, [expected.clone(), expected]);
+        assert_eq!(stage.renderer.stats().draw_calls, 1);
+    }
 }
 
 /// Even if the context works again by then, everything in it is gone.

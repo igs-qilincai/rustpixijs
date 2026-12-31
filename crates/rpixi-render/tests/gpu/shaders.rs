@@ -85,6 +85,13 @@ async fn resources_are_found_by_name(backend: Backends) {
     assert_eq!(uploads(&stage), (3, 32 + 4 + 4, 0));
 }
 
+/// WebGL2 takes them from the last corner by default.
+async fn flat_values_come_from_the_first_corner(backend: Backends) {
+    let mut stage = stage(backend).await;
+    show(&mut stage, Matrix::IDENTITY, vec![first_corner()]);
+    assert_eq!(rows(&stage.capture(2, 2).await), ["KK"; 2]);
+}
+
 async fn instances_have_their_own_attributes(backend: Backends) {
     let mut stage = stage(backend).await;
     let plain = source(PLAIN);
@@ -356,6 +363,7 @@ async fn filters_can_see_what_is_behind(backend: Backends) {
 on_all_backends!(
     filters_can_see_what_is_behind,
     resources_are_found_by_name,
+    flat_values_come_from_the_first_corner,
     instances_have_their_own_attributes,
     depth_and_culling_follow_the_state,
     mistakes_in_shaders_are_errors,

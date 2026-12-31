@@ -80,6 +80,10 @@ profile, `wasm-opt`, gzip 9 and brotli 11:
 - **wgpu does not report that a WebGL2 context was lost.** Drawing appears to succeed and reading back never ends.
   `Gpu` listens to `webglcontextlost` and cancels it, so that the browser restores the context. Until then, a new
   renderer on the same canvas is refused, because glow 0.18.0 panics on a lost context.
+- **WebGL2 takes flat values from the last corner of a triangle**, all others from the first. `Gpu::open` changes that
+  with `WEBGL_provoking_vertex`, also for a context that was restored. It matters for the speed too: otherwise Chrome
+  takes about twice as long for thousands of draw calls. Without the extension, batches still look right, because all
+  corners of an element have the same texture slot, but other shaders with flat values can look different.
 - **Destroying a renderer gives the WebGL2 context back**, since a browser only has a few of them.
 - **Never use `mapped_at_creation`**, nor `create_buffer_init`, which relies on it: it can panic after the device was
   lost.
