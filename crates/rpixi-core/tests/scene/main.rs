@@ -5,6 +5,7 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 mod bounds;
+mod changes;
 mod children;
 mod coordinates;
 mod events;

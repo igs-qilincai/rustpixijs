@@ -2,9 +2,10 @@
 
 use super::{MAX_DEPTH, MAX_NESTED, RenderLayer, Scene, Sprite};
 use crate::bounds::Bounds;
+use crate::interface::TextureId;
 use crate::interface::{
-    CacheOptions, EmitContext, FrameInput, Mask, NodeId, NodeKind, Placement, PrepareContext,
-    Structure, UpdateContext, ValidateContext, View,
+    CacheOptions, Effects, EmitContext, Filter, FilterProgram, FrameInput, Mask, NodeId, NodeKind,
+    Payload, PipeId, Placement, PrepareContext, Structure, UpdateContext, ValidateContext, View,
 };
 use crate::math::Point;
 
@@ -32,6 +33,7 @@ impl Scene {
         lists.into_iter().map(Vec::len).sum::<usize>()
             + self.hidden_masks.len()
             + self.copies.len()
+            + self.dependencies.notes()
             + spaces.map(super::space::Space::notes).sum::<usize>()
     }
 }
@@ -121,11 +123,43 @@ fn the_deepest_scenes_fit_into_the_stack() {
     }
 }
 
+#[test]
+fn only_filters_that_follow_something_are_looked_at() {
+    let mut scene = Scene::new();
+    let [root, node, other] = [(); 3].map(|()| scene.create(NodeKind::Container));
+    scene.add_child(root, node).unwrap();
+    let effects = |follow| {
+        let mut filter = Filter::new(FilterProgram::Pipe {
+            pipe: PipeId("anything"),
+            parameters: Payload::new(()),
+        });
+        filter.follow = follow;
+        Effects {
+            filters: Some(vec![filter].into()),
+            ..Effects::default()
+        }
+    };
+    for _ in 0..3 {
+        scene.set_effects(node, effects(Some(other))).unwrap();
+        draw(&mut scene, root);
+        assert_eq!(scene.following, [node]);
+        scene.set_effects(node, effects(None)).unwrap();
+        draw(&mut scene, root);
+        assert!(scene.following.is_empty());
+    }
+}
+
 /// Changes something and changes it back, again and again.
 #[test]
 fn nothing_is_remembered_forever() {
     type Change = fn(&mut Scene, NodeId, NodeId);
-    let changes: [(&str, Change); 7] = [
+    let changes: [(&str, Change); 8] = [
+        ("texture", |scene, parent, child| {
+            let sprite = scene.create(Sprite::new(TextureId::default()));
+            scene.add_child(parent, child).unwrap();
+            scene.add_child(parent, sprite).unwrap();
+            scene.destroy(sprite).unwrap();
+        }),
         ("child", |scene, parent, child| {
             scene.add_child(parent, child).unwrap();
             scene.detach(child).unwrap();

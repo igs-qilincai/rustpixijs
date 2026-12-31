@@ -2,6 +2,7 @@
 
 use std::cell::Cell;
 use std::cmp::Ordering;
+use std::collections::HashSet;
 use std::fmt;
 use std::rc::Rc;
 
@@ -216,23 +217,65 @@ impl Scene {
         Ok(())
     }
 
-    /// Sorts the layers whose instructions are about to be written.
+    /// Finds the spaces that have to be written again, and sorts the layers that are drawn there. A new order can concern
+    /// other spaces with other layers.
     pub(super) fn sort_layers(&mut self) {
-        for position in 0..self.layers.len() {
-            let id = self.layers[position];
-            let Some(node) = self.nodes.get_mut(id) else {
-                continue;
-            };
-            let NodeKind::RenderLayer(layer) = &mut node.kind else {
-                continue;
-            };
-            layer.children.close_gaps();
-            let is_sortable = layer.is_sortable;
-            let space = self.spaces.get(node.space);
-            if is_sortable && space.is_some_and(|space| space.outdated) {
-                // The layer exists.
-                _ = self.sort_layer(id);
+        let mut waiting = Vec::new();
+        for &id in &self.layers {
+            if let Some(NodeKind::RenderLayer(layer)) =
+                self.nodes.get_mut(id).map(|node| &mut node.kind)
+            {
+                layer.children.close_gaps();
+                waiting.extend(layer.is_sortable.then_some(id));
             }
         }
+        loop {
+            self.find_outdated();
+            let count = waiting.len();
+            waiting.retain(|id| {
+                let is_written_again = self.is_written_again(*id);
+                if is_written_again {
+                    // The layer exists.
+                    _ = self.sort_layer(*id);
+                }
+                !is_written_again
+            });
+            if waiting.len() == count {
+                return;
+            }
+        }
+    }
+
+    /// Whether the instructions that draw a node are outdated. Those of a mask are where the mask is used.
+    fn is_written_again(&self, node: NodeId) -> bool {
+        let mut seen = HashSet::new();
+        let mut waiting = vec![node];
+        while let Some(start) = waiting.pop() {
+            let mut next = Some(start);
+            let mut space = None;
+            while let Some(id) = next
+                && let Some(node) = self.nodes.get(id)
+            {
+                space = self.spaces.get(node.space);
+                let is_portal = node.flags.intersects(Flags::IS_MASK | Flags::LAYERED);
+                next = node.parent;
+                if node.has(Flags::OWNER)
+                    && space.is_some_and(|space| space.group.is_some() && !space.inlined)
+                {
+                    break;
+                }
+                if is_portal {
+                    if seen.insert(id) {
+                        waiting.extend(node.masked().iter().copied().chain(node.layer()));
+                    }
+                    space = None;
+                    break;
+                }
+            }
+            if space.is_some_and(|space| space.outdated) {
+                return true;
+            }
+        }
+        false
     }
 }

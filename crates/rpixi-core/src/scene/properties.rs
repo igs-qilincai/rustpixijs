@@ -138,13 +138,8 @@ impl Scene {
 
     fn moved(&mut self, node: NodeId) {
         self.state_changed(node);
-        if let Some(entry) = self.nodes.get(node) {
-            let is_mask = entry.has(Flags::IS_MASK);
-            self.bounds_changed(entry.parent);
-            if is_mask {
-                self.mask_bounds_changed(node);
-            }
-        }
+        let parent = self.parent(node);
+        self.bounds_changed(parent);
     }
 
     fn change_parts(
@@ -435,9 +430,6 @@ impl Scene {
     pub fn set_visible(&mut self, node: NodeId, visible: bool) -> Result<(), SceneError> {
         if self.node(node)?.has(Flags::VISIBLE) != visible {
             self.set_display_flag(node, Flags::VISIBLE, visible);
-            let parent = self.parent(node);
-            self.bounds_changed(parent);
-            self.mask_bounds_changed(node);
             if self.has_listeners() {
                 self.notify(node, &NodeEvent::VisibleChanged { visible });
             }
@@ -484,9 +476,6 @@ impl Scene {
         let was_displayed = entry.is_displayed();
         entry.flags.set(flag, value);
         if entry.is_displayed() != was_displayed {
-            if entry.has(Flags::OWNER) {
-                self.reach_changed = true;
-            }
             self.state_changed(node);
             self.appearance_changed(node);
         }
@@ -614,7 +603,6 @@ impl Scene {
         }
         entry.flags.remove(Flags::IS_MASK);
         let parent = entry.parent;
-        self.reach_changed = true;
         self.appearance_changed(mask);
         self.bounds_changed(parent);
         if parent.is_none() {
@@ -639,7 +627,9 @@ impl Scene {
             ..effects
         };
         update_effect_flags(entry);
-        if follows && !std::mem::replace(&mut entry.extras_mut().is_following, true) {
+        if !follows {
+            self.lists_outdated |= entry.extras_mut().is_following;
+        } else if !std::mem::replace(&mut entry.extras_mut().is_following, true) {
             self.following.push(node);
         }
         self.remeasure(node);

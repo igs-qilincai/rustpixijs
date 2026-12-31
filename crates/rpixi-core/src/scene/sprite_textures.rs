@@ -259,6 +259,24 @@ mod tests {
     }
 
     #[test]
+    fn a_forgotten_texture_tells_nobody() {
+        let library = TextureLibrary::default();
+        let mut textures = SpriteTextures::default();
+        let [first, second] = [(); 2].map(|()| Texture::from(TextureId::default()));
+        textures.find(&first, None, &library);
+        for texture in [&first, &second] {
+            texture.set_frame(TextureFrame::default());
+            assert_eq!(textures.have_changes(), texture.same_as(&first));
+            textures.take_changes();
+        }
+        for _ in 0..200 {
+            textures.find(&Texture::from(TextureId::default()), None, &library);
+        }
+        first.set_frame(TextureFrame::default());
+        assert!(!textures.have_changes());
+    }
+
+    #[test]
     fn textures_are_found_again() {
         let mut library = TextureLibrary::default();
         let descriptor = TextureDescriptor::new(8, 8);

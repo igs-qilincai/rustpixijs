@@ -325,3 +325,117 @@ fn views_groups_and_masks_can_be_nested_less_deeply() {
     world.add(holder, [last]);
     world.frame(top);
 }
+
+/// The scene only looks again when something seems to be too deep.
+#[test]
+fn the_depth_of_what_is_gone_is_forgotten() {
+    type Change = fn(&mut World, NodeId, NodeId);
+    let kinds: [(Create, u32, Change, Change); 4] = [
+        (
+            World::container,
+            MAX_DEPTH,
+            |world, node, part| world.add(node, [part]),
+            |world, _, part| world.detach(part).unwrap(),
+        ),
+        (
+            World::container,
+            MAX_DEPTH,
+            |world, node, part| world.set_mask(node, Some(Mask::new(part))).unwrap(),
+            |world, node, _| world.set_mask(node, None).unwrap(),
+        ),
+        (
+            |world| world.create(RenderLayer::new()),
+            MAX_DEPTH,
+            |world, node, part| world.attach_to_layer(node, part).unwrap(),
+            |world, _, part| world.detach_from_layer(part).unwrap(),
+        ),
+        (
+            World::container,
+            MAX_NESTED,
+            |world, node, part| {
+                if world.parent(part) != Some(node) {
+                    world.add(node, [part]);
+                }
+                world.set_render_group(part, true).unwrap();
+            },
+            |world, _, part| world.set_render_group(part, false).unwrap(),
+        ),
+    ];
+    for (create, limit, put, take) in kinds {
+        let mut world = World::new();
+        let node = create(&mut world);
+        let is_nested = limit == MAX_NESTED;
+        let below = |world: &mut World, length: u32| {
+            let nodes = chain(world, length);
+            for &node in &nodes[1..] {
+                world.set_render_group(node, is_nested).unwrap();
+            }
+            nodes[0]
+        };
+        let deep = below(&mut world, limit);
+        put(&mut world, node, deep);
+
+        // This only fits after the scene has found out what all depths are.
+        let [empty, above, user] = world.containers();
+        let part = chain(&mut world, MAX_DEPTH)[0];
+        world.add(empty, [part]);
+        world.detach(part).unwrap();
+        world.add(above, [empty]);
+
+        let mask = Some(Mask::new(node));
+        assert_eq!(world.set_mask(user, mask), Err(SceneError::TooDeep(node)));
+        world.detach(empty).unwrap();
+        world.add(empty, [part]);
+        world.detach(part).unwrap();
+        world.add(above, [empty]);
+        take(&mut world, node, deep);
+        world.set_mask(user, mask).unwrap();
+    }
+}
+
+#[test]
+fn masks_can_be_nested_from_the_outside_too() {
+    let mut world = World::new();
+    let mut last = world.square();
+    let first = last;
+    for _ in 0..MAX_NESTED {
+        let mask = world.square();
+        world.set_mask(last, Some(Mask::new(mask))).unwrap();
+        last = mask;
+    }
+    let mask = world.square();
+    let too_deep = Err(SceneError::TooDeep(mask));
+    assert_eq!(world.set_mask(last, Some(Mask::new(mask))), too_deep);
+    world.frame(first);
+    // The same if the scene has to look again.
+    let [parent, child] = world.containers();
+    world.add(parent, [child]);
+    world.detach(child).unwrap();
+    assert_eq!(world.set_mask(last, Some(Mask::new(mask))), too_deep);
+}
+
+/// A render group is nested in those around its layer as well. If it cannot be there, nothing has changed.
+#[test]
+fn a_refused_render_group_leaves_no_trace() {
+    let mut world = World::new();
+    let [parent, node] = world.containers();
+    world.add(parent, [node]);
+    let layer = world.create(RenderLayer::new());
+    world.attach_to_layer(layer, node).unwrap();
+    let nest = |world: &mut World, node: NodeId, count: u32| {
+        let mut last = node;
+        for _ in 0..count {
+            let group = world.group();
+            world.add(group, [last]);
+            last = group;
+        }
+        last
+    };
+    nest(&mut world, layer, MAX_NESTED + 1);
+    let too_deep = Err(SceneError::TooDeep(node));
+    for _ in 0..3 {
+        assert_eq!(world.set_render_group(node, true), too_deep);
+    }
+    assert!(world.render_group(node).is_none());
+    nest(&mut world, parent, MAX_NESTED + 1);
+}

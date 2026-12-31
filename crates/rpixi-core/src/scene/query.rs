@@ -267,9 +267,6 @@ impl Scene {
         let mut report = std::mem::take(&mut self.pending);
         self.prepare_view(node, top, &mut report);
         self.pending = report;
-        // Its instructions are not up to date any more.
-        self.queue_view(node);
-        self.work = true;
     }
 
     /// Where the mask of a node is in the coordinates around the root.

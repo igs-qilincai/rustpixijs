@@ -465,9 +465,6 @@ impl Scene {
             }
             if node.has(Flags::VIEW) && (!node.has(Flags::PREPARED) || node.has(Flags::READER)) {
                 self.prepare_view(id, None, report);
-                // Its instructions are not up to date any more.
-                self.queue_view(id);
-                self.work = true;
             }
             let Some(node) = self.nodes.get(id) else {
                 continue;
@@ -497,7 +494,6 @@ impl Scene {
                 && !node.has(Flags::MEASURED)
             {
                 node.flags.insert(Flags::MEASURED);
-                node.flags.remove(Flags::HAS_BOUNDS);
             }
         }
     }
@@ -531,20 +527,11 @@ impl Scene {
                 node.flags.insert(Flags::REMEASURE);
                 self.remeasured.push(id);
             }
+            // Their sections notice themselves if it only moves.
             if node.has(Flags::IS_MASK) {
                 waiting.extend(node.masked());
             }
             next = node.parent;
-        }
-    }
-
-    /// The node moved. If it is a mask, that changes what is visible of others.
-    pub(super) fn mask_bounds_changed(&mut self, node: NodeId) {
-        let Some(entry) = self.nodes.get(node).filter(|node| node.has(Flags::IS_MASK)) else {
-            return;
-        };
-        for user in entry.masked().to_vec() {
-            self.bounds_changed(Some(user));
         }
     }
 

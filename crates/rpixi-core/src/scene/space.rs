@@ -264,7 +264,6 @@ impl Scene {
                 let (space, depth) = (around.space, around.depth + 1);
                 self.enter(node, space, depth);
             }
-            self.restructure(parent);
         }
         self.appearance_changed(node);
         Ok(())
@@ -395,7 +394,7 @@ impl Scene {
             return;
         };
         // Whatever is around it will come here itself.
-        if !parent.has(Flags::ENTERED) || parent.space != space || parent.depth + 1 != depth {
+        if !parent.has(Flags::ENTERED) || parent.space != space {
             return;
         }
         let around = Around {
@@ -497,7 +496,6 @@ impl Scene {
         let node = self.nodes.get_mut(id)?;
         if node.has(Flags::OWNER) {
             // Its own space looks at it in every frame.
-            node.flags.remove(Flags::NEW);
             return None;
         }
         let force = force || node.has(Flags::NEW);
@@ -569,7 +567,6 @@ impl Scene {
             return;
         }
         self.spaces_of = Some((root, self.tree_revision));
-        self.reach_changed = true;
         for space in self.spaces.iter_mut() {
             space.parent = None;
             space.inner.clear();
@@ -622,12 +619,6 @@ impl Scene {
     /// Computes the states and contexts of all spaces that are shown below the root.
     pub(super) fn settle_all(&mut self, root: NodeId) {
         self.find_spaces(root);
-        if std::mem::take(&mut self.root_changed) {
-            for space in self.spaces.iter_mut() {
-                space.active = false;
-            }
-            self.reach_changed = true;
-        }
         self.settle_list(0, root);
         if !self.reach_changed {
             return;

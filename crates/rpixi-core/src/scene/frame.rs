@@ -56,7 +56,6 @@ impl Scene {
         let resolution_changed = self.resolution.to_bits() != input.resolution.to_bits();
         self.resolution = input.resolution;
         if self.work || root_changed || resolution_changed {
-            self.root_changed |= root_changed;
             self.work = false;
             self.run += 1;
             self.bring_up_to_date(input.root, &mut report);
@@ -79,11 +78,8 @@ impl Scene {
         self.prepare_followed(root, report);
         self.find_portals(&mut views);
         self.place_groups();
-        self.find_outdated();
         self.validate(&views, root, report);
-        self.find_outdated();
         self.sort_layers();
-        self.find_outdated();
         self.write_states();
         for position in 0..self.below_root.len() {
             let index = self.below_root[position];
@@ -438,7 +434,6 @@ impl Scene {
         for node in followed {
             self.prepare_parents(node, Some(root), report);
         }
-        self.settle_all(root);
     }
 
     /// Prepares the views that decide where a node is.
@@ -561,7 +556,6 @@ impl Scene {
             let old = std::mem::replace(&mut node.inputs, new);
             self.dependencies.release(&old, &mut self.nodes);
         }
-        self.bounds_changed(Some(id));
     }
 
     fn add_reader(&mut self, id: NodeId) {
@@ -591,9 +585,6 @@ impl Scene {
         if was_hidden == placement.visible {
             self.appearance_changed(child);
         }
-        let parent = self.parent(child);
-        self.bounds_changed(parent);
-        self.mask_bounds_changed(child);
         true
     }
 }
@@ -790,8 +781,7 @@ impl Scene {
             let Some(space) = self.spaces.get_mut(space) else {
                 continue;
             };
-            // Others look at all copies when they take part again.
-            if space.outdated || !space.active {
+            if space.outdated {
                 continue;
             }
             let Some(value) = space.relations.get(relation as usize) else {

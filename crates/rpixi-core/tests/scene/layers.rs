@@ -175,6 +175,56 @@ fn a_sortable_layer_sorts_itself() {
     assert_eq!(drawn(&world, root), [a, b, c]);
 }
 
+/// What is in a layer can come from other render groups, and a mask is drawn in those of its users.
+#[test]
+fn a_sortable_layer_sorts_itself_wherever_it_is_drawn() {
+    let mut world = World::new();
+    let [root, mask] = world.containers();
+    let [source, holder, first, second] = [(); 4].map(|()| world.group());
+    let squares: [_; 4] = world.squares();
+    let [below, a, b, content] = squares;
+    let own = world.create(RenderLayer::new().sortable());
+    let shared = world.create(RenderLayer::new().sortable());
+    let others: [_; 2] = world.squares();
+    world.add(root, [source, holder, first, second]);
+    world.add(source, squares);
+    world.add(source, others);
+    world.add(holder, [mask]);
+    world.add(mask, [shared]);
+    world.add(second, [own]);
+    let [user, other_user] = world.squares();
+    world.add(first, [user]);
+    world.add(second, [other_user]);
+    for user in [user, other_user] {
+        world.set_mask(user, Some(Mask::new(mask))).unwrap();
+    }
+    for (layer, nodes) in [(shared, [a, b]), (own, others)] {
+        for node in nodes {
+            world.attach_to_layer(layer, node).unwrap();
+        }
+    }
+    world.frame(root);
+    let inside = |world: &World, owner| -> Vec<NodeId> {
+        let nodes = drawn(world, owner).into_iter();
+        nodes
+            .filter(|node| *node != user && *node != other_user)
+            .collect()
+    };
+    assert_eq!(inside(&world, first), [a, b]);
+    assert_eq!(inside(&world, second), [others[0], others[1], a, b]);
+
+    // The next new instructions of one user are enough. The others have to follow, with all of their layers.
+    for node in [a, others[0]] {
+        world.set_z_index(node, 1.0).unwrap();
+    }
+    let new = world.square();
+    world.add(first, [new]);
+    world.frame(root);
+    assert_eq!(inside(&world, first), [b, a, new]);
+    assert_eq!(inside(&world, second), [others[1], others[0], b, a]);
+    assert_eq!(drawn(&world, source), [below, content]);
+}
+
 /// The setting is that of the layer, which has no children of its own.
 #[test]
 fn a_layer_can_become_sortable_later() {
@@ -239,4 +289,25 @@ fn a_layer_elsewhere_draws_nothing() {
     world.frame(root);
     assert_eq!(drawn(&world, root), []);
     assert!(matches!(world.kind(layer), Some(NodeKind::RenderLayer(_))));
+}
+
+/// The layer is in another render group than the container, which only tells those around it.
+#[test]
+fn a_node_disappears_from_its_layer_with_everything_around_it() {
+    let mut world = World::new();
+    let root = world.container();
+    let group = world.group();
+    let container = world.container();
+    let node = world.square();
+    let layer = world.create(RenderLayer::new());
+    world.add(root, [group, layer]);
+    world.add(group, [container]);
+    world.add(container, [node]);
+    world.frame(root);
+    world.attach_to_layer(layer, node).unwrap();
+    for visible in [true, false, true, false] {
+        world.set_visible(container, visible).unwrap();
+        world.frame(root);
+        assert_eq!(drawn(&world, root).contains(&node), visible);
+    }
 }

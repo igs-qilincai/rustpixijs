@@ -97,7 +97,6 @@ impl Scene {
             && std::mem::replace(&mut extras.mask_use, new) != new
         {
             self.restructure(user);
-            self.bounds_changed(Some(user));
         }
         is_unseen
     }
@@ -126,10 +125,8 @@ impl Scene {
         while let Some(current) = next {
             let node = self.nodes.get(current)?;
             if current != id {
-                let is_known = node.has(Flags::ENTERED | Flags::SHOWN);
-                if !is_known {
-                    found = None;
-                } else if found.is_none() {
+                // Everything around it within the same space is shown as well then.
+                if found.is_none() && node.has(Flags::ENTERED | Flags::SHOWN) {
                     let State {
                         transform: mut around,
                         ..

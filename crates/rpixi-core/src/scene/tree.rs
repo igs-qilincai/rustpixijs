@@ -181,7 +181,6 @@ impl Scene {
                 && !node.has(Flags::OWNER)
             {
                 node.flags.remove(Flags::STATE);
-                node.flags.insert(Flags::NEW);
                 stack.extend(node.children.entries());
             }
         }
@@ -542,9 +541,6 @@ impl Scene {
         if node.has(Flags::OWNER) {
             self.free_space(node.space);
         }
-        if node.has(Flags::COPIED) {
-            self.copies.remove(&id);
-        }
         if node.has(Flags::LISTENERS) {
             self.listening_nodes -= 1;
         }
@@ -555,7 +551,6 @@ impl Scene {
         {
             for &user in &extras.masked {
                 self.restructure(user);
-                self.bounds_changed(Some(user));
             }
         }
         self.work = true;
@@ -729,9 +724,6 @@ impl Scene {
     /// Makes sure that a node can have a render group.
     pub(super) fn reserve_group_depth(&mut self, node: NodeId) -> Result<(), SceneError> {
         let entry = self.node(node)?;
-        if self.is_nested(entry) {
-            return Ok(());
-        }
         // Masks count in any case.
         let uppers: Vec<_> = entry.parent.into_iter().chain(entry.layer()).collect();
         self.reserve(&uppers, node, true)

@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use rpixi_core::interface::testing::Step;
 use rpixi_core::interface::{
-    CacheOptions, Effects, Filter, FilterProgram, FrameErrorKind, Mask, NodeId, Payload, PipeId,
-    SceneError, SectionKind,
+    CacheOptions, Effects, Filter, FilterProgram, FrameErrorKind, Mask, MaskMethod, NodeId,
+    Payload, PipeId, SceneError, SectionKind,
 };
 use rpixi_core::math::Matrix;
 use rpixi_core::scene::{RenderLayer, Sprite};
@@ -274,7 +274,8 @@ fn a_mask_without_a_parent_is_told_when_nobody_uses_it_any_more() {
 fn masks_in_masks_end_at_some_point() {
     for in_layer in [false, true] {
         let mut world = World::new();
-        let [root, mut below] = world.containers();
+        let [root, first] = world.containers();
+        let mut below = first;
         for _ in 0..60 {
             let level = world.container();
             let squares: [_; 2] = world.squares();
@@ -284,6 +285,11 @@ fn masks_in_masks_end_at_some_point() {
             }
             below = level;
         }
+        // Finding out how deep that gets has to end as well.
+        let deeper: [_; 3] = world.containers();
+        world.add(deeper[1], [deeper[2]]);
+        world.add(deeper[0], [deeper[1]]);
+        world.add(first, [deeper[0]]);
         world.add(root, [below]);
         if in_layer {
             let layer = world.create(RenderLayer::new());
@@ -410,6 +416,74 @@ fn sprites_mask_with_their_texture_wherever_they_are_hidden() {
     }
 }
 
+/// Nobody walks through hidden groups, so the mask has to notice itself what is around it.
+#[test]
+fn a_hidden_sprite_masks_at_its_place_when_groups_around_it_disappear() {
+    let mut world = World::new();
+    let [root, user] = world.containers();
+    let [outer, hidden] = [(); 2].map(|()| world.group());
+    let square = world.square();
+    let texture = world.texture(8, 8);
+    let mask = world.create(Sprite::new(texture));
+    world.add(root, [user, outer]);
+    world.add(user, [square]);
+    world.add(outer, [hidden]);
+    world.add(hidden, [mask]);
+    world.set_render_group(user, true).unwrap();
+    world.set_visible(hidden, false).unwrap();
+    world.set_mask(square, Some(Mask::new(mask))).unwrap();
+    for (x, group) in [(10.0, true), (20.0, false), (30.0, false), (40.0, true)] {
+        world.set_render_group(outer, group).unwrap();
+        world.move_to(outer, x, 0.0);
+        let [corner, _] = sprite_mask(&mut world, root, mask).unwrap().0;
+        assert_eq!(corner, [x, 0.0]);
+    }
+}
+
+#[test]
+fn a_hidden_sprite_without_a_parent_masks_where_it_would_be_shown() {
+    for group in [false, true] {
+        let mut world = World::new();
+        let root = world.container();
+        let square = world.square();
+        let texture = world.texture(8, 8);
+        let mask = world.create(Sprite::new(texture));
+        world.add(root, [square]);
+        world.set_render_group(mask, group).unwrap();
+        world.set_mask(square, Some(Mask::new(mask))).unwrap();
+        for x in [10.0, 20.0] {
+            world.move_to(mask, x, 0.0);
+            for renderable in [true, false, true] {
+                world.set_renderable(mask, renderable).unwrap();
+                let [corner, _] = sprite_mask(&mut world, root, mask).unwrap().0;
+                assert_eq!(corner, [x, 0.0], "{group}, {renderable}");
+            }
+        }
+    }
+}
+
+/// As a stencil, the sprite is a shape like all others: hidden ones mask everything, and children count.
+#[test]
+fn a_sprite_can_be_a_stencil() {
+    let mut world = World::new();
+    let root = world.container();
+    let [square, child] = world.squares();
+    let texture = world.texture(8, 8);
+    let mask = world.create(Sprite::new(texture));
+    world.add(root, [square, mask]);
+    world.add(mask, [child]);
+    let stencil = Mask {
+        method: Some(MaskMethod::Stencil),
+        ..Mask::new(mask)
+    };
+    world.set_mask(square, Some(stencil)).unwrap();
+    for renderable in [true, false, true] {
+        world.set_renderable(mask, renderable).unwrap();
+        world.frame(root);
+        assert_eq!(world.count_nodes(root), if renderable { 3 } else { 1 });
+    }
+}
+
 /// PixiJS measures it then as if it was empty, and leaves out masks that are empty.
 #[test]
 fn a_sprite_that_is_hidden_itself_only_masks_inversely() {
@@ -455,9 +529,32 @@ fn only_the_sprite_itself_is_an_alpha_mask() {
     world.set_mask(square, Some(Mask::new(mask))).unwrap();
     world.set_mask(mask, Some(Mask::new(other))).unwrap();
     world.attach_to_layer(layer, mask).unwrap();
+    world.set_round_pixels(mask, true).unwrap();
     let place = Some(([[0.0, 0.0], [8.0, 8.0]], [1.0; 4]));
     assert_eq!(sprite_mask(&mut world, root, mask), place);
     assert_eq!(world.count_nodes(root), 2);
+    assert!(!world.state(mask).round_pixels);
+}
+
+/// Nobody needs to know where a mask is if nothing is drawn with it.
+#[test]
+fn views_around_unused_masks_do_not_run() {
+    let mut world = World::new();
+    let root = world.container();
+    let [user, holder] = world.squares();
+    let texture = world.texture(8, 8);
+    let mask = world.create(Sprite::new(texture));
+    world.add(root, [user, holder]);
+    world.add(holder, [mask]);
+    world.set_mask(user, Some(Mask::new(mask))).unwrap();
+    world.set_renderable(holder, false).unwrap();
+    let runs = world.runs(holder);
+    for (visible, count) in [(false, 0), (true, 1), (false, 1)] {
+        world.set_visible(user, visible).unwrap();
+        world.frame(root);
+        assert_eq!(runs.prepare.get(), count);
+        world.mark_changed(holder).unwrap();
+    }
 }
 
 /// The visual scene `stencil-nested-render-group`: a picture with a filter is a render group and has its own child as its

@@ -81,7 +81,6 @@ pub struct Scene {
     run: u64,
     /// Whether anything changed since the last frame.
     work: bool,
-    root_changed: bool,
 
     /// Counts the changes of the tree and of the spaces.
     tree_revision: u64,
@@ -158,7 +157,6 @@ impl Default for Scene {
             resolution: 1.0,
             run: 0,
             work: true,
-            root_changed: false,
             tree_revision: 0,
             spaces_of: None,
             below_root: Vec::new(),

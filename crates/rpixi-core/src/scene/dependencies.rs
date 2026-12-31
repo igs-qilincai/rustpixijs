@@ -90,6 +90,12 @@ impl Dependencies {
         }
     }
 
+    #[cfg(test)]
+    pub fn notes(&self) -> usize {
+        let users = self.textures.values();
+        users.map(|users| users.for_sprites.len()).sum()
+    }
+
     pub fn add_resource(
         &mut self,
         key: ResourceKey,
