@@ -3,10 +3,11 @@ use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 
 use rpixi_core::bounds::Bounds;
+use rpixi_core::interface::testing::{Recording, RecordingRenderer};
 use rpixi_core::interface::{
     ElementDesc, ElementKey, EmitContext, FrameInput, FrameReport, GeometryRef, Instruction,
-    NodeId, NodeKind, NodeState, PrepareContext, RemoveContext, RenderGroupId, Structure, Texture,
-    TextureDescriptor, UpdateContext, ValidateContext, View,
+    NodeId, NodeKind, NodeState, PrepareContext, RemoveContext, RenderGroupId, RenderOptions,
+    Renderer, Structure, Texture, TextureDescriptor, UpdateContext, ValidateContext, View,
 };
 use rpixi_core::math::Point;
 use rpixi_core::scene::Scene;
@@ -213,6 +214,21 @@ impl World {
             .count()
     }
 
+    /// Draws what the last frame left with a renderer that has not seen anything before.
+    pub fn record(&mut self) -> Recording {
+        let mut renderer = RecordingRenderer::new();
+        self.draw(&mut renderer);
+        renderer.recording().clone()
+    }
+
+    pub fn draw(&mut self, renderer: &mut RecordingRenderer) {
+        if let Some(mut frame) = self.render_frame() {
+            renderer
+                .render(&mut frame, &RenderOptions::default())
+                .unwrap();
+        }
+    }
+
     fn instructions(&self, owner: NodeId) -> &rpixi_core::interface::InstructionSet {
         let id = self.render_group(owner).unwrap();
         &self.render_groups().get(id).unwrap().instructions
@@ -222,6 +238,30 @@ impl World {
     pub fn drawn_at(&self, node: NodeId) -> [f32; 2] {
         let transform = self.drawn_transform(node).unwrap();
         [transform.tx, transform.ty]
+    }
+}
+
+/// Numbers that are the same in every run.
+pub struct Random(u64);
+
+impl Random {
+    pub const fn new(seed: u64) -> Self {
+        Self(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
+    }
+
+    pub const fn below(&mut self, limit: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        ((self.0 >> 20) % limit as u64) as usize
+    }
+
+    pub const fn one_in(&mut self, count: usize) -> bool {
+        self.below(count) == 0
+    }
+
+    pub const fn pick<T: Copy>(&mut self, from: &[T]) -> T {
+        from[self.below(from.len())]
     }
 }
 

@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use super::Scene;
 use super::emit::{Copied, Relation};
 use super::node::{Flags, Paint, State};
+use super::portals::Drawn;
 use super::sections::MeasuredSection;
 use crate::interface::{BlendMode, NodeId, RenderGroup, RenderGroupId, SceneError};
 use crate::math::Matrix;
@@ -50,6 +51,8 @@ pub(super) struct Space {
     pub to_surface: Matrix,
     /// Its content is written into the instructions of others, because it is drawn in several places.
     pub inlined: bool,
+    /// Where its content is drawn. Only known if there are masks or layers.
+    pub content: Drawn,
 
     /// What it contains besides its own nodes at their own place.
     pub copies: Vec<Copied>,
@@ -85,6 +88,7 @@ impl Space {
             surface: 0,
             to_surface: Matrix::IDENTITY,
             inlined: false,
+            content: Drawn::Nowhere,
             copies: Vec::new(),
             relations: Vec::new(),
             sections: Vec::new(),

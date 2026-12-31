@@ -120,12 +120,11 @@ impl Scene {
             shown: false,
             index,
         });
-        let parent = entry.parent;
         self.layered_nodes.push(node);
         if !self.layers.contains(&layer) {
             self.layers.push(layer);
         }
-        self.layer_changed(layer, parent);
+        self.layer_changed(layer, node);
         Ok(())
     }
 
@@ -137,7 +136,6 @@ impl Scene {
             return Ok(());
         };
         entry.flags.remove(Flags::LAYERED);
-        let parent = entry.parent;
         if let Some(NodeKind::RenderLayer(layer)) =
             self.nodes.get_mut(layer).map(|layer| &mut layer.kind)
             && let Some(position) = layer.children.find(node, &index)
@@ -146,7 +144,7 @@ impl Scene {
         }
         self.lists_outdated = true;
         self.heights_exact = false;
-        self.layer_changed(layer, parent);
+        self.layer_changed(layer, node);
         Ok(())
     }
 
@@ -159,12 +157,11 @@ impl Scene {
         Ok(())
     }
 
-    fn layer_changed(&mut self, layer: NodeId, parent: Option<NodeId>) {
+    fn layer_changed(&mut self, layer: NodeId, node: NodeId) {
         self.reach_changed = true;
         self.restructure(layer);
-        if let Some(parent) = parent {
-            self.restructure(parent);
-        }
+        // It may also be a mask.
+        self.appearance_changed(node);
     }
 
     /// The nodes in a layer, lowest first.

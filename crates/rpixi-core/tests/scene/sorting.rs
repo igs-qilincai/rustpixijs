@@ -23,6 +23,24 @@ fn start<const N: usize>(depths: [f32; N]) -> (World, NodeId, [NodeId; N]) {
 }
 
 /// "should set sortDirty flag to true when adding a new child"
+/// The next frame only sorts what is still meant to be sorted.
+#[test]
+fn sorting_can_be_turned_off_before_the_frame() {
+    let mut world = World::new();
+    let root = world.container();
+    let [first, second] = world.squares();
+    world.add(root, [first, second]);
+    world.set_z_index(first, 1.0).unwrap();
+    world.set_sortable_children(root, false).unwrap();
+    world.frame(root);
+    assert_eq!(world.children(root), [first, second]);
+    assert!(world.sort_dirty(root));
+    world.set_sortable_children(root, true).unwrap();
+    world.frame(root);
+    assert_eq!(world.children(root), [second, first]);
+    assert!(!world.sort_dirty(root));
+}
+
 #[test]
 fn a_new_child_has_to_be_sorted_in_if_the_parent_wants_it() {
     let mut world = World::new();

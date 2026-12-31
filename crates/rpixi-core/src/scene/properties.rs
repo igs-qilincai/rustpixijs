@@ -514,12 +514,10 @@ impl Scene {
                 }
                 if is_new && !mask.has(Flags::IS_MASK) {
                     mask.flags.insert(Flags::IS_MASK);
+                    // It is not drawn at its own place or in its layer any more, and does not count for bounds.
                     let parent = mask.parent;
-                    // It is not drawn and does not count for bounds there any more.
-                    if let Some(parent) = parent {
-                        self.restructure(parent);
-                        self.bounds_changed(Some(parent));
-                    }
+                    self.appearance_changed(mask_id);
+                    self.bounds_changed(parent);
                     self.create_loose_space(mask_id);
                 }
             }
@@ -579,11 +577,11 @@ impl Scene {
             return;
         }
         entry.flags.remove(Flags::IS_MASK);
+        let parent = entry.parent;
         self.reach_changed = true;
-        if let Some(parent) = entry.parent {
-            self.restructure(parent);
-            self.bounds_changed(Some(parent));
-        } else {
+        self.appearance_changed(mask);
+        self.bounds_changed(parent);
+        if parent.is_none() {
             // It was only in the scene because of its user.
             self.drop_loose_space(mask);
             self.leave(mask);

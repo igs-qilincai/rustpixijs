@@ -8,18 +8,25 @@ use super::node::{Flags, Paint, State, multiply, product};
 use crate::interface::{BlendMode, NodeId};
 use crate::math::Matrix;
 
-/// Where a render group is drawn. It has only one transform.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Drawn {
+/// Where a render group or its content is drawn. It has only one transform.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) enum Drawn {
+    #[default]
     Nowhere,
-    /// In the target of the space `surface`. Below a mask without a parent, `around` is the space whose
-    /// coordinates that mask is in.
-    Once {
-        surface: u32,
-        around: Option<u32>,
-    },
+    /// In the target of the space `surface`. If it is in a tree without a parent, that tree is there for a mask, and
+    /// `around` is the space whose coordinates the tree is in.
+    Once { surface: u32, around: Option<u32> },
     /// In different places, so its content has to be written into each of them.
     Often,
+}
+
+/// Where render groups are drawn in the current frame.
+#[derive(Default)]
+struct Places {
+    /// Each group itself, and what is in it.
+    known: HashMap<u32, (Drawn, Drawn)>,
+    /// Everything comes after those it is drawn in.
+    order: Vec<u32>,
 }
 
 impl Drawn {
@@ -80,16 +87,29 @@ impl Scene {
             let owner = space.owner;
             self.appearance_changed(owner);
         }
-        let mut known = HashMap::new();
-        for position in 1..self.below_root.len() {
+        let mut places = Places::default();
+        for position in 0..self.below_root.len() {
             let index = self.below_root[position];
+            if self.spaces.get(index).is_some_and(|space| space.active) && self.has_group(index) {
+                self.find_place(index, &mut places);
+            }
+        }
+        for index in places.order {
+            let Some(&(drawn, content)) = places.known.get(&index) else {
+                continue;
+            };
+            if let Some(space) = self.spaces.get_mut(index) {
+                space.content = content;
+            }
+            if self.below_root.first() == Some(&index) {
+                continue;
+            }
             let Some(space) = self.spaces.get(index).filter(|space| space.active) else {
                 continue;
             };
             let Some(group) = space.group else {
                 continue;
             };
-            let drawn = self.drawn(index, &mut known);
             let owner = space.owner;
             let inlined = drawn == Drawn::Often;
             let State { transform, paint } = self.group_state(index, drawn);
@@ -112,7 +132,35 @@ impl Scene {
         self.has_inlined = self.spaces.iter_mut().any(|space| space.inlined);
     }
 
-    fn drawn(&self, index: u32, known: &mut HashMap<u32, Drawn>) -> Drawn {
+    /// Finds out where a space and its content are drawn.
+    fn find_place(&self, index: u32, places: &mut Places) -> (Drawn, Drawn) {
+        if let Some(place) = places.known.get(&index) {
+            return *place;
+        }
+        let itself = |around| Drawn::Once {
+            surface: index,
+            around,
+        };
+        let place = if self.below_root.first() == Some(&index) {
+            (Drawn::Nowhere, itself(None))
+        } else {
+            // A group is often drawn together with the one around it.
+            if let Some(parent) = self.spaces.get(index).and_then(|space| space.parent) {
+                self.find_place(parent, places);
+            }
+            let drawn = self.drawn(index, places);
+            let is_cached = self.spaces.get(index).is_some_and(|space| space.is_cached);
+            match drawn {
+                Drawn::Once { around, .. } if is_cached => (drawn, itself(around)),
+                _ => (drawn, drawn),
+            }
+        };
+        places.known.insert(index, place);
+        places.order.push(index);
+        place
+    }
+
+    fn drawn(&self, index: u32, places: &mut Places) -> Drawn {
         let Some(space) = self.spaces.get(index) else {
             return Drawn::Nowhere;
         };
@@ -121,28 +169,19 @@ impl Scene {
         while let Some(id) = next
             && let Some(node) = self.nodes.get(id)
         {
-            if node.flags.intersects(Flags::IS_MASK | Flags::LAYERED) {
-                let users = node.masked().iter().copied().chain(node.layer());
-                let is_loose = node.parent.is_none();
-                return users.fold(Drawn::Nowhere, |drawn, user| {
-                    if !self.is_drawn(user) {
-                        return drawn;
-                    }
-                    let around = self.nodes.get(user).map_or(0, |user| user.space);
-                    let content = self.content_drawn(around, known);
-                    drawn.and(match content {
-                        Drawn::Once { surface, .. } if is_loose && self.has_group(around) => {
-                            Drawn::Once {
-                                surface,
-                                around: Some(around),
-                            }
-                        }
-                        content => content,
-                    })
-                });
-            }
             if node.has(Flags::OWNER) && !is_owner {
-                return self.content_drawn(node.space, known);
+                return self.find_place(node.space, places).1;
+            }
+            if node.flags.intersects(Flags::IS_MASK | Flags::LAYERED) {
+                let top = self.chain(index).1;
+                let users = node.masked().iter().copied().chain(node.layer());
+                return users.fold(Drawn::Nowhere, |drawn, user| {
+                    let user = self.nodes.get(user).filter(|_| self.is_drawn(user));
+                    let place = user.map_or(Drawn::Nowhere, |user| {
+                        self.drawn_for(user.space, top, places)
+                    });
+                    drawn.and(place)
+                });
             }
             is_owner = false;
             next = node.parent;
@@ -150,29 +189,33 @@ impl Scene {
         Drawn::Nowhere
     }
 
-    /// Where the content of a space is drawn.
-    fn content_drawn(&self, index: u32, known: &mut HashMap<u32, Drawn>) -> Drawn {
-        if let Some(drawn) = known.get(&index) {
-            return *drawn;
+    /// Where something in the tree of the space `top` is drawn if it is used in the space `user`.
+    fn drawn_for(&self, user: u32, top: u32, places: &mut Places) -> Drawn {
+        let content = self.find_place(user, places).1;
+        let Drawn::Once { surface, around } = content else {
+            return content;
+        };
+        // It is at its own place if its tree is around the user. Otherwise, the tree is where the user is.
+        let (mut inner, mut next) = (user, around);
+        while self.chain(inner).1 != top {
+            let Some(outer) = next else {
+                let around = if self.has_group(user) {
+                    Some(user)
+                } else {
+                    around
+                };
+                return Drawn::Once { surface, around };
+            };
+            inner = outer;
+            next = match self.find_place(outer, places).1 {
+                Drawn::Once { around, .. } => around,
+                _ => None,
+            };
         }
-        let itself = Drawn::Once {
-            surface: index,
-            around: None,
-        };
-        let drawn = if self.below_root.first() == Some(&index) {
-            itself
-        } else {
-            match self.drawn(index, known) {
-                Drawn::Once { .. }
-                    if self.spaces.get(index).is_some_and(|space| space.is_cached) =>
-                {
-                    itself
-                }
-                drawn => drawn,
-            }
-        };
-        known.insert(index, drawn);
-        drawn
+        Drawn::Once {
+            surface,
+            around: next,
+        }
     }
 
     fn has_group(&self, index: u32) -> bool {
@@ -180,35 +223,50 @@ impl Scene {
         space.is_some_and(|space| space.group.is_some())
     }
 
-    /// See [`RenderGroup::transform`](crate::interface::RenderGroup::transform).
+    /// See [`RenderGroup::transform`](crate::interface::RenderGroup::transform). Everything it is drawn in is known.
     fn group_state(&self, index: u32, drawn: Drawn) -> State {
         let Some(space) = self.spaces.get(index) else {
             return State::default();
         };
-        let around = space.parent.and_then(|parent| self.spaces.get(parent));
-        match drawn {
-            Drawn::Once {
-                surface,
-                around: None,
-            } if around.is_some_and(|around| around.surface != surface) => State {
-                transform: product(&self.inverse_chain(surface), &self.chain(index).0),
-                paint: self.paint_within(index, surface, true),
-            },
-            Drawn::Once {
-                around: Some(around),
-                ..
-            } => {
-                let (transform, top) = self.chain(index);
-                let inner = State {
-                    transform,
-                    paint: self.paint_within(index, top, true),
-                };
-                let around = self.spaces.get(around);
-                around.map_or(inner, |around| around.content_state().with(&inner))
-            }
-            _ => around.map_or(space.outer, |around| {
-                around.content_state().with(&space.outer)
-            }),
+        let parent = space.parent.and_then(|parent| self.spaces.get(parent));
+        let Drawn::Once { surface, around } = drawn else {
+            return parent.map_or(space.outer, |parent| {
+                parent.content_state().with(&space.outer)
+            });
+        };
+        if let Some(parent) = parent.filter(|parent| parent.content == drawn) {
+            return parent.content_state().with(&space.outer);
+        }
+        let (transform, top) = self.chain(index);
+        if let Some(around) = around.and_then(|around| self.spaces.get(around))
+            && matches!(around.content, Drawn::Once { surface: other, .. } if other == surface)
+        {
+            let paint = self.paint_within(index, top, true);
+            return around.content_state().with(&State { transform, paint });
+        }
+        let mut transform = transform;
+        let mut next = around;
+        while let Some(index) = next {
+            transform.prepend(&self.chain(index).0);
+            next = self.around(index);
+        }
+        let mut inverse = self.inverse_chain(surface);
+        let mut next = self.around(surface);
+        while let Some(index) = next {
+            inverse.append(&self.inverse_chain(index));
+            next = self.around(index);
+        }
+        State {
+            transform: product(&inverse, &transform),
+            paint: self.paint_within(index, surface, true),
+        }
+    }
+
+    /// The space whose coordinates the tree of another space is in.
+    fn around(&self, index: u32) -> Option<u32> {
+        match self.spaces.get(index)?.content {
+            Drawn::Once { around, .. } => around,
+            _ => None,
         }
     }
 
@@ -294,43 +352,56 @@ impl Scene {
         match relation.step {
             Step::Start => {}
             Step::Inwards => value = value.with(&to.outer),
-            Step::Across => {
-                let (transform, top) = self.chain(relation.to);
-                let start = relations.first().map_or(relation.from, |start| start.to);
-                if top == self.chain(relation.from).1 {
-                    let between = product(&self.inverse_chain(relation.from), &transform);
-                    value.transform.append(&between);
-                    value.paint = value
-                        .paint
-                        .with(&self.paint_between(relation.from, relation.to));
-                } else if top == self.chain(start).1 {
-                    value.transform = product(&self.inverse_chain(start), &transform);
-                    value.paint = self.paint_between(start, relation.to);
-                } else {
-                    // The tree has no parent, so it is where its user is.
-                    value.transform.append(&transform);
-                    let paint = self.paint_within(relation.to, top, true);
-                    value.paint = value.paint.with(&paint);
-                }
-            }
+            Step::Across => value = self.across(relations, relation, value),
         }
         value.paint.blend = to.paint.blend;
         value
+    }
+
+    /// `value` is that of the user.
+    fn across(&self, relations: &[Relation], relation: &Relation, value: State) -> State {
+        let (transform, top) = self.chain(relation.to);
+        // It is at its own place if its tree is around the user, first in the same instructions.
+        let mut next = relations.get(relation.base as usize);
+        let mut start = relation.from;
+        while let Some(outer) = next {
+            if self.chain(outer.to).1 == top {
+                let transform = product(&self.inverse_chain(outer.to), &transform);
+                let paint = self.paint_between(outer.to, relation.to);
+                return outer.value.with(&State { transform, paint });
+            }
+            start = outer.to;
+            next = match outer.step {
+                Step::Start => None,
+                _ => relations.get(outer.base as usize),
+            };
+        }
+        // Then where the instructions are drawn.
+        let mut inverse = self.inverse_chain(start);
+        let mut next = self.around(start);
+        while let Some(index) = next {
+            inverse.append(&self.inverse_chain(index));
+            if self.chain(index).1 == top {
+                let paint = self.paint_within(relation.to, top, true);
+                let around = self.spaces.get(index).zip(self.spaces.get(start));
+                let paint = around.map_or(paint, |(around, start)| {
+                    ratio(&around.paint.with(&paint), &start.paint)
+                });
+                let transform = product(&inverse, &transform);
+                return State { transform, paint };
+            }
+            next = self.around(index);
+        }
+        // Otherwise, the tree is where its user is.
+        let paint = self.paint_within(relation.to, top, true);
+        value.with(&State { transform, paint })
     }
 
     /// What makes the paint of one space out of that of another one.
     fn paint_between(&self, from: u32, to: u32) -> Paint {
         let wanted = self.paint_within(to, from, false);
         let present = self.paint_within(from, from, false);
-        Paint {
-            alpha: if present.alpha == 0.0 {
-                wanted.alpha
-            } else {
-                wanted.alpha / present.alpha
-            },
-            tint: divide(wanted.tint, present.tint),
-            blend: BlendMode::Normal,
-        }
+        ratio(&wanted, &present)
     }
 
     /// Brings everything up to date that is in the instructions of a space without being at its own place.
@@ -464,6 +535,19 @@ impl Scene {
             entry.flags.insert(Flags::RESTRUCTURED);
             self.restructured.push(node);
         }
+    }
+}
+
+/// What makes the paint `present` the paint `wanted`.
+fn ratio(wanted: &Paint, present: &Paint) -> Paint {
+    Paint {
+        alpha: if present.alpha == 0.0 {
+            wanted.alpha
+        } else {
+            wanted.alpha / present.alpha
+        },
+        tint: divide(wanted.tint, present.tint),
+        blend: BlendMode::Normal,
     }
 }
 

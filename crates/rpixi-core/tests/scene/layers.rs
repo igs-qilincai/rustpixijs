@@ -1,6 +1,6 @@
 // Ported from PixiJS v8.24.0 src/scene/layers/__tests__/RenderLayer.test.ts (MIT, see THIRD_PARTY_NOTICES.md).
 
-use rpixi_core::interface::{NodeId, NodeKind, SceneError};
+use rpixi_core::interface::{Mask, NodeId, NodeKind, SceneError};
 use rpixi_core::scene::RenderLayer;
 
 use crate::support::World;
@@ -19,6 +19,19 @@ fn a_layer_is_empty_and_not_sorted_at_first() {
     assert!(!layer.is_sortable());
     assert!(layer.children().is_empty());
     assert!(layer.sortable().is_sortable());
+}
+
+/// Upstream replaces the function that would write them.
+#[test]
+fn a_mask_of_a_layer_does_nothing() {
+    let (mut world, layer, [root, _]) = start();
+    let [node, mask] = world.squares();
+    world.add(root, [layer, node]);
+    world.attach_to_layer(layer, node).unwrap();
+    world.set_mask(layer, Some(Mask::new(mask))).unwrap();
+    world.frame(root);
+    assert_eq!(world.count_nodes(root), 1);
+    assert_eq!(world.state(node).node, node);
 }
 
 /// "should add container to renderLayerChildren", "should not add same container twice",

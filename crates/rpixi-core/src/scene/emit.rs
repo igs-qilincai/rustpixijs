@@ -474,13 +474,16 @@ impl<'a> Emitter<'a> {
             sections: 0,
             inserted: HashSet::new(),
         };
+        if matches!(node.kind, NodeKind::RenderLayer(_)) {
+            // As in PixiJS, its masks and filters do nothing.
+            self.open.push(Open {
+                stage: Stage::Layer,
+                ..open
+            });
+            return;
+        }
         if !node.flags.intersects(Flags::VIEW | Flags::EFFECTS) {
-            if matches!(node.kind, NodeKind::RenderLayer(_)) {
-                self.open.push(Open {
-                    stage: Stage::Layer,
-                    ..open
-                });
-            } else if !node.children.is_empty() {
+            if !node.children.is_empty() {
                 self.open.push(open);
             }
             return;

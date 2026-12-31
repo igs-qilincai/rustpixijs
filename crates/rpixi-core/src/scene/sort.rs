@@ -113,7 +113,12 @@ impl Scene {
         node: NodeId,
         sortable: bool,
     ) -> Result<(), SceneError> {
-        self.node_mut(node)?.flags.set(Flags::SORTABLE, sortable);
+        let entry = self.node_mut(node)?;
+        entry.flags.set(Flags::SORTABLE, sortable);
+        if sortable && entry.has(Flags::SORT_DIRTY) {
+            self.unsorted.push(node);
+            self.work = true;
+        }
         Ok(())
     }
 
@@ -239,8 +244,10 @@ impl Scene {
     /// Sorts the children of all nodes where that is necessary, and closes gaps between them.
     pub(super) fn sort_changed_children(&mut self) {
         while let Some(node) = self.unsorted.pop() {
-            // It may be gone.
-            _ = self.sort_children(node);
+            // Otherwise, it stays as it is until that changes. It may also be gone.
+            if self.sortable_children(node) {
+                _ = self.sort_children(node);
+            }
         }
         while let Some(node) = self.with_gaps.pop() {
             if let Some(node) = self.nodes.get_mut(node) {
