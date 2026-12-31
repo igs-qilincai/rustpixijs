@@ -7,8 +7,8 @@ use crate::interface::testing::{DrawnElement, Recording, RecordingRenderer};
 use crate::interface::{
     BlendMode, ColorStop, FillStyle, FrameInput, FrameReport, Gradient, GradientKind,
     GradientOptions, LineJoin, MaterialId, NodeId, NodeKind, Paint, Pattern, RenderOptions,
-    Renderer, Repetition, SceneError, StrokeStyle, Texture, TextureFrame, TextureSpace, Topology,
-    View, WrapMode,
+    Renderer, Repetition, StrokeStyle, Texture, TextureFrame, TextureSpace, Topology, View,
+    WrapMode,
 };
 use crate::math::{Matrix, Point};
 use crate::scene::Scene;
@@ -279,13 +279,15 @@ fn tint_and_alpha_of_the_node_are_applied() {
     assert_eq!(stage.elements()[0].colors[0], [1.0, 0.0, 0.0, 0.5]);
 }
 
+/// As upstream, there is only a warning.
 #[test]
-fn graphics_cannot_have_children() {
+fn graphics_are_not_meant_to_have_children_but_can() {
     let mut stage = Stage::new();
     let node = stage.add(Graphics::new());
+    assert!(!stage.scene.kind(node).unwrap().accepts_children());
     let child = stage.scene.create(NodeKind::Container);
-    let result = stage.scene.add_child(node, child);
-    assert_eq!(result, Err(SceneError::NoChildrenAllowed(node)));
+    assert_eq!(stage.scene.add_child(node, child), Ok(()));
+    assert_eq!(stage.scene.children(node), [child]);
 }
 
 #[test]
