@@ -266,6 +266,37 @@ fn the_limits_of_the_rate_push_each_other() {
     assert_limits(&[('>', 60.0), ('<', 60.0)], 60.0, 60.0);
 }
 
+/// Some of these overflow the stack in PixiJS, for example 20 and then 21.
+#[test]
+fn limits_never_push_each_other_for_ever() {
+    for first in [1.0, 20.0, 41.0] {
+        for second in (1..=60).map(f64::from) {
+            assert_limits(&[('<', first), ('>', second)], second, first.max(second));
+            assert_limits(&[('>', first), ('<', second)], first.min(second), second);
+        }
+    }
+}
+
+#[test]
+fn the_limit_counts_whole_milliseconds() {
+    let mut stand = Stand::new();
+    let log = ticks(&mut stand);
+    // At least 33.3 ms.
+    with_ticker(&mut stand.app, |ticker| ticker.set_max_fps(30.0));
+    stand.step(33.5);
+    assert_eq!(log.take(), []);
+    stand.step(0.5);
+    assert_eq!(log.take().len(), 1);
+    // After a pause, the distance begins again.
+    with_ticker(&mut stand.app, Ticker::stop);
+    stand.step(500.0);
+    with_ticker(&mut stand.app, Ticker::start);
+    stand.step(20.0);
+    assert_eq!(log.take(), []);
+    stand.step(20.0);
+    assert_eq!(log.take().len(), 1);
+}
+
 fn ticks(stand: &mut Stand) -> Log<(f64, f64, f64)> {
     let log = Log::default();
     let ticks = log.clone();
@@ -284,12 +315,16 @@ fn callbacks_are_told_how_much_time_has_passed() {
     // A frame that took too long.
     stand.step(250.0);
     assert_eq!(log.take(), [(6.0, 100.0, 250.0)]);
+    // The limit comes before the speed.
+    with_ticker(&mut stand.app, |ticker| ticker.set_speed(2.0));
+    stand.step(250.0);
+    assert_eq!(log.take(), [(12.0, 200.0, 250.0)]);
     with_ticker(&mut stand.app, |ticker| ticker.set_speed(0.5));
     stand.step(50.0);
     assert_eq!(log.take(), [(1.5, 25.0, 50.0)]);
     with_ticker(&mut stand.app, |ticker| {
         assert_eq!(ticker.fps(), 20.0);
-        assert_eq!(ticker.last_time_ms(), 350.0);
+        assert_eq!(ticker.last_time_ms(), 600.0);
         assert_eq!(ticker.tick().delta_ms, 25.0);
     });
 }

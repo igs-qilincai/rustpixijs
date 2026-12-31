@@ -144,6 +144,21 @@ fn errors_of_drawing_in_between_come_with_the_next_frame() {
 }
 
 #[test]
+fn a_frame_without_the_stage_leaves_the_report_to_the_next_one() {
+    let mut stand = Stand::new();
+    stand.app.with(|cx| {
+        let gone = cx.scene.create(NodeKind::Container);
+        cx.scene.destroy(gone).unwrap();
+        _ = cx.render(gone, &RenderOptions::default());
+        cx.app.ticker.stop();
+    });
+    stand.step(16.0);
+    stand.app.with(|cx| cx.app.ticker.start());
+    stand.clock.advance(16.0);
+    assert_eq!(stand.app.frame().unwrap().report.errors.len(), 1);
+}
+
+#[test]
 fn a_failed_frame_keeps_its_report() {
     let mut stand = Stand::new();
     stand.app.with(|cx| {

@@ -232,8 +232,9 @@ impl Ticker {
     /// Limits the time that callbacks are told, for frames that took too long. From 0 to 60, and 10 at first.
     pub fn set_min_fps(&mut self, fps: f64) {
         self.max_elapsed_ms = 1.0 / (fps.max(0.0) / 1000.0).min(Self::TARGET_FPMS);
+        // Not with `set_max_fps`: through rounding, both can call each other for ever, as they do in PixiJS.
         if self.min_elapsed_ms != 0.0 && fps > self.max_fps() {
-            self.set_max_fps(fps);
+            self.min_elapsed_ms = 1000.0 / fps;
         }
     }
 
@@ -250,7 +251,7 @@ impl Ticker {
     pub fn set_max_fps(&mut self, fps: f64) {
         if fps > 0.0 {
             if fps < self.min_fps() {
-                self.set_min_fps(fps);
+                self.max_elapsed_ms = 1.0 / (fps / 1000.0);
             }
             self.min_elapsed_ms = 1000.0 / fps;
         } else {

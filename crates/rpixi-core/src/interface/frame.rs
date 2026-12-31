@@ -85,3 +85,41 @@ pub struct OnRenderContext {
 ///
 /// A node that gets its first callback during this phase runs it from the next frame on.
 pub type OnRender = Box<dyn FnMut(&mut Scene, &OnRenderContext)>;
+
+#[cfg(test)]
+mod tests {
+    use super::super::{FrameErrorKind, SceneError};
+    use super::*;
+
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
+
+    #[test]
+    fn earlier_reports_come_first_and_counters_add_up() {
+        let error = |index| FrameError {
+            node: None,
+            kind: FrameErrorKind::Scene(SceneError::Index { index, count: 0 }),
+        };
+        let report = |index, triangulations, glyph_rasterizations| FrameReport {
+            errors: vec![error(index)],
+            counters: Counters {
+                triangulations,
+                glyph_rasterizations,
+            },
+            rebuilt_groups: Vec::new(),
+            updated_views: vec![NodeId::default(); index],
+            needs_frame: false,
+        };
+        let earlier = FrameReport {
+            needs_frame: true,
+            ..report(1, 2, u32::MAX)
+        };
+        let mut both = report(3, 4, 5);
+        both.include_earlier(earlier);
+        let errors: Vec<_> = both.errors.iter().map(ToString::to_string).collect();
+        assert_eq!(errors, [error(1).to_string(), error(3).to_string()]);
+        assert_eq!(both.counters.triangulations, 6);
+        assert_eq!(both.counters.glyph_rasterizations, u32::MAX);
+        assert!(both.needs_frame && both.updated_views.len() == 3);
+    }
+}
