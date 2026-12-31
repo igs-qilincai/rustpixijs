@@ -17,4 +17,5 @@ slotmap = "=1.1.1"
 thiserror.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen.workspace = true
 wasm-bindgen-test.workspace = true

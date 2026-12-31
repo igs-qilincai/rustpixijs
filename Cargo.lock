@@ -2325,6 +2325,7 @@ dependencies = [
  "log",
  "slotmap",
  "thiserror 2.0.28",
+ "wasm-bindgen",
  "wasm-bindgen-test",
 ]
 
