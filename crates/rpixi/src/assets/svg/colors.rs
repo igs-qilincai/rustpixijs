@@ -258,17 +258,23 @@ fn declarations(css: &str) -> impl Iterator<Item = Declaration> {
             }
             let is_after_name = |c: char| c.is_whitespace() || matches!(c, ':' | '/');
             let name_end = start + part.find(is_after_name).unwrap_or(part.len());
+            // What starts a comment there can be a part of a text here, so nothing after the end counts.
+            let css = &css[..end];
             let colon = skip_spaces(css, name_end);
-            // What starts a comment there can be a part of a text here.
-            if colon > end || !css[colon..].starts_with(':') {
+            let Some(value) = css[colon..].strip_prefix(':') else {
                 continue;
-            }
-            let value = &css[colon + 1..end];
+            };
             let value = match value.rsplit_once('!') {
-                Some((value, word)) if word.trim() == "important" => value,
+                Some((value, word))
+                    if without_comments(word)
+                        .trim()
+                        .eq_ignore_ascii_case("important") =>
+                {
+                    value
+                }
                 _ => value,
             };
-            let value_start = skip_spaces(css, colon + 1).min(end);
+            let value_start = skip_spaces(css, colon + 1);
             let value_end = colon + 1 + value.trim_end().len();
             return Some(Declaration {
                 name: start..name_end,
@@ -531,6 +537,10 @@ mod tests {
             (
                 "<svg style='/*;*/fill/*:*/:/*;*/INITIAL/*;*/;/*fill:a*/x:y'/>",
                 "<svg style='/*;*/fill/*:*/:/*;*/black;/*fill:a*/x:y'/>",
+            ),
+            (
+                "<svg style='fill:INITIAL !Important/*a*/;stroke:INITIAL!important /*b*/'/>",
+                "<svg style='fill:black !Important/*a*/;stroke:none!important /*b*/'/>",
             ),
             (
                 "<svg><style>a{fill:a}<!-- --><![CDATA[b>c{fill:INITIAL}]]></style></svg>",
