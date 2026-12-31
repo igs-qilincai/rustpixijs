@@ -1,7 +1,8 @@
 # Deviations from PixiJS
 
-rpixi follows the behavior of PixiJS 8.24.0. Where upstream is clearly wrong and a fix does not change any reference
-picture, rpixi may deviate after approval. Every approved deviation is listed here.
+rpixi follows the behavior of PixiJS 8.24.0. Where upstream is clearly wrong and a small fix changes no reference
+picture, rpixi fixes it. Where upstream throws, hangs or runs out of memory, rpixi returns an error or skips the input.
+Every deviation is listed here and confirmed in review.
 
 ## Fast global bounds of a nested render group
 

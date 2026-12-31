@@ -1,6 +1,6 @@
 # rpixi：以 Rust 重寫 PixiJS 的實作計畫
 
-狀態：v16 草案（收緊 demo 比對），待複核
+狀態：v16，已通過子代理複核（2026-12-31）
 基準版本：PixiJS 8.24.0（tag `v8.24.0`，MIT）
 工具鏈：Rust 1.101.0，targets `aarch64-apple-darwin`、`wasm32-unknown-unknown`
 鎖定版本：wgpu 31.0.1、winit 0.30.13（不用 0.31 beta）、accesskit_winit 0.34.3、cosmic-text 0.19.0、earcut 0.4.13
@@ -193,7 +193,7 @@ rpixi 端放在 `examples/demos/**`，每個 demo 一個模組，同一份程式
 
 pixi-filters 6.1.5 的 `KawaseBlurFilter` 在同一幀的多趟模糊之間重複改寫同一個 uniform，WebGPU 每一趟都只用到最後一個值，因此 `DropShadowFilter` 的陰影比 WebGL 窄。受影響的有 16 個 demo：上述 11 個，以及 `gsap_animation_basic`、`_confetti`、`_keyframe`、`_timeline` 與 `gsap_physics`：
 - 性能照原樣量，不修正。畫面比對改用下一條修正後的 P-GPU 截圖。各趟的工作量不變，所以 P-GPU 與 R-GPU 的性能照常計入 WebGPU 的統計。
-- 以測試證明差異只來自這一點：16 個 demo 逐一驗證，只在該測試中讓每一趟使用各自的 uniform，修正後的 P-GPU 須與 P-GL 通過比對門檻。這個修正只用於畫面比對，不用於性能測試。
+- 以測試證明差異只來自這一點：16 個 demo 逐一驗證，讓每一趟使用各自的 uniform 後，P-GPU 須與 P-GL 通過比對門檻。這個修正只用於畫面比對，不用於性能測試。
 - rpixi 移植 `DropShadowFilter` 時，每一趟使用各自的 uniform。
 - 報告註明這項差異與原因：PixiJS 在 WebGPU 對同一個 UniformGroup 每幀只保留最後一個值，內建的 `BlurFilter` 已自行避開，pixi-filters 6.1.5 沒有配合。
 
@@ -245,7 +245,7 @@ PixiJS 的 `SoftLightBlend` 在 WGSL 把 `select` 的兩個分支寫反，與 GL
 - 每條工作線由實作子代理完成，再由另一個子代理獨立複核；未過則退回修正。
 - git：`main` 只放通過複核的內容，每條工作線用獨立分支與 git worktree。只推送 `main`，規則見 6.2。
 - 上游原始碼與基準圖只作參考與測試資料，移植的檔案保留 MIT 版權聲明。上游檔案若註明改寫自其他專案，移植者要查明原授權並加入 `THIRD_PARTY_NOTICES.md`；查不到或與 MIT 不相容者，依數學定義自行重寫，不逐行移植。複核者逐檔檢查。
-- 盡量與上游一致。上游做不到的，rpixi 也可以不做，不另外增加上游沒有的功能。確定是上游錯誤，且能順手修正（改動小、不影響畫面基準、不改變公開行為的意義）時，直接修正並記錄在 `docs/DEVIATIONS.md`，由複核者確認；費工或有風險的，保持與上游相同。已核可：(1) `getFastGlobalBounds` 對巢狀 render group 重複套用變換；(2) 擷取畫面時三個後端一律回傳未預乘的 RGBA（上游 WebGL 的 `getPixels` 不做反預乘），來源本來就未預乘的貼圖不再除一次。(2) 由 W2 (b) 實作時補入該文件。(3) `onRender` 階段才首次掛上的回呼，一律從下一幀開始執行；(4) 派發途中被移除的 listener 不再執行，執行中的 handler 與 `onRender` 不會被遞迴呼叫。(5) `onRender` 拿不到 renderer，在其中呼叫 `Scene::update` 會回報錯誤。(6) soft-light 在三個後端都用 GLSL 的公式。(3) 至 (5) 不是上游錯誤，而是上游行為不一致或與 DOM 不同，經個別核可。
+- 盡量與上游一致。上游做得到、計畫也沒有排除的，仍要做到；上游做不到的可以不做，除計畫已列的項目（例如桌面平台、中文換行模式）外，不增加上游沒有的功能。上游會拋例外、卡死或耗盡記憶體的輸入，rpixi 改為回報錯誤或略過，不得 panic 或卡死，並記入 `docs/DEVIATIONS.md`。確定是上游錯誤，且能順手修正（改動小、不影響畫面基準、不改變公開行為的意義）時，直接修正並記錄在 `docs/DEVIATIONS.md`，由複核者確認；費工或有風險的，保持與上游相同。已核可：(1) `getFastGlobalBounds` 對巢狀 render group 重複套用變換；(2) 擷取畫面時三個後端一律回傳未預乘的 RGBA（上游 WebGL 的 `getPixels` 不做反預乘），來源本來就未預乘的貼圖不再除一次。(2) 由 W2 (b) 實作時補入該文件。(3) `onRender` 階段才首次掛上的回呼，一律從下一幀開始執行；(4) 派發途中被移除的 listener 不再執行，執行中的 handler 與 `onRender` 不會被遞迴呼叫。(5) `onRender` 拿不到 renderer，在其中呼叫 `Scene::update` 會回報錯誤。(6) soft-light 在三個後端都用 GLSL 的公式。(3) 至 (5) 不是上游錯誤，而是上游行為不一致或與 DOM 不同，經個別核可。
 
 已知要處理的間接來源：
 
