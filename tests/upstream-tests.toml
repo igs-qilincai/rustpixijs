@@ -3380,12 +3380,12 @@ note = "Cache keys built from cachePrefix and the frame name are the public look
 
 [[test]]
 path = "src/ticker/__tests__/Ticker.test.ts"
-owner = "W3d"
+owner = "W2.5"
 milestone = "M5"
 handling = "partial"
 platform = "native"
 cases = 26
-note = "Drive every case with an injected time and count listeners with the public count instead of walking _head. Handlers are registered by id, so the counting case adds the same handler twice (count 2) and removes both ids (count 0). The two protected-ticker cases hold if user code cannot destroy the shared or system ticker."
+note = "Drive every case with an injected time and count listeners with the public count instead of walking _head. Handlers are registered by id, so the counting case adds the same handler twice (count 2) and removes both ids (count 0). The two protected-ticker cases hold because there is one ticker for each application, which nobody can destroy; the other cases that destroy a ticker end the application."
 
 [[test.drop]]
 cases = ["Ticker > should be available"]

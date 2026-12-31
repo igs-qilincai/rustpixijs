@@ -80,13 +80,13 @@ wasm_check -p spike
 
 if $is_macos; then
     step node tests/visual/run.mjs test --locked -p rpixi-core --lib
-    step node tests/visual/run.mjs test --locked -p rpixi --lib --test assets
+    step node tests/visual/run.mjs test --locked -p rpixi --lib --test app --test assets
     step node crates/rpixi/tests/compare-svg.mjs
     step node tests/visual/run.mjs test --locked -p rpixi-render --test gpu
     step node tests/visual/run.mjs selftest
 else
     skip 'the contract tests of rpixi-core on wasm32: they need Chrome for Testing on macOS'
-    skip 'the asset tests of rpixi on wasm32: they need Chrome for Testing on macOS'
+    skip 'the tests of rpixi on wasm32: they need Chrome for Testing on macOS'
     skip 'compare-svg.mjs: it needs Chrome for Testing and the fonts of macOS'
     skip 'the pixel tests of rpixi-render with WebGPU and WebGL2: they need Chrome for Testing on macOS'
     skip 'run.mjs selftest, which also draws the scenes of M0: it needs Metal and Chrome for Testing on macOS'

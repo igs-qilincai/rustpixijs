@@ -1,0 +1,267 @@
+use std::any::Any;
+use std::rc::Rc;
+
+use rpixi_core::color::Color;
+use rpixi_core::interface::{
+    CaptureOptions, CapturedImage, FrameInput, FrameReport, LocalFuture, NodeId, RenderError,
+    RenderFrame, RenderOptions, RenderTarget, TextureId,
+};
+use rpixi_core::scene::Scene;
+use rpixi_core::shapes::Rectangle;
+use rpixi_render::registry::Clock;
+use rpixi_render::texture::TexturePool;
+use rpixi_render::{GenerateTextureOptions, WgpuRenderer};
+#[cfg(feature = "text")]
+use rpixi_text::font::FontLibrary;
+
+use super::tasks::{Finish, Tasks};
+use super::{AppRenderer, TaskId, Ticker};
+use crate::assets::{AssetStores, Assets};
+
+/// What event handlers, callbacks of the ticker and finished tasks can work with.
+///
+/// It only exists between two updates of the scene, so all of it can be used at any time. Handlers get it as
+/// `&mut Context<'_>` and can pass it on, for example to [`notify_listeners`](crate::events::notify_listeners).
+///
+/// The two fields can be borrowed at the same time, such as the textures of the scene and the pool of the application.
+#[non_exhaustive]
+pub struct Context<'a> {
+    pub scene: &'a mut Scene,
+    pub app: &'a mut Services,
+}
+
+/// Everything of an application but its scene.
+pub struct Services {
+    pub ticker: Ticker,
+    pub assets: Assets,
+    /// Textures for a short time. It knows the size of the screen.
+    pub pool: TexturePool,
+    /// What the screen is filled with before the stage is drawn.
+    pub background: Color,
+    #[cfg(feature = "text")]
+    pub(super) fonts: FontLibrary,
+    pub(super) stage: NodeId,
+    pub(super) renderer: Box<dyn AppRenderer>,
+    pub(super) clock: Rc<dyn Clock>,
+    pub(super) tasks: Tasks,
+    /// Of everything that was drawn since the last frame.
+    pub(super) report: FrameReport,
+    pub(super) has_ended: bool,
+}
+
+/// The screen among those that a [`TexturePool`] knows.
+const SCREEN: u64 = 0;
+
+impl Services {
+    /// The node that the application draws.
+    pub const fn stage(&self) -> NodeId {
+        self.stage
+    }
+
+    /// Draws another node from now on. The old one stays in the scene.
+    pub const fn set_stage(&mut self, node: NodeId) {
+        self.stage = node;
+    }
+
+    /// The visible area in logical units.
+    pub fn screen(&self) -> Rectangle {
+        self.renderer.screen()
+    }
+
+    /// Pixels per logical unit of the screen.
+    pub fn resolution(&self) -> f32 {
+        self.renderer.resolution()
+    }
+
+    /// The time on the clock of the application, on which the ticker runs, too.
+    pub fn now_ms(&self) -> f64 {
+        self.clock.now_ms()
+    }
+
+    pub fn renderer(&mut self) -> &mut dyn AppRenderer {
+        &mut *self.renderer
+    }
+
+    /// The renderer with everything that is special about it, such as its extensions. `None` in tests that use another
+    /// one.
+    pub fn wgpu(&mut self) -> Option<&mut WgpuRenderer> {
+        let renderer: &mut dyn Any = &mut *self.renderer;
+        renderer.downcast_mut()
+    }
+
+    /// How to draw something into the screen like the stage: on top of the background.
+    pub const fn screen_options(&self) -> RenderOptions {
+        RenderOptions {
+            target: RenderTarget::Screen,
+            clear: Some(self.background.to_array()),
+            transform: None,
+        }
+    }
+
+    /// Stops waiting for what [`Context::spawn`] has started. Returns whether it was still going on.
+    pub fn cancel(&mut self, task: TaskId) -> bool {
+        self.tasks.cancel(task)
+    }
+
+    /// Ends the application after the present callback, others do not run any more. The window is closed. A canvas stays
+    /// as it is.
+    pub const fn exit(&mut self) {
+        self.has_ended = true;
+    }
+}
+
+impl Context<'_> {
+    /// Draws a node with everything below it at once, for example into a texture.
+    ///
+    /// The scene is updated for it, with the resolution of the target. The node becomes a render group, and callbacks
+    /// from `set_on_render` run below it. They are told that no time has passed. What went wrong with nodes is
+    /// reported together with the next frame of the application.
+    ///
+    /// Nothing happens if the node is hidden, not even the clearing. What is drawn into the screen appears once the
+    /// callback has returned, and the stage covers it if it is drawn before that.
+    pub fn render(&mut self, node: NodeId, options: &RenderOptions) -> Result<(), RenderError> {
+        self.draw(node, options, 0.0)
+    }
+
+    /// Draws the stage into the screen without waiting for the next frame.
+    pub fn render_stage(&mut self) -> Result<(), RenderError> {
+        self.draw_stage(0.0)
+    }
+
+    pub(super) fn draw_stage(&mut self, delta_ms: f32) -> Result<(), RenderError> {
+        self.draw(self.app.stage, &self.app.screen_options(), delta_ms)
+    }
+
+    fn draw(
+        &mut self,
+        node: NodeId,
+        options: &RenderOptions,
+        delta_ms: f32,
+    ) -> Result<(), RenderError> {
+        let resolution = match options.target {
+            RenderTarget::Texture { id, .. } => {
+                let source = self.scene.textures.get(id);
+                let source = source.ok_or(RenderError::Target(id))?;
+                source.descriptor().resolution
+            }
+            _ => self.app.renderer.resolution(),
+        };
+        self.with_frame(node, resolution, delta_ms, |renderer, frame| {
+            renderer.render(frame, options)
+        })
+        .unwrap_or(Ok(()))
+    }
+
+    /// Draws a part of a node into a new texture. Fails if the node is hidden.
+    ///
+    /// Everything else is like [`Context::render`].
+    pub fn generate_texture(
+        &mut self,
+        node: NodeId,
+        options: &GenerateTextureOptions,
+    ) -> Result<TextureId, RenderError> {
+        let screen = self.app.renderer.resolution();
+        let resolution = options.resolution.unwrap_or(screen);
+        self.with_frame(node, resolution, 0.0, |renderer, frame| {
+            renderer.generate_texture(frame, options)
+        })
+        .unwrap_or(Err(RenderError::Hidden))
+    }
+
+    /// Draws a node into an image as it is now, with so many pixels per logical unit. The future only waits for the
+    /// pixels, so [`Context::spawn`] can take it. It fails if the node is hidden.
+    ///
+    /// Everything else is like [`Context::render`].
+    pub fn capture(
+        &mut self,
+        node: NodeId,
+        resolution: f32,
+        options: &CaptureOptions,
+    ) -> LocalFuture<'static, Result<CapturedImage, RenderError>> {
+        self.with_frame(node, resolution, 0.0, |renderer, frame| {
+            renderer.capture(frame, options)
+        })
+        .unwrap_or_else(|| Box::pin(std::future::ready(Err(RenderError::Hidden))))
+    }
+
+    /// Updates the scene for a node. `None` if there is nothing to draw.
+    fn with_frame<T>(
+        &mut self,
+        root: NodeId,
+        resolution: f32,
+        delta_ms: f32,
+        draw: impl FnOnce(&mut dyn AppRenderer, &mut RenderFrame<'_>) -> T,
+    ) -> Option<T> {
+        let mut report = self.scene.update(&FrameInput {
+            root,
+            resolution,
+            delta_ms,
+        });
+        report.include_earlier(std::mem::take(&mut self.app.report));
+        self.app.report = report;
+        let mut frame = self.scene.render_frame()?;
+        Some(draw(&mut *self.app.renderer, &mut frame))
+    }
+
+    /// Lets the application wait for something, and calls `finish` with the result and a new context. In the meantime,
+    /// everything else goes on.
+    ///
+    /// The future can be a capture, assets, or an `async` block that does one thing after the other. It has a clone of
+    /// [`Services::assets`] for that, but no access to the scene.
+    ///
+    /// ```
+    /// # use rpixi::app::Context;
+    /// # use rpixi_core::interface::Texture;
+    /// # use rpixi_core::scene::Sprite;
+    /// fn add_bunny(cx: &mut Context<'_>) {
+    ///     let bunny = cx.app.assets.load::<Texture>("bunny.png");
+    ///     cx.spawn(bunny, |cx, texture| match texture {
+    ///         Ok(texture) => {
+    ///             let sprite = cx.scene.create(Sprite::new(texture));
+    ///             _ = cx.scene.add_child(cx.app.stage(), sprite);
+    ///         }
+    ///         Err(error) => log::error!("{error}"),
+    ///     });
+    /// }
+    /// ```
+    pub fn spawn<T: 'static>(
+        &mut self,
+        future: impl Future<Output = T> + 'static,
+        finish: impl FnOnce(&mut Context<'_>, T) + 'static,
+    ) -> TaskId {
+        self.app.tasks.spawn(Box::pin(async move {
+            let result = future.await;
+            let finish: Finish = Box::new(move |cx| finish(cx, result));
+            finish
+        }))
+    }
+
+    /// Changes the size of the screen, given in logical units, and its resolution. The stage has to be drawn again
+    /// after that.
+    pub fn resize(&mut self, width: f32, height: f32, resolution: f32) {
+        self.app.renderer.resize(width, height, resolution);
+        self.update_pool();
+    }
+
+    pub(super) fn update_pool(&mut self) {
+        let (width, height) = self.app.renderer.size();
+        let resolution = self.app.renderer.resolution();
+        let textures = &mut self.scene.textures;
+        self.app
+            .pool
+            .set_screen_size(textures, SCREEN, width, height, resolution);
+    }
+
+    /// Lends the fonts that were loaded.
+    #[cfg(feature = "text")]
+    pub fn with_fonts<R>(&mut self, use_fonts: impl FnOnce(&mut FontLibrary) -> R) -> R {
+        use_fonts(&mut self.app.fonts)
+    }
+
+    pub(super) fn update_assets(&mut self) {
+        let stores = AssetStores::new(&mut self.scene.textures);
+        #[cfg(feature = "text")]
+        let stores = stores.with_fonts(&mut self.app.fonts);
+        self.app.assets.update(stores);
+    }
+}

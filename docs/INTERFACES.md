@@ -17,8 +17,9 @@ browser: `node tests/visual/run.mjs test -p rpixi-core --lib`.
 | Custom drawing | `PipeId`, `Payload`; `CustomPipe` and `FilterPipe` in `rpixi-render/src/registry.rs` | the renderer (`Extensions`) |
 | Drawing | `Renderer`, `RenderFrame`, `RenderOptions`, `CaptureOptions`, `RendererInfo`, `RenderError` | the application |
 | GPU memory and numbers | `GpuResources`, `Clock`, `RenderStats` | the renderer |
-| Styles, effects, shaders | `FillStyle`, `StrokeStyle`, `Effects`, `Mask`, `Filter`, `Shader`, `UniformGroup`, `Geometry`, `Buffer`, `State` | whoever uses them |
-| Events | `EventMode`, `HitArea`; `FederatedEvent`, `SceneEvents` in `rpixi::events` | `Scene`, as a shared resource |
+| Styles, effects, shaders | `FillStyle`, `StrokeStyle`, `Effects`, `Mask`, `Filter`, `Shader`, `ShaderOverrides`, `UniformGroup`, `Geometry`, `Buffer`, `State` | whoever uses them |
+| Events | `EventMode`, `HitArea`; `FederatedEvent`, `EventHandler`, `SceneEvents` in `rpixi::events` | `Scene`, as a shared resource |
+| The program | `App`, `Context`, `Services`, `Ticker`, `AppRenderer` in `rpixi::app` | whoever runs it: `run` for a window, `WebApp` for a canvas, or a test |
 
 Nothing in `rpixi-core` names a type of wgpu. Nothing requires `Send`.
 
@@ -46,6 +47,8 @@ Renderer::render    reads InstructionSet::pending, uploads what is new, divides 
 - **Values from `prepare` and `validate`:** what was read in `prepare` runs `prepare` and then `validate`. What was read
   only in `validate` runs only that.
 - **New structure:** remembered until the group is emitted, however often `validate` runs in between.
+- **Resources that are there from the start:** `Scene::new` adds what the nodes of `rpixi-core` need, which is
+  `GradientTextures`. Everything else, such as an atlas, has to be inserted by whoever needs it.
 - **Queries** (`local_bounds`, `view_contains`) collect changes and run `prepare` for the parents, the node and
   everything below it. They report with the next frame.
 - **Callbacks:** a node that gets its first `onRender` during that step runs it from the next frame on. A callback
@@ -94,7 +97,8 @@ Renderer::render    reads InstructionSet::pending, uploads what is new, divides 
 - **Updates** can come in any order. The order of `emit` is the fastest.
 - **Children:** `EmitContext::child` inserts one. Those that were not inserted follow after the view. This is so for
   every view, also for those that do not expect any: `View::accepts_children` only decides whether the scene warns.
-  `RenderLayer` is the only kind of node that refuses them.
+  Render layers refuse them, and so do views whose `View::refuses_children` says so. That is for particle containers,
+  where PixiJS throws.
 - **Masks:** a `Sprite` as an alpha mask works with its texture alone. It masks even if it is not renderable, culled or
   in a hidden container, and its tint, its alpha and its children do not count. All other masks consist of what can be
   seen of them. If a mask is hidden itself with `Scene::set_visible`, a sprite does not mask at all, or cuts out its
@@ -126,6 +130,10 @@ Renderer::render    reads InstructionSet::pending, uploads what is new, divides 
 - **Several calls per frame:** `Renderer::render` and `Renderer::capture` can be called any number of times for one
   displayed frame, with other roots and targets each time, also from event handlers and tickers. They take effect in the
   order of the calls. A renderer only forgets a group that is no longer in `RenderGroups`, not one that a call left out.
+  To draw into the screen more than once, turn off `RendererOptions::auto_present` and call `WgpuRenderer::present` at
+  the end. `Context::render` does this and the following.
+- **The resolution** of a frame has to be that of its target. For a texture, pass the one of its descriptor to
+  `Scene::update`.
 - **Capturing** sends everything to the GPU before it returns, so the image shows the frame as it is at that moment. The
   future borrows neither renderer nor scene, and both can go on. It ends with an error if the device is lost or the
   renderer is destroyed first.
@@ -133,6 +141,8 @@ Renderer::render    reads InstructionSet::pending, uploads what is new, divides 
 - **Parts of a target:** `RenderTarget::Texture` can have a frame, in logical units of the first mipmap level like
   `TextureFrame::frame`. `RenderTarget::from(&texture)` takes that of a `Texture`, as PixiJS does. The scene begins in
   the corner of the frame and is cut off at its edges, but clearing concerns the whole texture.
+- **Destroyed textures** have no layout, but `TextureLibrary::last_size` still knows how large they were, so that what
+  shows them can keep its size as in PixiJS. It remembers the last 4,096.
 - **Lost devices:** the texture library keeps the pixels of all textures except those that only exist on the GPU. A new
   renderer uploads them when it first draws them. Render targets have to be drawn again.
 
@@ -142,7 +152,8 @@ Nothing panics. Everything in this table is reported in `FrameReport::errors` or
 
 | Mistake | Effect |
 |---|---|
-| Invalid or deleted `NodeId` | `SceneError`, the scene stays as it is |
+| Invalid or deleted `NodeId` | `SceneError::UnknownNode`, the scene stays as it is |
+| A node that is no child of the other one, or an index that is too high | `SceneError::NotAChild` or `SceneError::Index`, the scene stays as it is |
 | Key used twice by a node | The first element stays |
 | `update` with an unknown key or a new structure | The group is emitted again in the same frame |
 | Section not ended, or ended without a begin | Ended after the view, or ignored |
@@ -150,7 +161,8 @@ Nothing panics. Everything in this table is reported in `FrameReport::errors` or
 | A node that is no child, or a child inserted twice | Ignored |
 | A node inside of itself, also through masks | `SceneError::Cycle`, the scene stays as it is |
 | Too many levels | `SceneError::TooDeep`, the scene stays as it is. `MAX_DEPTH` limits all of them, `MAX_NESTED` render groups, masks, nodes with a mask, and views other than sprites and graphics |
-| A child for a `RenderLayer`, or a layer that is none | `SceneError::NoChildrenAllowed`, the scene stays as it is |
+| A child for a render layer or for a view that refuses them | `SceneError::NoChildrenAllowed`, the scene stays as it is |
+| A layer that is none | `SceneError::NotALayer`, the scene stays as it is |
 | A child for a view that does not expect any | Drawn after the view, with one warning in the log |
 | Transforms with NaN or infinity | Passed on as they are |
 | A filter that follows a deleted node | It gets no transform |
@@ -240,6 +252,67 @@ type:
 - **Resizing** the window or canvas, with its resolution.
 - **Textures of other GPU code** that are bound to a `TextureId` of the library.
 
+Shaders and pipelines:
+
+- **Constants:** `Shader::overrides` replaces the values of `override` declarations in WGSL, for filters and meshes that
+  come in several variants. Every set of values has its own pipeline, so they are not for what changes all the time.
+  An unknown name or a value that is not finite is an error of the draw call.
+- **State:** `State::DEFAULT_2D` is `State.for2d()` of PixiJS, which writes no depth. `State::default()` is `new State()`,
+  which does.
+- **Targets:** `RenderTarget::texture(id)` is a whole texture, `RenderTarget::from(&texture)` the frame of one.
+- **Textures of other code:** `bind_texture` and `unbind_texture` need the library that the id belongs to.
+
+## The application
+
+`App` in `rpixi::app` owns a scene, a renderer and `Services`: ticker, assets, fonts, a texture pool, the background
+color and tasks. It lends them as a `Context` to everything that runs between two updates of the scene:
+
+| | Signature |
+|---|---|
+| Event handlers | `FnMut(&mut Context<'_>, &mut FederatedEvent)` |
+| Callbacks of the ticker | `FnMut(&mut Context<'_>, &Tick)` |
+| Ends of tasks | `FnOnce(&mut Context<'_>, T)` |
+
+These are final. `Context`, `Tick` and `Frame` can get more fields, and `Context` and `Services` more methods.
+`Context::scene` and `Context::app` are separate, so both can be borrowed at once. `onRender` gets no `Context`, because
+nothing can be drawn there.
+
+A call of `App::frame` does this:
+
+```text
+Assets::update      adds what has arrived to the library and to the fonts
+tasks               those that can go on, and their callbacks
+Ticker              callbacks by priority, if it was started and time has passed
+  LOW                 Scene::update of the stage, Renderer::render into the screen
+  UTILITY             callbacks after drawing
+present             once, if anything was drawn into the screen
+```
+
+- **Drawing at once:** `Context::render` takes any node and target. It updates the scene with that node as the root, the
+  resolution of the target and a `delta_ms` of 0, and then draws. The node becomes a render group and `onRender` runs
+  below it, as in PixiJS. Errors, counters and `needs_frame` of the update are in the report of the next frame.
+  A frame always updates the stage again before it is drawn. `generate_texture` and `capture` work alike.
+- **Hidden nodes:** `Context::render` does nothing then, as in PixiJS. `generate_texture` and `capture` return
+  `RenderError::Hidden`, because there is no result.
+- **Work that takes longer:** `Context::spawn` takes a future, such as a capture or assets, and calls a function with the
+  result and a new context. The future has no access to the scene, and frames go on in the meantime.
+  `Services::cancel` ends the wait.
+- **Whoever runs an `App`** calls `App::frame` while the ticker is started. Between frames, `App::wake_by` tells when
+  `App::run_tasks` has something to do. Everything else, such as input, goes through `App::with`, which shows what was
+  drawn. `App::settled` waits for all tasks without drawing.
+- **Time** comes from `RendererOptions::clock`, for the ticker as well. With a `ManualClock`, every call of `App::frame`
+  is one step of exactly known length, and nothing happens while the clock stands still.
+- **The ticker** has the rules of PixiJS: callbacks are told of at most 100 ms unless `Ticker::set_min_fps` changes that,
+  the time before `Ticker::start` does not count, and new callbacks come after those with the same priority.
+  `Ticker::count` leaves out the drawing of the stage.
+- **The screen:** `Context::resize` changes it and tells the texture pool. Then the stage has to be drawn, which the next
+  frame does if the ticker runs, and `Context::render_stage` at once.
+- **Fonts** are only lent by `Context::with_fonts`, because they may move into the resources of the scene.
+- **Without a GPU:** `App::with_renderer` takes `testing::TestRenderer`, which records what is drawn.
+
+W3 (d) adds input, `resizeTo`, recovery from lost devices and the rest of `Application`. So far, `run` and `WebApp` end
+if drawing fails.
+
 ## Work lines of W2
 
 Each line needs only the frozen types and the test tools in `interface/testing`, not the results of the others.
@@ -288,5 +361,11 @@ W2 cannot change anything in `rpixi-core/src/interface`, except for these approv
 - `Gradient` keeps the order of its color stops. Whoever draws it sorts them by offset without changing the order of
   equal ones, as `addColorStop` does, and surrounds a radial gradient with the color of the last one in the list.
 
-Before W3, W2.5 may correct once: the event types, `Filter`, `Shader`, `UniformGroup`, `Geometry`, `State`, and with
-them `CustomPipe`, `FilterPipe` and their contexts.
+W2.5 made the corrections that were planned before W3. Now the same holds for `Context`, `EventHandler`,
+`TickerCallback`, `Filter`, `Shader`, `UniformGroup`, `Geometry`, `State`, `CustomPipe`, `FilterPipe` and their contexts:
+
+- `EventHandler` and `notify_listeners` get a `Context` instead of a scene.
+- `Shader` has `overrides`, and `State` the two defaults of PixiJS.
+- `SceneError` has all errors of the scene, including those that were a `ChildError`.
+- `UniformGroup`, `Geometry`, `Filter` and the traits for pipes were enough as they are. `UniformValue` and
+  `ShaderResource` can still get new variants.

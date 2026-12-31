@@ -47,6 +47,7 @@ web-sys = { workspace = true, features = [
     "EventTarget",
     "HtmlCanvasElement",
     "OffscreenCanvas",
+    "Performance",
     "WebGl2RenderingContext",
     "WebglLoseContext",
 ] }

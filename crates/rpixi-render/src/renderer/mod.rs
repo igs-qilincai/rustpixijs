@@ -313,13 +313,16 @@ impl WgpuRenderer {
         self.screen.as_ref().and_then(ScreenSurface::format)
     }
 
-    /// Shows what was drawn into the screen since the last call. Only needed if
+    /// Shows what was drawn into the screen since the last call, and returns whether there was anything. Only needed if
     /// [`RendererOptions::auto_present`] is off. In a browser, it has to be called in the same task as drawing.
-    pub fn present(&mut self) {
-        if let Some(screen) = &mut self.screen {
-            screen.uncrop(&self.gpu);
-            screen.present(&self.gpu);
-        }
+    pub fn present(&mut self) -> bool {
+        let screen = self.screen.as_mut();
+        let Some(screen) = screen.filter(|screen| screen.current().is_some()) else {
+            return false;
+        };
+        screen.uncrop(&self.gpu);
+        screen.present(&self.gpu);
+        true
     }
 
     /// Shows `texture`, which other code draws, wherever `library` has `id`.

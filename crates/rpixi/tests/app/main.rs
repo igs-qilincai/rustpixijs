@@ -1,0 +1,13 @@
+//! Tests of `rpixi::app`, on the desktop with `cargo test` and in Chrome with
+//! `node tests/visual/run.mjs test -p rpixi --test app`.
+
+#[cfg(target_arch = "wasm32")]
+wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
+
+#[cfg(target_arch = "wasm32")]
+mod canvas;
+mod drawing;
+mod frames;
+mod support;
+mod tasks;
+mod ticker;

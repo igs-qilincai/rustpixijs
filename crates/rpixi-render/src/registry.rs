@@ -45,15 +45,27 @@ impl Clock for SystemClock {
     }
 }
 
-/// The clock of the browser.
+/// The clock of the browser that never goes back. The times of `requestAnimationFrame` belong to it, too.
 #[cfg(target_arch = "wasm32")]
-#[derive(Debug, Default)]
-pub struct SystemClock(());
+#[derive(Debug)]
+pub struct SystemClock(Option<web_sys::Performance>);
+
+#[cfg(target_arch = "wasm32")]
+impl Default for SystemClock {
+    fn default() -> Self {
+        use wasm_bindgen::JsCast;
+        // Looked up by name because `window` does not exist in a worker.
+        let performance = js_sys::Reflect::get(&js_sys::global(), &"performance".into());
+        Self(performance.ok().and_then(|value| value.dyn_into().ok()))
+    }
+}
 
 #[cfg(target_arch = "wasm32")]
 impl Clock for SystemClock {
     fn now_ms(&self) -> f64 {
-        js_sys::Date::now()
+        self.0
+            .as_ref()
+            .map_or_else(js_sys::Date::now, web_sys::Performance::now)
     }
 }
 

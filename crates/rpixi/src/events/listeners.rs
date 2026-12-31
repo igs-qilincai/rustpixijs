@@ -4,9 +4,11 @@ use rpixi_core::interface::{MaintainContext, NodeId, SceneError, SharedResource}
 use rpixi_core::scene::Scene;
 
 use super::{EventPhase, EventType, FederatedEvent};
+use crate::app::Context;
 
-/// Reacts to an event. It can change the scene in any way, including its own node and listeners.
-pub type EventHandler = Box<dyn FnMut(&mut Scene, &mut FederatedEvent)>;
+/// Reacts to an event. It can change the scene in any way, including its own node and listeners, and draw at once, see
+/// [`Context`].
+pub type EventHandler = Box<dyn FnMut(&mut Context<'_>, &mut FederatedEvent)>;
 
 /// Identifies a listener. Never used twice in a scene.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -147,7 +149,7 @@ impl SceneEvents for Scene {
 /// While a handler runs, it is taken out of the scene. Afterwards it is put back, unless its listener or node is
 /// gone or it was replaced in the meantime. A handler that causes the same event again is therefore not called
 /// recursively.
-pub fn notify_listeners(scene: &mut Scene, node: NodeId, event: &mut FederatedEvent) {
+pub fn notify_listeners(cx: &mut Context<'_>, node: NodeId, event: &mut FederatedEvent) {
     let passes: &[bool] = match event.phase {
         EventPhase::None => &[],
         EventPhase::Capturing => &[true],
@@ -156,7 +158,7 @@ pub fn notify_listeners(scene: &mut Scene, node: NodeId, event: &mut FederatedEv
     };
     event.current_target = Some(node);
     for &capture in passes {
-        let waiting: Vec<_> = match scene.resources.get::<EventListeners>() {
+        let waiting: Vec<_> = match cx.scene.resources.get::<EventListeners>() {
             Ok(listeners) => {
                 let listeners = listeners.nodes.get(&node).into_iter().flatten();
                 listeners
@@ -173,19 +175,19 @@ pub fn notify_listeners(scene: &mut Scene, node: NodeId, event: &mut FederatedEv
                 return;
             }
             // The node may have been deleted by the handler before.
-            if !scene.contains(node) {
+            if !cx.scene.contains(node) {
                 return;
             }
-            let handler = match scene.resources.get_mut::<EventListeners>() {
+            let handler = match cx.scene.resources.get_mut::<EventListeners>() {
                 Ok(mut listeners) => listeners.take(node, id),
                 Err(_) => return,
             };
             let Some(mut handler) = handler else {
                 continue;
             };
-            handler(scene, event);
-            if scene.contains(node)
-                && let Ok(mut listeners) = scene.resources.get_mut::<EventListeners>()
+            handler(cx, event);
+            if cx.scene.contains(node)
+                && let Ok(mut listeners) = cx.scene.resources.get_mut::<EventListeners>()
                 && let Some(listener) = listeners.find(node, id)
             {
                 listener.handler.get_or_insert(handler);
@@ -199,9 +201,14 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    use rpixi_core::interface::{FrameInput, NodeKind};
+    use rpixi_core::interface::{
+        FrameInput, NodeKind, RenderOptions, RenderTarget, TextureDescriptor,
+    };
+    use rpixi_render::registry::ManualClock;
 
     use super::*;
+    use crate::app::App;
+    use crate::app::testing::TestRenderer;
 
     #[derive(Clone, Default)]
     struct Log(Rc<RefCell<Vec<&'static str>>>);
@@ -222,121 +229,145 @@ mod tests {
         once: false,
     };
 
-    fn scene() -> (Scene, NodeId, Log) {
-        let mut scene = Scene::new();
-        let node = scene.create(NodeKind::Container);
-        (scene, node, Log::default())
+    fn with_node(test: impl FnOnce(&mut Context<'_>, NodeId, Log)) {
+        let mut app = App::with_renderer(TestRenderer::new(), Rc::new(ManualClock::default()));
+        app.with(|cx| {
+            let node = cx.scene.create(NodeKind::Container);
+            test(cx, node, Log::default());
+        });
     }
 
-    fn listen(scene: &mut Scene, node: NodeId, handler: EventHandler) -> ListenerId {
+    fn listen(cx: &mut Context<'_>, node: NodeId, handler: EventHandler) -> ListenerId {
         let options = ListenerOptions::default();
-        scene.on(node, EventType::Click, options, handler).unwrap()
+        let id = cx.scene.on(node, EventType::Click, options, handler);
+        id.unwrap()
     }
 
-    fn click(scene: &mut Scene, node: NodeId, phase: EventPhase) -> FederatedEvent {
+    fn click(cx: &mut Context<'_>, node: NodeId, phase: EventPhase) -> FederatedEvent {
         let mut event = FederatedEvent::new(EventType::Click);
         event.phase = phase;
-        notify_listeners(scene, node, &mut event);
+        notify_listeners(cx, node, &mut event);
         event
     }
 
     #[test]
     fn the_phase_decides_which_listeners_run() {
-        let (mut scene, node, log) = scene();
-        listen(&mut scene, node, log.handler("bubble"));
-        let handler = log.handler("capture");
-        scene.on(node, EventType::Click, CAPTURE, handler).unwrap();
-        let once = ListenerOptions {
-            once: true,
-            ..Default::default()
-        };
-        let handler = log.handler("once");
-        scene.on(node, EventType::Click, once, handler).unwrap();
-        let handler = log.handler("tap");
-        scene.on(node, EventType::Tap, once, handler).unwrap();
+        with_node(|cx, node, log| {
+            listen(cx, node, log.handler("bubble"));
+            let handler = log.handler("capture");
+            let id = cx.scene.on(node, EventType::Click, CAPTURE, handler);
+            id.unwrap();
+            let once = ListenerOptions {
+                once: true,
+                ..Default::default()
+            };
+            let handler = log.handler("once");
+            cx.scene.on(node, EventType::Click, once, handler).unwrap();
+            let handler = log.handler("tap");
+            cx.scene.on(node, EventType::Tap, once, handler).unwrap();
 
-        click(&mut scene, node, EventPhase::Capturing);
-        assert_eq!(log.take(), ["capture"]);
-        click(&mut scene, node, EventPhase::AtTarget);
-        assert_eq!(log.take(), ["capture", "bubble", "once"]);
-        click(&mut scene, node, EventPhase::Bubbling);
-        assert_eq!(log.take(), ["bubble"]);
-        click(&mut scene, node, EventPhase::None);
-        assert_eq!(log.take(), [""; 0]);
+            click(cx, node, EventPhase::Capturing);
+            assert_eq!(log.take(), ["capture"]);
+            click(cx, node, EventPhase::AtTarget);
+            assert_eq!(log.take(), ["capture", "bubble", "once"]);
+            click(cx, node, EventPhase::Bubbling);
+            assert_eq!(log.take(), ["bubble"]);
+            click(cx, node, EventPhase::None);
+            assert_eq!(log.take(), [""; 0]);
+        });
     }
 
     #[test]
     fn changes_during_an_event_are_not_lost() {
-        let (mut scene, node, log) = scene();
-        let removed = Rc::new(RefCell::new(None));
-        let (to_remove, new) = (removed.clone(), log.clone());
-        let first = Rc::new(RefCell::new(None));
-        let this = first.clone();
-        let id = listen(
-            &mut scene,
-            node,
-            Box::new(move |scene, event| {
-                let node = event.current_target.unwrap();
-                assert!(scene.off(node, to_remove.borrow_mut().take().unwrap()));
-                listen(scene, node, new.handler("added"));
-                let this = this.borrow_mut().take().unwrap();
-                assert!(scene.replace_handler(node, this, new.handler("replaced")));
-                // The same event again does not call this handler again.
-                click(scene, node, EventPhase::Bubbling);
-            }),
-        );
-        *first.borrow_mut() = Some(id);
-        *removed.borrow_mut() = Some(listen(&mut scene, node, log.handler("removed")));
-        listen(&mut scene, node, log.handler("last"));
+        with_node(|cx, node, log| {
+            let removed = Rc::new(RefCell::new(None));
+            let (to_remove, new) = (removed.clone(), log.clone());
+            let first = Rc::new(RefCell::new(None));
+            let this = first.clone();
+            let id = listen(
+                cx,
+                node,
+                Box::new(move |cx, event| {
+                    let node = event.current_target.unwrap();
+                    assert!(cx.scene.off(node, to_remove.borrow_mut().take().unwrap()));
+                    listen(cx, node, new.handler("added"));
+                    let this = this.borrow_mut().take().unwrap();
+                    let handler = new.handler("replaced");
+                    assert!(cx.scene.replace_handler(node, this, handler));
+                    // The same event again does not call this handler again.
+                    click(cx, node, EventPhase::Bubbling);
+                }),
+            );
+            *first.borrow_mut() = Some(id);
+            *removed.borrow_mut() = Some(listen(cx, node, log.handler("removed")));
+            listen(cx, node, log.handler("last"));
 
-        click(&mut scene, node, EventPhase::Bubbling);
-        // The inner event already sees the replaced and the added one, the outer event does not.
-        assert_eq!(log.take(), ["replaced", "last", "added", "last"]);
-        click(&mut scene, node, EventPhase::Bubbling);
-        assert_eq!(log.take(), ["replaced", "last", "added"]);
+            click(cx, node, EventPhase::Bubbling);
+            // The inner event already sees the replaced and the added one, the outer event does not.
+            assert_eq!(log.take(), ["replaced", "last", "added", "last"]);
+            click(cx, node, EventPhase::Bubbling);
+            assert_eq!(log.take(), ["replaced", "last", "added"]);
+        });
     }
 
     #[test]
     fn a_handler_can_delete_its_node() {
-        let (mut scene, node, log) = scene();
-        let handler: EventHandler = Box::new(|scene, event| {
-            scene.destroy(event.current_target.unwrap()).unwrap();
-        });
-        listen(&mut scene, node, handler);
-        listen(&mut scene, node, log.handler("second"));
-        click(&mut scene, node, EventPhase::Bubbling);
-        assert_eq!(log.take(), [""; 0]);
-        let handler = log.handler("");
-        let result = scene.on(node, EventType::Click, CAPTURE, handler);
-        assert_eq!(result, Err(SceneError::UnknownNode(node)));
+        with_node(|cx, node, log| {
+            let handler: EventHandler = Box::new(|cx, event| {
+                cx.scene.destroy(event.current_target.unwrap()).unwrap();
+            });
+            listen(cx, node, handler);
+            listen(cx, node, log.handler("second"));
+            click(cx, node, EventPhase::Bubbling);
+            assert_eq!(log.take(), [""; 0]);
+            let handler = log.handler("");
+            let result = cx.scene.on(node, EventType::Click, CAPTURE, handler);
+            assert_eq!(result, Err(SceneError::UnknownNode(node)));
 
-        // The next frame forgets its listeners.
-        let root = scene.create(NodeKind::Container);
-        scene.update(&FrameInput {
-            root,
-            resolution: 1.0,
-            delta_ms: 0.0,
+            // The next frame forgets its listeners.
+            cx.scene.update(&FrameInput {
+                root: cx.app.stage(),
+                resolution: 1.0,
+                delta_ms: 0.0,
+            });
+            let listeners = cx.scene.resources.get::<EventListeners>().unwrap();
+            assert!(!listeners.has_listeners(node, EventType::Click));
         });
-        let listeners = scene.resources.get::<EventListeners>().unwrap();
-        assert!(!listeners.has_listeners(node, EventType::Click));
     }
 
     #[test]
     fn stopping_at_once_skips_the_other_listeners() {
-        let (mut scene, node, log) = scene();
-        listen(
-            &mut scene,
-            node,
-            Box::new(|_, event| event.stop_propagation()),
-        );
-        listen(
-            &mut scene,
-            node,
-            Box::new(|_, event| event.stop_immediate_propagation()),
-        );
-        listen(&mut scene, node, log.handler("skipped"));
-        let event = click(&mut scene, node, EventPhase::Bubbling);
-        assert!(event.propagation_stopped() && !event.default_prevented());
-        assert_eq!(log.take(), [""; 0]);
+        with_node(|cx, node, log| {
+            let stop: EventHandler = Box::new(|_, event| event.stop_propagation());
+            listen(cx, node, stop);
+            let stop: EventHandler = Box::new(|_, event| event.stop_immediate_propagation());
+            listen(cx, node, stop);
+            listen(cx, node, log.handler("skipped"));
+            let event = click(cx, node, EventPhase::Bubbling);
+            assert!(event.propagation_stopped() && !event.default_prevented());
+            assert_eq!(log.take(), [""; 0]);
+        });
+    }
+
+    #[test]
+    fn a_handler_can_draw_its_own_node() {
+        with_node(|cx, node, _| {
+            let descriptor = TextureDescriptor::new(8, 8);
+            let target = cx.scene.textures.create_target(descriptor).unwrap();
+            listen(
+                cx,
+                node,
+                Box::new(move |cx, event| {
+                    let options = RenderOptions {
+                        target: RenderTarget::texture(target),
+                        ..RenderOptions::default()
+                    };
+                    let node = event.current_target.unwrap();
+                    cx.render(node, &options).unwrap();
+                }),
+            );
+            click(cx, node, EventPhase::AtTarget);
+            assert!(cx.scene.render_group(node).is_some());
+        });
     }
 }
