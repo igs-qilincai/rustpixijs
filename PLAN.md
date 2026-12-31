@@ -1,6 +1,6 @@
 # rpixi：以 Rust 重寫 PixiJS 的實作計畫
 
-狀態：v15 草案（demo 盤點結果），待複核
+狀態：v15，已通過子代理複核（2026-12-31）
 基準版本：PixiJS 8.24.0（tag `v8.24.0`，MIT）
 工具鏈：Rust 1.101.0，targets `aarch64-apple-darwin`、`wasm32-unknown-unknown`
 鎖定版本：wgpu 31.0.1、winit 0.30.13（不用 0.31 beta）、accesskit_winit 0.34.3、cosmic-text 0.19.0、earcut 0.4.13
@@ -82,7 +82,7 @@ examples/             桌面與 Web 共用範例
 5. **Shader**：只寫 WGSL，須在 WebGL2 限制內可用：每批最多 16 張貼圖、每張貼圖只搭配一個 sampler、無 storage buffer、無 compute。Chrome WebGPU 不會強制套用較低的 limits，所以是否符合只能由 Metal 或 WebGL2 的測試證明。
 6. **Batcher**：頂點格式必須可自訂。graphics-smooth 與 Spine 雙色染色都需要額外屬性。
 7. **向量圖形**：移植 Pixi 自己的路徑建構、線條與 fill 演算法，三角化用 `earcut` crate。不用 lyon。漸層貼圖自行產生，上游是用 Canvas 2D。
-8. **文字**：`cosmic-text` 只負責單行塑形與 bidi；斷行、字距、對齊、行高依 Pixi 規則自行實作。預設換行模式與 Pixi 相同，另提供適合中文的 Unicode 模式，中文範例使用後者。自建 glyph atlas，使用中的項目不移動或以版本號通知；繼承 alpha 小於 1 或非 normal 混色，且有描邊、陰影或字形重疊時，改用整塊合成的貼圖；漸層、pattern、模糊陰影與套用 filter 的文字也是。字型一律由資源載入，不內嵌進 WASM，執行時不支援 WOFF 與 WOFF2。字型家族名稱比對不分大小寫，與 CSS 相同。BitmapText 與完整文字以 Cargo feature 分開。測試使用固定字型檔。
+8. **文字**：`cosmic-text` 只負責單行塑形與 bidi；斷行、字距、對齊、行高依 Pixi 規則自行實作。預設換行模式與 Pixi 相同，另提供適合中文的 Unicode 模式，中文範例使用後者。自建 glyph atlas，使用中的項目不移動或以版本號通知；繼承 alpha 小於 1 或非 normal 混色，且有描邊、陰影或字形重疊時，改用整塊合成的貼圖；漸層、pattern、模糊陰影與套用 filter 的文字也是。字型一律由資源載入，不內嵌進 WASM，執行時不支援 WOFF 與 WOFF2。字型家族名稱比對不分大小寫，與 CSS 相同（只限向量字型，BitmapFont 名稱照上游區分）。BitmapText 與完整文字以 Cargo feature 分開。測試使用固定字型檔。
 9. **事件**：沿用捕獲／目標／冒泡語意。handler 以 id 登記，簽名為 `FnMut(&mut Context<'_>, &mut FederatedEvent)`，呼叫期間取出再放回；ticker callback 取得同樣的 context。context 提供 `&mut Scene`、畫面尺寸、ticker 啟停，以及：
    - 同步 render：對指定節點執行一次完整的 `Scene::update`（`delta_ms` 為 0，解析度取目標貼圖的），再呼叫 `Renderer::render`。與上游相同，該節點會成為 RenderGroup，子樹的 `onRender` 也會執行。報告中的錯誤、計數與 `needs_frame` 併入下一個畫面幀。畫面幀一律重新 `update` 主根後才繪製。
    - 非同步工作（擷取、資源載入）：由應用層持有並推進，完成時以新的 context 回呼，等待期間照常更新與繪製。
@@ -193,9 +193,9 @@ rpixi 端放在 `examples/demos/**`，每個 demo 一個模組，同一份程式
 
 pixi-filters 6.1.5 的 `KawaseBlurFilter` 在同一幀的多趟模糊之間重複改寫同一個 uniform，WebGPU 每一趟都只用到最後一個值，因此 `DropShadowFilter` 的陰影比 WebGL 窄。受影響的有 16 個 demo：上述 11 個，以及 `gsap_animation_basic`、`_confetti`、`_keyframe`、`_timeline` 與 `gsap_physics`：
 - PixiJS 端不修正，照原樣執行。R-GPU 與 R-N 改與 P-GL 比對畫面。各趟的工作量不變，所以 P-GPU 與 R-GPU 的性能照常計入 WebGPU 的統計。
-- 以測試證明差異只來自這一點：只在該測試中讓每一趟使用各自的 uniform，修正後的 P-GPU 須與 P-GL 通過比對門檻。這個修正不用於截圖比對與性能測試。
+- 以測試證明差異只來自這一點：16 個 demo 逐一驗證，只在該測試中讓每一趟使用各自的 uniform，修正後的 P-GPU 須與 P-GL 通過比對門檻。這個修正不用於截圖比對與性能測試。
 - rpixi 移植 `DropShadowFilter` 時，每一趟使用各自的 uniform。
-- 報告註明這項差異，以及錯誤在 pixi-filters，不在 PixiJS 引擎。
+- 報告註明這項差異與原因：PixiJS 在 WebGPU 對同一個 UniformGroup 每幀只保留最後一個值，內建的 `BlurFilter` 已自行避開，pixi-filters 6.1.5 沒有配合。
 
 除上述修正外，PixiJS 端逐字執行上游原始檔，只在外層（`tests/demos/**`）接管下列項目：
 - `pixi.js` 匯出的 `Application`：覆寫 `preference`，並供放大時共用 renderer。
@@ -383,7 +383,7 @@ W1 (c) 的結論：選用 `spine2d` =0.7.1。以官方 4.3 素材比對 1,091 �
 - 前置：該格已通過畫面比對。未通過者退回修正後再量，不得以「不計」結案。
 - 「原樣」負載：內容與參數不變，量 CPU 幀時間與 draw call 數。
 - 「放大」負載：另加量吞吐量，總結以此為準。外層的 `Application` 讓 N 份 demo 共用 renderer 與時鐘，每份有自己的 stage 與相同的 `app.screen`，排格用的變換加在 stage 外層的節點；排成 √N×√N 格，每份縮為 1/√N，總像素大致不變。rpixi 端用相同排法，輸入只送第 1 份。
-- N 取 1、4、16、64、256 中第一個讓 P-GL 吞吐量達到每幀 4 ms 的值，五組相同。到 256 仍不足就用 256。PixiJS 任一後端在該級記憶體不足、報錯、頁面當掉或 3 分鐘內跑不完，就退回前一級，並在 `benchmarks/DEMOS.md` 註明原因；rpixi 端失敗則是缺陷，須修正，不得以此退回。
+- N 取 1、4、16、64、256 中第一個讓 P-GL 吞吐量達到每幀 4 ms 的值，五組相同；到 256 仍不足就用 256。PixiJS 任一後端在該級記憶體不足、報錯、頁面當掉，或一次量測（含暖機）超過 3 分鐘，就逐級退回，直到兩個後端都能跑完。N 只依 PixiJS 的結果決定，在量 rpixi 之前寫入 `tests/demos.toml`，之後不改。退回的原因，以及退回後未達 4 ms 者，都在 `benchmarks/DEMOS.md` 註明，不得據此推論 rpixi 較快。rpixi 在選定的 N 記憶體不足、報錯或當掉是缺陷，須修正，不得以此退回；若只是較慢，則量到跑完並照實記錄。
 - 不適合複製者（DOM、影片、全螢幕 shader）改為放大畫布，方式記在 `tests/demos.toml`。
 - 步數固定：第 1–300 步暖機，量第 301–600 步，五組相同，不套用下方的穩定條件。動畫較早結束者另訂區間，五組仍相同。
 - 重複 3 次，每次重新載入頁面，各組交錯。只有「放大」的兩組 Web 對照在差距 5%–15% 或範圍重疊時加測 5 次，以這 5 次為準；仍重疊就記為「無明顯差異」。
