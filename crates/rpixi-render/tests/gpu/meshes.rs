@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use rpixi_core::interface::{
-    Attribute, BlendMode, Buffer, BufferUsage, Custom, ElementKey, Geometry, NodeSlot, Payload,
+    Attribute, BlendMode, Buffer, BufferUsage, Custom, ElementKey, Geometry, NodeId, Payload,
     PipeId, RenderError, Shader, ShaderResource, ShaderSource, State, StepMode, Topology,
     UniformGroup, UniformValue, VertexFormat,
 };
@@ -48,7 +48,7 @@ impl Mesh {
 }
 
 #[derive(Default)]
-struct MeshPipe(HashMap<(NodeSlot, ElementKey), PreparedShader>);
+struct MeshPipe(HashMap<(NodeId, ElementKey), PreparedShader>);
 
 impl CustomPipe for MeshPipe {
     fn uses_depth(&self, custom: &Custom) -> bool {
@@ -83,7 +83,7 @@ impl CustomPipe for MeshPipe {
             ..ShaderCall::new(&mesh.shader, &mesh.geometry)
         };
         if let Some(prepared) = ctx.prepare_item(&call, item, target)? {
-            self.0.insert((item.custom.slot, item.custom.key), prepared);
+            self.0.insert((item.node.node, item.custom.key), prepared);
         }
         Ok(())
     }
@@ -95,7 +95,7 @@ impl CustomPipe for MeshPipe {
         item: &CustomItem<'_>,
         _: &TargetInfo,
     ) -> Result<(), RenderError> {
-        if let Some(prepared) = self.0.get(&(item.custom.slot, item.custom.key)) {
+        if let Some(prepared) = self.0.get(&(item.node.node, item.custom.key)) {
             prepared.draw(pass, ctx.stats);
         }
         Ok(())

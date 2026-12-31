@@ -500,7 +500,7 @@ impl Plan {
                 let (Some(custom), Some(node)) = (custom, node) else {
                     return Ok(());
                 };
-                let mut transform = walk.transform;
+                let mut transform = walk.content_transform();
                 transform.append(&node.transform);
                 let (tint, alpha) = walk.colors();
                 let multiply = |a: u8, b: u8| (u16::from(a) * u16::from(b) / 255) as u8;

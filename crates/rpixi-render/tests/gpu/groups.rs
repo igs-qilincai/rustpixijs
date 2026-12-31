@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use rpixi_core::bounds::Bounds;
 use rpixi_core::interface::{
-    BlendMode, CacheOptions, CaptureOptions, NodeState, RenderFrame, RenderGroup, Renderer,
-    Revision, ScaleMode, SectionKind,
+    BlendMode, CacheOptions, CaptureOptions, ContractError, ElementKey, InstructionWriter,
+    NodeState, Payload, RenderFrame, RenderGroup, Renderer, Revision, ScaleMode, SectionKind,
 };
 use rpixi_core::math::Matrix;
 use rpixi_core::shapes::Rectangle;
@@ -14,6 +14,7 @@ use rpixi_render::wgpu::Backends;
 use rpixi_render::{GenerateTextureOptions, RendererOptions};
 
 use crate::harness::*;
+use crate::meshes;
 
 const RED_COLOR: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
 const GREEN_COLOR: [f32; 4] = [0.0, 1.0, 0.0, 1.0];
@@ -126,6 +127,18 @@ async fn cached_groups_are_textures(backend: Backends) {
     assert!(stage.renderer.stats().live_textures < textures);
 }
 
+/// A pixel drawn by a pipe.
+fn red_mesh(writer: &mut InstructionWriter, x: f32) -> Result<(), ContractError> {
+    let source = meshes::source(meshes::PLAIN);
+    let mesh = meshes::flat(&source, [x, 0.0, 1.0, 1.0], 0.0, &[0.0, 0.0], RED_COLOR);
+    writer.custom(
+        ElementKey(100),
+        meshes::ID,
+        BlendMode::Normal,
+        Payload::new(mesh),
+    )
+}
+
 /// Transforms outside of a cached group move its texture, not what is in it.
 async fn cached_groups_can_contain_others(backend: Backends) {
     let mut stage = Stage::new(backend).await;
@@ -174,6 +187,34 @@ async fn cached_groups_can_contain_others(backend: Backends) {
     again(&mut stage);
     stage.root().transform = at(2.0, 0.0);
     assert_eq!(rows(&stage.capture(5, 1).await), ["..GRB"]);
+}
+
+async fn customs_in_cached_groups_move_with_the_texture(backend: Backends) {
+    let mut stage = meshes::stage(backend).await;
+    let nodes = [(); 2].map(|()| stage.builder.node());
+    let group = stage.builder.groups.insert(RenderGroup {
+        cache: Some(CacheOptions {
+            scale_mode: ScaleMode::Nearest,
+            ..CacheOptions::default()
+        }),
+        bounds: Bounds::new(0.0, 0.0, 2.0, 1.0),
+        transform: at(2.0, 0.0),
+        ..RenderGroup::default()
+    });
+    stage.write_group(group, |writer| {
+        draw(
+            writer,
+            nodes[0],
+            &[colored(0, [0.0, 0.0, 1.0, 1.0], GREEN_COLOR)],
+        )?;
+        red_mesh(writer, 1.0)
+    });
+    stage.write(|writer| {
+        writer.begin_node(nodes[1]);
+        writer.group(group);
+        Ok(())
+    });
+    assert_eq!(rows(&stage.capture(5, 1).await), ["..GR."]);
 }
 
 async fn isolated_sections_are_drawn_as_one(backend: Backends) {
@@ -460,6 +501,7 @@ on_all_backends!(
     groups_have_their_own_transform_and_color,
     cached_groups_are_textures,
     cached_groups_can_contain_others,
+    customs_in_cached_groups_move_with_the_texture,
     isolated_sections_are_drawn_as_one,
     groups_are_kept_while_they_exist,
     regions_become_textures,
