@@ -1,6 +1,6 @@
 # rpixi：以 Rust 重寫 PixiJS 的實作計畫
 
-狀態：v13 草案（demo 盤點後補缺口），待複核
+狀態：v13，已通過子代理複核（2026-12-31）
 基準版本：PixiJS 8.24.0（tag `v8.24.0`，MIT）
 工具鏈：Rust 1.101.0，targets `aarch64-apple-darwin`、`wasm32-unknown-unknown`
 鎖定版本：wgpu 31.0.1、winit 0.30.13（不用 0.31 beta）、accesskit_winit 0.34.3、cosmic-text 0.19.0、earcut 0.4.13
@@ -228,7 +228,7 @@ PixiJS 端逐字執行上游原始檔，只在外層（`tests/demos/**`）接管
 - 每條工作線由實作子代理完成，再由另一個子代理獨立複核；未過則退回修正。
 - git：`main` 只放通過複核的內容，每條工作線用獨立分支與 git worktree。只推送 `main`，規則見 6.2。
 - 上游原始碼與基準圖只作參考與測試資料，移植的檔案保留 MIT 版權聲明。上游檔案若註明改寫自其他專案，移植者要查明原授權並加入 `THIRD_PARTY_NOTICES.md`；查不到或與 MIT 不相容者，依數學定義自行重寫，不逐行移植。複核者逐檔檢查。
-- 預設照上游行為。確定是上游錯誤且修正不影響畫面基準時，可由主 session 核可後修正，並記錄在 `docs/DEVIATIONS.md`。已核可：(1) `getFastGlobalBounds` 對巢狀 render group 重複套用變換；(2) 擷取畫面時三個後端一律回傳未預乘的 RGBA（上游 WebGL 的 `getPixels` 不做反預乘），來源本來就未預乘的貼圖不再除一次。(2) 由 W2 (b) 實作時補入該文件。(3) `onRender` 階段才首次掛上的回呼，一律從下一幀開始執行；(4) 派發途中被移除的 listener 不再執行，執行中的 handler 與 `onRender` 不會被遞迴呼叫。(3)、(4) 不是上游錯誤，而是上游行為不一致或與 DOM 不同，經個別核可。
+- 預設照上游行為。確定是上游錯誤且修正不影響畫面基準時，可由主 session 核可後修正，並記錄在 `docs/DEVIATIONS.md`。已核可：(1) `getFastGlobalBounds` 對巢狀 render group 重複套用變換；(2) 擷取畫面時三個後端一律回傳未預乘的 RGBA（上游 WebGL 的 `getPixels` 不做反預乘），來源本來就未預乘的貼圖不再除一次。(2) 由 W2 (b) 實作時補入該文件。(3) `onRender` 階段才首次掛上的回呼，一律從下一幀開始執行；(4) 派發途中被移除的 listener 不再執行，執行中的 handler 與 `onRender` 不會被遞迴呼叫。(5) `onRender` 拿不到 renderer，在其中呼叫 `Scene::update` 會回報錯誤。(3) 至 (5) 不是上游錯誤，而是上游行為不一致或與 DOM 不同，經個別核可。
 
 已知要處理的間接來源：
 
@@ -273,7 +273,7 @@ W1.5 凍結的介面：`NodeId`／`NodeKind`／`View`、InstructionSet 與元素
 
 凍結分兩級。W2 會用到的型別必須有可編譯的定義與契約測試。事件簽名，以及 filter、Shader、UniformGroup、Geometry、State 的描述先定簽名，W3 開工前可依 W2 的結果修正一次，由 W2.5 執行。`Renderer::capture` 例外，由 W2 (b) 現在修改，範圍限 `interface/renderer.rs`、`testing/recorder.rs` 與對應的契約測試：回傳 `LocalFuture<'static, …>`；返回前完成編碼與 submit，內容以呼叫當下為準；等待期間 renderer 可照常使用；裝置遺失或 renderer 銷毀時回傳錯誤。
 
-共用型別集中在 `rpixi-core/src/interface/**`，W2 各線只能使用，不得修改。W1.5 (b) 另提供記錄指令的假 renderer 與手工建立 InstructionSet 的工具：W2 的 (a)、(c) 用前者測試，(b) 用後者測試，(d) 直接對貼圖庫測試。這些工具放在 `rpixi-core/src/interface/**`，不另設 Cargo feature。比對工具的 `Engine` 改接正式場景圖，由 W2.5 完成。
+共用型別集中在 `rpixi-core/src/interface/**`，W2 各線只能使用，不得修改；W2 (a) 另可在 `interface/error.rs` 新增「`onRender` 中呼叫 `Scene::update`」的錯誤項。W1.5 (b) 另提供記錄指令的假 renderer 與手工建立 InstructionSet 的工具：W2 的 (a)、(c) 用前者測試，(b) 用後者測試，(d) 直接對貼圖庫測試。這些工具放在 `rpixi-core/src/interface/**`，不另設 Cargo feature。比對工具的 `Engine` 改接正式場景圖，由 W2.5 完成。
 
 W1.5 (b) 的完成條件：
 - 逐項對照 `rpixi-spine/EVALUATION.md` 與 `rpixi-text/EVALUATION.md` 列出的介面需求，標明由哪個介面滿足，或不採用的理由。
