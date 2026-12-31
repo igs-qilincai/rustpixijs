@@ -347,14 +347,11 @@ impl Scene {
                 && scale != old
             {
                 node.set_scale(scale);
-                let is_clean =
-                    node.has(Flags::ENTERED) && !node.flags.intersects(Flags::DIRTY | Flags::OWNER);
-                if in_frame && is_clean {
+                if in_frame {
+                    // Those who measured it heard of it in `view_mut`.
                     node.flags.insert(Flags::DIRTY);
-                    let (space, depth, parent) = (node.space, node.depth, node.parent);
-                    self.work = true;
+                    let (space, depth) = (node.space, node.depth);
                     self.refresh_dirty(id, space, depth);
-                    self.bounds_changed(parent);
                 } else {
                     self.moved(id);
                 }

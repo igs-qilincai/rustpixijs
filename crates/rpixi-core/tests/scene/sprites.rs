@@ -434,6 +434,25 @@ fn a_sprite_sees_what_a_view_before_it_did_to_its_texture() {
     }
 }
 
+/// Until the next frame.
+#[test]
+fn a_new_size_does_not_change_what_was_drawn() {
+    let mut world = World::new();
+    let [root, other] = world.containers();
+    let textures = [10, 20].map(|size| world.texture(size, size));
+    let node = world.create(Sprite::new(textures[0].clone()));
+    world.add(root, [node, other]);
+    world.set_width(node, 40.0).unwrap();
+    world.frame(root);
+    sprite(&mut world, node).set_texture(textures[1].clone());
+    // This looks for sprites that need another scale.
+    world.set_transform(other, Matrix::IDENTITY).unwrap();
+    assert_eq!(world.scale(node), Point::new(2.0, 1.0));
+    assert_eq!(world.drawn_transform(node).unwrap().a, 4.0);
+    world.frame(root);
+    assert_eq!(world.drawn_transform(node).unwrap().a, 2.0);
+}
+
 /// Even if the sprite changed first.
 #[test]
 fn a_sprite_sees_what_the_view_around_it_did_to_its_texture() {

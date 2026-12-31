@@ -369,13 +369,11 @@ impl Scene {
         let Some(node) = self.nodes.get_mut(id) else {
             return true;
         };
-        let has_instructions = |space: &Space| space.active && !space.outdated;
         if !matches!(node.kind, NodeKind::Sprite(_))
             // Those around it have to run before it.
             || self.nests_views
             // New instructions contain it anyway.
             || !self.restructured.is_empty()
-            || !self.spaces.get(node.space).is_some_and(has_instructions)
         {
             return false;
         }
