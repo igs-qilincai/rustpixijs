@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // Entry point of the visual harness; see README.md.
 
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { captureInChrome } from './driver/scenes.mjs';
+import { captureInChrome, serveScenes } from './driver/scenes.mjs';
 import { HARNESS, ROOT, findWasmBindgen, run, runOrThrow } from './driver/tools.mjs';
 
 const USAGE = `usage: node tests/visual/run.mjs <command> [options]
@@ -59,9 +59,8 @@ const repeat = (name, values) => values.flatMap((value) => [name, value]);
 async function runScenes(options) {
     const { suite, backends, scenes = [], out, fault, timeout, release, builds, quiet } = options;
     const native = builds?.native ?? (await buildNative(release));
-    await rm(out, { recursive: true, force: true });
-    await mkdir(out, { recursive: true });
     const selection = ['--suite', suite, '--out', out, ...repeat('--scene', scenes)];
+    await runOrThrow(native, ['clear', ...selection]);
     const faults = fault ? ['--fault', fault] : [];
 
     if (backends.includes('metal')) {
@@ -128,20 +127,21 @@ async function selftest({ timeout }) {
         }
 
         const faults = {
-            blank: /single color|guard/,
-            shift: /pixels differ|guard/,
-            recolor: /pixels differ|guard/,
+            blank: /single color|control picture/,
+            shift: /pixels differ|pixels are off/,
+            recolor: /pixels differ|pixels are off/,
             resize: /^size is/,
             error: /injected error/,
             panic: /injected panic/,
             hang: /no result after/,
+            spin: /no result after/,
             fallback: /was drawn with/,
         };
         // An empty picture stays empty when it is moved. Recoloring the whole output is visible.
         const unaffected = { shift: ['double-hidden'] };
         for (const [fault, reason] of Object.entries(faults)) {
             const options = { fault };
-            if (fault === 'hang') options.timeout = 1000;
+            if (fault === 'hang' || fault === 'spin') options.timeout = 1000;
             const { code, rows } = await attempt(fault, options);
             if (code !== 1) problems.push(`${fault}: exit code is ${code}, expected 1`);
             if (rows.length === 0) problems.push(`${fault}: there is no report`);
@@ -157,6 +157,20 @@ async function selftest({ timeout }) {
         const unknown = await attempt('unknown-scene', { scenes: ['no-such-scene'] });
         if (unknown.code !== NO_VERDICT) problems.push('unknown-scene: expected no verdict');
 
+        console.log('\n==> self-test: reference pictures stay hidden');
+        const server = await serveScenes(pkg);
+        const folder = 'reference/tests/visual';
+        for (const [path, status] of [
+            [`${folder}/assets/bunny.png`, 200],
+            [`${folder}/snapshots/sprite-scene-ts-webgpu.png`, 404],
+            [`${folder}/assets/%2e%2e%2fSnapshots/sprite-scene-ts-webgpu.png`, 404],
+            [`${folder}%5csnapshots%5csprite-scene-ts-webgpu.png`, 404],
+        ]) {
+            const response = await fetch(`${server.url}/${path}`);
+            if (response.status !== status) problems.push(`${path}: status ${response.status}`);
+        }
+        await server.close();
+
         console.log('\n==> self-test: Rust tests in Chrome');
         const tests = ['-p', 'rpixi-visual', '--test', 'web'];
         const working = await testInChrome([...tests, '--test', 'both']);
@@ -167,6 +181,8 @@ async function selftest({ timeout }) {
         const noticed = broken.output.match(/^test broken_\w+ \.\.\. FAIL$/gm)?.length;
         if (broken.code === 0 || noticed !== 2) problems.push('broken Rust tests were not noticed');
         else console.log('Both broken tests were noticed.');
+        const none = await testInChrome([...tests, 'no_such_test'], { capture: true });
+        if (none.code !== NO_VERDICT) problems.push('a run without any test was not noticed');
     } finally {
         await rm(directory, { recursive: true, force: true });
     }
@@ -178,7 +194,21 @@ async function selftest({ timeout }) {
     return 0;
 }
 
-function testInChrome(args, options) {
+async function testInChrome(args, options) {
+    const directory = await mkdtemp(join(tmpdir(), 'rpixi-tests-'));
+    const tally = join(directory, 'passed');
+    try {
+        const result = await cargoTest(args, { ...options, env: { RPIXI_TEST_TALLY: tally } });
+        const passed = await readFile(tally, 'utf8').catch(() => '');
+        if (result.code !== 0 || passed.split('\n').some((count) => Number(count) > 0)) return result;
+        console.error('No test ran, so there is no verdict.');
+        return { ...result, code: NO_VERDICT };
+    } finally {
+        await rm(directory, { recursive: true, force: true });
+    }
+}
+
+function cargoTest(args, options) {
     const target = 'wasm32-unknown-unknown';
     const runner = [process.execPath, join(HARNESS, 'driver/wasm-test-runner.mjs')];
     const config = `target.${target}.runner=${JSON.stringify(runner)}`;

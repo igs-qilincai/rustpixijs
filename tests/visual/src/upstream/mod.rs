@@ -6,13 +6,14 @@ mod unit_tests;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
 pub use cases::{case_names, number_property};
 pub use unit_tests::{Handling, Platform, TestFile, TestManifest};
 
-use crate::compare::accepts_blank;
+use crate::compare::accepts_empty;
 use crate::engine::Backend;
 use crate::frame::Frame;
 use crate::manifest::{Baseline, DEFAULT_MAX_DIFF, Entry, Manifest};
@@ -21,13 +22,76 @@ use crate::paths::Paths;
 /// Scenes that depend on how browsers rasterize fonts are replaced by pictures of our own (PLAN 4.1).
 const TEXT_DIRECTORIES: [&str; 3] = ["text/", "text-html/", "text-split/"];
 
-const VERSION: &str = "8.24.0";
+/// Tag v8.24.0, as in `scripts/fetch-reference.sh`.
+const COMMIT: &str = "faa85b9db4656c4cfcca7ad21a2d0049b18ff85b";
+
+/// Everything the lists and scenes read.
+const PINNED: [&str; 3] = ["src", "tests", "examples"];
+
+/// Background of the upstream tests.
+const BACKGROUND: [u8; 4] = [0x10, 0x99, 0xbb, 255];
 
 #[derive(Debug, thiserror::Error)]
 #[error("{}: {message}; run scripts/fetch-reference.sh", path.display())]
 pub struct ReferenceError {
     path: PathBuf,
     message: String,
+}
+
+/// Makes sure that the upstream checkout is the pinned commit without any change, because every verdict
+/// depends on its pictures.
+pub fn verify(paths: &Paths) -> Result<(), ReferenceError> {
+    verify_checkout(&paths.upstream(), COMMIT)
+}
+
+fn verify_checkout(root: &Path, expected: &str) -> Result<(), ReferenceError> {
+    let fail = |message: String| ReferenceError {
+        path: root.to_owned(),
+        message,
+    };
+    let git = |arguments: &[&str]| {
+        let mut command = Command::new("git");
+        // Set when git runs this as a hook; they would lead to the repository of the hook.
+        for variable in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX"] {
+            command.env_remove(variable);
+        }
+        let output = command
+            // Without the ceiling, git would accept a repository around the directory.
+            .env("GIT_CEILING_DIRECTORIES", ceiling(root))
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .arg("-C")
+            .arg(root)
+            .args(arguments)
+            .output()
+            .map_err(|error| fail(format!("cannot run git ({error})")))?;
+        if output.status.success() {
+            Ok(String::from_utf8_lossy(&output.stdout)
+                .trim_end()
+                .to_owned())
+        } else {
+            let message = String::from_utf8_lossy(&output.stderr);
+            Err(fail(format!("no usable checkout ({})", message.trim())))
+        }
+    };
+    let commit = git(&["rev-parse", "--verify", "HEAD"])?;
+    if commit != expected {
+        return Err(fail(format!("is at {commit}, expected {expected}")));
+    }
+    let status = ["status", "--porcelain", "--untracked-files=all", "--"];
+    let changes = git(&[&status[..], &PINNED[..]].concat())?;
+    if let Some(first) = changes.lines().next() {
+        return Err(fail(format!(
+            "has local changes, such as `{}`",
+            first.trim()
+        )));
+    }
+    Ok(())
+}
+
+/// The real path of the parent directory. The checkout itself may be a link.
+fn ceiling(root: &Path) -> PathBuf {
+    let real = root.canonicalize().unwrap_or_else(|_| root.to_owned());
+    real.parent().map_or(real.clone(), Path::to_owned)
 }
 
 pub struct Upstream {
@@ -45,14 +109,7 @@ impl Upstream {
             path: root.clone(),
             message,
         };
-        let package = fs::read(root.join("package.json"))
-            .map_err(|error| fail(format!("no upstream checkout ({error})")))?;
-        let package: serde_json::Value =
-            serde_json::from_slice(&package).map_err(|error| fail(error.to_string()))?;
-        if package["version"] != VERSION {
-            return Err(fail(format!("is not version {VERSION}")));
-        }
-
+        verify(paths)?;
         let io = |error: std::io::Error| fail(error.to_string());
         let mut tests = Vec::new();
         for directory in ["src", "tests"] {
@@ -126,7 +183,7 @@ impl Upstream {
             return;
         }
         for backend in Backend::ALL {
-            let snapshot = self.paths.snapshot(&entry.id, backend.upstream_suffix());
+            let snapshot = self.paths.snapshot(&entry.id, entry.reference_for(backend));
             let listed = entry.backends.contains(&backend);
             let reference = match fs::read(&snapshot) {
                 Ok(bytes) => Frame::from_png(&bytes),
@@ -146,10 +203,10 @@ impl Upstream {
             match reference {
                 Err(error) => problem(format!("the picture for {backend} is unreadable: {error}")),
                 Ok(frame) => {
-                    let background = [0x10, 0x99, 0xbb, 255];
-                    if entry.guard.is_none() && accepts_blank(&frame, entry.max_diff, background) {
+                    let hidden = accepts_empty(&frame, &entry.limits(), BACKGROUND);
+                    if hidden && entry.control_min_diff.is_none() {
                         problem(format!(
-                            "an empty picture would pass on {backend}: add a `guard`"
+                            "an empty picture would pass on {backend}: set `control_min_diff`"
                         ));
                     }
                 }
@@ -241,4 +298,69 @@ fn find_files(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn git(directory: &Path, arguments: &[&str]) -> String {
+        let identity = ["-c", "user.name=test", "-c", "user.email=test"];
+        let output = Command::new("git")
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
+            .arg("-C")
+            .arg(directory)
+            .args(identity)
+            .args([
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+            ])
+            .args(arguments)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    }
+
+    #[test]
+    fn only_accepts_the_unchanged_commit() {
+        let root = std::env::temp_dir().join(format!("rpixi-pinned-{}", std::process::id()));
+        let checkout = root.join("pixijs");
+        let picture = checkout.join("tests/visual/snapshots/sprite.png");
+        fs::create_dir_all(picture.parent().unwrap()).unwrap();
+        fs::write(&picture, "original").unwrap();
+        let problem = |commit: &str| {
+            let result = verify_checkout(&checkout, commit);
+            result
+                .map_err(|error| error.message)
+                .err()
+                .unwrap_or_default()
+        };
+        // A repository around the directory does not count.
+        git(&root, &["init", "--quiet"]);
+        assert!(problem("").starts_with("no usable checkout"));
+
+        git(&checkout, &["init", "--quiet"]);
+        git(&checkout, &["add", "."]);
+        git(&checkout, &["commit", "--quiet", "--message", "test"]);
+        let commit = git(&checkout, &["rev-parse", "HEAD"]);
+        assert_eq!(problem(&commit), "");
+        assert!(problem(COMMIT).starts_with(&format!("is at {commit}")));
+
+        fs::write(&picture, "tampered").unwrap();
+        assert!(problem(&commit).contains("sprite.png"));
+        fs::write(&picture, "original").unwrap();
+        assert_eq!(problem(&commit), "");
+        let extra = picture.with_file_name("extra.png");
+        fs::write(&extra, "").unwrap();
+        assert!(problem(&commit).contains("extra.png"));
+        fs::remove_file(&extra).unwrap();
+        fs::remove_file(&picture).unwrap();
+        assert!(problem(&commit).contains("sprite.png"));
+        fs::remove_dir_all(&root).unwrap();
+    }
 }

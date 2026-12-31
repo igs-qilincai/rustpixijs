@@ -1,10 +1,12 @@
 //! The acceptance list: which scenes exist, when they are due and what they are compared with.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use serde::Deserialize;
 
+use crate::compare::{Limits, Strict};
 use crate::engine::Backend;
+use crate::parts::Unnoticed;
 
 /// Limit of the upstream tests for scenes that do not set their own.
 pub const DEFAULT_MAX_DIFF: u32 = 100;
@@ -53,16 +55,31 @@ pub enum Baseline {
     Excluded,
 }
 
-/// An additional check for pictures that the pixel limit alone would not protect, because an empty
-/// output is within it.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase", tag = "kind", deny_unknown_fields)]
-pub enum Guard {
-    /// At most `max_diff` pixels may have a channel that is off by more than `tolerance`.
-    Strict { tolerance: u8, max_diff: u32 },
-    /// For expected pictures that are empty: the control variant of the scene has to differ from the
-    /// scene itself in at least `min_diff` pixels, which proves that the content could be drawn.
-    Control { min_diff: u32 },
+/// One of the two pictures upstream keeps for a scene.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Reference {
+    WebGpu,
+    WebGl2,
+}
+
+impl Reference {
+    /// The last part of its file name.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::WebGpu => "webgpu",
+            Self::WebGl2 => "webgl2",
+        }
+    }
+}
+
+impl From<Backend> for Reference {
+    fn from(backend: Backend) -> Self {
+        match backend {
+            Backend::Metal | Backend::WebGpu => Self::WebGpu,
+            Backend::WebGl2 => Self::WebGl2,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -77,8 +94,17 @@ pub struct Entry {
     pub needs: String,
     pub backends: Vec<Backend>,
     pub baseline: Baseline,
+    /// Backends that are compared with the upstream picture of another one.
+    #[serde(default)]
+    pub reference: BTreeMap<Backend, Reference>,
     pub max_diff: u32,
-    pub guard: Option<Guard>,
+    /// Replaces [`Strict::default_for`].
+    pub strict: Option<Strict>,
+    /// See [`Limits::control`].
+    pub control_min_diff: Option<u32>,
+    /// What the limits cannot protect in the reference pictures.
+    #[serde(default)]
+    pub unnoticed: Unnoticed,
     pub reason: Option<String>,
     pub note: Option<String>,
 }
@@ -114,6 +140,20 @@ impl Manifest {
 }
 
 impl Entry {
+    /// The upstream picture that a backend is compared with.
+    pub fn reference_for(&self, backend: Backend) -> Reference {
+        let own = self.reference.get(&backend).copied();
+        own.unwrap_or_else(|| backend.into())
+    }
+
+    pub fn limits(&self) -> Limits {
+        Limits {
+            max_diff: self.max_diff,
+            strict: self.strict.unwrap_or(Strict::default_for(self.max_diff)),
+            control: self.control_min_diff,
+        }
+    }
+
     fn check(&self, problem: &mut impl FnMut(&str)) {
         let has_reason = self.reason.as_deref().is_some_and(|r| !r.trim().is_empty());
         if self.needs.trim().is_empty() {
@@ -149,10 +189,26 @@ impl Entry {
         {
             problem("the id does not match the source");
         }
-        if let Some(Guard::Strict { max_diff, .. }) = &self.guard
-            && *max_diff > self.max_diff
+        let default = Strict::default_for(self.max_diff);
+        if let Some(strict) = self.strict
+            && (strict.tolerance > default.tolerance || strict.max_diff > default.max_diff)
+            && !has_reason
         {
-            problem("the strict guard allows more pixels than the scene itself");
+            problem("needs a `reason` for `strict` limits above the default");
+        }
+        if !self.reference.is_empty() && !has_reason {
+            problem("needs a `reason` for comparing with the picture of another backend");
+        }
+        if !self.reference.is_empty() && self.baseline != Baseline::Upstream {
+            problem("`reference` selects an upstream picture, but the scene does not use any");
+        }
+        for (backend, reference) in &self.reference {
+            if !self.backends.contains(backend) {
+                problem("`reference` names a backend the scene does not run on");
+            }
+            if *reference == Reference::from(*backend) {
+                problem("`reference` repeats the default");
+            }
         }
     }
 }
@@ -179,7 +235,7 @@ mod tests {
         backends = ["metal", "webgpu", "webgl2"]
         baseline = "upstream"
         max_diff = 100
-        guard = { kind = "strict", tolerance = 8, max_diff = 100 }
+        strict = { tolerance = 8, max_diff = 100 }
     "#;
 
     fn problems(change: impl Fn(&str) -> String) -> Vec<String> {
@@ -193,14 +249,30 @@ mod tests {
 
     #[test]
     fn rejects_inconsistent_entries() {
-        let cases: [(&str, &str, &str); 7] = [
+        let cases: [(&str, &str, &str); 11] = [
             ("id = \"graphics", "id = \"other", "does not match"),
             ("\"metal\", ", "\"webgpu\", ", "twice"),
             ("max_diff = 100\n", "max_diff = 0\n", "limit of 0"),
             ("\"upstream\"", "\"self\"", "`reason`"),
             ("\"upstream\"", "\"excluded\"", "lists backends"),
             ("needs = \"Graphics\"", "needs = \"\"", "`needs`"),
-            ("max_diff = 100 }", "max_diff = 101 }", "strict guard"),
+            ("max_diff = 100 }", "max_diff = 101 }", "above the default"),
+            ("tolerance = 8", "tolerance = 17", "above the default"),
+            (
+                "strict",
+                "reference = { webgl2 = \"webgpu\" }\nstrict",
+                "`reason`",
+            ),
+            (
+                "strict",
+                "reference = { webgpu = \"webgpu\" }\nstrict",
+                "repeats the default",
+            ),
+            (
+                "\"webgl2\"]",
+                "]\nreference = { webgl2 = \"webgpu\" }",
+                "does not run on",
+            ),
         ];
         for (from, to, expected) in cases {
             let found = problems(|text| text.replacen(from, to, 1));
@@ -223,12 +295,51 @@ mod tests {
             ("webgl2", "webgl1"),
             ("needs", "need"),
             ("strict", "loose"),
+            ("strict", "reference = { webgl2 = \"metal\" }\nstrict"),
         ] {
             assert!(
                 Manifest::parse(&VALID.replacen(from, to, 1)).is_err(),
                 "{to}"
             );
         }
+    }
+
+    #[test]
+    fn selects_the_picture_per_backend() {
+        let text = VALID.replacen(
+            "strict",
+            "reference = { webgl2 = \"webgpu\" }\nreason = \"mirrored\"\nstrict",
+            1,
+        );
+        let manifest = Manifest::parse(&text).unwrap();
+        assert_eq!(manifest.problems(), Vec::<String>::new());
+        let references = |text: &str| {
+            let manifest = Manifest::parse(text).unwrap();
+            Backend::ALL.map(|backend| manifest.scenes[0].reference_for(backend).name())
+        };
+        assert_eq!(references(VALID), ["webgpu", "webgpu", "webgl2"]);
+        assert_eq!(references(&text), ["webgpu"; 3]);
+    }
+
+    #[test]
+    fn strict_limits_follow_the_scene_unless_replaced() {
+        let plain = VALID.replacen("strict = { tolerance = 8, max_diff = 100 }", "", 1);
+        let strict = |text: &str| Manifest::parse(text).unwrap().scenes[0].limits().strict;
+        let scene = plain.replacen("max_diff = 100", "max_diff = 650", 1);
+        assert_eq!(
+            strict(&scene),
+            Strict {
+                tolerance: 16,
+                max_diff: 650
+            }
+        );
+        assert_eq!(
+            strict(VALID),
+            Strict {
+                tolerance: 8,
+                max_diff: 100
+            }
+        );
     }
 
     #[test]

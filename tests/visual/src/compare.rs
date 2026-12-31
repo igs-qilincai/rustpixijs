@@ -2,12 +2,47 @@
 
 use std::fmt;
 
+use serde::Deserialize;
+
 use crate::frame::Frame;
-use crate::manifest::Guard;
 use crate::pixelmatch::{THRESHOLD, pixelmatch};
 
-/// Channel difference from which a pixel counts as off in [`Outcome::off`].
-pub const OFF_TOLERANCE: u8 = 16;
+/// At most `max_diff` pixels may have a channel that is off by more than `tolerance`.
+///
+/// The upstream measure weighs colors by how bright they look and takes green on blue for equal, so
+/// that whole shapes could be missing. This one catches them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Strict {
+    pub tolerance: u8,
+    pub max_diff: u32,
+}
+
+impl Strict {
+    pub fn is_off(self, a: [u8; 4], b: [u8; 4]) -> bool {
+        a.iter().zip(b).any(|(a, b)| a.abs_diff(b) > self.tolerance)
+    }
+
+    /// The two pictures upstream keeps per scene stay within this, except where they contradict each
+    /// other.
+    pub const fn default_for(max_diff: u32) -> Self {
+        Self {
+            tolerance: 16,
+            max_diff,
+        }
+    }
+}
+
+/// What a picture has to fulfil.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    /// Pixels that may differ by the upstream measure.
+    pub max_diff: u32,
+    pub strict: Strict,
+    /// For expected pictures that are empty: the control variant of the scene has to differ from the
+    /// scene itself in at least this many pixels, which proves that the content could be drawn.
+    pub control: Option<u32>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Failure {
@@ -21,8 +56,8 @@ pub enum Failure {
         different: usize,
         limit: u32,
     },
-    Guard {
-        different: usize,
+    Strict {
+        off: usize,
         limit: u32,
         tolerance: u8,
     },
@@ -46,22 +81,22 @@ impl fmt::Display for Failure {
             Self::TooDifferent { different, limit } => {
                 write!(f, "{different} pixels differ, at most {limit} are allowed")
             }
-            Self::Guard {
-                different,
+            Self::Strict {
+                off,
                 limit,
                 tolerance,
             } => write!(
                 f,
-                "guard: {different} pixels are off by more than {tolerance} levels, at most {limit} are allowed"
+                "{off} pixels are off by more than {tolerance} levels, at most {limit} are allowed"
             ),
             Self::Control {
                 different,
                 required,
             } => write!(
                 f,
-                "guard: the control picture differs in {different} pixels, at least {required} are required"
+                "the control picture differs in {different} pixels, at least {required} are required"
             ),
-            Self::ControlMissing => f.write_str("guard: there is no control picture"),
+            Self::ControlMissing => f.write_str("there is no control picture"),
         }
     }
 }
@@ -72,20 +107,19 @@ pub struct Outcome {
     pub different: Option<usize>,
     /// Pixels that differ, but were taken for anti-aliasing.
     pub antialiased: usize,
-    /// Pixels with a channel that is off by more than [`OFF_TOLERANCE`]. The upstream measure is
-    /// lenient (it accepts green on blue in `graphics-roundrect`), so this is reported as a hint.
+    /// Pixels that [`Strict`] counts.
     pub off: usize,
     pub failures: Vec<Failure>,
+    /// The picture pixelmatch draws, with the pixels only [`Strict`] objects to in magenta.
     pub diff: Option<Frame>,
 }
 
 /// Compares a picture with its reference. `control` is the picture of the control variant, which
-/// only scenes with [`Guard::Control`] have.
+/// only scenes with [`Limits::control`] have.
 pub fn compare(
     expected: &Frame,
     actual: &Frame,
-    max_diff: u32,
-    guard: Option<&Guard>,
+    limits: &Limits,
     control: Option<&Frame>,
 ) -> Outcome {
     let comparison = match pixelmatch(expected, actual, THRESHOLD) {
@@ -108,69 +142,67 @@ pub fn compare(
     if actual.is_uniform() && !expected.is_uniform() {
         failures.push(Failure::Blank);
     }
-    if comparison.different > max_diff as usize {
+    if comparison.different > limits.max_diff as usize {
         failures.push(Failure::TooDifferent {
             different: comparison.different,
-            limit: max_diff,
+            limit: limits.max_diff,
         });
     }
-    failures.extend(guard.and_then(|guard| check_guard(guard, expected, actual, control)));
+    let strict = limits.strict;
+    let pixels = expected.pixels().zip(actual.pixels());
+    let off: Vec<_> = pixels.map(|(a, b)| strict.is_off(a, b)).collect();
+    let off_count = off.iter().filter(|off| **off).count();
+    if off_count > strict.max_diff as usize {
+        failures.push(Failure::Strict {
+            off: off_count,
+            limit: strict.max_diff,
+            tolerance: strict.tolerance,
+        });
+    }
+    failures.extend(
+        limits
+            .control
+            .and_then(|required| check_control(required, actual, control)),
+    );
 
+    let mut off = off.into_iter();
+    let diff = comparison.diff.map(|_, _, color| {
+        let only_strict = off.next() == Some(true) && color != [255, 0, 0, 255];
+        if only_strict {
+            [255, 0, 255, 255]
+        } else {
+            color
+        }
+    });
     Outcome {
         different: Some(comparison.different),
         antialiased: comparison.antialiased,
-        off: count_off(expected, actual, OFF_TOLERANCE),
+        off: off_count,
         failures,
-        diff: Some(comparison.diff),
+        diff: Some(diff),
     }
 }
 
-fn check_guard(
-    guard: &Guard,
-    expected: &Frame,
-    actual: &Frame,
-    control: Option<&Frame>,
-) -> Option<Failure> {
-    match *guard {
-        Guard::Strict {
-            tolerance,
-            max_diff,
-        } => {
-            let different = count_off(expected, actual, tolerance);
-            (different > max_diff as usize).then_some(Failure::Guard {
-                different,
-                limit: max_diff,
-                tolerance,
-            })
-        }
-        Guard::Control { min_diff } => {
-            let Some(control) = control else {
-                return Some(Failure::ControlMissing);
-            };
-            // A control of another size is as useless as an empty one.
-            let different = pixelmatch(control, actual, THRESHOLD).map_or(0, |c| c.different);
-            (different < min_diff as usize).then_some(Failure::Control {
-                different,
-                required: min_diff,
-            })
-        }
-    }
+fn check_control(required: u32, actual: &Frame, control: Option<&Frame>) -> Option<Failure> {
+    let Some(control) = control else {
+        return Some(Failure::ControlMissing);
+    };
+    // A control of another size is as useless as an empty one.
+    let different = pixelmatch(control, actual, THRESHOLD).map_or(0, |c| c.different);
+    (different < required as usize).then_some(Failure::Control {
+        different,
+        required,
+    })
 }
 
-fn count_off(a: &Frame, b: &Frame, tolerance: u8) -> usize {
-    a.pixels()
-        .zip(b.pixels())
-        .filter(|(a, b)| a.iter().zip(b).any(|(a, b)| a.abs_diff(*b) > tolerance))
-        .count()
-}
-
-/// Whether a picture of a single color would pass for this reference. Such scenes need a guard.
-pub fn accepts_blank(expected: &Frame, max_diff: u32, background: [u8; 4]) -> bool {
-    [expected.dominant_color(), background]
-        .into_iter()
-        .filter_map(|color| Frame::filled(expected.width(), expected.height(), color).ok())
-        .filter_map(|blank| pixelmatch(expected, &blank, THRESHOLD).ok())
-        .any(|comparison| comparison.different <= max_diff as usize)
+/// Whether a scene that draws nothing would pass for this reference. Such scenes need a control.
+pub fn accepts_empty(expected: &Frame, limits: &Limits, background: [u8; 4]) -> bool {
+    let limits = Limits {
+        control: None,
+        ..*limits
+    };
+    Frame::filled(expected.width(), expected.height(), background)
+        .is_ok_and(|empty| compare(expected, &empty, &limits, None).failures.is_empty())
 }
 
 /// Expected, actual and difference picture next to each other.
@@ -216,39 +248,45 @@ mod tests {
             })
     }
 
-    fn failures(expected: &Frame, actual: &Frame, guard: Option<Guard>) -> Vec<Failure> {
-        compare(expected, actual, 100, guard.as_ref(), None).failures
+    const LIMITS: Limits = Limits {
+        max_diff: 100,
+        strict: Strict::default_for(100),
+        control: None,
+    };
+
+    fn failures(expected: &Frame, actual: &Frame) -> Vec<Failure> {
+        compare(expected, actual, &LIMITS, None).failures
     }
 
     const RED: [u8; 4] = [255, 0, 0, 255];
 
     #[test]
     fn accepts_the_same_picture() {
-        assert!(failures(&picture(20, RED), &picture(20, RED), None).is_empty());
+        assert!(failures(&picture(20, RED), &picture(20, RED)).is_empty());
     }
 
     #[test]
     fn rejects_blank_shifted_and_recolored_pictures() {
         let expected = picture(20, RED);
         let blank = Frame::filled(128, 128, BACKGROUND).unwrap();
-        assert!(failures(&expected, &blank, None).contains(&Failure::Blank));
-        let shifted = failures(&expected, &picture(24, RED), None);
-        assert!(
-            matches!(shifted[..], [Failure::TooDifferent { .. }]),
-            "{shifted:?}"
-        );
-        let recolored = failures(&expected, &picture(20, [0, 0, 255, 255]), None);
-        assert!(
-            matches!(recolored[..], [Failure::TooDifferent { .. }]),
-            "{recolored:?}"
-        );
+        assert!(failures(&expected, &blank).contains(&Failure::Blank));
+        for wrong in [picture(24, RED), picture(20, [0, 0, 255, 255])] {
+            let found = failures(&expected, &wrong);
+            assert!(
+                matches!(
+                    found[..],
+                    [Failure::TooDifferent { .. }, Failure::Strict { .. }]
+                ),
+                "{found:?}"
+            );
+        }
     }
 
     #[test]
     fn rejects_another_size() {
         let actual = Frame::filled(128, 127, BACKGROUND).unwrap();
         assert_eq!(
-            failures(&picture(20, RED), &actual, None),
+            failures(&picture(20, RED), &actual),
             [Failure::SizeMismatch {
                 expected: (128, 128),
                 actual: (128, 127)
@@ -264,36 +302,40 @@ mod tests {
             .unwrap()
             .map(|x, y, c| if dot(x, y) { RED } else { c });
         let blank = Frame::filled(128, 128, BACKGROUND).unwrap();
-        assert_eq!(failures(&expected, &blank, None), [Failure::Blank]);
-        assert!(accepts_blank(&expected, 100, BACKGROUND));
-        assert!(!accepts_blank(&picture(20, RED), 100, BACKGROUND));
+        assert_eq!(failures(&expected, &blank), [Failure::Blank]);
     }
 
     #[test]
-    fn strict_guard_sees_what_the_upstream_measure_does_not() {
+    fn strict_sees_what_the_upstream_measure_does_not() {
         // The green of `graphics-roundrect` counts as equal to the background.
         let expected = picture(20, [0x22, 0xbb, 0x55, 255]);
         let wrong = picture(80, [0x22, 0xbb, 0x55, 255]);
-        assert!(failures(&expected, &wrong, None).is_empty());
-        let guard = Guard::Strict {
-            tolerance: 8,
-            max_diff: 100,
+        let outcome = compare(&expected, &wrong, &LIMITS, None);
+        assert_eq!(outcome.different, Some(0));
+        let expected = Failure::Strict {
+            off: 3200,
+            limit: 100,
+            tolerance: 16,
         };
-        assert!(matches!(
-            failures(&expected, &wrong, Some(guard))[..],
-            [Failure::Guard {
-                different: 3200,
-                ..
-            }]
-        ));
+        assert_eq!(outcome.failures, [expected]);
+        let diff = outcome.diff.unwrap();
+        assert_eq!(diff.pixel(20, 30), Some([255, 0, 255, 255]));
+        assert_ne!(diff.pixel(0, 0), diff.pixel(20, 30));
     }
 
     #[test]
-    fn control_guard_needs_a_visible_control() {
+    fn empty_references_need_a_visible_control() {
         let empty = Frame::filled(128, 128, BACKGROUND).unwrap();
-        let guard = Guard::Control { min_diff: 500 };
-        let run =
-            |control: Option<&Frame>| compare(&empty, &empty, 100, Some(&guard), control).failures;
+        assert!(accepts_empty(&empty, &LIMITS, BACKGROUND));
+        assert!(!accepts_empty(&picture(20, RED), &LIMITS, BACKGROUND));
+        let yellow = Frame::filled(128, 128, [255, 255, 0, 255]).unwrap();
+        assert!(!accepts_empty(&yellow, &LIMITS, BACKGROUND));
+
+        let limits = Limits {
+            control: Some(500),
+            ..LIMITS
+        };
+        let run = |control: Option<&Frame>| compare(&empty, &empty, &limits, control).failures;
         assert_eq!(run(None), [Failure::ControlMissing]);
         assert!(matches!(run(Some(&empty))[..], [Failure::Control { .. }]));
         assert!(run(Some(&picture(20, RED))).is_empty());

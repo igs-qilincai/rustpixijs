@@ -23,8 +23,10 @@ pub enum Fault {
     /// The scene reports an error.
     Error,
     Panic,
-    /// The scene never finishes.
+    /// The scene waits for something that never happens.
     Hang,
+    /// The scene never gives control back.
+    Spin,
     /// Another backend than the requested one is used.
     Fallback,
 }
@@ -39,6 +41,7 @@ impl Fault {
             "error" => Self::Error,
             "panic" => Self::Panic,
             "hang" => Self::Hang,
+            "spin" => Self::Spin,
             "fallback" => Self::Fallback,
             _ => return None,
         })
@@ -144,6 +147,9 @@ impl Engine for DoubleEngine {
         match FAULT.get() {
             Some(Fault::Panic) => panic!("injected panic"),
             Some(Fault::Hang) => std::future::pending().await,
+            Some(Fault::Spin) => loop {
+                std::hint::spin_loop();
+            },
             Some(Fault::Error) => return Err(SceneError::Engine("injected error".to_owned())),
             _ => {}
         }

@@ -2,13 +2,17 @@
 //! is missing, because every verdict on a scene depends on it.
 #![cfg(not(target_arch = "wasm32"))]
 
+use std::collections::BTreeMap;
 use std::fs;
 
-use rpixi_visual::compare::compare;
+use rpixi_visual::compare::{Limits, Strict, compare};
+use rpixi_visual::engine::Backend;
 use rpixi_visual::frame::Frame;
-use rpixi_visual::judge::read_manifest;
-use rpixi_visual::manifest::{Baseline, Guard, Manifest};
+use rpixi_visual::judge::{entries, read_manifest};
+use rpixi_visual::manifest::{Baseline, DEFAULT_MAX_DIFF, Entry, Manifest, Milestone, Reference};
+use rpixi_visual::parts::{Unnoticed, unnoticed};
 use rpixi_visual::paths::Paths;
+use rpixi_visual::runner::Suite;
 use rpixi_visual::upstream::{TestManifest, Upstream, for_each_parallel};
 
 const BACKGROUND: [u8; 4] = [0x10, 0x99, 0xbb, 255];
@@ -29,6 +33,65 @@ fn lists_match_upstream() {
     let tests = TestManifest::parse(&tests).unwrap();
     assert_eq!(upstream.check_tests(&tests), [""; 0]);
 }
+
+const EXCLUDED: [&str; 3] = ["render-bundle", "skip-bind-groups", "compute-3d-texture"];
+
+const OTHER_REFERENCE: [&str; 5] = [
+    "cube-texture",
+    "mrt-render-to-mip-level",
+    "multiple-render-targets",
+    "non-premultiplied-alpha",
+    "render-to-cube-face-depth",
+];
+
+const NOT_ON_WEBGL2: [&str; 2] = ["copy-depth-canvas-region-msaa", "copy-depth-texture-msaa"];
+
+const RAISED_LIMIT: [(&str, u32); 2] = [("cube-texture", 650), ("multiple-render-targets", 500)];
+
+/// Text in fonts of the operating system, which look different on every machine.
+const OWN_PICTURE: [&str; 41] = [
+    "cache-as-texture",
+    "display-status-visual",
+    "visible-stage-control",
+    "mesh-textures",
+    "bitmap-install-fill",
+    "bitmap-install-layout-text",
+    "bitmap-install-text",
+    "bitmap-text-alignment",
+    "bitmap-text-basic",
+    "bitmap-text-bounds",
+    "bitmap-text-break-all",
+    "bitmap-text-break-word-at-start",
+    "bitmap-text-break-word",
+    "bitmap-text-drop-shadow-word-wrap",
+    "bitmap-text-drop-shadow",
+    "bitmap-text-dynamic-destroy",
+    "bitmap-text-dynamic-scaling",
+    "bitmap-text-dynamic-update",
+    "bitmap-text-dynamic",
+    "bitmap-text-emoji",
+    "bitmap-text-fill",
+    "bitmap-text-font-styles",
+    "bitmap-text-font-weights",
+    "bitmap-text-install",
+    "bitmap-text-italics-large",
+    "bitmap-text-italics",
+    "bitmap-text-letter-spacing",
+    "bitmap-text-line-height",
+    "bitmap-text-lineheight",
+    "bitmap-text-load-ttf-font",
+    "bitmap-text-stroke-alpha",
+    "bitmap-text-stroke-anchor",
+    "bitmap-text-stroke-linejoin",
+    "bitmap-text-stroke-shadow",
+    "bitmap-text-stroke",
+    "bitmap-text-whitespace",
+    "bitmap-text-word-wrap-long",
+    "bitmap-text-word-wrap",
+    "bitmap-text-wrap",
+    "bitmap-text",
+    "dynamic-bitmap-text",
+];
 
 /// Changes a picture in a way that a comparison must notice.
 type Defect = fn(&Frame) -> Frame;
@@ -58,44 +121,149 @@ const DEFECTS: [(&str, Defect); 5] = [
     }),
 ];
 
-/// Runs every upstream picture against damaged copies of itself, with the limits of `scenes.toml`.
+/// The pictures a scene is compared with, by name.
+fn references(paths: &Paths, suite: Suite, entry: &Entry) -> BTreeMap<&'static str, Frame> {
+    let mut references = BTreeMap::new();
+    for &backend in &entry.backends {
+        let path = paths.baseline(suite, entry, backend);
+        let name = match entry.baseline {
+            Baseline::Upstream => entry.reference_for(backend).name(),
+            Baseline::Own | Baseline::Excluded => "self",
+        };
+        // Pictures of our own exist once their milestone has drawn them.
+        if entry.baseline == Baseline::Upstream || path.exists() {
+            let png = fs::read(&path).unwrap();
+            references.insert(name, Frame::from_png(&png).unwrap());
+        }
+    }
+    references
+}
+
+/// Every scene the harness knows, with the suite it belongs to.
+fn all_scenes(paths: &Paths) -> Vec<(Suite, Entry)> {
+    let milestones = Milestone::ALL.iter().copied().map(Suite::Milestone);
+    let suites = milestones.chain([Suite::Selftest]);
+    suites
+        .flat_map(|suite| {
+            let scenes = entries(paths, suite).unwrap().scenes;
+            scenes.into_iter().map(move |entry| (suite, entry))
+        })
+        .collect()
+}
+
+/// Runs every reference against damaged copies of itself, with the limits of the scene.
 #[test]
 fn every_reference_rejects_damaged_copies() {
     let paths = Paths::from_env();
-    let scenes = scenes(&paths);
-    let results = for_each_parallel(&scenes.scenes, |entry| {
+    let results = for_each_parallel(&all_scenes(&paths), |(suite, entry)| {
         let mut results = Vec::new();
-        if entry.baseline != Baseline::Upstream {
-            return results;
-        }
-        for suffix in ["webgpu", "webgl2"] {
-            let Ok(png) = fs::read(paths.snapshot(&entry.id, suffix)) else {
-                continue; // `check_scenes` reports pictures that should exist.
-            };
-            let expected = Frame::from_png(&png).unwrap();
+        for (name, expected) in references(&paths, *suite, entry) {
             // Stands for the control variant, which shows what the scene hides.
-            let control = matches!(entry.guard, Some(Guard::Control { .. }))
-                .then(|| expected.map(|_, _, [r, g, b, a]| [255 - r, 255 - g, 255 - b, a]));
+            let control = entry
+                .control_min_diff
+                .map(|_| expected.map(|_, _, [r, g, b, a]| [255 - r, 255 - g, 255 - b, a]));
             let rejects = |actual: &Frame, control: Option<&Frame>| {
-                let guard = entry.guard.as_ref();
-                let outcome = compare(&expected, actual, entry.max_diff, guard, control);
+                let outcome = compare(&expected, actual, &entry.limits(), control);
                 !outcome.failures.is_empty()
             };
             if rejects(&expected, control.as_ref()) {
-                results.push(format!("{} {suffix}: rejects itself", entry.id));
+                results.push(format!("{} {name}: rejects itself", entry.id));
             }
-            for (name, defect) in DEFECTS {
-                let damaged = defect(&expected);
+            for (defect, apply) in DEFECTS {
+                let damaged = apply(&expected);
                 // Some references have a single color, so that not every defect changes them.
                 if damaged != expected && !rejects(&damaged, control.as_ref()) {
-                    results.push(format!("{} {suffix}: accepts {name}", entry.id));
+                    results.push(format!("{} {name}: accepts {defect}", entry.id));
                 }
             }
             if control.is_some() && !rejects(&expected, Some(&expected)) {
-                results.push(format!("{} {suffix}: accepts an empty control", entry.id));
+                results.push(format!("{} {name}: accepts an empty control", entry.id));
             }
         }
         results
     });
     assert!(results.is_empty(), "{}", results.join("\n"));
+}
+
+/// Takes every single shape and block of color out of every reference. The comparison has to notice,
+/// except for the parts that the manifests list.
+#[test]
+fn missing_parts_are_noticed_or_listed() {
+    let paths = Paths::from_env();
+    let results = for_each_parallel(&all_scenes(&paths), |(suite, entry)| {
+        let mut references: Vec<_> = references(&paths, *suite, entry).into_values().collect();
+        references.dedup(); // Most scenes look the same on both upstream renderers.
+        let found = references
+            .iter()
+            .map(|expected| unnoticed(expected, &entry.limits(), BACKGROUND))
+            .fold(Unnoticed::default(), Unnoticed::worst);
+        let Unnoticed {
+            shapes,
+            blocks,
+            largest,
+        } = found;
+        let is_listed = references.is_empty() || found == entry.unnoticed;
+        let line = format!(
+            "{}: unnoticed = {{ shapes = {shapes}, blocks = {blocks}, largest = {largest} }}",
+            entry.id
+        );
+        if is_listed { vec![] } else { vec![line] }
+    });
+    assert!(results.is_empty(), "\n{}", results.join("\n"));
+}
+
+/// Both upstream renderers draw a scene within its limits, so rpixi can as well. Where they contradict
+/// each other, `reference` selects one picture for all backends.
+#[test]
+fn upstream_pictures_agree_unless_one_is_replaced() {
+    let paths = Paths::from_env();
+    let results = for_each_parallel(&scenes(&paths).scenes, |entry| {
+        let read = |reference| fs::read(paths.snapshot(&entry.id, reference)).ok();
+        let pictures = read(Reference::WebGpu).zip(read(Reference::WebGl2));
+        let Some((a, b)) = pictures.filter(|_| entry.baseline == Baseline::Upstream) else {
+            return vec![];
+        };
+        let limits = Limits {
+            control: None,
+            ..entry.limits()
+        };
+        let (a, b) = (Frame::from_png(&a).unwrap(), Frame::from_png(&b).unwrap());
+        let agree = compare(&a, &b, &limits, None).failures.is_empty();
+        vec![(entry.id.clone(), agree, entry.reference.is_empty())]
+    });
+    assert_eq!(results.len(), 253);
+    let wrong: Vec<_> = results.iter().filter(|(_, a, b)| a != b).collect();
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// Leaving a scene out, or comparing it with another picture than upstream does, weakens the
+/// acceptance. This list makes sure that nobody does it in passing.
+#[test]
+fn exceptions_are_approved() {
+    let scenes = scenes(&Paths::from_env()).scenes;
+    let ids = |filter: fn(&Entry) -> bool| -> Vec<&str> {
+        let found = scenes.iter().filter(|entry| filter(entry));
+        found.map(|entry| entry.id.as_str()).collect()
+    };
+    assert_eq!(ids(|entry| entry.baseline == Baseline::Excluded), EXCLUDED);
+    assert_eq!(ids(|entry| entry.baseline == Baseline::Own), OWN_PICTURE);
+    assert_eq!(ids(|entry| !entry.reference.is_empty()), OTHER_REFERENCE);
+    // Upstream has a picture for WebGL2 as well.
+    let no_webgl2 = ids(|entry| {
+        entry.baseline == Baseline::Upstream
+            && !entry.backends.contains(&Backend::WebGl2)
+            && entry.reason.is_some()
+    });
+    assert_eq!(no_webgl2, NOT_ON_WEBGL2);
+    let raised: Vec<_> = scenes
+        .iter()
+        .filter(|entry| entry.max_diff > DEFAULT_MAX_DIFF)
+        .map(|entry| (entry.id.as_str(), entry.max_diff))
+        .collect();
+    assert_eq!(raised, RAISED_LIMIT);
+    let loosened = ids(|entry| {
+        let (strict, default) = (entry.limits().strict, Strict::default_for(entry.max_diff));
+        strict.tolerance > default.tolerance || strict.max_diff > default.max_diff
+    });
+    assert_eq!(loosened, [""; 0]);
 }

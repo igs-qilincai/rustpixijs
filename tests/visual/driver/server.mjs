@@ -2,7 +2,7 @@
 
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { extname, join, normalize, sep } from 'node:path';
+import { extname, join, posix } from 'node:path';
 
 const TYPES = {
     '.html': 'text/html; charset=utf-8',
@@ -16,9 +16,10 @@ const TYPES = {
 
 /**
  * @param mounts - directories by URL prefix, such as `{ '/pkg/': '…' }`
+ * @param hidden - URL prefix below which nothing is served
  * @param upload - called with the URL path and the body of every POST request
  */
-export async function serve(mounts, upload) {
+export async function serve(mounts, hidden, upload) {
     const server = createServer(async (request, response) => {
         const path = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);
         // Isolation gives pages precise timers and shared memory.
@@ -33,7 +34,7 @@ export async function serve(mounts, upload) {
                 response.writeHead(204).end();
                 return;
             }
-            const file = resolveFile(mounts, path);
+            const file = resolveFile(mounts, hidden, path);
             const body = file && (await readFile(file).catch(() => null));
             if (!body) {
                 response.writeHead(404).end();
@@ -58,10 +59,10 @@ export async function serve(mounts, upload) {
     };
 }
 
-function resolveFile(mounts, path) {
-    const prefix = Object.keys(mounts).find((prefix) => path.startsWith(prefix));
-    if (!prefix) return null;
-    const relative = normalize(path.slice(prefix.length));
-    if (relative === '..' || relative.startsWith(`..${sep}`)) return null;
-    return join(mounts[prefix], relative);
+function resolveFile(mounts, hidden, path) {
+    const clean = posix.normalize(path.replaceAll('\\', '/'));
+    // Lowercase, because the file system may not care about case.
+    if (clean.toLowerCase().startsWith(hidden.toLowerCase())) return null;
+    const prefix = Object.keys(mounts).find((prefix) => clean.startsWith(prefix));
+    return prefix ? join(mounts[prefix], clean.slice(prefix.length)) : null;
 }

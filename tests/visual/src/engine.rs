@@ -40,14 +40,6 @@ impl Backend {
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|backend| backend.name() == name)
     }
-
-    /// The suffix of the upstream picture this backend is compared with.
-    pub fn upstream_suffix(self) -> &'static str {
-        match self {
-            Self::Metal | Self::WebGpu => "webgpu",
-            Self::WebGl2 => "webgl2",
-        }
-    }
 }
 
 impl fmt::Display for Backend {

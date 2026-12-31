@@ -2,12 +2,18 @@
 # Reference: PixiJS v8.24.0, tests/visual/scenes and tests/visual/snapshots.
 #
 # milestone  The first milestone that has every feature the scene needs.
-# backends   Metal and WebGPU are compared with the webgpu picture, WebGL2 with the webgl2 picture.
+# backends   Metal and WebGPU are compared with the webgpu picture, WebGL2 with the webgl2 picture,
+#            unless reference names the other one for a backend, with a reason.
 # baseline   upstream: the upstream picture. self: a picture of our own with a bundled font, in
 #            scenes/<milestone>/baselines. excluded: not run. The last two need a reason, and so does
 #            leaving out a backend that has an upstream picture.
 # max_diff   Accepted number of different pixels, as in the upstream scene.
-# guard      Extra check where an empty or moved picture would stay within max_diff, see README.md.
+# strict     Replaces the second limit, by default { tolerance = 16, max_diff = <the one above> }: at
+#            most that many pixels may be off by more than tolerance in any channel.
+# control_min_diff
+#            For empty pictures: how much the control variant has to differ, see README.md.
+# unnoticed  Parts of the picture that could be missing without a failure: connected shapes, and blocks
+#            of similar color above max_diff pixels. The tests keep the numbers up to date.
 #
 # `node tests/visual/run.mjs check` compares the list with the upstream files.
 
@@ -49,6 +55,8 @@ needs = "Sprite sizing, .dds loader, BC3 (DXT5) compressed texture with mipmaps"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
+strict = { tolerance = 8, max_diff = 100 }
+unnoticed = { shapes = 22, largest = 9 }
 note = "Asset explosion_dxt5_mip.dds, 256x256 drawn at 128x128. Needs TEXTURE_COMPRESSION_BC."
 
 [[scene]]
@@ -69,6 +77,8 @@ needs = "Sprite sizing, KTX1 loader, BC3 compressed texture with mipmaps"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
+strict = { tolerance = 8, max_diff = 100 }
+unnoticed = { shapes = 22, largest = 9 }
 note = "Asset test.bc3.mipmap.ktx, 128x128. Needs TEXTURE_COMPRESSION_BC."
 
 [[scene]]
@@ -79,6 +89,8 @@ needs = "Sprite, .dds loader, BC3 compressed texture, device/context loss and re
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
+strict = { tolerance = 8, max_diff = 100 }
+unnoticed = { shapes = 22, largest = 9 }
 note = "Upstream forces a context loss only on WebGL (before loading); on WebGPU the scene is the same as dds. In rpixi force the loss on each backend and rebuild the renderer; on WebGL2 trigger it with WEBGL_lose_context on the canvas (PLAN 4.1 allows a known limitation if wgpu cannot report it)."
 
 [[scene]]
@@ -89,8 +101,8 @@ needs = "RenderGroup nested alpha, shared GraphicsContext with batchMode no-batc
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
-guard = { kind = "strict", tolerance = 8, max_diff = 100 }
-note = "Reference is (nearly) indistinguishable from the plain background within the match threshold: add an extra assertion."
+strict = { tolerance = 8, max_diff = 100 }
+note = "The upstream measure takes the reference for an empty picture; `strict` does not."
 
 [[scene]]
 id = "cache-as-texture-scale-mode"
@@ -170,8 +182,8 @@ needs = "root visible=false, Graphics, Text (with stroke)"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
-guard = { kind = "control", min_diff = 10000 }
-note = "Nothing is drawn, so the font does not matter. Reference is (nearly) indistinguishable from the plain background within the match threshold: add an extra assertion."
+control_min_diff = 10000
+note = "The font does not matter. Nothing is visible, so the scene needs a control."
 
 [[scene]]
 id = "nested-container"
@@ -237,8 +249,8 @@ needs = "Sprite, png loading, root visible=false"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
-guard = { kind = "control", min_diff = 300 }
-note = "Reference is (nearly) indistinguishable from the plain background within the match threshold: add an extra assertion."
+control_min_diff = 300
+note = "Nothing is visible, so the scene needs a control."
 
 [[scene]]
 id = "skip-filter"
@@ -248,8 +260,8 @@ needs = "Graphics, disabled NoiseFilter, empty filters array, ColorMatrixFilter 
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
-guard = { kind = "strict", tolerance = 8, max_diff = 100 }
-note = "NoiseFilter is disabled, so its random seed has no effect. Reference is (nearly) indistinguishable from the plain background within the match threshold: add an extra assertion."
+strict = { tolerance = 8, max_diff = 100 }
+note = "NoiseFilter is disabled, so its random seed has no effect. The upstream measure takes the reference for an empty picture; `strict` does not."
 
 [[scene]]
 id = "transform"
@@ -289,7 +301,7 @@ needs = "Graphics, BlurFilter + ColorMatrixFilter + AlphaFilter chain with antia
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
-guard = { kind = "strict", tolerance = 16, max_diff = 100 }
+strict = { tolerance = 8, max_diff = 100 }
 
 [[scene]]
 id = "blend-mode-add-erase-alpha"
@@ -377,7 +389,7 @@ needs = "Graphics, BlurFilter legacy mode (strength 15, quality 3)"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
-guard = { kind = "strict", tolerance = 16, max_diff = 100 }
+strict = { tolerance = 8, max_diff = 100 }
 
 [[scene]]
 id = "blur-filter"
@@ -387,7 +399,6 @@ needs = "Graphics, BlurFilter (strength 15, quality 3)"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
-guard = { kind = "strict", tolerance = 16, max_diff = 100 }
 
 [[scene]]
 id = "clip-to-viewport"
@@ -397,6 +408,7 @@ needs = "Sprite, webp loading, custom filter (vertex + fragment) with resolution
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
+strict = { tolerance = 8, max_diff = 100 }
 note = "webp asset (chessboard.webp). Shader source in circle.wgsl next to the scene. The filter centre depends on the clipped frame."
 
 [[scene]]
@@ -407,6 +419,7 @@ needs = "Sprite, webp loading, custom filter (vertex + fragment) with clipToView
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
+strict = { tolerance = 8, max_diff = 100 }
 note = "webp asset (chessboard.webp). Shader source in circle.wgsl next to the scene. The filter frame extends beyond the left edge of the viewport."
 
 [[scene]]
@@ -454,6 +467,7 @@ needs = "Sprite, one ColorMatrixFilter instance shared by a child and its parent
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
+strict = { tolerance = 8, max_diff = 100 }
 
 [[scene]]
 id = "screen-edge-blur"
@@ -541,6 +555,8 @@ needs = "SmoothGraphics, context.customShader, DashLineShader"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
+strict = { tolerance = 16, max_diff = 50 }
+unnoticed = { shapes = 36, largest = 53 }
 note = "DashLineShader is a built-in graphics-smooth shader using an extra uniform group (dash, gap) and the non-batched path, not a user-defined M6b shader; it hides fills"
 
 [[scene]]
@@ -570,6 +586,7 @@ needs = "SmoothGraphics: stroke joins bevel/miter/round, miter limit fallback"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
+strict = { tolerance = 8, max_diff = 100 }
 
 [[scene]]
 id = "smooth-magnified"
@@ -589,6 +606,7 @@ needs = "image loading, texture fill, tint, nested alpha, batchMode no-batch, Sm
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
+strict = { tolerance = 8, max_diff = 100 }
 note = "batched (left) and non-batched (right) paths must look the same"
 
 [[scene]]
@@ -599,6 +617,8 @@ needs = "SmoothGraphics: strokes under non-uniform scale, pixelLine"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
+strict = { tolerance = 8, max_diff = 60 }
+unnoticed = { shapes = 2, largest = 32 }
 note = "SmoothGraphics pixelLine is computed in the shader, not with line-list topology"
 
 [[scene]]
@@ -879,6 +899,8 @@ needs = "image loading, Graphics, FillPattern in local texture space on rect and
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
+strict = { tolerance = 8, max_diff = 100 }
+unnoticed = { shapes = 2, largest = 2 }
 
 [[scene]]
 id = "graphics-fill-pattern-repeat-x"
@@ -917,6 +939,7 @@ needs = "image loading, Graphics, FillPattern with a rotation matrix"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
+strict = { tolerance = 8, max_diff = 100 }
 
 [[scene]]
 id = "graphics-fill-pattern-scale"
@@ -935,6 +958,7 @@ needs = "image loading, Graphics, FillPattern with a skew matrix"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
+strict = { tolerance = 8, max_diff = 100 }
 
 [[scene]]
 id = "graphics-fill-pattern-translate"
@@ -972,6 +996,8 @@ needs = "image loading, Graphics texture fill in local space on rect, circle and
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
+strict = { tolerance = 8, max_diff = 100 }
+unnoticed = { shapes = 2, largest = 2 }
 
 [[scene]]
 id = "graphics-fill-texture-local"
@@ -1009,6 +1035,7 @@ needs = "image loading, Graphics texture fill, FillGradient linear in local and 
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
+strict = { tolerance = 8, max_diff = 100 }
 note = "JPEG asset bg_scene_rotate.jpg (750x750) minified without mipmaps; uses the deprecated positional FillGradient constructor; gradient is a 256-px colour ramp upstream (Canvas 2D); generate it on the CPU"
 
 [[scene]]
@@ -1049,7 +1076,6 @@ needs = "Graphics, FillGradient linear with mirror-repeat wrap"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
-guard = { kind = "strict", tolerance = 16, max_diff = 100 }
 note = "gradient is a 256-px colour ramp upstream (Canvas 2D); generate it on the CPU"
 
 [[scene]]
@@ -1060,6 +1086,7 @@ needs = "Graphics, FillGradient linear with five colour stops"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
+strict = { tolerance = 8, max_diff = 100 }
 note = "gradient is a 256-px colour ramp upstream (Canvas 2D); generate it on the CPU"
 
 [[scene]]
@@ -1070,6 +1097,8 @@ needs = "Graphics, FillGradient radial with inner radius and transparent stops"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
+strict = { tolerance = 8, max_diff = 100 }
+unnoticed = { blocks = 2, largest = 110 }
 note = "upstream draws the gradient into a 256x256 texture with Canvas 2D createRadialGradient; generate the two-circle gradient on the CPU, interpolating stops as Canvas 2D does with alpha"
 
 [[scene]]
@@ -1179,6 +1208,7 @@ needs = "Graphics: arc, arcTo, path continuing after stroke and fill"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
+strict = { tolerance = 16, max_diff = 90 }
 note = "after stroke() or fill() the next lineTo continues from the last point"
 
 [[scene]]
@@ -1208,6 +1238,7 @@ needs = "Graphics: pixelLine strokes, batched and no-batch"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
+unnoticed = { shapes = 2, largest = 8 }
 note = "upstream draws pixelLine with line-list topology, so hardware line rasterization decides the pixels; graphics is added twice (no effect)"
 
 [[scene]]
@@ -1247,6 +1278,7 @@ needs = "image loading with explicit source size, FillGradient, texture strokes,
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
+unnoticed = { shapes = 1, largest = 36 }
 note = "assets come from tests/utils/assets/textures; bunny.png (26x37) is loaded with width 13, height 19, which crops it to the top-left corner instead of scaling; lineTo without moveTo starts at 0,0"
 
 [[scene]]
@@ -1304,8 +1336,8 @@ needs = "Graphics: roundRect"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
-guard = { kind = "strict", tolerance = 8, max_diff = 100 }
-note = "reference image differs from the plain background by 0 px at threshold 0.2, so an extra assertion is required (PLAN section 4)"
+strict = { tolerance = 8, max_diff = 100 }
+note = "The upstream measure takes the reference for an empty picture; `strict` does not."
 
 [[scene]]
 id = "graphics-roundshape"
@@ -1523,6 +1555,7 @@ needs = "image loading, Graphics.texture with tint and size"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
+strict = { tolerance = 8, max_diff = 100 }
 note = "a tint of 0 draws the first image black"
 
 [[scene]]
@@ -1533,6 +1566,8 @@ needs = "generateTexture from Graphics, Graphics texture fill in global space wi
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
+strict = { tolerance = 16, max_diff = 50 }
+unnoticed = { shapes = 11, largest = 36 }
 
 [[scene]]
 id = "graphics-tint"
@@ -1572,6 +1607,7 @@ needs = "deprecated v7 Graphics API: beginFill, lineStyle, endFill, draw* shapes
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
+strict = { tolerance = 16, max_diff = 80 }
 note = "if rpixi has no v7 API, write the equivalent v8 calls; endFill strokes only when the line style differs from the default, so lineStyle(0) means no stroke; scene is scaled by 0.15"
 
 [[scene]]
@@ -1582,6 +1618,7 @@ needs = "Graphics, SVG parsing, SVG export (graphicsContextToSvg)"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
+unnoticed = { shapes = 6, largest = 36 }
 note = "exported holes come back as evenodd subpaths, so the parser needs them as well"
 
 [[scene]]
@@ -1592,6 +1629,7 @@ needs = "SVG asset as GraphicsContext, evenodd and nonzero fill rules"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
+strict = { tolerance = 16, max_diff = 90 }
 note = "the default 128x128 canvas cuts the grid: row 3 (stars) is outside, column 2 is partly visible; fill-rule is not a real winding rule: upstream sorts evenodd subpaths by area, then uses fill + cut"
 
 [[scene]]
@@ -1679,6 +1717,7 @@ needs = "SVG asset (logo.svg) as GraphicsContext"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
+unnoticed = { shapes = 1, largest = 33 }
 
 [[scene]]
 id = "graphics-svg-polygon-polyline"
@@ -1708,6 +1747,7 @@ needs = "Sprite, SVG asset (logo.svg) rasterized to a texture"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
+unnoticed = { shapes = 1, largest = 41 }
 note = "upstream lets the browser rasterize the SVG at 512x512; parsing it to Graphics and rendering that to a RenderTexture is enough, as the reference differs from graphics-svg-graphics-context by 1 px"
 
 [[scene]]
@@ -1718,6 +1758,7 @@ needs = "SVG string parsing, path data and group style"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
+unnoticed = { shapes = 1, largest = 33 }
 note = "the source contains malformed comments (<-- dot -->) that a strict XML parser rejects; upstream parses the string with innerHTML (lenient HTML parser)"
 
 [[scene]]
@@ -1756,8 +1797,8 @@ needs = "Graphics, two Graphics masks of different sizes"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
-guard = { kind = "strict", tolerance = 8, max_diff = 100 }
-note = "The scene comment speaks of AlphaMask, but AlphaMask only accepts Sprites, so upstream uses stencil masks here. Reference is (nearly) indistinguishable from the plain background within the match threshold: add an extra assertion."
+strict = { tolerance = 8, max_diff = 100 }
+note = "The scene comment speaks of AlphaMask, but AlphaMask only accepts Sprites, so upstream uses stencil masks here. The upstream measure takes the reference for an empty picture; `strict` does not."
 
 [[scene]]
 id = "alpha-mask"
@@ -1794,8 +1835,8 @@ needs = "Sprite, png loading, sprite alpha mask outside the viewport"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
-guard = { kind = "control", min_diff = 300 }
-note = "Reference is (nearly) indistinguishable from the plain background within the match threshold: add an extra assertion."
+control_min_diff = 300
+note = "Nothing is visible, so the scene needs a control."
 
 [[scene]]
 id = "nested-mask"
@@ -1902,6 +1943,8 @@ needs = "jpg loading, custom Geometry, custom Shader with UniformGroup"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
+strict = { tolerance = 8, max_diff = 100 }
+unnoticed = { blocks = 1, largest = 117 }
 note = "WGSL source is in the scene. The time uniform is a constant 1."
 
 [[scene]]
@@ -1922,7 +1965,7 @@ needs = "Mesh with a custom Shader that writes clip space directly, UniformGroup
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
-guard = { kind = "strict", tolerance = 8, max_diff = 100 }
+strict = { tolerance = 8, max_diff = 100 }
 note = "Uses no Pixi transform uniforms and fills the whole target, so the WebGL/WebGPU Y flip is not visible."
 
 [[scene]]
@@ -1963,6 +2006,7 @@ needs = "png loading, MeshRope with points changed after construction"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
+unnoticed = { shapes = 3, largest = 1 }
 note = "Loads https://pixijs.com/assets/snake.png over the network; use the copy in reference/pixijs/examples/assets/snake.png (918x117, looks the same, not compared byte for byte)."
 
 [[scene]]
@@ -1973,6 +2017,7 @@ needs = "jpg loading, PerspectiveMesh"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
+strict = { tolerance = 8, max_diff = 100 }
 
 [[scene]]
 id = "shared-bind-group-layout"
@@ -2021,6 +2066,7 @@ needs = "png/jpg loading, @2x resolution suffix, ParticleContainer with per-part
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
+strict = { tolerance = 8, max_diff = 100 }
 note = "profile-abel@2x.jpg is loaded without an override, so it has resolution 2 (128x128 logical)."
 
 [[scene]]
@@ -2051,6 +2097,7 @@ needs = "png loading, NineSliceSprite with anchor and with a size smaller than i
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
+strict = { tolerance = 8, max_diff = 100 }
 
 [[scene]]
 id = "sprite-asset-sheet-texture-options"
@@ -2070,6 +2117,8 @@ needs = "Sprite, spritesheet JSON"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
+strict = { tolerance = 8, max_diff = 100 }
+unnoticed = { shapes = 1, largest = 51 }
 note = "Assets are in tests/utils/assets/spritesheet."
 
 [[scene]]
@@ -2090,6 +2139,7 @@ needs = "png loading, Sprite width/height kept when the texture changes"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
+strict = { tolerance = 8, max_diff = 100 }
 
 [[scene]]
 id = "sprite-trim"
@@ -2099,6 +2149,7 @@ needs = "Sprite, Graphics pixelLine stroke, spritesheet JSON with a trimmed fram
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
+strict = { tolerance = 8, max_diff = 50 }
 note = "Sprite.from(paws_1) resolves a frame name registered by the loaded spritesheet. The outline is drawn from getBounds of the trimmed sprite."
 
 [[scene]]
@@ -2109,6 +2160,7 @@ needs = "png/jpg loading, Sprite anchor/skew/pivot/tint/alpha, scaleMode nearest
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
+strict = { tolerance = 8, max_diff = 100 }
 note = "profile-abel@2x.jpg is loaded with an explicit resolution 1, which overrides the suffix."
 
 [[scene]]
@@ -2139,6 +2191,8 @@ needs = "png loading, TilingSprite tileRotation"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
+strict = { tolerance = 8, max_diff = 100 }
+unnoticed = { shapes = 3, largest = 43 }
 note = "Renderer size 310x120."
 
 [[scene]]
@@ -2168,6 +2222,7 @@ needs = "Graphics pixelLine stroke, TilingSprite uvRespectAnchor"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
+strict = { tolerance = 16, max_diff = 50 }
 note = "Renderer size 256x128."
 
 [[scene]]
@@ -2496,7 +2551,7 @@ needs = "BitmapFont built from data, SDF font, BitmapText, spritesheet JSON with
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
-guard = { kind = "strict", tolerance = 32, max_diff = 60 }
+strict = { tolerance = 16, max_diff = 60 }
 note = "Prebuilt bitmap font: glyph A is cut from fonts/font-spritesheet.json/.png with inline font data, no .fnt file. The atlas JSON alone puts it in M5; the rest is M4. Picture differs from the plain background by only 135 px."
 
 [[scene]]
@@ -2624,6 +2679,7 @@ needs = "XML .fnt loading with 5 pages, BitmapText, rotation, anchor, MSDF font"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
+strict = { tolerance = 8, max_diff = 100 }
 note = "Prebuilt bitmap font: msdf/Roboto-Regular.fnt with atlas.0-4.png."
 
 [[scene]]
@@ -2675,7 +2731,7 @@ backends = ["metal", "webgpu"]
 baseline = "upstream"
 max_diff = 100
 reason = "wgpu cannot get multisampled depth out on WebGL2: multisampled textures cannot be sampled there, and it exposes no depth resolve or depth blit."
-note = "Renderer option antialias: true. The canvas maps to the renderer's own root target. WebGPU only copies whole depth textures, so the region copy must be drawn (frag_depth). Multisampled source: read sample 0. The scene throws on a validation error: use a wgpu error scope."
+note = "Renderer option antialias: true. The canvas maps to the renderer's own root target. WebGPU only copies whole depth textures, so the region copy must be drawn (frag_depth). Multisampled source: read sample 0. The scene throws on a validation error: use a wgpu error scope. M6b has to confirm that copying multisampled depth on WebGL2 returns a clear error."
 
 [[scene]]
 id = "copy-depth-canvas-region"
@@ -2696,7 +2752,7 @@ backends = ["metal", "webgpu"]
 baseline = "upstream"
 max_diff = 100
 reason = "wgpu cannot get multisampled depth out on WebGL2: multisampled textures cannot be sampled there, and it exposes no depth resolve or depth blit."
-note = "WebGPU only copies whole depth textures, so the region copy must be drawn (frag_depth). Multisampled source: read sample 0. The scene throws on a validation error: use a wgpu error scope."
+note = "WebGPU only copies whole depth textures, so the region copy must be drawn (frag_depth). Multisampled source: read sample 0. The scene throws on a validation error: use a wgpu error scope. M6b has to confirm that copying multisampled depth on WebGL2 returns a clear error."
 
 [[scene]]
 id = "copy-depth-texture-region"
@@ -2735,8 +2791,10 @@ milestone = "M6b"
 needs = "Mesh, custom Shader with mat4 uniform, 3D Geometry, State depth test and culling, cube texture"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
+reference = { metal = "webgl2", webgpu = "webgl2" }
 max_diff = 650
-note = "Renderer option depth: true. The two references show different pictures, and the webgpu one does not follow from the scene source: +X is blue and -Z is cyan where the source gives red and yellow (4392 pixels). The webgl2 one matches the source."
+reason = "The webgpu picture does not follow from the scene source: it shows blue and cyan where the source gives red and yellow. The webgl2 one matches the source."
+note = "Renderer option depth: true. Deliberate deviation from upstream: port the scene with the front face reversed, on every backend, and say so in its source. Ported unchanged, wgpu culls the outside of the cube and draws the inside, which matches neither upstream picture."
 
 [[scene]]
 id = "depth-read-only"
@@ -2816,7 +2874,7 @@ needs = "image loading, Sprite, autoGenerateMipmaps enabled after load"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
-guard = { kind = "strict", tolerance = 32, max_diff = 60 }
+strict = { tolerance = 16, max_diff = 60 }
 note = "Picture differs from the plain background by only 136 px."
 
 [[scene]]
@@ -2826,8 +2884,10 @@ milestone = "M6b"
 needs = "RenderTarget, Mesh, custom Shader, Sprite with mipmapFilter, MRT, rendering into a mip level"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
+reference = { webgl2 = "webgpu" }
 max_diff = 100
-note = "The webgl2 reference is vertically mirrored where the webgpu one is not (GL framebuffer origin). wgpu hides that origin, so rpixi on WebGL2 should follow the webgpu picture: mirror aUV.y of the gradient quad in the WebGL2 variant (the references are 2754 px apart)."
+reason = "The webgl2 picture is upside down (GL framebuffer origin). wgpu hides that origin, so rpixi draws the webgpu picture on WebGL2 as well."
+note = "Use the same texture coordinates on every backend; do not port the GLSL variant with its own orientation."
 
 [[scene]]
 id = "msaa-reopen-clear-false"
@@ -2866,8 +2926,10 @@ milestone = "M6b"
 needs = "Mesh, custom Shader, Sprite, RenderTarget with 3 colour textures (MRT)"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
+reference = { webgl2 = "webgpu" }
 max_diff = 500
-note = "The webgl2 reference is vertically mirrored where the webgpu one is not (GL framebuffer origin). wgpu hides that origin, so rpixi on WebGL2 should follow the webgpu picture: mirror aUV.y in the WebGL2 variant (the references are 3074 px apart). Upstream pixelMatch 500."
+reason = "The webgl2 picture is upside down (GL framebuffer origin). wgpu hides that origin, so rpixi draws the webgpu picture on WebGL2 as well."
+note = "Use the same texture coordinates on every backend. Upstream pixelMatch 500."
 
 [[scene]]
 id = "non-premultiplied-alpha"
@@ -2876,7 +2938,9 @@ milestone = "M1"
 needs = "image loading, Sprite, alphaMode no-premultiply-alpha"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
+reference = { webgl2 = "webgpu" }
 max_diff = 100
+reason = "The webgl2 picture is wrong: the color is multiplied by alpha twice, which leaves a dark rim around the circle."
 note = "Needs the non-premultiplied variant of the normal blend mode."
 
 [[scene]]
@@ -2887,6 +2951,7 @@ needs = "image loading, Sprite, alphaMode premultiplied-alpha"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
+unnoticed = { shapes = 7, largest = 41 }
 note = "The PNG already holds premultiplied data: do not premultiply on upload."
 
 [[scene]]
@@ -2925,8 +2990,10 @@ milestone = "M6b"
 needs = "RenderTarget with depth, Mesh, custom Shader, State depth test, cube texture, rendering into cube faces"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
+reference = { webgl2 = "webgpu" }
 max_diff = 100
-note = "The webgl2 reference is vertically mirrored where the webgpu one is not (GL framebuffer origin). wgpu hides that origin, so rpixi on WebGL2 should follow the webgpu picture: mirror aUV.y of the sampling quad in the WebGL2 variant (the references are 11316 px apart, 0 after a vertical flip)."
+reason = "The webgl2 picture is upside down (GL framebuffer origin). wgpu hides that origin, so rpixi draws the webgpu picture on WebGL2 as well."
+note = "Use the same texture coordinates on every backend. The two upstream pictures are identical after a vertical flip."
 
 [[scene]]
 id = "render-to-cube-face"
@@ -2973,7 +3040,7 @@ needs = "Mesh, custom Shader, raw RGBA upload, 3D texture, 3D mipmap generation"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
-guard = { kind = "strict", tolerance = 8, max_diff = 100 }
+strict = { tolerance = 8, max_diff = 100 }
 note = "Upstream WebGPU builds 3D mips with compute and storage, but the behaviour does not need them: average pairs of slices by rendering into the depth slices of the next mip."
 
 [[scene]]

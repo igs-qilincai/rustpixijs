@@ -34,7 +34,7 @@ needs = "test double"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
-guard = { kind = "strict", tolerance = 8, max_diff = 100 }
+strict = { tolerance = 8, max_diff = 100 }
 reason = "drawn by the test double"
 
 [[scene]]
@@ -44,5 +44,5 @@ needs = "test double"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
-guard = { kind = "control", min_diff = 3000 }
+control_min_diff = 3000
 reason = "drawn by the test double"

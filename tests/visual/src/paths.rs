@@ -3,8 +3,9 @@
 use std::path::{Path, PathBuf};
 
 use crate::engine::Backend;
-use crate::manifest::{Baseline, Entry};
+use crate::manifest::{Baseline, Entry, Reference};
 use crate::runner::Suite;
+use crate::scene::SNAPSHOTS;
 
 #[derive(Debug, Clone)]
 pub struct Paths {
@@ -43,10 +44,10 @@ impl Paths {
         self.reference.join("pixijs")
     }
 
-    pub fn snapshot(&self, id: &str, suffix: &str) -> PathBuf {
+    pub fn snapshot(&self, id: &str, reference: Reference) -> PathBuf {
         self.upstream()
-            .join("tests/visual/snapshots")
-            .join(format!("{id}-scene-ts-{suffix}.png"))
+            .join(SNAPSHOTS)
+            .join(format!("{id}-scene-ts-{}.png", reference.name()))
     }
 
     /// The directory that holds a suite's own files.
@@ -61,7 +62,7 @@ impl Paths {
 
     pub fn baseline(&self, suite: Suite, entry: &Entry, backend: Backend) -> PathBuf {
         match entry.baseline {
-            Baseline::Upstream => self.snapshot(&entry.id, backend.upstream_suffix()),
+            Baseline::Upstream => self.snapshot(&entry.id, entry.reference_for(backend)),
             Baseline::Own | Baseline::Excluded => self
                 .suite(suite)
                 .join("baselines")

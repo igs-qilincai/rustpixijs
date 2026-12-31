@@ -6,6 +6,7 @@ pub mod double;
 pub mod engine;
 pub mod frame;
 pub mod manifest;
+pub mod parts;
 pub mod pixelmatch;
 pub mod runner;
 pub mod scene;
@@ -14,6 +15,8 @@ pub mod web;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod judge;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod output;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod paths;
 #[cfg(not(target_arch = "wasm32"))]

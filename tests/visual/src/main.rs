@@ -38,14 +38,16 @@ mod native {
     use rpixi_visual::engine::Backend;
     use rpixi_visual::judge::{self, CaptureStore, Selection};
     use rpixi_visual::manifest::Baseline;
+    use rpixi_visual::output;
     use rpixi_visual::paths::Paths;
     use rpixi_visual::runner::{Record, Suite, Variant, capture};
     use rpixi_visual::scene::Assets;
-    use rpixi_visual::upstream::{Handling, TestManifest, Upstream};
+    use rpixi_visual::upstream::{Handling, TestManifest, Upstream, verify};
 
     const USAGE: &str = "\
 usage: visual <command> [options]
 
+  clear     empty the output directory
   capture   draw the scenes on Metal and store the pictures
   jobs      print the pictures a backend has to produce, as JSON
   judge     compare the stored pictures with their references and write the report
@@ -80,14 +82,14 @@ options:
         let mut arguments = std::env::args().skip(1);
         let result = match arguments.next().as_deref() {
             Some("check") => check(),
-            Some(command @ ("capture" | "jobs" | "judge" | "bless")) => {
-                parse(arguments).and_then(|options| match command {
+            Some(command @ ("clear" | "capture" | "jobs" | "judge" | "bless")) => parse(arguments)
+                .and_then(|options| match command {
+                    "clear" => clear(&options),
                     "capture" => capture_all(&options),
                     "jobs" => print_jobs(&options),
                     "judge" => judge_all(&options),
                     _ => bless(&options),
-                })
-            }
+                }),
             _ => Err(USAGE.to_owned()),
         };
         result.unwrap_or_else(|message| {
@@ -142,9 +144,22 @@ options:
         })
     }
 
+    fn clear(options: &Options) -> Result<ExitCode, String> {
+        output::clear(&options.out).map_err(|error| error.to_string())?;
+        Ok(ExitCode::SUCCESS)
+    }
+
+    /// The files of this repository and of an upstream checkout that is known to be unchanged.
+    fn verified_paths() -> Result<Paths, String> {
+        let paths = Paths::from_env();
+        verify(&paths).map_err(|error| error.to_string())?;
+        Ok(paths)
+    }
+
     fn capture_all(options: &Options) -> Result<ExitCode, String> {
         const BACKEND: Backend = Backend::Metal;
-        let paths = Paths::from_env();
+        let paths = verified_paths()?;
+        output::claim(&options.out).map_err(|error| error.to_string())?;
         let suite = options.selection.suite;
         let store = CaptureStore::new(&options.out);
         let text = |error: judge::JudgeError| error.to_string();
@@ -225,7 +240,7 @@ options:
     }
 
     fn print_jobs(options: &Options) -> Result<ExitCode, String> {
-        let paths = Paths::from_env();
+        let paths = verified_paths()?;
         let registered = options.selection.suite.registered();
         let mut jobs = BTreeMap::new();
         for backend in Backend::ALL {
@@ -263,6 +278,7 @@ options:
             judge::bless(&paths, selection.suite, id, &options.out, options.replace)
                 .map_err(|error| error.to_string())?;
             println!("{id}: stored. A reviewer has to look at the picture before it counts.");
+            println!("Run `cargo test -p rpixi-visual` to see what could be missing unnoticed.");
         }
         Ok(ExitCode::SUCCESS)
     }

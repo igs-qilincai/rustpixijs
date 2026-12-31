@@ -10,9 +10,11 @@ use serde::Serialize;
 use crate::compare::{Outcome, compare, side_by_side};
 use crate::engine::Backend;
 use crate::frame::{Frame, FrameError};
-use crate::manifest::{Baseline, Entry, Guard, Manifest, Milestone};
+use crate::manifest::{Baseline, Entry, Manifest, Milestone, Reference};
+use crate::output::{self, OutputError};
 use crate::paths::Paths;
 use crate::runner::{CaptureInfo, Record, Suite, Variant};
+use crate::upstream::{ReferenceError, verify};
 
 #[derive(Debug, thiserror::Error)]
 pub enum JudgeError {
@@ -29,6 +31,10 @@ pub enum JudgeError {
     Inconsistent(Vec<String>),
     #[error("there is nothing to judge: no scene matches")]
     Nothing,
+    #[error(transparent)]
+    Reference(#[from] ReferenceError),
+    #[error(transparent)]
+    Output(#[from] OutputError),
     #[error("{0}")]
     Refused(String),
 }
@@ -115,6 +121,7 @@ impl CaptureStore {
 pub struct Row {
     pub id: String,
     pub backend: Backend,
+    /// The picture it was compared with: `webgpu` or `webgl2` for those of upstream, or `self`.
     pub baseline: &'static str,
     pub limit: u32,
     pub different: Option<usize>,
@@ -133,7 +140,10 @@ impl Row {
             id: entry.id.clone(),
             backend,
             baseline: match entry.baseline {
-                Baseline::Upstream => "upstream",
+                Baseline::Upstream => match entry.reference_for(backend) {
+                    Reference::WebGpu => "webgpu",
+                    Reference::WebGl2 => "webgl2",
+                },
                 Baseline::Own => "self",
                 Baseline::Excluded => "excluded",
             },
@@ -279,7 +289,7 @@ pub fn jobs(
         .iter()
         .filter(|entry| selection.has_scene(&entry.id) && entry.backends.contains(&backend))
         .flat_map(|entry| {
-            let control = matches!(entry.guard, Some(Guard::Control { .. }));
+            let control = entry.control_min_diff.is_some();
             std::iter::once((entry.id.clone(), Variant::Scene))
                 .chain(control.then(|| (entry.id.clone(), Variant::Control)))
         })
@@ -287,6 +297,7 @@ pub fn jobs(
 }
 
 pub fn judge(paths: &Paths, selection: &Selection, out: &Path) -> Result<Summary, JudgeError> {
+    verify(paths)?;
     let manifest = entries(paths, selection.suite)?;
     let unknown: Vec<_> = selection
         .scenes
@@ -298,6 +309,7 @@ pub fn judge(paths: &Paths, selection: &Selection, out: &Path) -> Result<Summary
         return Err(JudgeError::Inconsistent(unknown));
     }
 
+    output::claim(out)?;
     let report = out.join("report");
     if report.exists() {
         fs::remove_dir_all(&report).map_err(|error| JudgeError::Io {
@@ -384,24 +396,18 @@ fn judge_scene(
         Ok(frame) => frame,
         Err(error) => return Ok(row.failed(format!("the reference is unreadable: {error}"))),
     };
-    let control = match entry.guard {
-        Some(Guard::Control { .. }) => match store.load(backend, &entry.id, Variant::Control) {
+    let control = match entry.control_min_diff {
+        Some(_) => match store.load(backend, &entry.id, Variant::Control) {
             Ok((info, frame)) => match check_origin(&info, suite, backend) {
                 Ok(()) => Some(frame),
                 Err(message) => return Ok(row.failed(format!("control: {message}"))),
             },
             Err(message) => return Ok(row.failed(format!("control: {message}"))),
         },
-        _ => None,
+        None => None,
     };
 
-    let outcome = compare(
-        &expected,
-        &actual,
-        entry.max_diff,
-        entry.guard.as_ref(),
-        control.as_ref(),
-    );
+    let outcome = compare(&expected, &actual, &entry.limits(), control.as_ref());
     let picture = if outcome.failures.is_empty() {
         None
     } else {
@@ -477,7 +483,7 @@ pub fn bless(
         },
         Err(message) => return refuse(&message),
     };
-    if frame.is_uniform() && !matches!(entry.guard, Some(Guard::Control { .. })) {
+    if frame.is_uniform() && entry.control_min_diff.is_none() {
         return refuse("the picture is a single color");
     }
     let png = frame.to_png().map_err(|error| JudgeError::Picture {
@@ -527,34 +533,22 @@ impl Summary {
                 adapters.join(", ")
             );
             if failed > 0 {
-                text.push_str("\n| Failed scene | Differs | Limit | Why |\n|---|---|---|---|\n");
+                text.push_str("\n| Failed scene | Compared with | Differs | Off | Limit | Why |\n|---|---|---|---|---|---|\n");
             }
             for row in rows.iter().filter(|row| !row.passed()) {
                 let different = row.different.map_or("-".to_owned(), |n| n.to_string());
                 _ = writeln!(
                     text,
-                    "| {} | {different} | {} | {} |",
+                    "| {} | {} | {different} | {} | {} | {} |",
                     row.id,
+                    row.baseline,
+                    row.off,
                     row.limit,
                     row.failures
                         .join("; ")
                         .replace('\n', " ")
                         .replace('|', "\\|")
                 );
-            }
-        }
-        let doubtful: Vec<_> = self
-            .rows
-            .iter()
-            .filter(|row| row.passed() && row.off > row.limit as usize)
-            .collect();
-        if !doubtful.is_empty() {
-            text.push_str(
-                "\n## Passed, but look at them\n\nThe upstream measure accepts these pictures \
-                 although many pixels are off by more than 16 levels.\n\n",
-            );
-            for row in doubtful {
-                _ = writeln!(text, "- {} on {}: {} pixels", row.id, row.backend, row.off);
             }
         }
         text
@@ -702,7 +696,7 @@ mod tests {
         let fixture = Fixture::new("picture");
         fixture.add_reference(&picture());
         fixture.add_capture(&picture().map(|_, _, [r, g, b, a]| [b, g, r, a]), |_| {});
-        assert_eq!(fixture.failures().len(), 1);
+        assert_eq!(fixture.failures().len(), 2);
         let png = fs::read(fixture.root.join("report/metal/sprite.png")).unwrap();
         assert_eq!(Frame::from_png(&png).unwrap().size(), (104, 32));
     }

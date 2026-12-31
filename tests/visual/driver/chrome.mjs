@@ -105,10 +105,13 @@ export class Chrome {
         });
     }
 
+    /** Opens a tab in a context of its own. Otherwise Chrome may put it into a blocked process. */
     async newPage() {
-        const { targetId } = await this.send('Target.createTarget', { url: 'about:blank' });
+        const { browserContextId } = await this.send('Target.createBrowserContext');
+        const target = { url: 'about:blank', browserContextId };
+        const { targetId } = await this.send('Target.createTarget', target);
         const { sessionId } = await this.send('Target.attachToTarget', { targetId, flatten: true });
-        const page = new Page(this, targetId, sessionId);
+        const page = new Page(this, browserContextId, sessionId);
         this.#listeners.add((message) => {
             if (message.sessionId === sessionId) page.receive(message);
         });
@@ -131,7 +134,7 @@ export class Chrome {
 
 export class Page {
     #chrome;
-    #targetId;
+    #contextId;
     #sessionId;
     #bindings = new Map();
     /** Rejects as soon as the page can no longer finish what it is doing. */
@@ -139,9 +142,9 @@ export class Page {
     /** Messages the page logged as errors, with those of uncaught exceptions. */
     errors = [];
 
-    constructor(chrome, targetId, sessionId) {
+    constructor(chrome, contextId, sessionId) {
         this.#chrome = chrome;
-        this.#targetId = targetId;
+        this.#contextId = contextId;
         this.#sessionId = sessionId;
         this.#failure.promise.catch(() => {});
     }
@@ -238,6 +241,7 @@ export class Page {
     }
 
     close() {
-        return this.#chrome.send('Target.closeTarget', { targetId: this.#targetId });
+        const context = { browserContextId: this.#contextId };
+        return this.#chrome.send('Target.disposeBrowserContext', context);
     }
 }

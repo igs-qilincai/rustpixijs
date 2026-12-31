@@ -31,8 +31,10 @@ build failed or no scene was selected. `scenes` writes `target/visual/<milestone
 by side.
 
 A milestone passes when a run without `--scene` and `--backend` exits with 0. Scenes that are listed
-but not written count as failed. Look at the scenes under "Passed, but look at them" as well: upstream's
-measure is lenient and accepts, for example, green on blue.
+but not written count as failed.
+
+There is no verdict either when `reference/pixijs` is not exactly the pinned commit. `--out` has to name
+a new or empty directory, or one of an earlier run, whose content is then removed.
 
 ## Adding scenes
 
@@ -59,7 +61,7 @@ owner of a milestone writes its scenes, all inside `scenes/<milestone>/`:
 
 `.setup(Setup { .. })` changes the size, background, antialiasing or depth of the output.
 `cx.assets.load` reads from upstream's `tests/visual/assets`, `cx.assets.load_upstream` from anywhere
-in the checkout. Embed files of our own, such as fonts, with `include_bytes!`.
+in the checkout except the reference pictures. Embed files of our own, such as fonts, with `include_bytes!`.
 
 A scene of our own that has no upstream counterpart goes into `scenes/<milestone>/extra.toml`. It has the
 format of `scenes.toml` without `source`, uses `baseline = "self"` and needs a `reason`.
@@ -70,21 +72,33 @@ For `baseline = "self"` run `node tests/visual/run.mjs bless --milestone M4 --sc
 Metal picture in `scenes/<milestone>/baselines/`, and all three backends are compared with it. The
 picture proves nothing until a reviewer has looked at it. `--replace` overwrites an existing one.
 
-### Guards
+Then run `cargo test -p rpixi-visual`. It names the parts of the new picture that could be missing
+unnoticed. Tighten `strict` until only specks are left, and enter the rest as `unnoticed`.
 
-Some references are so faint that an empty or moved picture stays within the limit. Their entries have
-a `guard`:
+### Limits
 
-- `strict`: at most `max_diff` pixels may have a channel that is off by more than `tolerance`.
-- `control`: for scenes that show nothing on purpose. The scene also has to define
-  `.control(..)`, the same scene with the property under test reversed. Its picture has to differ in at
-  least `min_diff` pixels, which proves that the content could have been drawn.
+A picture has to stay within two limits:
 
-`check` reports references that need a guard and have none. Never raise a limit to make a scene pass.
+- `max_diff`: the pixels that differ by upstream's own measure. It is lenient: whole shapes can be
+  missing if they are, for example, green on blue.
+- `strict`: the pixels with a channel that is off by more than `tolerance`. Unless an entry says
+  otherwise, the tolerance is 16 and `max_diff` pixels are allowed. Both upstream renderers agree within
+  the limits of every scene, or `reference` selects one of the two pictures for all backends.
+
+A shape or block of color that is not larger than the limit can still be missing. `unnoticed` counts
+these parts, and the tests keep the numbers up to date. Look at them when you review a scene.
+
+An empty picture proves nothing. A scene that shows nothing on purpose needs `control_min_diff` and has
+to define `.control(..)`, the same scene with the property under test reversed. Its picture has to
+differ in at least that many pixels, which proves that the content could have been drawn.
+
+Never raise a limit to make a scene pass. Leaving out scenes or backends, raising limits and replacing
+references also requires a change in `tests/reference.rs`, so that nobody does it in passing.
 
 ## Rust tests in Chrome
 
-`run.mjs test` passes its arguments to `cargo test --target wasm32-unknown-unknown`. The crate needs
+`run.mjs test` passes its arguments to `cargo test --target wasm32-unknown-unknown`, and gives no verdict
+if no test matches them. The crate needs
 `wasm-bindgen-test` as a dev-dependency. This is how a test runs on the desktop and in Chrome:
 
 ```rust

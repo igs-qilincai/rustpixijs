@@ -4,6 +4,7 @@
 // WebDriver. In its interactive mode it leaves that to someone else, which is Chrome for Testing here.
 
 import { spawn } from 'node:child_process';
+import { appendFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 
 import { Chrome } from './chrome.mjs';
@@ -59,9 +60,12 @@ async function readResult(page) {
         // The page replaces its first message, and only appends after that.
         process.stdout.write(text.startsWith(shown) ? text.slice(shown.length) : text);
         shown = text;
-        const result = text.match(/^test result: (\w+)/m);
+        const result = text.match(/^test result: (\w+)\. (\d+) passed/m);
         if (result) {
             process.stdout.write('\n');
+            // `run.mjs` adds these up, because a single file without a matching test is fine.
+            const tally = process.env.RPIXI_TEST_TALLY;
+            if (tally) appendFileSync(tally, `${result[2]}\n`);
             return result[1] === 'ok';
         }
         if (Date.now() > deadline) throw new Error(`no result after ${TIMEOUT / 1000} s`);
