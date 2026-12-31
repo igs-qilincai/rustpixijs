@@ -3,6 +3,7 @@
 
 //! Divides shapes into triangles.
 
+mod effort;
 mod line;
 mod shapes;
 mod smooth;
@@ -13,6 +14,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use earcut::Earcut;
+use effort::Effort;
 use shapes::outline;
 
 use super::affine::{Affine, Vertex};
@@ -27,6 +29,9 @@ use crate::math::{GroupD8, Matrix};
 use crate::shapes::Rectangle;
 use texture_matrix::{TextureFill, texture_matrix};
 
+/// A drawing with more vertices ends with the shape that reaches this.
+const MOST_VERTICES: usize = 1 << 23;
+
 /// Positions with the indices of their triangles or lines.
 #[derive(Debug, Default)]
 pub(crate) struct Triangles {
@@ -40,6 +45,10 @@ impl Triangles {
     /// The index that the next vertex will have.
     fn next_index(&self) -> u32 {
         (self.positions.len() - self.run_start) as u32
+    }
+
+    const fn is_full(&self) -> bool {
+        self.positions.len() >= MOST_VERTICES
     }
 }
 
@@ -193,10 +202,18 @@ impl GraphicsGeometry {
     pub fn rebuild(&mut self, instructions: &[GraphicsInstruction], library: &mut TextureLibrary) {
         self.clear();
         let mut scratch = SCRATCH.take();
+        scratch.effort.reset();
         for instruction in instructions {
             self.add_instruction(instruction, library, &mut scratch);
         }
         SCRATCH.set(scratch);
+        self.finish();
+    }
+
+    fn finish(&mut self) {
+        if self.triangles.is_full() {
+            log::warn!("a drawing has too many vertices to show all of it");
+        }
         self.color_runs();
     }
 
@@ -370,7 +387,7 @@ impl GraphicsGeometry {
         scratch: &mut Scratch,
     ) {
         scratch.points.clear();
-        if !outline(path, &shape.shape, &mut scratch.points) {
+        if self.triangles.is_full() || !outline(path, &shape.shape, &mut scratch.points) {
             return;
         }
         transform(&mut scratch.points, shape.transform.as_ref());
@@ -399,7 +416,7 @@ impl GraphicsGeometry {
         scratch: &mut Scratch,
     ) {
         scratch.points.clear();
-        if !outline(path, &shape.shape, &mut scratch.points) {
+        if self.triangles.is_full() || !outline(path, &shape.shape, &mut scratch.points) {
             return;
         }
         transform(&mut scratch.points, shape.transform.as_ref());
@@ -461,6 +478,7 @@ pub(crate) struct Scratch {
     holes: Vec<u32>,
     indices: Vec<u32>,
     earcut: Earcut<f64>,
+    effort: Effort,
 }
 
 thread_local! {
@@ -471,11 +489,15 @@ impl Scratch {
     /// Adds the triangles of `points`, from which `holes` are cut out.
     fn earcut(&mut self, out: &mut Triangles) {
         let first = out.next_index();
+        let is_allowed = self.effort.allows(&self.points, &self.holes);
         let mut has_infinite = false;
         out.positions.extend(self.points.iter().map(|point| {
             has_infinite |= point.iter().any(|value| value.is_infinite());
             point.map(|value| value as f32)
         }));
+        if !is_allowed {
+            return;
+        }
         if has_infinite {
             // Neither can be drawn, but with these, earcut gives up much earlier.
             let infinite = self.points.iter_mut().flatten();
@@ -574,8 +596,13 @@ pub fn build_geometry_from_path(
     let mut geometry = PathGeometry::default();
     let mut matrix = texture_matrix.map(Affine::from);
     let mut scratch = SCRATCH.take();
+    scratch.effort.reset();
     let shapes = path.shapes();
     for shape in shapes.shapes() {
+        if out.is_full() {
+            log::warn!("a path has too many vertices for a mesh with all of it");
+            break;
+        }
         // As upstream, the matrix also changes for the shapes that follow.
         if let (Some(matrix), Some(transform)) = (&mut matrix, &shape.transform) {
             *matrix = Affine::from(transform).inverse().then(matrix);

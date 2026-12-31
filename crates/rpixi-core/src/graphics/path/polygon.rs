@@ -38,8 +38,12 @@ pub(super) fn contains(points: &[Vertex], [x, y]: Vertex) -> bool {
     inside
 }
 
-pub(super) fn contains_polygon(outer: &[Vertex], inner: &[Vertex]) -> bool {
-    bounds(outer).contains_rect(&bounds(inner)) && inner.iter().all(|point| contains(outer, *point))
+/// Whether all points of `inner` are inside, and how many of them were checked to find out.
+pub(super) fn contains_all(outer: &[Vertex], inner: &[Vertex]) -> (bool, usize) {
+    match inner.iter().position(|point| !contains(outer, *point)) {
+        Some(index) => (false, index + 1),
+        None => (true, inner.len()),
+    }
 }
 
 /// -1 for clockwise points and 1 for others, as in [`orientation_of_points`](crate::math::orientation_of_points).

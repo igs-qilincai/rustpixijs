@@ -199,7 +199,7 @@ fn huge_counts_are_limited() {
 
 #[test]
 fn polygons_that_cross_themselves_often_are_divided() {
-    let count = if cfg!(debug_assertions) { 1000 } else { 10_000 };
+    let count = if cfg!(debug_assertions) { 1000 } else { 2000 };
     let mut v = Values(7);
     let points: Vec<_> = (0..count).map(|_| v.number(1000) as f32).collect();
     let context = GraphicsContext::new();
@@ -296,4 +296,42 @@ fn arcs_have_a_limited_number_of_lines() {
 fn geometry_of(context: &GraphicsContext) -> [usize; 2] {
     let mut library = TextureLibrary::default();
     counts(&context.geometry(false, &mut library, &mut Counters::default()))
+}
+
+#[test]
+fn polygons_that_would_take_too_long_are_left_out() {
+    let mut v = Values(7);
+    let context = GraphicsContext::new();
+    let points: Vec<_> = (0..20_000).map(|_| v.number(1000) as f32).collect();
+    context.poly(points, true).fill("red");
+    context.rect(0.0, 0.0, 10.0, 10.0).fill("red");
+    let mut library = TextureLibrary::default();
+    for is_smooth in [false, true] {
+        let geometry = context.geometry(is_smooth, &mut library, &mut Counters::default());
+        // Those of the rectangle
+        assert_eq!(counts(&geometry)[1], if is_smooth { 12 } else { 6 });
+    }
+}
+
+// In a browser, this would need much more memory than all other tests.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn drawings_have_a_limited_number_of_vertices() {
+    let context = GraphicsContext::new();
+    // 4097 vertices each
+    for _ in 0..2100 {
+        context.circle(0.0, 0.0, 1.0e6);
+    }
+    context.fill("red");
+    assert_eq!(geometry_of(&context)[0], 2048 * 4097);
+
+    // Every join of this line would have 8194 vertices.
+    let points: Vec<_> = (0..4000)
+        .map(|index| (index % 4 / 2 * 1000) as f32)
+        .collect();
+    context.clear().poly(points, false).stroke(StrokeStyle {
+        join: LineJoin::Round,
+        ..StrokeStyle::new(1.0e8, "red")
+    });
+    assert!((1 << 23..(1 << 23) + 20_000).contains(&geometry_of(&context)[0]));
 }

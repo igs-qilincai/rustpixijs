@@ -550,3 +550,118 @@ fn malformed_documents_end() {
     let deep = "<g>".repeat(100_000);
     drawn(&format!("<svg>{deep}<rect width='1' height='1'/>"));
 }
+
+#[test]
+fn more_than_three_parts_of_an_evenodd_path_are_a_fill_with_holes() {
+    let squares = |count: usize| {
+        let squares = [(0, 200), (10, 180), (20, 160), (30, 140)];
+        let parts = squares[..count].iter();
+        let data: String = parts
+            .map(|(at, size)| format!("M{at} {at}h{size}v{size}h-{size}z"))
+            .collect();
+        path_with_rule(&data, EVENODD).instructions().len()
+    };
+    // The third of three squares is filled again.
+    assert_eq!([squares(2), squares(3), squares(4)], [1, 2, 1]);
+}
+
+#[test]
+fn lines_are_not_filled() {
+    let context = drawn(
+        r#"<svg fill="red" stroke="blue"><line x2="10" y2="10"/><polyline points="0 0 9 0 9 9"/></svg>"#,
+    );
+    let instructions = context.instructions();
+    let mut strokes = instructions
+        .iter()
+        .map(|instruction| matches!(instruction, GraphicsInstruction::Stroke { .. }));
+    assert_eq!(strokes.len(), 2);
+    assert!(strokes.all(|is_stroke| is_stroke));
+}
+
+#[test]
+fn opacity_is_the_alpha_of_fill_and_stroke() {
+    let context = drawn(
+        r#"<svg><rect width="9" height="9" fill="red" stroke="blue" fill-opacity="0.2" opacity="0.5"/></svg>"#,
+    );
+    let [fill, stroke] = [context.fill_style(), context.stroke_style().fill];
+    assert_eq!([fill.alpha, stroke.alpha], [0.5, 0.5]);
+}
+
+fn points_of(data: &str) -> Vec<[f32; 2]> {
+    let path = GraphicsPath::from_svg(data).unwrap();
+    let points = path
+        .instructions()
+        .iter()
+        .map(|instruction| match instruction {
+            PathInstruction::LineTo(point) => [point.x, point.y],
+            // Tells them apart from lines
+            PathInstruction::MoveTo(point) => [-point.x, -point.y],
+            _ => [f32::MAX; 2],
+        });
+    points.collect()
+}
+
+#[test]
+fn more_points_after_a_move_are_lines() {
+    let expected = [[-1.0, -2.0], [11.0, 2.0], [11.0, 12.0]];
+    assert_eq!(points_of("M1 2 11 2 11 12"), expected);
+    assert_eq!(points_of("m1 2 10 0 0 10"), expected);
+}
+
+#[test]
+fn closed_paths_go_on_from_their_start() {
+    let points = points_of("M10 10H20V20zl5 5");
+    assert_eq!(points.last(), Some(&[15.0, 15.0]));
+}
+
+#[test]
+fn entities_are_replaced() {
+    let id = |id: &str| {
+        let definitions = format!(r#"<linearGradient id="{id}"/>"#);
+        let document = SvgDocument::parse(&format!("<svg><defs>{definitions}</defs></svg>"));
+        let document = document.unwrap();
+        let gradients = gradients(&document).unwrap();
+        gradients.into_keys().next().unwrap().to_owned()
+    };
+    assert_eq!(id("&lt;&#65;&#x42;&amp;&quot;&apos;&gt;"), "<AB&\"'>");
+    // These stay as they are.
+    let long = format!("&#{}65;", "0".repeat(40));
+    for text in ["&ns_svg;", "a & b;", "&", "&é;", "&#xffffffff;", &long] {
+        assert_eq!(id(text), text);
+    }
+}
+
+/// With a quadratic search, this would take minutes.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn many_signs_that_start_no_entity_are_read_quickly() {
+    let start = std::time::Instant::now();
+    let text = "&".repeat(1 << 21);
+    drawn(&format!(r#"<svg><g id="{text}"/></svg>"#));
+    assert!(start.elapsed().as_secs() < 10);
+}
+
+#[test]
+fn small_documents_cannot_have_any_number_of_points() {
+    // Each path has 100 circles of about 1000 points.
+    let circle = "a2e4 2e4 0 1 1 1 0z";
+    let path = format!(r#"<path d="M0 0{}"/>"#, circle.repeat(100));
+    let context = drawn(&format!("<svg>{}</svg>", path.repeat(1000)));
+    let instructions = context.instructions();
+    assert!((2..1000).contains(&instructions.len()));
+}
+
+#[test]
+fn many_radial_gradients_have_small_textures() {
+    let gradient = "<radialGradient/>".repeat(1024);
+    let document = |id| {
+        format!(
+            r#"<svg><defs><radialGradient id="{id}"/>{gradient}<radialGradient id="last"/></defs></svg>"#
+        )
+    };
+    let text = document("first");
+    let document = SvgDocument::parse(&text).unwrap();
+    let gradients = gradients(&document).unwrap();
+    let sizes = ["first", "last"].map(|id| gradients[id].options().texture_size);
+    assert_eq!(sizes, [256, 32]);
+}

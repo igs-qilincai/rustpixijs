@@ -311,6 +311,10 @@ impl GraphicsContext {
         self.0.state.borrow().instructions.clone()
     }
 
+    pub(super) fn last_instruction(&self) -> Option<GraphicsInstruction> {
+        self.0.state.borrow().instructions.last().cloned()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.0.state.borrow().instructions.is_empty()
     }

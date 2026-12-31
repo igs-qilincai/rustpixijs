@@ -193,3 +193,59 @@ fn a_path_is_only_flattened_once() {
     path.rect(50.0, 0.0, 10.0, 10.0);
     assert_eq!(path.shapes().shapes().len(), 2);
 }
+
+#[test]
+fn paths_have_a_limited_number_of_points() {
+    let mut path = GraphicsPath::new();
+    // About 4000 points each
+    for _ in 0..1200 {
+        path.arc(0.0, 0.0, 1.0e10, 0.0, 6.0, false).close_path();
+    }
+    let shapes = path.shapes();
+    assert!(shapes.shapes().len() < 1200);
+    assert!((1 << 22..(1 << 22) + 5000).contains(&shapes.cost()));
+
+    // Every corner can have as many.
+    let corners: Vec<_> = (0..2000)
+        .map(|index| RoundedPoint {
+            x: index as f32 * 1.0e12,
+            y: (index % 2) as f32 * 1.0e12,
+            radius: Some(1.0e11),
+        })
+        .collect();
+    let mut path = GraphicsPath::new();
+    path.round_shape(corners, 0.0, false, None);
+    assert!((1 << 22..(1 << 22) + 5000).contains(&path.shapes().cost()));
+}
+
+#[test]
+fn many_holes_are_found_quickly() {
+    let mut inner = GraphicsPath::new();
+    inner.check_for_holes = true;
+    inner.poly([0.0, 0.0, 1000.0, 0.0, 1000.0, 1000.0, 0.0, 1000.0], true);
+    for index in 0..100_000 {
+        let [x, y] = [index % 400 + 1, index / 400 + 1].map(|value| value as f32 * 2.0);
+        inner.poly([x, y, x + 1.0, y, x + 1.0, y + 1.0], true);
+    }
+    let mut path = GraphicsPath::new();
+    path.add_path(&inner, None);
+    let shapes = path.shapes().shapes();
+    assert_eq!(shapes.len(), 1);
+    assert_eq!(shapes[0].holes.len(), 100_000);
+}
+
+#[test]
+fn searching_for_holes_ends_after_a_while() {
+    let mut inner = GraphicsPath::new();
+    inner.check_for_holes = true;
+    // One circle of 4097 points and 100 inside of it take too many steps.
+    inner.arc(0.0, 0.0, 2.0e9, 0.0, TAU, false).close_path();
+    for _ in 0..100 {
+        inner.arc(0.0, 0.0, 1.0e9, 0.0, TAU, false).close_path();
+    }
+    let mut path = GraphicsPath::new();
+    path.add_path(&inner, None);
+    let shapes = path.shapes();
+    assert_eq!(shapes.shapes()[0].holes.len(), 15);
+    assert_eq!(shapes.shapes().len(), 101 - 15);
+}

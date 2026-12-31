@@ -106,6 +106,7 @@ impl GraphicsGeometry {
         self.clear();
         let mut scratch = SCRATCH.take();
         let mut smooth = SMOOTH_SCRATCH.take();
+        scratch.effort.reset();
         for instruction in instructions {
             match instruction {
                 GraphicsInstruction::Texture(quad) => {
@@ -146,7 +147,7 @@ impl GraphicsGeometry {
         }
         SCRATCH.set(scratch);
         SMOOTH_SCRATCH.set(smooth);
-        self.color_runs();
+        self.finish();
     }
 
     fn add_smooth_fill(
@@ -157,6 +158,9 @@ impl GraphicsGeometry {
         scratch: &mut Scratch,
         smooth: &mut SmoothScratch,
     ) {
+        if self.triangles.is_full() {
+            return;
+        }
         let center = match outline_and_center(path, shape, &mut scratch.points) {
             Some(center) => center.filter(|_| holes.is_none()),
             None => return,
@@ -196,6 +200,9 @@ impl GraphicsGeometry {
         scratch: &mut Scratch,
         smooth: &mut SmoothScratch,
     ) {
+        if self.triangles.is_full() {
+            return;
+        }
         let Some(center) = outline_and_center(path, shape, &mut scratch.points) else {
             return;
         };
@@ -386,6 +393,9 @@ impl GraphicsGeometry {
             });
             let center = sum.map(|value| value / count);
             self.add_smooth_fan(center, &mut scratch.points, attributes);
+            return;
+        }
+        if !scratch.effort.allows(&scratch.points, &scratch.holes) {
             return;
         }
 

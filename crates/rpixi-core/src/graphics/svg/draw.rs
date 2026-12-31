@@ -3,6 +3,7 @@
 
 //! SVG as `GraphicsContext.svg` of PixiJS understands it.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -11,11 +12,17 @@ use super::xml::Element;
 use super::{Numbers, SvgDocument, SvgError, parse_path_data, to_number};
 use crate::color::Color;
 use crate::graphics::style::{default_fill_style, default_stroke_style, rounded};
-use crate::graphics::{GraphicsContext, GraphicsPath};
+use crate::graphics::{GraphicsContext, GraphicsInstruction, GraphicsPath};
 use crate::interface::{
     ColorStop, FillStyle, Gradient, GradientKind, GradientOptions, Paint, StrokeStyle, TextureSpace,
 };
 use crate::math::Point;
+
+/// Drawing ends after a shape that reaches this many points. Without a limit, a small file could use up the memory.
+const MOST_POINTS: usize = 1 << 23;
+/// Gradients after that many radial ones have small textures, for the same reason.
+const MOST_RADIAL_GRADIENTS: usize = 1 << 10;
+const SMALL_TEXTURE: u32 = 32;
 
 type Gradients<'a> = HashMap<&'a str, Rc<Gradient>>;
 
@@ -25,6 +32,7 @@ pub(super) fn draw(document: &SvgDocument, context: &GraphicsContext) -> Result<
         document,
         context,
         gradients,
+        points: Cell::new(0),
     };
     let root = document.root();
     let styles = drawing.styles(root)?;
@@ -33,17 +41,23 @@ pub(super) fn draw(document: &SvgDocument, context: &GraphicsContext) -> Result<
             drawing.draw(child, &styles)?;
         }
     }
+    if drawing.is_full() {
+        log::warn!("an SVG document has too many points to draw all of it");
+    }
     Ok(())
 }
 
 pub(super) fn gradients(document: &SvgDocument) -> Result<Gradients<'_>, SvgError> {
     let mut gradients = Gradients::new();
+    let mut radial_count = 0;
     let elements = document.descendants(document.root());
     let definitions = elements.filter(|element| element.is("defs"));
     for element in definitions.flat_map(|definitions| document.children(definitions)) {
         let is_radial = element.is("radialGradient");
         if is_radial || element.is("linearGradient") {
-            let gradient = gradient(document, element, is_radial)?;
+            radial_count += usize::from(is_radial);
+            let is_small = radial_count > MOST_RADIAL_GRADIENTS;
+            let gradient = gradient(document, element, is_radial, is_small)?;
             gradients.insert(element.attribute("id").unwrap_or(""), Rc::new(gradient));
         }
     }
@@ -54,6 +68,7 @@ fn gradient(
     document: &SvgDocument,
     element: &Element,
     is_radial: bool,
+    is_small: bool,
 ) -> Result<Gradient, SvgError> {
     let value = |name, default| coordinate(element, name, default) as f32;
     let kind = if is_radial {
@@ -85,13 +100,19 @@ fn gradient(
     let stops = stops.collect::<Result<_, SvgError>>()?;
     let units = element.attribute("gradientUnits").unwrap_or("");
     let is_local = units.is_empty() || units == "objectBoundingBox";
+    let default = GradientOptions::default();
     let options = GradientOptions {
+        texture_size: if is_small {
+            SMALL_TEXTURE
+        } else {
+            default.texture_size
+        },
         space: if is_local {
             TextureSpace::Local
         } else {
             TextureSpace::Global
         },
-        ..GradientOptions::default()
+        ..default
     };
     Ok(Gradient::new(kind, stops, options))
 }
@@ -177,9 +198,19 @@ struct Drawing<'a> {
     document: &'a SvgDocument,
     context: &'a GraphicsContext,
     gradients: Gradients<'a>,
+    /// How many the paths have so far
+    points: Cell<usize>,
 }
 
 impl Drawing<'_> {
+    const fn is_full(&self) -> bool {
+        self.points.get() >= MOST_POINTS
+    }
+
+    fn count(&self, path: &GraphicsPath) {
+        self.points.update(|points| points + path.shapes().cost());
+    }
+
     fn styles(&self, element: &Element) -> Result<Styles, SvgError> {
         const PROPERTIES: [&str; 6] = [
             "fill",
@@ -239,6 +270,9 @@ impl Drawing<'_> {
     }
 
     fn draw(&self, element: &Element, inherited: &Styles) -> Result<(), SvgError> {
+        if self.is_full() {
+            return Ok(());
+        }
         let own = self.styles(element)?;
         let merge = |own: Option<Style>, inherited: &Option<Style>| match (own, inherited) {
             (Some(own), Some(inherited)) => Some(own.over(inherited)),
@@ -338,6 +372,12 @@ impl Drawing<'_> {
         if let Some(stroke) = stroke {
             self.context.stroke(stroke);
         }
+        if let Some(
+            GraphicsInstruction::Fill { path, .. } | GraphicsInstruction::Stroke { path, .. },
+        ) = self.context.last_instruction()
+        {
+            self.count(&path);
+        }
     }
 
     fn draw_path(
@@ -371,7 +411,11 @@ impl Drawing<'_> {
             if index == 0 || (!are_holes && index % 2 == 0) {
                 self.finish_path(fill, stroke);
             } else {
+                self.count(&path);
                 self.context.cut();
+            }
+            if self.is_full() {
+                break;
             }
         }
         Ok(())

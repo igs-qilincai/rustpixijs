@@ -9,6 +9,11 @@ use crate::graphics::affine::{Affine, Vertex};
 use crate::math::{Matrix, Point, max, min};
 use crate::shapes::{Circle, Ellipse, Rectangle, RoundedRectangle};
 
+/// A path with more points ends with the instruction that reaches this. One curve or arc can have thousands.
+const MOST_POINTS: usize = 1 << 22;
+/// Steps to find out which polygons are holes, one for each pair of points
+const MOST_STEPS: usize = 1 << 28;
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Primitive {
     Rectangle(Rectangle),
@@ -37,6 +42,8 @@ pub(crate) struct ShapePath {
     points: Vec<Vertex>,
     /// Where the polygon that is being drawn starts in `points`.
     current: Option<usize>,
+    /// Taken to find holes
+    steps: usize,
 }
 
 impl ShapePath {
@@ -44,10 +51,26 @@ impl ShapePath {
         self.shapes.clear();
         self.points.clear();
         self.current = None;
+        self.steps = 0;
         for instruction in path.instructions() {
             self.run(instruction);
         }
         self.end_polygon(false);
+        if self.is_full() {
+            log::warn!("a path has too many points to draw all of it");
+        }
+        if self.steps >= MOST_STEPS {
+            log::warn!("a path has too many points to find all of its holes");
+        }
+    }
+
+    const fn is_full(&self) -> bool {
+        self.points.len() >= MOST_POINTS
+    }
+
+    /// About the number of points that could be made in the same time.
+    pub const fn cost(&self) -> usize {
+        self.points.len() + (self.steps / 32)
     }
 
     pub fn shapes(&self) -> &[PathShape] {
@@ -61,6 +84,9 @@ impl ShapePath {
     }
 
     fn run(&mut self, instruction: &PathInstruction) {
+        if self.is_full() {
+            return;
+        }
         match instruction {
             PathInstruction::MoveTo(point) => self.move_to(wide(*point)),
             PathInstruction::LineTo(point) => self.line_to(wide(*point)),
@@ -198,6 +224,9 @@ impl ShapePath {
         end: Vertex,
         smoothness: Option<f32>,
     ) {
+        if self.is_full() {
+            return;
+        }
         let start = self.last_or_start();
         curves::quadratic(&mut self.points, [start, control, end], smoothness);
     }
@@ -215,6 +244,9 @@ impl ShapePath {
         angle: f64,
         counterclockwise: bool,
     ) {
+        if self.is_full() {
+            return;
+        }
         self.current.get_or_insert(self.points.len());
         arc::sweep(
             &mut self.points,
@@ -321,26 +353,33 @@ impl ShapePath {
 
     /// Turns polygons inside of the polygon before them into its holes.
     fn nest_holes(&mut self, first: usize) {
-        let mut outer: Option<usize> = None;
-        let mut index = first;
-        while index < self.shapes.len() {
-            let Primitive::Polygon { points, .. } = &self.shapes[index].shape else {
-                index += 1;
-                continue;
-            };
-            let is_hole = outer.is_some_and(|outer| match &self.shapes[outer].shape {
-                Primitive::Polygon { points: around, .. } => {
-                    polygon::contains_polygon(self.points(around), self.points(points))
+        let added = self.shapes.split_off(first);
+        // The last polygon that is not a hole, with its bounds
+        let mut outer: Option<(usize, Range<u32>, Rectangle)> = None;
+        for shape in added {
+            if let Primitive::Polygon { points, .. } = &shape.shape {
+                let inner = self.points(points);
+                let bounds = polygon::bounds(inner);
+                if let Some((index, around, outer_bounds)) = &outer
+                    && self.steps < MOST_STEPS
+                    && outer_bounds.contains_rect(&bounds)
+                {
+                    let around = self.points(around);
+                    let affordable = (MOST_STEPS - self.steps) / around.len().max(1);
+                    let known = &inner[..inner.len().min(affordable)];
+                    let (is_inside, checked) = polygon::contains_all(around, known);
+                    let is_affordable = known.len() == inner.len();
+                    self.steps += checked * around.len();
+                    if is_inside && !is_affordable {
+                        self.steps = MOST_STEPS;
+                    } else if is_inside {
+                        self.shapes[*index].holes.push(shape);
+                        continue;
+                    }
                 }
-                _ => false,
-            });
-            if let Some(outer) = outer.filter(|_| is_hole) {
-                let hole = self.shapes.remove(index);
-                self.shapes[outer].holes.push(hole);
-            } else {
-                outer = Some(index);
-                index += 1;
+                outer = Some((self.shapes.len(), points.clone(), bounds));
             }
+            self.shapes.push(shape);
         }
     }
 

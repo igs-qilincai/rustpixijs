@@ -182,6 +182,10 @@ pub(super) fn stroke(points: &[Vertex], style: &StrokeStyle, closed: bool, out: 
     strip.push(x, y);
 
     for index in 1..count.saturating_sub(1) {
+        // Round joins can have thousands of vertices each.
+        if strip.out.is_full() {
+            break;
+        }
         let next = at(index + 1);
         let n1 = normal(current, next, half_width);
         join(

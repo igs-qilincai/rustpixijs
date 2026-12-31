@@ -2,6 +2,8 @@
 
 /// Elements that are nested deeper become siblings, as in Chrome.
 const DEEPEST_ELEMENT: usize = 512;
+/// References to characters are not longer, without `&` and `;`.
+const LONGEST_ENTITY: usize = 32;
 
 #[derive(Clone, Debug)]
 pub(super) struct Element {
@@ -28,6 +30,7 @@ pub(super) fn parse(text: &str) -> Vec<Element> {
     let mut elements: Vec<Element> = Vec::new();
     let mut open: Vec<usize> = Vec::new();
     let mut rest = text;
+    let mut has_unknown_entities = false;
     while let Some((_, tag)) = rest.split_once('<') {
         rest = if let Some(comment) = tag.strip_prefix("!--") {
             after(comment, "-->")
@@ -47,7 +50,7 @@ pub(super) fn parse(text: &str) -> Vec<Element> {
             }
             rest
         } else if tag.starts_with(|first: char| first.is_ascii_alphabetic() || first == '_') {
-            let Some((element, is_empty, rest)) = parse_tag(tag) else {
+            let Some((element, is_empty, rest)) = parse_tag(tag, &mut has_unknown_entities) else {
                 break;
             };
             let index = elements.len();
@@ -63,6 +66,9 @@ pub(super) fn parse(text: &str) -> Vec<Element> {
             tag
         };
     }
+    if has_unknown_entities {
+        log::warn!("entities that SVG defines itself are not supported");
+    }
     elements
 }
 
@@ -71,7 +77,10 @@ fn after<'a>(text: &'a str, end: &str) -> &'a str {
 }
 
 /// Returns the element, whether it is empty, and what follows. `None` if the tag does not end.
-fn parse_tag(tag: &str) -> Option<(Element, bool, &str)> {
+fn parse_tag<'a>(
+    tag: &'a str,
+    has_unknown_entities: &mut bool,
+) -> Option<(Element, bool, &'a str)> {
     let is_end = |c: char| c.is_ascii_whitespace() || c == '/' || c == '>';
     let (name, mut rest) = tag.split_at(tag.find(is_end)?);
     let mut element = Element {
@@ -105,18 +114,19 @@ fn parse_tag(tag: &str) -> Option<(Element, bool, &str)> {
                 after_sign.split_at(after_sign.find(|c: char| c.is_ascii_whitespace() || c == '>')?)
             };
         }
-        element
-            .attributes
-            .push((name.to_owned(), replace_entities(value)));
+        let value = replace_entities(value, has_unknown_entities);
+        element.attributes.push((name.to_owned(), value));
     }
 }
 
-fn replace_entities(mut text: &str) -> String {
+fn replace_entities(mut text: &str, has_unknown: &mut bool) -> String {
     let mut replaced = String::with_capacity(text.len());
     while let Some((before, entity)) = text.split_once('&') {
         replaced.push_str(before);
         text = entity;
-        let character = entity.split_once(';').and_then(|(name, rest)| {
+        let mut bytes = entity.bytes().take(LONGEST_ENTITY + 1);
+        let character = bytes.position(|byte| byte == b';').and_then(|end| {
+            let (name, rest) = (&entity[..end], &entity[end + 1..]);
             let character = match name {
                 "amp" => '&',
                 "lt" => '<',
@@ -124,7 +134,10 @@ fn replace_entities(mut text: &str) -> String {
                 "quot" => '"',
                 "apos" => '\'',
                 _ => {
-                    let number = name.strip_prefix('#')?;
+                    let Some(number) = name.strip_prefix('#') else {
+                        *has_unknown |= name.starts_with(char::is_alphabetic);
+                        return None;
+                    };
                     let code = match number.strip_prefix(['x', 'X']) {
                         Some(number) => u32::from_str_radix(number, 16),
                         None => number.parse(),
