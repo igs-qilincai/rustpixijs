@@ -70,6 +70,11 @@ impl WgpuRenderer {
         if result.is_err() {
             // Their content may never have been drawn.
             self.caches.forget(&mut self.resources);
+            // The buffers count as up to date. After a complete call nothing is left here.
+            let patches = self
+                .patches
+                .finish(&self.gpu, &mut self.resources, &mut self.stats);
+            self.gpu.queue().submit(patches.ok().flatten());
         }
         result
     }
@@ -90,6 +95,7 @@ impl WgpuRenderer {
             extensions: &self.extensions,
             stats: &mut self.stats,
             batcher: &mut self.batcher,
+            patches: &mut self.patches,
             caches: &mut self.caches,
             antialias: self.settings.antialias,
             round_pixels: self.settings.round_pixels,
@@ -102,8 +108,11 @@ impl WgpuRenderer {
         let prepared = self.prepare_customs(frame);
         let layout = self.batcher.pipelines.globals_layout(&self.gpu);
         let (gpu, resources, stats) = (&self.gpu, &mut self.resources, &mut self.stats);
-        self.plan.globals.upload(gpu, resources, stats, layout)?;
-        self.plan.quads.upload(gpu, resources, stats)?;
+        let patches = &mut self.patches;
+        self.plan
+            .globals
+            .upload(gpu, resources, stats, patches, layout)?;
+        self.plan.quads.upload(gpu, resources, stats, patches)?;
 
         let mut encoder = gpu.device().create_command_encoder(&Default::default());
         let mut result = prepared;
@@ -135,7 +144,10 @@ impl WgpuRenderer {
             (&mut encoder, &self.released),
         );
 
-        let commands = self.store.take_commands();
+        let patches = self
+            .patches
+            .finish(&self.gpu, &mut self.resources, &mut self.stats)?;
+        let commands = patches.into_iter().chain(self.store.take_commands());
         self.gpu.queue().submit(commands.chain([encoder.finish()]));
         result.and(finished)
     }

@@ -86,9 +86,11 @@ impl GrowingBuffer {
     }
 }
 
-const CHUNK: usize = 1024;
+const CHUNK: usize = 128;
 /// Writing this many unchanged bytes costs less than another call.
-const MAX_GAP: usize = 16 * CHUNK;
+const CALL_COST: usize = 16 * 1024;
+/// The same for a copy on the GPU, see [`Patches`].
+const COPY_COST: usize = 3 * 1024;
 
 /// Which parts of some bytes changed, in units of [`CHUNK`].
 #[derive(Debug, Default)]
@@ -120,12 +122,11 @@ impl Dirty {
         }
     }
 
-    /// Calls `write` with ranges that contain all changes, and forgets them.
-    fn drain(&mut self, length: usize, mut write: impl FnMut(Range<usize>)) {
+    /// Calls `add` with ranges that contain all changes, in order, and forgets them.
+    fn drain(&mut self, length: usize, mut add: impl FnMut(Range<usize>)) {
         if !std::mem::take(&mut self.any) {
             return;
         }
-        let mut open: Option<Range<usize>> = None;
         for (index, word) in self.words.iter_mut().enumerate() {
             let mut bits = std::mem::take(word);
             while bits != 0 {
@@ -133,20 +134,86 @@ impl Dirty {
                 let count = (bits >> first).trailing_ones();
                 bits &= !(u64::MAX >> (64 - count) << first);
                 let start = (index * 64 + first as usize) * CHUNK;
-                let end = start + count as usize * CHUNK;
-                open = match open.take() {
-                    Some(range) if start - range.end <= MAX_GAP => Some(range.start..end),
-                    range => {
-                        range.into_iter().for_each(&mut write);
-                        Some(start..end)
-                    }
-                };
+                let end = (start + count as usize * CHUNK).min(length);
+                // Parts beyond the end changed before the bytes became fewer.
+                if start < end {
+                    add(start..end);
+                }
             }
         }
-        // Parts beyond the end changed before the bytes became fewer.
-        if let Some(range) = open.filter(|range| range.start < length) {
-            write(range);
+    }
+}
+
+/// Calls `write` with fewer ranges, which also contain gaps of up to `max_gap` bytes.
+fn merge(ranges: &[Range<usize>], max_gap: usize, mut write: impl FnMut(Range<usize>)) {
+    let mut ranges = ranges.iter().cloned();
+    let Some(mut open) = ranges.next() else {
+        return;
+    };
+    for range in ranges {
+        if range.start - open.end <= max_gap {
+            open.end = range.end;
+        } else {
+            write(std::mem::replace(&mut open, range));
         }
+    }
+    write(open);
+}
+
+/// Many small changes of large buffers. They travel together in one buffer, and the GPU puts them into place. That is
+/// faster than many calls, and than uploading everything between them.
+#[derive(Debug)]
+pub(crate) struct Patches {
+    data: Vec<u8>,
+    /// Buffers with the number of copies into each of them.
+    targets: Vec<(wgpu::Buffer, usize)>,
+    /// Where each part belongs, one after the other in `data`.
+    copies: Vec<Range<usize>>,
+    staging: GrowingBuffer,
+    /// Kept to not allocate it every time.
+    ranges: Vec<Range<usize>>,
+}
+
+impl Default for Patches {
+    fn default() -> Self {
+        Self {
+            data: Vec::new(),
+            targets: Vec::new(),
+            copies: Vec::new(),
+            staging: GrowingBuffer::new("patches", wgpu::BufferUsages::COPY_SRC),
+            ranges: Vec::new(),
+        }
+    }
+}
+
+impl Patches {
+    /// Uploads what was collected. The commands have to be submitted before those that need the buffers.
+    pub fn finish(
+        &mut self,
+        gpu: &Gpu,
+        resources: &mut GpuResources,
+        stats: &mut RenderStats,
+    ) -> Result<Option<wgpu::CommandBuffer>, RenderError> {
+        if self.copies.is_empty() {
+            return Ok(None);
+        }
+        self.staging.reserve(gpu, resources, self.data.len())?;
+        self.staging.write(gpu, stats, 0, &self.data);
+        self.data.clear();
+        let Some(staging) = self.staging.get() else {
+            return Ok(None);
+        };
+        let mut encoder = gpu.device().create_command_encoder(&Default::default());
+        let mut start = 0;
+        let mut copies = self.copies.drain(..);
+        for (target, count) in self.targets.drain(..) {
+            for to in copies.by_ref().take(count) {
+                let size = to.len() as u64;
+                encoder.copy_buffer_to_buffer(staging, start, &target, to.start as u64, size);
+                start += size;
+            }
+        }
+        Ok(Some(encoder.finish()))
     }
 }
 
@@ -214,12 +281,13 @@ impl MirroredBuffer {
         self.dirty.mark(offset..end);
     }
 
-    /// Uploads what changed. Returns whether there is a new buffer.
+    /// Uploads what changed, perhaps as patches if there are any. Returns whether there is a new buffer.
     pub fn upload(
         &mut self,
         gpu: &Gpu,
         resources: &mut GpuResources,
         stats: &mut RenderStats,
+        patches: &mut Patches,
     ) -> Result<bool, RenderError> {
         let Self {
             words,
@@ -235,10 +303,30 @@ impl MirroredBuffer {
             *dirty = Dirty::default();
             buffer.write(gpu, stats, 0, bytes);
         } else {
+            let ranges = &mut patches.ranges;
+            ranges.clear();
+            let mut changed = 0;
             dirty.drain(bytes.len(), |range| {
-                let range = range.start..range.end.min(bytes.len());
-                buffer.write(gpu, stats, range.start, &bytes[range]);
+                changed += range.len();
+                ranges.push(range);
             });
+            let mut cost = 0;
+            merge(ranges, CALL_COST, |range| cost += CALL_COST + range.len());
+            let patch_cost = 2 * CALL_COST + ranges.len() * COPY_COST + changed;
+            // WebGL2 cannot copy other buffers into one with indices.
+            let is_possible = !buffer.usage.contains(wgpu::BufferUsages::INDEX);
+            match buffer.get() {
+                Some(target) if is_possible && patch_cost < cost => {
+                    for range in &*ranges {
+                        patches.data.extend_from_slice(&bytes[range.clone()]);
+                    }
+                    patches.targets.push((target.clone(), ranges.len()));
+                    patches.copies.append(ranges);
+                }
+                _ => merge(ranges, CALL_COST, |range| {
+                    buffer.write(gpu, stats, range.start, &bytes[range]);
+                }),
+            }
         }
         Ok(is_new)
     }
@@ -262,8 +350,12 @@ mod tests {
             dirty.mark(start..end);
         }
         let mut result = Vec::new();
-        dirty.drain(length, |range| result.push([range.start, range.end]));
+        let mut parts = Vec::new();
+        dirty.drain(length, |range| parts.push(range));
         dirty.drain(length, |_| panic!("the changes were not forgotten"));
+        merge(&parts, 2 * CHUNK, |range| {
+            result.push([range.start, range.end]);
+        });
         result
     }
 

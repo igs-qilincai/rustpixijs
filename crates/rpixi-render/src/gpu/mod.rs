@@ -87,6 +87,7 @@ impl Condition {
 
 struct Inner {
     adapter: wgpu::Adapter,
+    backend: wgpu::Backend,
     device: wgpu::Device,
     queue: wgpu::Queue,
     limits: wgpu::Limits,
@@ -163,6 +164,11 @@ impl Gpu {
 
     pub fn features(&self) -> wgpu::Features {
         self.0.features
+    }
+
+    /// Whether this is a browser without WebGPU, which has some gaps that wgpu does not mention.
+    pub(crate) fn is_webgl2(&self) -> bool {
+        cfg!(target_arch = "wasm32") && self.0.backend == wgpu::Backend::Gl
     }
 
     /// Longest side of a texture in pixels.
@@ -454,6 +460,7 @@ async fn request_device(
         }
     });
     Ok(Inner {
+        backend: adapter.get_info().backend,
         adapter,
         device,
         queue,

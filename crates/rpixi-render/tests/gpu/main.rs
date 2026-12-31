@@ -7,6 +7,8 @@ mod batches;
 #[cfg(target_arch = "wasm32")]
 mod browser;
 mod calls;
+mod groups;
 mod harness;
 mod loss;
 mod shaders;
+mod textures;

@@ -24,7 +24,7 @@ use material::{BUILT_IN, Materials, Vertex};
 use pipeline::BatchFormat;
 pub(crate) use pipeline::{Pipelines, TargetFormat, primitive_topology};
 
-use crate::buffer::MirroredBuffer;
+use crate::buffer::{MirroredBuffer, Patches};
 use crate::gpu::Gpu;
 use crate::hash::IdMap;
 use crate::registry::{Extensions, GpuResources};
@@ -55,6 +55,7 @@ pub(crate) struct BatchContext<'a> {
     pub store: &'a mut TextureStore,
     pub extensions: &'a Extensions,
     pub stats: &'a mut RenderStats,
+    pub patches: &'a mut Patches,
     /// Whether all vertices snap to whole pixels.
     pub round_pixels: bool,
 }
@@ -115,8 +116,9 @@ impl Quads {
         gpu: &Gpu,
         resources: &mut GpuResources,
         stats: &mut RenderStats,
+        patches: &mut Patches,
     ) -> Result<(), RenderError> {
-        self.0.upload(gpu, resources, stats).map(|_| ())
+        self.0.upload(gpu, resources, stats, patches).map(|_| ())
     }
 }
 

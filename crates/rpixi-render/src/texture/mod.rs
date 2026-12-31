@@ -9,7 +9,7 @@ use std::collections::HashSet;
 
 use rpixi_core::interface::{
     AlphaMode, Pending, RenderError, Revision, SamplerStyle, TextureContent, TextureDescriptor,
-    TextureId, TextureLibrary, TextureRegion, TextureShape, TextureSource,
+    TextureFormat, TextureId, TextureLibrary, TextureRegion, TextureShape, TextureSource,
 };
 
 pub(crate) use blit::Blitter;
@@ -562,8 +562,16 @@ fn allocation(
     descriptor: &TextureDescriptor,
     content: &TextureContent,
 ) -> Result<Allocation, String> {
-    let format = gpu_format(descriptor.format)
+    let mut format = gpu_format(descriptor.format)
         .ok_or_else(|| format!("{:?} is not supported", descriptor.format))?;
+    if gpu.is_webgl2() {
+        // It has no colors that begin with blue. wgpu tries anyway, and nothing arrives.
+        format = match format {
+            wgpu::TextureFormat::Bgra8Unorm => wgpu::TextureFormat::Rgba8Unorm,
+            wgpu::TextureFormat::Bgra8UnormSrgb => wgpu::TextureFormat::Rgba8UnormSrgb,
+            other => other,
+        };
+    }
     let layers = descriptor.shape.layers(0);
     let limits = gpu.limits();
     let (dimension, max_size, max_layers) = match descriptor.shape {
@@ -606,10 +614,38 @@ fn allocation(
     })
 }
 
-/// Whether the pixels have to be multiplied by alpha on their way to the GPU.
-const fn premultiplies(descriptor: &TextureDescriptor) -> bool {
-    matches!(descriptor.alpha_mode, AlphaMode::PremultiplyOnUpload)
-        && format::has_alpha(descriptor.format)
+/// What happens to pixels on their way to the GPU.
+struct Conversion {
+    format: TextureFormat,
+    premultiplies: bool,
+    swaps_red_blue: bool,
+}
+
+impl Conversion {
+    fn new(descriptor: &TextureDescriptor, texture: &wgpu::Texture) -> Self {
+        let format = descriptor.format;
+        Self {
+            format,
+            premultiplies: descriptor.alpha_mode == AlphaMode::PremultiplyOnUpload
+                && format::has_alpha(format),
+            swaps_red_blue: gpu_format(format) != Some(texture.format()),
+        }
+    }
+
+    const fn is_needed(&self) -> bool {
+        self.premultiplies || self.swaps_red_blue
+    }
+
+    fn apply(&self, pixels: &mut [u8]) {
+        if self.premultiplies {
+            format::premultiply(self.format, pixels);
+        }
+        if self.swaps_red_blue {
+            for pixel in pixels.as_chunks_mut::<4>().0 {
+                pixel.swap(0, 2);
+            }
+        }
+    }
 }
 
 fn upload_levels(
@@ -621,6 +657,7 @@ fn upload_levels(
     stats: &mut RenderStats,
 ) {
     let descriptor = source.descriptor();
+    let conversion = Conversion::new(descriptor, texture);
     for (mip_level, pixels) in (0..).zip(levels) {
         let (width, height) = descriptor.level_size(mip_level);
         let region = TextureRegion {
@@ -630,10 +667,10 @@ fn upload_levels(
             ..TextureRegion::default()
         };
         let layers = descriptor.shape.layers(mip_level);
-        if premultiplies(descriptor) {
+        if conversion.is_needed() {
             staging.clear();
             staging.extend_from_slice(pixels);
-            format::premultiply(descriptor.format, staging);
+            conversion.apply(staging);
             write(gpu, texture, descriptor, &region, layers, staging, stats);
         } else {
             write(gpu, texture, descriptor, &region, layers, pixels, stats);
@@ -657,8 +694,9 @@ fn upload_region(
         staging.extend_from_slice(row);
     }
     let descriptor = source.descriptor();
-    if premultiplies(descriptor) {
-        format::premultiply(descriptor.format, staging);
+    let conversion = Conversion::new(descriptor, texture);
+    if conversion.is_needed() {
+        conversion.apply(staging);
     }
     if !staging.is_empty() {
         write(gpu, texture, descriptor, region, 1, staging, stats);

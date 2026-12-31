@@ -21,7 +21,7 @@ use cache::CachedImage;
 pub(crate) use cache::Caches;
 
 use crate::batch::{BatchContext, Batcher, Quad, Quads};
-use crate::buffer::MirroredBuffer;
+use crate::buffer::{MirroredBuffer, Patches};
 use crate::filter;
 use crate::gpu::Gpu;
 use crate::registry::{Extensions, GpuResources, TargetInfo};
@@ -64,9 +64,10 @@ impl Globals {
         gpu: &Gpu,
         resources: &mut GpuResources,
         stats: &mut RenderStats,
+        patches: &mut Patches,
         layout: &wgpu::BindGroupLayout,
     ) -> Result<(), RenderError> {
-        let is_new = self.buffer.upload(gpu, resources, stats)?;
+        let is_new = self.buffer.upload(gpu, resources, stats, patches)?;
         if let Some(buffer) = self.buffer.get().filter(|_| is_new) {
             let binding = wgpu::BufferBinding {
                 buffer,
@@ -211,6 +212,7 @@ pub(crate) struct PlanContext<'a> {
     pub extensions: &'a Extensions,
     pub stats: &'a mut RenderStats,
     pub batcher: &'a mut Batcher,
+    pub patches: &'a mut Patches,
     pub caches: &'a mut Caches,
     /// Whether cached groups are antialiased unless they say something else.
     pub antialias: bool,
@@ -421,6 +423,7 @@ impl Plan {
             store: ctx.store,
             extensions: ctx.extensions,
             stats: ctx.stats,
+            patches: ctx.patches,
             round_pixels: ctx.round_pixels,
         };
         ctx.batcher

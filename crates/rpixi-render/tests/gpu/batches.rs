@@ -83,6 +83,42 @@ async fn static_frames_upload_nothing(backend: Backends) {
 }
 
 /// The instructions stay as they are, only the batches change.
+/// So many that sending every change on its own, or everything between them, would take longer.
+async fn scattered_changes_are_uploaded_alone(backend: Backends) {
+    const SIDE: usize = 128;
+    let mut stage = Stage::new(backend).await;
+    let nodes: Vec<_> = (0..SIDE * SIDE).map(|_| stage.builder.node()).collect();
+    let place = |index: usize| ((index % SIDE) as f32, (index / SIDE) as f32);
+    stage.write(|writer| {
+        for (index, node) in nodes.iter().enumerate() {
+            let (x, y) = place(index);
+            draw(writer, moved(*node, x, y), &[quad(0, [0.0, 0.0, 1.0, 1.0])])?;
+        }
+        Ok(())
+    });
+    let size = SIDE as u32;
+    assert_eq!(
+        rows(&stage.capture(size, size).await),
+        vec!["W".repeat(SIDE); SIDE]
+    );
+    let set = &mut stage.root().instructions;
+    set.begin_frame();
+    let changed = (5..SIDE * SIDE).step_by(211);
+    for index in changed.clone() {
+        let slot = set.element(index as u32).unwrap().slot;
+        let (x, y) = place(index);
+        let transform = Matrix::new(1.0, 0.0, 0.0, 1.0, x, y);
+        set.set_node(slot, transform, [255, 0, 0], 1.0, false);
+    }
+    let shown = rows(&stage.capture(size, size).await).concat();
+    let red: Vec<_> = shown.match_indices('R').map(|(index, _)| index).collect();
+    assert_eq!(red, changed.collect::<Vec<_>>());
+    assert_eq!(shown.matches('W').count(), SIDE * SIDE - red.len());
+    let stats = stage.renderer.stats();
+    assert_eq!(stats.buffer_uploads, 1);
+    assert!(stats.uploaded_bytes < 32 * 1024, "{}", stats.uploaded_bytes);
+}
+
 async fn textures_can_be_swapped(backend: Backends) {
     let mut stage = Stage::new(backend).await;
     let colors = [RED, GREEN, BLUE, WHITE];
@@ -168,6 +204,7 @@ async fn blend_modes_use_their_equations(backend: Backends) {
 }
 
 on_all_backends!(
+    scattered_changes_are_uploaded_alone,
     elements_show_textures_and_colors,
     static_frames_upload_nothing,
     textures_can_be_swapped,

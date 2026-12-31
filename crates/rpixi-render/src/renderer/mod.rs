@@ -18,6 +18,7 @@ use rpixi_core::shapes::Rectangle;
 use screen::ScreenSurface;
 
 use crate::batch::Batcher;
+use crate::buffer::Patches;
 use crate::extract::{Readback, Released, check_format};
 use crate::gpu::{Gpu, GpuError, GpuOptions, Screen};
 use crate::registry::{Clock, Extensions, GpuResources, SystemClock};
@@ -129,6 +130,7 @@ pub struct WgpuRenderer {
     store: TextureStore,
     shaders: Shaders,
     batcher: Batcher,
+    patches: Patches,
     caches: Caches,
     plan: Plan,
     stats: RenderStats,
@@ -180,6 +182,7 @@ impl WgpuRenderer {
             store: TextureStore::default(),
             shaders: Shaders::default(),
             batcher: Batcher::default(),
+            patches: Patches::default(),
             caches: Caches::default(),
             plan: Plan::default(),
             stats: RenderStats::default(),
@@ -605,6 +608,7 @@ impl Renderer for WgpuRenderer {
         self.screen = None;
         self.plan.clear();
         self.batcher.clear();
+        self.patches = Patches::default();
         self.caches.clear();
         self.store.clear();
         self.shaders.clear();

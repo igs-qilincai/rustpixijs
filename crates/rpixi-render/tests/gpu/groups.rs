@@ -1,0 +1,344 @@
+//! Render groups, sections, and how long the renderer keeps what belongs to them.
+
+use std::rc::Rc;
+
+use rpixi_core::bounds::Bounds;
+use rpixi_core::interface::{
+    BlendMode, CacheOptions, NodeState, RenderFrame, RenderGroup, Renderer, Revision, ScaleMode,
+    SectionKind,
+};
+use rpixi_core::math::Matrix;
+use rpixi_core::shapes::Rectangle;
+use rpixi_render::registry::ManualClock;
+use rpixi_render::wgpu::Backends;
+use rpixi_render::{GenerateTextureOptions, RendererOptions};
+
+use crate::harness::*;
+
+const RED_COLOR: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
+const GREEN_COLOR: [f32; 4] = [0.0, 1.0, 0.0, 1.0];
+const BLUE_COLOR: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
+
+const fn at(x: f32, y: f32) -> Matrix {
+    Matrix::new(1.0, 0.0, 0.0, 1.0, x, y)
+}
+
+/// Adds a group that the root shows between a blue quad and a white one.
+fn between(stage: &mut Stage, group: RenderGroup) -> rpixi_core::interface::RenderGroupId {
+    let id = stage.builder.groups.insert(group);
+    let node = stage.builder.node();
+    stage.write(|writer| {
+        writer.begin_node(node);
+        writer.element(&colored(0, [0.0, 0.0, 4.0, 1.0], BLUE_COLOR))?;
+        writer.group(id);
+        writer.element(&colored(1, [3.0, 0.0, 1.0, 1.0], [1.0; 4]))
+    });
+    id
+}
+
+async fn groups_have_their_own_transform_and_color(backend: Backends) {
+    let mut stage = Stage::new(backend).await;
+    let outer = between(
+        &mut stage,
+        RenderGroup {
+            transform: at(1.0, 0.0),
+            tint: [255, 0, 0],
+            ..RenderGroup::default()
+        },
+    );
+    let inner = stage.builder.groups.insert(RenderGroup {
+        transform: at(2.0, 0.0),
+        alpha: 0.5,
+        ..RenderGroup::default()
+    });
+    let nodes = [(); 2].map(|()| stage.builder.node());
+    let white = |x| colored(0, [x, 0.0, 1.0, 1.0], [1.0; 4]);
+    stage.write_group(outer, |writer| {
+        draw(writer, nodes[0], &[white(0.0)])?;
+        writer.group(inner);
+        Ok(())
+    });
+    stage.write_group(inner, |writer| draw(writer, nodes[1], &[white(-1.0)]));
+    // As the interface says, the transform of the inner group is relative to the root.
+    let shown = stage.capture(4, 1).await;
+    assert_eq!(rows(&shown)[0].replace('?', "x"), "BxBW");
+    assert_near(pixel(&shown, 1, 0), [255, 128, 128, 255], 2);
+
+    stage.group(inner).transform = at(3.0, 0.0);
+    stage.group(inner).alpha = 1.0;
+    assert_eq!(rows(&stage.capture(4, 1).await), ["BRWW"]);
+    assert_eq!(stage.renderer.stats().draw_calls, 4);
+}
+
+async fn cached_groups_are_textures(backend: Backends) {
+    let mut stage = Stage::new(backend).await;
+    let id = between(
+        &mut stage,
+        RenderGroup {
+            cache: Some(CacheOptions {
+                scale_mode: ScaleMode::Nearest,
+                ..CacheOptions::default()
+            }),
+            bounds: Bounds::new(0.0, 0.0, 2.0, 1.0),
+            transform: at(1.0, 0.0),
+            ..RenderGroup::default()
+        },
+    );
+    let node = stage.builder.node();
+    let fill = |stage: &mut Stage, color| {
+        stage.write_group(id, |writer| {
+            let both = colored(0, [0.0, 0.0, 2.0, 1.0], color);
+            draw(
+                writer,
+                node,
+                &[both, colored(1, [1.0, 0.0, 1.0, 1.0], RED_COLOR)],
+            )
+        });
+    };
+    fill(&mut stage, GREEN_COLOR);
+    assert_eq!(rows(&stage.capture(4, 1).await), ["BGRW"]);
+    let (passes, textures) = (
+        stage.renderer.stats().passes,
+        stage.renderer.stats().live_textures,
+    );
+
+    // Neither the content nor moving it is a reason to draw it again.
+    fill(&mut stage, RED_COLOR);
+    stage.group(id).transform = at(0.0, 0.0);
+    assert_eq!(rows(&stage.capture(4, 1).await), ["GRBW"]);
+    assert_eq!(stage.renderer.stats().passes, passes - 1);
+    // The parts do not show through each other.
+    stage.group(id).alpha = 0.5;
+    let shown = stage.capture(4, 1).await;
+    assert_near(pixel(&shown, 0, 0), [0, 128, 127, 255], 1);
+    assert_near(pixel(&shown, 1, 0), [128, 0, 127, 255], 1);
+
+    stage.group(id).alpha = 1.0;
+    stage.group(id).cache.as_mut().unwrap().revision = Revision::next();
+    assert_eq!(rows(&stage.capture(4, 1).await), ["RRBW"]);
+    assert_eq!(stage.renderer.stats().passes, passes);
+
+    // Without the option it is an ordinary group again, and its texture is freed.
+    stage.group(id).cache = None;
+    fill(&mut stage, GREEN_COLOR);
+    assert_eq!(rows(&stage.capture(4, 1).await), ["GRBW"]);
+    stage.capture(4, 1).await;
+    assert!(stage.renderer.stats().live_textures < textures);
+}
+
+async fn isolated_sections_are_drawn_as_one(backend: Backends) {
+    let mut stage = Stage::new(backend).await;
+    let nodes = [(); 2].map(|()| stage.builder.node());
+    let faded = NodeState {
+        alpha: 0.5,
+        transform: at(1.0, 0.0),
+        ..nodes[1]
+    };
+    for (blend, expected) in [
+        (BlendMode::Normal, [[127, 128, 0, 255], [255, 0, 0, 255]]),
+        (BlendMode::Add, [[255, 128, 0, 255], [255, 0, 0, 255]]),
+    ] {
+        stage.write(|writer| {
+            draw(
+                writer,
+                nodes[0],
+                &[colored(0, [0.0, 0.0, 4.0, 1.0], RED_COLOR)],
+            )?;
+            writer.begin_node(faded);
+            writer.begin_section(SectionKind::Isolated { blend })?;
+            // Only the last one of both is visible, although the node is half transparent.
+            writer.element(&colored(0, [0.0, 0.0, 1.0, 1.0], [0.0, 0.0, 1.0, 1.0]))?;
+            writer.element(&colored(1, [0.0, 0.0, 1.0, 1.0], GREEN_COLOR))?;
+            writer.end_section()
+        });
+        let set = &mut stage.root().instructions;
+        let (index, _) = set.sections_with_index().next().unwrap();
+        set.set_section_bounds(index, Bounds::new(1.0, 0.0, 2.0, 1.0), Bounds::default());
+        let shown = stage.capture(4, 1).await;
+        assert_near(pixel(&shown, 1, 0), expected[0], 1);
+        assert_near(pixel(&shown, 2, 0), expected[1], 0);
+    }
+}
+
+/// A frame often has several calls with other roots, so not being drawn is no reason to forget a group.
+async fn groups_are_kept_while_they_exist(backend: Backends) {
+    let mut stage = Stage::new(backend).await;
+    let nodes = [(); 2].map(|()| stage.builder.node());
+    let red = colored(0, [0.0, 0.0, 1.0, 1.0], RED_COLOR);
+    stage.write(|writer| draw(writer, nodes[0], &[red]));
+    let other = stage.builder.groups.insert(RenderGroup::default());
+    let green = colored(0, [0.0, 0.0, 1.0, 1.0], GREEN_COLOR);
+    stage.write_group(other, |writer| draw(writer, nodes[1], &[green]));
+
+    let root = stage.builder.root();
+    for round in 0..3 {
+        for (root, expected) in [(root, "R"), (other, "G")] {
+            let mut frame = RenderFrame {
+                root,
+                ..stage.builder.frame()
+            };
+            let shown = stage
+                .renderer
+                .capture(&mut frame, &image(1, 1))
+                .await
+                .unwrap();
+            assert_eq!(rows(&shown), [expected]);
+            if round > 0 {
+                assert_eq!(
+                    stage.renderer.stats().uploaded_bytes,
+                    0,
+                    "{round} {expected}"
+                );
+            }
+        }
+    }
+    stage.capture(1, 1).await;
+    let buffers = stage.renderer.stats().live_buffers;
+    stage.builder.groups.remove(other).unwrap();
+    stage.capture(1, 1).await;
+    assert!(stage.renderer.stats().live_buffers < buffers);
+    assert_eq!(stage.renderer.stats().uploaded_bytes, 0);
+}
+
+async fn regions_become_textures(backend: Backends) {
+    let mut stage = Stage::new(backend).await;
+    let node = stage.builder.node();
+    let elements = [
+        colored(0, [2.0, 1.0, 1.0, 1.0], RED_COLOR),
+        colored(1, [3.0, 1.0, 1.0, 1.0], GREEN_COLOR),
+    ];
+    stage.write(|writer| draw(writer, node, &elements));
+    let options = GenerateTextureOptions {
+        resolution: 2.0,
+        ..GenerateTextureOptions::new(Rectangle::new(2.0, 1.0, 2.0, 1.0))
+    };
+    let mut frame = stage.builder.frame();
+    let id = stage
+        .renderer
+        .generate_texture(&mut frame, &options)
+        .unwrap();
+    assert_eq!(rows(&stage.read(id).await), ["RRGG", "RRGG"]);
+    let descriptor = stage.builder.textures.get(id).unwrap().descriptor();
+    assert_eq!((descriptor.width, descriptor.height), (4, 2));
+    assert_eq!(descriptor.resolution, 2.0);
+
+    // Nothing at all still makes a pixel, but too much is an error and leaves no texture behind.
+    let count = stage.builder.textures.len();
+    let empty = GenerateTextureOptions::new(Rectangle::new(0.0, 0.0, 0.0, 0.0));
+    let mut frame = stage.builder.frame();
+    let id = stage.renderer.generate_texture(&mut frame, &empty).unwrap();
+    assert_eq!(rows(&stage.read(id).await), ["."]);
+    let huge = GenerateTextureOptions::new(Rectangle::new(0.0, 0.0, 1e9, f32::NAN));
+    let mut frame = stage.builder.frame();
+    assert!(stage.renderer.generate_texture(&mut frame, &huge).is_err());
+    assert_eq!(stage.builder.textures.len(), count + 1);
+}
+
+async fn idle_resources_are_freed(backend: Backends) {
+    let clock = ManualClock::default();
+    let mut stage = Stage::with(RendererOptions {
+        clock: Rc::new(clock.clone()),
+        max_idle_ms: Some(60_000.0),
+        ..options(backend)
+    })
+    .await;
+    let kept = texture(&mut stage.builder.textures, 1, &[RED]);
+    let idle = texture(&mut stage.builder.textures, 1, &[GREEN]);
+    let node = stage.builder.node();
+    let show = |stage: &mut Stage, textures: &[_]| {
+        let elements: Vec<_> = (0..)
+            .zip(textures)
+            .map(|(index, id)| sprite(index, [index as f32, 0.0, 1.0, 1.0], *id))
+            .collect();
+        stage.write(|writer| draw(writer, node, &elements));
+    };
+    show(&mut stage, &[kept, idle]);
+    assert_eq!(rows(&stage.capture(2, 1).await), ["RG"]);
+    let live = stage.renderer.stats().live_textures;
+    show(&mut stage, &[kept]);
+    for _ in 0..3 {
+        clock.advance(31_000.0);
+        assert_eq!(rows(&stage.capture(2, 1).await), ["R."]);
+        assert_eq!(stage.renderer.stats().texture_uploads, 0);
+    }
+    assert!(stage.renderer.stats().live_textures < live);
+    // It comes back by itself.
+    show(&mut stage, &[kept, idle]);
+    assert_eq!(rows(&stage.capture(2, 1).await), ["RG"]);
+    assert_eq!(stage.renderer.stats().texture_uploads, 1);
+}
+
+/// Neither takes the changes away from the other.
+async fn renderers_can_share_a_scene(backend: Backends) {
+    let mut stage = Stage::new(backend).await;
+    let mut other = open(backend).await;
+    let id = texture(&mut stage.builder.textures, 1, &[RED]);
+    let node = stage.builder.node();
+    stage.write(|writer| draw(writer, node, &[sprite(0, [0.0, 0.0, 1.0, 1.0], id)]));
+    let mut both = async |stage: &mut Stage, expected: &str| {
+        assert_eq!(rows(&stage.capture(2, 1).await), [expected]);
+        let mut frame = stage.builder.frame();
+        let shown = other.capture(&mut frame, &image(2, 1)).await.unwrap();
+        assert_eq!(rows(&shown), [expected]);
+    };
+    both(&mut stage, "R.").await;
+    let whole = rpixi_core::interface::TextureRegion {
+        width: 1,
+        height: 1,
+        ..Default::default()
+    };
+    stage.builder.textures.write(id, whole, &GREEN).unwrap();
+    both(&mut stage, "G.").await;
+    let set = &mut stage.root().instructions;
+    set.begin_frame();
+    let slot = set.element(0).unwrap().slot;
+    set.set_node(slot, at(1.0, 0.0), [255; 3], 1.0, false);
+    both(&mut stage, ".G").await;
+}
+
+async fn resolutions_only_change_the_size_in_pixels(backend: Backends) {
+    let mut stage = Stage::new(backend).await;
+    let node = stage.builder.node();
+    let half = colored(0, [0.5, 0.0, 1.0, 0.5], RED_COLOR);
+    stage.write(|writer| draw(writer, node, &[half]));
+    let mut frame = RenderFrame {
+        resolution: 2.0,
+        ..stage.builder.frame()
+    };
+    let shown = stage
+        .renderer
+        .capture(&mut frame, &image(4, 2))
+        .await
+        .unwrap();
+    assert_eq!(rows(&shown), [".RR.", "...."]);
+}
+
+async fn vertices_can_snap_to_pixels(backend: Backends) {
+    for whole_renderer in [false, true] {
+        let mut stage = Stage::with(RendererOptions {
+            round_pixels: whole_renderer,
+            ..options(backend)
+        })
+        .await;
+        let node = NodeState {
+            transform: at(0.7, 0.3),
+            round_pixels: !whole_renderer,
+            ..stage.builder.node()
+        };
+        let id = texture(&mut stage.builder.textures, 2, &[RED, GREEN]);
+        stage.write(|writer| draw(writer, node, &[sprite(0, [0.0, 0.0, 2.0, 1.0], id)]));
+        assert_eq!(rows(&stage.capture(4, 2).await), [".RG.", "...."]);
+    }
+}
+
+on_all_backends!(
+    groups_have_their_own_transform_and_color,
+    cached_groups_are_textures,
+    isolated_sections_are_drawn_as_one,
+    groups_are_kept_while_they_exist,
+    regions_become_textures,
+    idle_resources_are_freed,
+    renderers_can_share_a_scene,
+    resolutions_only_change_the_size_in_pixels,
+    vertices_can_snap_to_pixels,
+);

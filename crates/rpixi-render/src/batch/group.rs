@@ -164,9 +164,12 @@ impl GroupGeometry {
         self.seen = Some(set.revision());
 
         for stream in &mut self.streams {
-            stream.vertices.upload(ctx.gpu, ctx.resources, ctx.stats)?;
+            stream
+                .vertices
+                .upload(ctx.gpu, ctx.resources, ctx.stats, ctx.patches)?;
         }
-        self.indices.upload(ctx.gpu, ctx.resources, ctx.stats)?;
+        self.indices
+            .upload(ctx.gpu, ctx.resources, ctx.stats, ctx.patches)?;
         Ok(())
     }
 
