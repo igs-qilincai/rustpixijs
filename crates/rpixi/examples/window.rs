@@ -9,8 +9,8 @@ use rpixi_core::math::Point;
 use rpixi_core::scene::Sprite;
 use rpixi_render::RendererOptions;
 
-const SQUARE: &str = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='100' \
-    height='100'><rect width='100' height='100' fill='orange'/></svg>";
+const SQUARE: &str = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' \
+    height='100'%3E%3Crect width='100' height='100' fill='orange'/%3E%3C/svg%3E";
 
 fn options() -> AppOptions<'static> {
     AppOptions {

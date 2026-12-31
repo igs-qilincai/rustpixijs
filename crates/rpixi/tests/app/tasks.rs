@@ -183,7 +183,7 @@ fn captures_wait_without_the_scene() {
 }
 
 const IMAGE: &str =
-    "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='6' height='3'/>";
+    "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='3'/%3E";
 
 #[async_test]
 async fn assets_arrive_without_frames() {

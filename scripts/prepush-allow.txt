@@ -40,3 +40,6 @@ ff81c8736f01f52fb7e5c2d87613316016532862 crates/rpixi/tests/fixtures/photo-gray.
 935e027c4bd3f4de2b750828339b882a686c6644 crates/rpixi/tests/fixtures/picture.png: drawn by our own generate.py: gradient with a transparent border, 26x37
 67db8642e371d82fba08b17608133e0c0751bc49 crates/rpixi/tests/fixtures/swatch.png: drawn by our own generate.py: colors and alpha, 8x8
 d3b4fa420f09aebee056cf8d56695b504fc3e32d crates/rpixi/tests/fixtures/swatch.webp: drawn by our own generate.py: colors and alpha, 8x8
+
+4a42ad3798da50579b73e541e67d7af67fb6e770 crates/rpixi/examples/window.rs: data URI with an SVG of our own, an orange square
+be283256bba4cb2863c82c79bc1ce1db96a389f8 crates/rpixi/tests/app/tasks.rs: data URI with an SVG of our own, empty
