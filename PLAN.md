@@ -1,6 +1,6 @@
 # rpixi：以 Rust 重寫 PixiJS 的實作計畫
 
-狀態：v8 草案（納入 W1 結論），待複核
+狀態：v9 草案（套用 v8 複核意見），待最終確認
 基準版本：PixiJS 8.24.0（tag `v8.24.0`，MIT）
 工具鏈：Rust 1.101.0，targets `aarch64-apple-darwin`、`wasm32-unknown-unknown`
 鎖定版本：wgpu 31.0.1、winit 0.30.13（不用 0.31 beta）、accesskit_winit 0.34.3、cosmic-text 0.19.0、earcut 0.4.13
@@ -56,17 +56,28 @@ examples/             桌面與 Web 共用範例
 設計決定：
 1. **場景圖**：`slotmap` arena 加 `NodeId`。不使用 `Rc<RefCell>`。
 2. **節點與 crate 邊界**：
-   - core 定義 `trait View`：bounds、contains_point、`validate(&mut self)`（指令是否需要重建；算出的頂點可由後續步驟沿用，且看得到繼承的 alpha 與混色）、`emit`（重建時輸出元素）、`update`（結構不變時就地更新已輸出的元素）。元素與 GPU 無關：頂點、索引、`TextureId`、`BlendMode`、材質 id。`emit` 可在元素之間插入指定子節點的子樹，也可輸出自訂指令，由 render 端登記的 pipe 執行。每個有變更的 view 先 `validate`，結構未變才 `update`。view 可取得 Scene 持有的共用資源（字型、atlas），查 bounds 或 hit test 時會先刷新該節點。
+   - core 定義 `trait View`。每幀順序固定，屬於凍結介面：
+     1. `onRender`。
+     2. `prepare(&mut self, ctx)`：對有變更的 view 排版或算姿勢、刷新 bounds，並可設定子節點的區域變換、alpha 與可見性。可重複呼叫，不推進時間。
+     3. core 計算變換、繼承的 alpha 與混色。
+     4. `validate(&mut self, ctx)`：回報結構是否改變，算出的頂點可供後續沿用。
+     5. 同一 RenderGroup 中任一 view 的結構改變，就整組重新 `emit`；否則只對有變更的 view 呼叫 `update`。
+   - `bounds(&self)` 與 `contains_point(&self)` 只讀快取，查詢前由 core 先執行該節點的 `prepare`。
+   - `ctx` 提供當下的世界變換、解析度、統計計數，以及以型別為鍵的共用資源表；字型庫與 atlas 由下游 crate 定義，core 不認得其型別。第 3 步之後另提供繼承的 alpha 與混色。共用資源帶版本號，改變時使用它的 view 標記為變更。
+   - 元素與 GPU 無關：頂點、`u32` 索引、`TextureId`、`BlendMode`、材質 id，使用節點區域座標；變換、tint、alpha、roundPixels 由 render 套用。view 為每個元素指定鍵，`update` 以鍵更新頂點、UV、顏色與貼圖。元素數或索引改變即為結構改變。
+   - 批次切分只存在 render。換貼圖不算結構改變；放不進原批次時由 render 重切批次，不重建指令。
+   - `emit` 可插入指定子節點的子樹、輸出由 render 端登記的 pipe 執行的自訂指令，也可成對開始與結束「多邊形遮罩」或「獨立合成」區段。
+   - 節點離開場景或刪除時通知 view，以釋放共用資源中的資料。
    - `NodeKind` 只含 core 自有型別；text、spine 等下游節點一律走 `Custom(Box<dyn View>)`。
    - InstructionSet 是 core 的純資料。GPU 資源與 cacheAsTexture 的貼圖放在 render，以 RenderGroup id 索引。
    - `onRender` 取得 `&mut Scene` 與不含 wgpu 型別的 context，內含 delta time。
    - `Custom` 節點可取回具體型別並標記變更。
 3. **保留式渲染**：保留 v8 的 RenderGroup、InstructionSet、dirty flag。結構未變時不得重建指令，要有測試證明。RenderLayer 影響 renderable 收集的走訪，與核心一起設計。
-4. **GPU**：wgpu 31。桌面用 Metal／Vulkan／DX12。Web 開啟 `webgpu` 與 `webgl` feature，依序嘗試 WebGPU、WebGL2，直到成功建立 device，不用 `new_instance_with_webgpu_detection`（它只檢查 adapter，device 建立失敗時不會退回）。WebGPU 先取得 device 才碰 canvas；WebGL2 必須先建立 surface 才找得到 adapter。device 建好後的步驟若失敗，先 destroy 再退回。canvas 一旦取得 context 就不能換類型，重建時若要更換後端，必須換新的 canvas。limits 用 `downlevel_webgl2_defaults().using_resolution(...)`，`max_buffer_size` 依 adapter 提高。每個 device 都要裝錯誤處理，緩衝不用 `mapped_at_creation`。wgpu 型別不得出現在 core 的 API。
+4. **GPU**：wgpu 31。桌面用 Metal／Vulkan／DX12。Web 開啟 `webgpu` 與 `webgl` feature，依序嘗試 WebGPU、WebGL2，直到成功建立 device，不用 `new_instance_with_webgpu_detection`（它只檢查 adapter，device 建立失敗時不會退回）。WebGPU 先取得 device 才碰 canvas；WebGL2 必須先建立 surface 才找得到 adapter。device 建好後的步驟若失敗，先 destroy 再退回。canvas 一旦取得 context 就不能換類型，重建時若要更換後端，必須換新的 canvas；WebGPU surface 建立後才失敗而退回時也一樣。limits 用 `downlevel_webgl2_defaults().using_resolution(...)`，`max_buffer_size` 依 adapter 提高。每個 device 都要裝錯誤處理，緩衝不用 `mapped_at_creation`。wgpu 型別不得出現在 core 的 API。
 5. **Shader**：只寫 WGSL，須在 WebGL2 限制內可用：每批最多 16 張貼圖、每張貼圖只搭配一個 sampler、無 storage buffer、無 compute。Chrome WebGPU 不會強制套用較低的 limits，所以是否符合只能由 Metal 或 WebGL2 的測試證明。
 6. **Batcher**：頂點格式必須可自訂。graphics-smooth 與 Spine 雙色染色都需要額外屬性。
 7. **向量圖形**：移植 Pixi 自己的路徑建構、線條與 fill 演算法，三角化用 `earcut` crate。不用 lyon。漸層貼圖自行產生，上游是用 Canvas 2D。
-8. **文字**：`cosmic-text` 只負責單行塑形與 bidi；斷行、字距、對齊、行高依 Pixi 規則自行實作。預設換行模式與 Pixi 相同，另提供適合中文的 Unicode 模式，中文範例使用後者。自建 glyph atlas，使用中的項目不移動或以版本號通知；繼承 alpha 小於 1 或非 normal 混色，且有描邊、陰影或字形重疊時，改用整塊合成的貼圖。字型一律由資源載入，不內嵌進 WASM，執行時不支援 WOFF2。BitmapText 與完整文字以 Cargo feature 分開。測試使用固定字型檔。
+8. **文字**：`cosmic-text` 只負責單行塑形與 bidi；斷行、字距、對齊、行高依 Pixi 規則自行實作。預設換行模式與 Pixi 相同，另提供適合中文的 Unicode 模式，中文範例使用後者。自建 glyph atlas，使用中的項目不移動或以版本號通知；繼承 alpha 小於 1 或非 normal 混色，且有描邊、陰影或字形重疊時，改用整塊合成的貼圖；漸層、pattern、模糊陰影與套用 filter 的文字也是。字型一律由資源載入，不內嵌進 WASM，執行時不支援 WOFF2。BitmapText 與完整文字以 Cargo feature 分開。測試使用固定字型檔。
 9. **事件**：沿用捕獲／目標／冒泡語意。handler 以 id 登記，取得 `&mut Scene` 與事件，呼叫期間取出再放回。呼叫後若節點已刪除就丟棄；若已被換掉就保留新的；派發途中的新增與移除不得遺失。
 10. **Spine**：見第 7 節。
 11. **錯誤處理**：library 不因使用者輸入而 panic，回傳 `Result`。
@@ -79,6 +90,7 @@ examples/             桌面與 Web 共用範例
   - `upstream`：在適用後端執行並比對。Metal 離屏與 Chrome WebGPU 對 `-webgpu.png`，Chrome WebGL2 對 `-webgl2.png`；上游沒有該後端基準圖者不列入該後端。上游某後端的基準圖有誤時，可逐後端改指定另一張並附理由。除了上游的 pixelmatch 門檻，另加嚴格守門：每通道容差 16，超出的像素數不得高於該場景的門檻；例外逐筆附理由。
   - `self`：依賴瀏覽器字型的場景。使用固定字型的自建基準圖，三個後端都要跑；首次建立的基準圖由複核者看圖確認。
   - `excluded`：只限需要 compute 或 storage 的場景，只測 Pixi 內部快取、在 rpixi 沒有對應物的場景，依賴瀏覽器或原生 API、在該後端沒有對應物的場景，以及只測 rpixi 不公開的底層編碼 API 的場景。名單由主 session 核可。
+- 重量一次 WASM 體積並記錄；含 WebGL2 的版本 gzip 後超過 3 MB 時停下來回報。
 - 不得放寬門檻來過關。未通過的場景逐一列出原因與證據，由主 session 決定是否接受。
 
 | 階段 | 內容 | 額外完成條件 |
@@ -106,19 +118,7 @@ examples/             桌面與 Web 共用範例
 - 比照的是可觀察的行為，不是上游的內部結構。只驗證 mock 呼叫次數、私有欄位或快取鍵格式的案例可標為不移植。
 - 事件、資源載入、剔除、prepare、GC 標 `both`。W1 (b) 的瀏覽器執行器除了場景，也要能執行這類測試並回報結果。
 
-分類的起始建議（W1 (b) 逐檔確認後可調整並附理由）：
-
-| 群組（案例數） | 建議 |
-|---|---|
-| `renderers/gl`（53） | `n/a`，由 wgpu 負責 |
-| `renderers/gpu`（119） | 大多 `n/a`；GpuRenderTargetAdaptor 與 PipelineSystem 的 MSAA 重開、清除、pipeline 區分改寫成像素或行為測試 |
-| Canvas 與瀏覽器偵測類（41）、extensions（13）、utils/Pool（13）、Worker 與轉碼器清理（7）、unsafe-eval（4）、html-source（4） | `n/a` |
-| BindGroup、Geometry、BufferResourceRange、GeometryIndexCount、BufferWriteCopy（94） | `partial`，保留 bounds、頂點數、範圍更新 |
-| GCSystem（68） | `partial`，保留保留／回收／重建與回收途中增刪 |
-| TexturePool（51）、RenderTargetSystem 與 RenderTarget（63） | `partial` |
-| CanvasTextMetrics（135） | `partial`，保留換行、空白、對齊、標籤規則；寬度改用固定字型重算 |
-| `text-html`（70） | `partial`，自有排版器用不到 SVG、CSS、字型內嵌 |
-| 其餘 | `port` |
+各檔的分類以 `tests/upstream-tests.toml` 為準。
 
 下列功能另有專屬條件（括號內為上游案例的約略數量）：
 
@@ -147,7 +147,7 @@ examples/             桌面與 Web 共用範例
 
 | 風險 | 對策 |
 |---|---|
-| WASM 體積過大 | W1 實測只含 sprite 的 spike，gzip 後含 JS：WebGPU 加 WebGL2 約 0.82 MB，WebGPU-only 約 0.13 MB；完整文字功能約再加 0.5 MB。每個里程碑重量一次，超過 3 MB 時停下來回報 |
+| WASM 體積過大 | W1 實測只含 sprite 的 spike，gzip 後含 JS：WebGPU 加 WebGL2 約 0.82 MB，WebGPU-only 約 0.13 MB；完整文字功能約再加 0.5 MB。依第 4 節每個里程碑重量 |
 | WebGL2 與 WebGPU 行為差異 | 兩者都逐場景驗收。上游自己就有 4 組基準圖差異超過 100 px（cube-texture、mrt-render-to-mip-level、multiple-render-targets、render-to-cube-face-depth） |
 | MSAA 深度複製在 wgpu WebGL2 後端可能無法重現 | 由 M6 確認並回報 |
 | wgpu 約每季一個大版本 | 鎖定版本；型別限制在 render crate |
@@ -187,8 +187,8 @@ examples/             桌面與 Web 共用範例
 |---|---|---|
 | W0 | 單一子代理：workspace、鎖定版本、各模組空檔與 `lib.rs` 宣告；math、color、bounds、shapes 完整實作 | 計畫通過 |
 | W1 | (a) 三後端 spike：`rpixi-render/**`、`examples/spike/**`；(b) 比對工具、瀏覽器執行器、`scenes.toml`、`upstream-tests.toml`：`tests/visual/**`、`tests/upstream-tests.toml`、`scripts/fetch-reference.sh`；(c) Spine 可行性：`rpixi-spine/**`；(d) 文字可行性：`rpixi-text/**` | W0 |
-| W1.5 | 單一子代理：把 rpixi 的渲染接上比對工具並完成 M0 驗收（場景自行定義於 M0 模組），再依 W1 結論凍結介面。同時處理根目錄事項：合一 skrifa 版本、文字 feature、共用的 `wasm-bindgen-test`、把比對工具的自我測試納入 `scripts/check.sh` | W1 全部 |
-| W2 | (a) `rpixi-core/src/{scene,hit_test}/**`；(b) `rpixi-render/**`，含共用的 shader 資源綁定 `rpixi-render/src/shader/**`，並實作 `RenderStats` 與資源登記表；(c) `rpixi-core/src/graphics/**`；(d) `rpixi/src/assets/**` | W1.5 |
+| W1.5 | (a) 整合與 M0 驗收：以 W1 (a) 現有的公開 API 實作比對工具的 `Engine`，場景定義於 M0 模組；處理合一 skrifa 版本、文字 feature、共用的 `wasm-bindgen-test`、把自我測試納入 `scripts/check.sh`。範圍：`tests/visual/**`、根 `Cargo.toml`、`Cargo.lock`、`scripts/check.sh`、各 crate 的 `Cargo.toml`、`rpixi-text/src/**`。(b) 凍結介面：`rpixi-core/src/{interface,scene,hit_test,graphics}/**`、`rpixi-render/src/{stats,registry}.rs`、`rpixi/src/events/**`，以及 core、render、facade 的 `lib.rs`；不改 W1 (a) 既有函式的簽名，所以 (a) 不必等 (b) | W1 全部 |
+| W2 | (a) `rpixi-core/src/{scene,hit_test}/**`；(b) `rpixi-render/**`，含共用的 shader 資源綁定 `rpixi-render/src/shader/**`，並實作 `RenderStats` 與資源登記表、偵測 context 遺失，且能由貼圖庫的來源資料重建；(c) `rpixi-core/src/graphics/**`；(d) `rpixi/src/assets/**` | W1.5 |
 | W2.5 | 單一子代理：M1 整合與驗收，並記錄 sprite 場景的初步幀時間，供日後發現效能退步 | W2 |
 | W3 | (a) M2：`rpixi-render/src/graphics/**`、`rpixi-core/src/graphics/**`；(b) filter、混色、cacheAsTexture：`rpixi-render/src/{filter,render_group}/**`；(c) 排版與字型解析：`rpixi-text/**`；(d) 事件、Application、ticker：`rpixi/src/{events,app}/**`、`rpixi-core/src/hit_test/**` | W2.5 |
 | W3.5 | (a) mask 與 M3 驗收：`rpixi-render/src/{mask,filter,render_group}/**`；(b) 文字渲染與 M4 驗收：`rpixi-render/src/text/**`、`rpixi-text/**`；(c) 性能測試工具：`benchmarks/**`（可改根 `Cargo.toml` 的成員與 `scripts/check.sh`）；完成 harness，以及 sprite、巢狀樹、混色、Graphics、filter、hit test 場景的兩端實作，並預先建立其餘場景的目錄 | W3 |
@@ -199,11 +199,20 @@ examples/             桌面與 Web 共用範例
 
 PixiJS 端的性能場景依官方效能指南撰寫，由複核者確認沒有刻意寫慢。W5 開始前凍結場景與 PixiJS 端，之後的修改由主 session 核可。
 
-W1.5 凍結的介面：`NodeId`／`NodeKind`／`View`、InstructionSet 與元素型別、pipe 登記方式、`TextureId`／TextureSource／frame、BlendMode、Effect（mask 與 filter）描述、可自訂頂點格式的 batcher、事件與 onRender 簽名、離屏擷取函式（非同步，帶逾時與遺失錯誤）、renderer 的 destroy、實際後端與 adapter 的回報、貼圖的局部更新與 alpha 模式、錯誤型別、Shader／UniformGroup／Geometry／State 的描述型別（filter、Graphics、Mesh 共用）、`RenderStats`（本幀元素數、draw call、貼圖上傳、緩衝上傳、三角化與 glyph 光柵化次數，以及存活的貼圖與緩衝數）、GPU 資源登記表（建立、觸碰、釋放、最後使用時間，時鐘可注入）。
+W1.5 凍結的介面：`NodeId`／`NodeKind`／`View`、InstructionSet 與元素型別、pipe 登記方式、`TextureId`／TextureSource／frame、BlendMode、Effect（mask 與 filter）描述、可自訂頂點格式的 batcher、事件與 onRender 簽名、離屏擷取函式（非同步，帶逾時與遺失錯誤）、renderer 的 destroy、實際後端與 adapter 的回報、貼圖的局部更新與 alpha 模式、錯誤型別、Shader／UniformGroup／Geometry／State 的描述型別（filter、Graphics、Mesh 共用）、`RenderStats`（本幀元素數、draw call、貼圖上傳、緩衝上傳、三角化與 glyph 光柵化次數，以及存活的貼圖與緩衝數）、GPU 資源登記表（建立、觸碰、釋放、最後使用時間，時鐘可注入）。 `View` 的執行順序與 `ctx`、元素鍵、區段指令、共用資源表與版本號、節點移除通知；貼圖庫（core 持有 `TextureId` 與 CPU 端來源資料，負責建立、局部更新與銷毀，render 依 id 延遲上傳）；`FillStyle`／`StrokeStyle`（Graphics 與 Text 共用）。
 
 所有 render 模組都經由登記表建立 GPU 資源；W4 (a) 只加回收策略與公開 API。不能依賴 wgpu 的內部計數，WebGPU 後端固定回傳預設值。
 
-若 W1 (c) 沒有合格的 crate，介面仍依官方 SpinePipe 的需求凍結，不等選型。
+凍結分兩級。W2 會用到的型別必須有可編譯的定義與契約測試。事件簽名，以及 filter、Shader、UniformGroup、Geometry、State 的描述先定簽名，W3 開工前可依 W2 的結果修正一次。
+
+共用型別集中在 `rpixi-core/src/interface/**`，W2 各線只能使用，不得修改。W1.5 (b) 另提供記錄指令的假 renderer 與手工建立 InstructionSet 的工具：W2 的 (a)、(c) 用前者測試，(b) 用後者測試，(d) 直接對貼圖庫測試。比對工具的 `Engine` 改接正式場景圖，由 W2.5 完成。
+
+W1.5 (b) 的完成條件：
+- 逐項對照 `rpixi-spine/EVALUATION.md` 與 `rpixi-text/EVALUATION.md` 列出的介面需求，標明由哪個介面滿足，或不採用的理由。
+- 以兩個假 view 做契約測試：一個輸出多個帶鍵元素、插入子節點並使用遮罩區段；另一個依共用資源的版本重新排版。
+- 桌面測試通過，並能建置 wasm32。
+
+Spine 相關介面依 `rpixi-spine/EVALUATION.md` 的需求凍結。
 
 W4 與 W4.5 開工前，由主 session 依當時的程式碼補上各工作線的檔案範圍。
 
@@ -232,10 +241,10 @@ W4 與 W4.5 開工前，由主 session 依當時的程式碼補上各工作線�
 
 決定（使用者，2026-12-31）：採用 4.3 的現成 crate，不移植舊版 runtime。舊版匯出檔須以 Spine 4.3 Editor 重新匯出才能在 rpixi 使用，不提供相容層；載入時版本不符要回傳明確錯誤。
 
-W1 (c) 的結論：選用 `spine2d` =0.7.1。以官方 4.3 素材比對 1,093 個情境，姿勢與官方 C++ runtime 一致；損壞輸入不 panic；`.skel` 與 JSON 皆可載入。細節在 `crates/rpixi-spine/EVALUATION.md`。
+W1 (c) 的結論：選用 `spine2d` =0.7.1。以官方 4.3 素材比對 1,091 個情境，姿勢與官方 C++ runtime 一致；損壞輸入不 panic；`.skel` 與 JSON 皆可載入。細節在 `crates/rpixi-spine/EVALUATION.md`。
 - 以 `=` 鎖定版本，不把第三方原始碼複製進 repo。只透過 `rpixi-spine` 自己的型別對外，讓日後能更換 crate；升級前先重跑 `eval/`。
 - 它標示為 MIT／Apache 並自稱獨立重寫，但註解與部分函式顯示參照了官方 runtime，因此一律依 Spine Runtimes License 處理。
-- 已知限制：含繪製順序資料夾的 JSON 會被拒絕，建議使用 `.skel`。
+- 已知限制：含繪製順序資料夾的 JSON 會被拒絕；`.skel` 正常，建議使用。
 
 授權要求（依 2026-11-14 版 Spine Runtimes License，非法律意見）：
 - `rpixi-spine` 保持可選且預設不啟用，不標 MIT，目錄內附 Runtimes License 全文與版權聲明；README 註明任何使用此 crate 的開發者都需自有 Spine Editor 授權。
@@ -277,7 +286,7 @@ W1 (c) 的結論：選用 `spine2d` =0.7.1。以官方 4.3 素材比對 1,093 �
 
 指標：
 - CPU 幀時間：Web 四組用同一支 JS harness，在 `step(i)` 前後讀 `performance.now()`。`step` 同步完成更新與送出，以影格編號推進，不經過 ticker。R-N 扣除取得 surface 貼圖與 present 的時間，只與自己比較。
-- 吞吐量：五組都量，是跨組比較的主要指標。算繪到同尺寸、同格式、同抗鋸齒的 RenderTexture，最多保留 2 幀未完成，結束時等全部完成，以總時間除以幀數。等待由同一支 JS harness 對底層物件執行，PixiJS 與 rpixi 共用：WebGPU 用 `queue.onSubmittedWorkDone()`；WebGL2 用 `fenceSync`，以 MessageChannel 逐 task 查詢 `getSyncParameter`；R-N 用 `device.poll` 等待指定的 submission。不用 `gl.finish()`（不會真的等待）、`readPixels` 或解除 vsync 的幀間隔（不等 GPU，會高估）。此值不含合成與顯示。
+- 吞吐量：五組都量，是跨組比較的主要指標。算繪到同尺寸、同格式、同抗鋸齒的 RenderTexture，最多保留 2 幀未完成，結束時等全部完成，以總時間除以幀數。等待由同一支 JS harness 對底層物件執行，PixiJS 與 rpixi 共用：WebGPU 用 `queue.onSubmittedWorkDone()`；WebGL2 用 `fenceSync`，接著呼叫 `gl.flush()`，以 MessageChannel 逐 task 查詢 `getSyncParameter`；R-N 用 `device.poll` 等待指定的 submission。不用 `gl.finish()`（不會真的等待）、`readPixels` 或解除 vsync 的幀間隔（不等 GPU，會高估）。此值不含合成與顯示。正式測量前先校準：片段著色器負載加倍時，GPU 受限場景的時間應約加倍。
 - 60 fps 最大物件數：由吞吐量對物件數內插出每幀 16.7 ms 的點。
 - GPU 時間：只量 P-GPU、R-GPU、R-N，並開啟 WebGPU Developer Features。Web 由 harness 包裝 `beginRenderPass` 注入 timestamp，兩邊共用；PixiJS 以 `gpu` 選項傳入已啟用該 feature 的 device，並照抄上游的 `requiredFeatures` 與 `requiredLimits`、一併傳入 adapter。timestamp 要等 GPU 完成後才 resolve。
 - draw call 數：由同一支 harness 攔截底層 draw 呼叫計數。GPU 時間與 draw call 都與 CPU 時間分開跑。
@@ -291,7 +300,7 @@ W1 (c) 的結論：選用 `spine2d` =0.7.1。以官方 4.3 素材比對 1,093 �
 - 頁面以 COOP／COEP 標頭提供，取得較精細的 `performance.now()`。
 - 每次重複都重新載入頁面。暖機至少 5 秒，直到相鄰兩段 60 幀的中位數相差 ≤ 5%，最長 30 秒；再量 600 幀，重複 5 次，各組交錯。
 - 統計單位是每次重複的代表值（CPU 與 GPU 時間取中位數，吞吐量取平均），報告 5 次的中位數與最小至最大範圍；p95、p99 由合併的 3,000 幀計算。範圍重疊或差距小於 5% 時，記為「無明顯差異」。
-- 計時前先擷取一幀比對，容許差異像素為 0.6%（等於 128×128 的 100 px）。BitmapText 使用同一份預製字型，照此比對；Text 使用同一字型檔，改查字串、字級、行數相同，且文字區塊寬高相差 ≤ 5%。不符者不計，並列入報告。
+- 計時前先擷取一幀比對，容許差異像素為 0.6%（等於 128×128 的 100 px），並同時套用第 4 節每通道容差 16 的嚴格守門。BitmapText 使用同一份預製字型，照此比對；Text 使用同一字型檔，改查字串、字級、行數相同，且文字區塊寬高相差 ≤ 5%；測試字串避開連續全形標點，Chrome 會將其縮窄。不符者不計，並列入報告。
 - PixiJS 每批貼圖數由裝置上限決定，本機 WebGPU 與 WebGL2 實測皆為 16，與 rpixi 相同；報告記錄每次的實測值。兩邊使用相同的 GPU 偏好設定。
 
 產出與驗收：
