@@ -137,7 +137,10 @@ fn capturing_reports_what_went_wrong() {
         super::paper::block_on(future)
     };
     let image = capture(&mut renderer, &options).unwrap();
-    assert_eq!(image.pixels, [128, 0, 0, 128, 128, 0, 0, 128]);
+    assert_eq!(image.pixels, [255, 0, 0, 128, 255, 0, 0, 128]);
+    options.clear = [1.0, 0.0, 0.0, 0.0];
+    let image = capture(&mut renderer, &options).unwrap();
+    assert_eq!(image.pixels, [0; 8]);
 
     options.width = 1 << 20;
     assert!(matches!(

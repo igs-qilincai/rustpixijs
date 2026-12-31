@@ -93,7 +93,8 @@ pub struct CaptureOptions {
     pub timeout: Duration,
 }
 
-/// 8-bit RGBA with premultiplied alpha, rows from top to bottom without gaps.
+/// 8-bit RGBA with straight alpha, rows from top to bottom without gaps. Colors are divided by alpha, rounded and
+/// limited to 255. Fully transparent pixels are 0.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CapturedImage {
     pub width: u32,

@@ -627,9 +627,10 @@ impl RecordingRenderer {
             ..RenderOptions::default()
         };
         self.render(frame, &options)?;
-        let [red, green, blue, alpha] = clear;
-        let pixel = [red * alpha, green * alpha, blue * alpha, alpha]
-            .map(|value| (value * 255.0).round() as u8);
+        let pixel = match clear.map(|value| (value * 255.0).round() as u8) {
+            [_, _, _, 0] => [0; 4],
+            pixel => pixel,
+        };
         Ok(CapturedImage {
             width,
             height,
