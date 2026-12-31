@@ -309,21 +309,38 @@ with a 2D canvas then.
 ## SVG files on the desktop
 
 On the web, the browser draws SVG files for textures. The desktop does it with the crate `resvg`, which needs the
-feature `svg`. Textures have the same size and look the same, except for these:
+feature `svg` and supports less than browsers do. These differences are known:
 
-- **Edges and thin lines** are smoothed in another way. In a detailed drawing, blocks of 8 x 8 pixels differ by up to 15
-  of 255. Chrome with and without the GPU differs as much.
+- **Edges and thin lines** are smoothed in another way. In a detailed drawing, the means of blocks of 8 x 8 pixels differ
+  from Chrome with the GPU by up to 14 of 255. Chrome without the GPU differs as much from it, and `resvg` is mostly
+  between the two: outside by up to 5.6 in one block and by less than 1 on average. Where there are no edges, blocks
+  differ by less than 2. `crates/rpixi/tests/compare-svg.mjs` measures this.
 - **Text** has the same layout, with the fonts of the system, but Chrome on macOS draws it bolder. If a file names no
-  font, it is the one that Chrome uses in English.
-- **CSS:** only simple selectors work. The color `rebeccapurple` and a `background` of the whole file do not.
+  font that exists, or only `serif`, `sans-serif` and so on, it is the font that Chrome uses in English; in other
+  languages Chrome has others. `system-ui` is not known. Emoji that consist of several characters, such as flags and
+  families, and some symbols are drawn as boxes or in another font.
+- **CSS:** only simple selectors work, not for example `:not()`, `:nth-child()` or `~`. Rules in `@media` and
+  `@supports` are ignored, and so are `calc()`, animations, `d` and sizes such as the `width` of a `rect` in a style,
+  `transform` with units, `clip-path` with a shape such as `circle()`, and a `background` of the whole file.
+- **Variables of CSS** have one value in the whole file, the first one.
+- **Colors** as `lab()`, `lch()` and `color-mix()`, those with `calc()`, and `color()` with another space than `srgb`,
+  `srgb-linear` and `display-p3` are ignored, so that the color around them stays.
+- **Other elements and attributes:** `foreignObject` is not drawn, `vector-effect="non-scaling-stroke"` and animations
+  such as `animate` and `set` do nothing.
 - **Embedded images:** color profiles and orientation are ignored, SVG files are not cut off at their edges, and nothing
-  stands for images that cannot be read.
-- **`foreignObject`** is not drawn.
+  stands for images that cannot be read. SVG files without a size, or with other proportions than the `image` element,
+  are scaled in another way.
+- **The last column and row of pixels:** if the size of the picture times the resolution has a fraction, what reaches
+  beyond the picture covers them completely on the desktop, and only by that fraction in Chrome.
+- **The size of the file** is another one if its `width` or `height` is written in a rare way: with `calc()`, with units
+  such as `ch`, as a number that ends with a point, or with character references. The same goes for all sizes after a
+  document type with a `>` in a comment.
 - **Some files are errors,** while browsers draw at least a part: those that refer to themselves, that are nested very
   deeply, or that have shapes much larger than the picture. `AssetLimits` also count for embedded images, for patterns
   and for what filters change.
 - **Files without the namespace of SVG** are drawn. For browsers they are errors.
 
-Known limits: a small malicious file can take much time and memory. Masks in masks were seen to take 68 seconds, and
-markers in markers 6.5 GB. Drawing has a thread of its own and is an error after 10 seconds, but that thread cannot be
-stopped before it is done, and its memory cannot be limited.
+Known limits: a small malicious file can take much time and memory. Drawing has a thread of its own and is an error after
+10 seconds, but that thread cannot be stopped before it is done, and its memory cannot be limited. On an Apple M4 Pro, 20
+masks in each other, each used twice, took longer than that and needed 3 GB until then, with a file of 3 KB. Markers on
+3000 points of markers on 3000 points needed 7.5 GB, with a file of 12 KB.

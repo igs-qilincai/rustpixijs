@@ -3,6 +3,9 @@
 use std::collections::{HashMap, HashSet};
 
 use resvg::usvg::roxmltree::{Document, Node, NodeId};
+use svgtypes::IRI;
+
+use super::colors;
 
 /// Whether no path through the elements, what is in them and what they refer to is longer than `limit`.
 /// resvg goes down all of them recursively.
@@ -11,19 +14,20 @@ use resvg::usvg::roxmltree::{Document, Node, NodeId};
 /// so all of them are assumed to be on the longest path.
 pub fn is_within(document: &Document, limit: u32) -> bool {
     let mut targets = HashMap::<_, Vec<_>>::new();
-    let mut styled = HashSet::new();
+    let mut sheets = Vec::new();
     for node in document.descendants().filter(Node::is_element) {
         if let Some(id) = node.attribute("id") {
             targets.entry(id).or_default().push(node);
         }
         if node.tag_name().name() == "style" {
-            styled.extend(node.text().into_iter().flat_map(links));
+            sheets.push(colors::text(node));
         }
     }
     let is_drawn = |id: &&&str| {
         let mut nodes = targets.get(**id).into_iter().flatten();
         nodes.any(|node| !node.tag_name().name().ends_with("Gradient"))
     };
+    let styled: HashSet<_> = sheets.iter().flat_map(|sheet| links(sheet)).collect();
     let styled = styled.iter().filter(is_drawn).count();
     let mut search = Search {
         targets,
@@ -55,7 +59,7 @@ impl<'a, 'input> Search<'a, 'input> {
         for attribute in node.attributes() {
             let href = match (attribute.name(), node.tag_name().name()) {
                 ("href", "use" | "feImage" | "pattern") => {
-                    attribute.value().trim().strip_prefix('#')
+                    IRI::from_str(attribute.value()).ok().map(|link| link.0)
                 }
                 _ => None,
             };
@@ -70,12 +74,16 @@ impl<'a, 'input> Search<'a, 'input> {
     }
 }
 
-/// The names in all `url(#name)` of an attribute or a style sheet.
+/// The names in all `url(#name)` of an attribute or a style sheet, and some that resvg does not accept. In
+/// quotes they can have spaces.
 fn links(text: &str) -> impl Iterator<Item = &str> {
-    let is_padding = |c: char| c.is_whitespace() || matches!(c, '"' | '\'');
-    text.split("url(").skip(1).filter_map(move |rest| {
-        let rest = rest.trim_start_matches(is_padding).strip_prefix('#')?;
-        rest.split(|c| c == ')' || is_padding(c)).next()
+    text.split("url(").skip(1).filter_map(|rest| {
+        let rest = rest.trim_start();
+        let link = match rest.chars().next()? {
+            quote @ ('"' | '\'') => rest[1..].split(quote).next()?.trim(),
+            _ => rest.split([' ', ')']).next()?,
+        };
+        link.strip_prefix('#')
     })
 }
 
@@ -112,6 +120,22 @@ mod tests {
                 4,
             ),
             (r#"<path mask="url(#b)"/><mask id="a"/>"#, 2),
+            // Names with spaces need quotes.
+            (
+                r#"<path mask="url(' #a b ')"/><mask id="a b"><g/></mask>"#,
+                4,
+            ),
+            (r#"<path mask="url(#a b)"/><mask id="a b"><g/></mask>"#, 3),
+            // Only some spaces are none of the name.
+            (
+                "<use href=' #a\u{a0} '/><g id='a\u{a0}'><g/></g><g id='a'/>",
+                4,
+            ),
+            // resvg reads all parts of a style sheet.
+            (
+                "<style>a{}<!-- -->a{mask:url(#a)}</style><mask id='a'><g/></mask>",
+                6,
+            ),
             // Two links that could apply anywhere
             (
                 "<style>a{mask:url(#a)} b{mask:url(#b);fill:url(#c)}</style>\

@@ -1,48 +1,23 @@
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 use resvg::tiny_skia::{Pixmap, Transform};
 use resvg::usvg::roxmltree::{Document, ParsingOptions};
-use resvg::usvg::{
-    FontdbResolver, ImageHrefResolver, ImageKind, ImageRendering, Options, Resolvers, Tree,
-    fontdb::Database,
-};
+use resvg::usvg::{ImageHrefResolver, ImageKind, ImageRendering, Options, Resolvers, Tree};
 
-use super::size::Sized;
-use super::{SvgOptions, depth, guard, size};
+use super::fonts::{self, FONTS};
+use super::size::Layout;
+use super::{SvgOptions, colors, depth, guard};
 use crate::assets::image::{self, ImageData, ImageFormat};
 use crate::assets::{AssetError, AssetLimits};
-
-/// What Chrome in English uses for text that names no font.
-const FONT: &str = if cfg!(target_os = "macos") {
-    "Times"
-} else {
-    "Times New Roman"
-};
 
 /// The parser refuses 1024 elements in each other, this times as many are allowed if the way leads through links.
 const PATH_PER_DEPTH: u32 = 8;
 
-/// The fonts of the system, which are looked for when there is text for the first time.
-static FONTS: LazyLock<FontdbResolver> = LazyLock::new(|| {
-    FontdbResolver::new(|| {
-        let mut fonts = Database::new();
-        fonts.load_system_fonts();
-        if cfg!(target_os = "macos") {
-            fonts.set_serif_family(FONT);
-            fonts.set_sans_serif_family("Helvetica");
-            fonts.set_cursive_family("Apple Chancery");
-            fonts.set_fantasy_family("Papyrus");
-            fonts.set_monospace_family("Menlo");
-        }
-        fonts
-    })
-});
-
 /// Draws a document like Chrome. This can take very long and needs much stack, see
 /// `NativePlatform::draw_svg`.
 pub fn draw(source: &str, options: &SvgOptions) -> Result<ImageData, AssetError> {
-    let document = size::resolve(source);
-    let canvas = options.canvas((document.width.into(), document.height.into()))?;
+    let layout = Layout::new(source);
+    let canvas = options.canvas((layout.width.into(), layout.height.into()))?;
     let limits = options.limits;
     let resolvers = Resolvers {
         image_href: ImageHrefResolver {
@@ -52,22 +27,23 @@ pub fn draw(source: &str, options: &SvgOptions) -> Result<ImageData, AssetError>
             // Neither files nor addresses, as in browsers.
             resolve_string: Box::new(|_, _, _| None),
         },
-        font: &*FONTS,
+        font: &FONTS,
     };
     let settings = Options {
-        font_family: FONT.to_owned(),
+        font_family: fonts::DEFAULT.to_owned(),
         font_size: 16.0,
         image_rendering: ImageRendering::Smooth,
         ..Options::default()
     };
+    let document = layout.document((canvas.width as f32, canvas.height as f32));
     let tree = read(&document, &settings, &resolvers)?;
     let mut pixels = Pixmap::new(canvas.width, canvas.height)
         .ok_or_else(|| AssetError::invalid("SVG file", "it has no pixels"))?;
     let scale = Transform::from_scale(
-        (canvas.drawn_width / f64::from(document.width)) as f32,
-        (canvas.drawn_height / f64::from(document.height)) as f32,
+        (canvas.drawn_width / f64::from(layout.exact.0)) as f32,
+        (canvas.drawn_height / f64::from(layout.exact.1)) as f32,
     );
-    if !document.is_blank {
+    if !layout.is_blank {
         guard::check(&tree, scale, (canvas.width, canvas.height), limits)?;
         resvg::render(&tree, scale, &mut pixels.as_mut());
     }
@@ -78,14 +54,21 @@ pub fn draw(source: &str, options: &SvgOptions) -> Result<ImageData, AssetError>
     })
 }
 
-fn read(document: &Sized, options: &Options, resolvers: &Resolvers) -> Result<Tree, AssetError> {
+fn read(source: &str, options: &Options, resolvers: &Resolvers) -> Result<Tree, AssetError> {
     let invalid = |message: &dyn ToString| AssetError::invalid("SVG file", message.to_string());
-    let xml_options = ParsingOptions {
-        allow_dtd: true,
-        ..ParsingOptions::default()
+    let parse = |source| {
+        let options = ParsingOptions {
+            allow_dtd: true,
+            ..ParsingOptions::default()
+        };
+        Document::parse_with_options(source, options)
     };
-    let xml = Document::parse_with_options(&document.source, xml_options)
-        .map_err(|error| invalid(&error))?;
+    let mut xml = parse(source).map_err(|error| invalid(&error))?;
+    let rewritten = colors::rewrite(&xml);
+    // Changes in entities can go wrong.
+    if let Some(Ok(document)) = rewritten.as_deref().map(parse) {
+        xml = document;
+    }
     if !depth::is_within(&xml, options.max_depth * PATH_PER_DEPTH) {
         return Err(invalid(&"it is nested too deeply or refers to itself"));
     }
@@ -121,7 +104,8 @@ fn embedded_image(
         max_depth: options.max_depth / 2,
         ..options.clone()
     };
-    let document = size::resolve(str::from_utf8(&data).ok()?);
+    let layout = Layout::new(str::from_utf8(&data).ok()?);
+    let document = layout.document((layout.width, layout.height));
     let tree = read(&document, &options, resolvers).ok()?;
     Some(ImageKind::SVG(tree))
 }

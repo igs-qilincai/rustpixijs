@@ -23,7 +23,7 @@ png = ["dep:moxcms", "dep:png"]
 jpeg = ["dep:moxcms", "dep:zune-core", "dep:zune-jpeg"]
 webp = ["dep:image-webp", "dep:moxcms"]
 # Drawing SVG files on the desktop. On the web the browser does it, so this changes nothing there.
-svg = ["dep:resvg"]
+svg = ["dep:resvg", "dep:svgtypes"]
 
 [[test]]
 name = "assets"
@@ -59,6 +59,7 @@ resvg = { version = "=0.51.0", optional = true, default-features = false, featur
     "system-fonts",
     "text",
 ] }
+svgtypes = { version = "=0.16.2", optional = true }
 winit = { workspace = true, features = ["wayland", "wayland-csd-adwaita", "wayland-dlopen", "x11"] }
 zune-core = { version = "=0.5.6", optional = true }
 zune-jpeg = { version = "=0.5.19", optional = true }

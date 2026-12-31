@@ -322,6 +322,35 @@ mod tests {
 
     #[cfg(feature = "svg")]
     #[test]
+    fn only_some_work_apart_runs_at_once() {
+        let pool = Pool::default();
+        let limit = thread::available_parallelism().map_or(1, |count| count.get().min(MAX_THREADS));
+        let running = Arc::new(Mutex::new((0, 0)));
+        let pending: Vec<_> = (0..limit * 4)
+            .map(|_| {
+                let running = running.clone();
+                pool.run_apart(Duration::from_secs(60), move || {
+                    let change = |by: i32| {
+                        let mut running = lock(&running);
+                        running.0 += by;
+                        running.1 = running.0.max(running.1);
+                    };
+                    change(1);
+                    thread::sleep(Duration::from_millis(20));
+                    change(-1);
+                    Ok(())
+                })
+            })
+            .collect();
+        for pending in pending {
+            wait(pending).unwrap();
+        }
+        let most = lock(&running).1;
+        assert!(most > 0 && most <= limit as i32, "{most}");
+    }
+
+    #[cfg(feature = "svg")]
+    #[test]
     fn a_crash_apart_is_an_error() {
         let pool = Pool::default();
         for _ in 0..MAX_THREADS + 1 {

@@ -4,9 +4,17 @@ use std::ops::Range;
 
 use crate::assets::url::parse_float;
 
-/// An SVG file as resvg has to see it to draw the same as Chrome.
-pub struct Sized {
-    pub source: String,
+const DEFAULT: (f32, f32) = (300.0, 150.0);
+
+/// What the start of a document says about its size.
+pub struct Layout<'a> {
+    source: &'a str,
+    root: Root<'a>,
+    /// Width and height, if they are neither missing nor in percent.
+    fixed: (Option<f32>, Option<f32>),
+    has_view_box: bool,
+    /// The size in which everything has its place, in CSS pixels. It is stretched to that of the image.
+    pub exact: (f32, f32),
     /// The size of the image if nothing else is asked for, in CSS pixels.
     pub width: f32,
     pub height: f32,
@@ -14,54 +22,65 @@ pub struct Sized {
     pub is_blank: bool,
 }
 
-/// Replaces the size and `viewBox` of a document by what Chrome makes of them.
-///
-/// Lengths in percent do not count. If width or height is missing, it follows from the other one and the
-/// proportions of `viewBox`. If both are missing, the image is as large as fits into 300 x 150. Without a
-/// `viewBox`, everything is stretched from the exact size to the rounded one.
-pub fn resolve(source: &str) -> Sized {
-    const DEFAULT: (f32, f32) = (300.0, 150.0);
-    let root = Root::find(source);
-    let width = root.get("width").and_then(length);
-    let height = root.get("height").and_then(length);
-    let is_stretched = root
-        .get("preserveAspectRatio")
-        .is_some_and(|value| value.trim() == "none");
-    let view_box = root.get("viewBox").and_then(view_box_size);
-    let ratio = view_box
-        .map(|(width, height)| (width / height) as f32)
-        .filter(|ratio| ratio.is_finite() && *ratio > 0.0);
-    let exact = match (width, height, ratio) {
-        (Some(width), Some(height), _) => (width, height),
-        (_, _, Some(_)) if is_stretched => DEFAULT,
-        (Some(width), None, Some(ratio)) => (width, width / ratio),
-        (None, Some(height), Some(ratio)) => (height * ratio, height),
-        (None, None, Some(ratio)) if ratio > DEFAULT.0 / DEFAULT.1 => {
-            (DEFAULT.0, DEFAULT.0 / ratio)
-        }
-        (None, None, Some(ratio)) => (DEFAULT.1 * ratio, DEFAULT.1),
-        (width, height, None) => (width.unwrap_or(DEFAULT.0), height.unwrap_or(DEFAULT.1)),
-    };
-    let (width, height) = (exact.0.round(), exact.1.round());
-    let mut attributes = format!(r#" width="{width}" height="{height}""#);
-    if view_box.is_none() {
-        let part = |name| root.get(name).and_then(percentage).unwrap_or(1.0);
-        attributes += &format!(
-            r#" viewBox="0 0 {} {}" preserveAspectRatio="none""#,
-            exact.0 * part("width"),
-            exact.1 * part("height"),
+impl<'a> Layout<'a> {
+    /// Lengths in percent do not count. If width or height is missing, it follows from the other one and the
+    /// proportions of `viewBox`. If both are missing, the image is as large as fits into 300 x 150.
+    pub fn new(source: &'a str) -> Self {
+        let root = Root::find(source);
+        let fixed = (
+            root.get("width").and_then(length),
+            root.get("height").and_then(length),
         );
+        let is_stretched = root
+            .get("preserveAspectRatio")
+            .is_some_and(|value| value.trim() == "none");
+        let view_box = root.get("viewBox").and_then(view_box_size);
+        let ratio = view_box
+            .map(|(width, height)| (width / height) as f32)
+            .filter(|ratio| ratio.is_finite() && *ratio > 0.0);
+        let (width, height) = match (fixed.0, fixed.1, ratio) {
+            (Some(width), Some(height), _) => (width, height),
+            (_, _, Some(_)) if is_stretched => DEFAULT,
+            (Some(width), None, Some(ratio)) => (width, width / ratio),
+            (None, Some(height), Some(ratio)) => (height * ratio, height),
+            (None, None, Some(ratio)) if ratio > DEFAULT.0 / DEFAULT.1 => {
+                (DEFAULT.0, DEFAULT.0 / ratio)
+            }
+            (None, None, Some(ratio)) => (DEFAULT.1 * ratio, DEFAULT.1),
+            (width, height, None) => (width.unwrap_or(DEFAULT.0), height.unwrap_or(DEFAULT.1)),
+        };
+        Self {
+            source,
+            root,
+            fixed,
+            has_view_box: view_box.is_some(),
+            exact: (width, height),
+            width: width.round(),
+            height: height.round(),
+            is_blank: view_box.is_some_and(|(width, height)| width == 0.0 || height == 0.0),
+        }
     }
-    let source = root.with(source, &attributes, |name| match name {
-        "width" | "height" => true,
-        "viewBox" | "preserveAspectRatio" => view_box.is_none(),
-        _ => false,
-    });
-    Sized {
-        source,
-        width,
-        height,
-        is_blank: view_box.is_some_and(|(width, height)| width == 0.0 || height == 0.0),
+
+    /// The document that resvg has to draw in the exact size, for an image with this many pixels.
+    ///
+    /// Without a `viewBox`, what is missing or in percent refers to the pixels, and the content does not grow
+    /// with them.
+    pub fn document(&self, pixels: (f32, f32)) -> String {
+        let Self { root, fixed, .. } = self;
+        let mut attributes = format!(r#" width="{}" height="{}""#, self.exact.0, self.exact.1);
+        if !self.has_view_box {
+            let part = |name| root.get(name).and_then(percentage).unwrap_or(1.0);
+            attributes += &format!(
+                r#" viewBox="0 0 {} {}" preserveAspectRatio="none""#,
+                fixed.0.unwrap_or_else(|| pixels.0 * part("width")),
+                fixed.1.unwrap_or_else(|| pixels.1 * part("height")),
+            );
+        }
+        root.with(self.source, &attributes, |name| match name {
+            "width" | "height" => true,
+            "viewBox" | "preserveAspectRatio" => !self.has_view_box,
+            _ => false,
+        })
     }
 }
 
@@ -224,11 +243,16 @@ mod tests {
                 r#"<s:svg width="20" height="10"  viewBox="0 0 4 2" preserveAspectRatio="xMinYMin"/>"#,
             ),
             (
+                r#"<svg viewBox="0 0 1226 349"/>"#,
+                r#"<svg width="300" height="85.39967" viewBox="0 0 1226 349"/>"#,
+            ),
+            (
                 r#"<!DOCTYPE svg [<!ENTITY a "b">]><svg viewBox="0 0 5"></svg>"#,
                 r#"<!DOCTYPE svg [<!ENTITY a "b">]><svg width="300" height="150" viewBox="0 0 300 150" preserveAspectRatio="none" ></svg>"#,
             ),
         ] {
-            assert_eq!(resolve(source).source, expected);
+            let layout = Layout::new(source);
+            assert_eq!(layout.document((layout.width, layout.height)), expected);
         }
     }
 
@@ -246,12 +270,9 @@ mod tests {
             "<svg width=\"é",
             "<svg width>='5'",
         ] {
-            let document = resolve(source);
-            assert_eq!(
-                (document.width, document.height),
-                (300.0, 150.0),
-                "{source}"
-            );
+            let layout = Layout::new(source);
+            assert_eq!((layout.width, layout.height), DEFAULT, "{source}");
+            layout.document(DEFAULT);
         }
     }
 }

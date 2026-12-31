@@ -79,6 +79,15 @@ impl View {
         }
     }
 
+    fn check_corners(self, bounds: Rect) -> Result<(), AssetError> {
+        for x in [bounds.left(), bounds.right()] {
+            for y in [bounds.top(), bounds.bottom()] {
+                self.check_line(self.map(Point::from_xy(x, y)), 0.0)?;
+            }
+        }
+        Ok(())
+    }
+
     fn check_curve(self, points: &[Point], radius: f32) -> Result<(), AssetError> {
         let bounds = Rect::from_points(points)
             .and_then(|bounds| bounds.outset(radius, radius))
@@ -121,12 +130,7 @@ fn check_group(group: &Group, view: View, limits: AssetLimits) -> Result<(), Ass
             Node::Path(_) => {}
             Node::Text(text) => check_group(text.flattened(), view, limits)?,
             Node::Image(image) => {
-                let bounds = image.bounding_box();
-                for x in [bounds.left(), bounds.right()] {
-                    for y in [bounds.top(), bounds.bottom()] {
-                        view.check_line(view.map(Point::from_xy(x, y)), 0.0)?;
-                    }
-                }
+                view.check_corners(image.bounding_box())?;
                 if let ImageKind::SVG(tree) = image.kind() {
                     check_group(tree.root(), view, limits)?;
                 }
@@ -158,6 +162,7 @@ fn check_effects(group: &Group, view: View, limits: AssetLimits) -> Result<(), A
     }
     let mut mask = group.mask();
     while let Some(next) = mask {
+        view.check_corners(next.rect().to_rect())?;
         check_group(next.root(), view, limits)?;
         mask = next.mask();
     }
@@ -178,7 +183,9 @@ fn check_path(path: &Path, view: View) -> Result<(), AssetError> {
         let (x, y) = view.transform.get_scale();
         radius = stroke.width().get() / 2.0 * x.hypot(y);
         let tip = match stroke.linejoin() {
-            LineJoin::Miter | LineJoin::MiterClip => stroke.miterlimit().get(),
+            LineJoin::Miter => stroke.miterlimit().get(),
+            // tiny-skia divides by the sine of an angle, which can be as small as 1 / 4096.
+            LineJoin::MiterClip => (stroke.miterlimit().get() + 1.0) * 4096.0,
             LineJoin::Round | LineJoin::Bevel => 1.0,
         };
         corner = radius * tip.max(SQRT_2);

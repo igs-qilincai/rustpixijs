@@ -2558,6 +2558,7 @@ dependencies = [
  "rpixi-text",
  "serde",
  "serde_json",
+ "svgtypes",
  "thiserror 2.0.28",
  "ttf-parser",
  "wasm-bindgen",

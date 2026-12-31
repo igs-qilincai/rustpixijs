@@ -293,6 +293,133 @@ async fn sizes_without_a_view_box_stretch_the_picture() {
     assert!(image.pixels.iter().all(|value| *value == 0));
 }
 
+/// Everything has its place in the exact size, which is then stretched to the whole pixels of the image.
+#[async_test]
+async fn sizes_with_fractions_leave_no_margin() {
+    for (attributes, content, expected) in [
+        // 300 x 7.5
+        (
+            r#"viewBox="0 0 100 2.5""#,
+            "M0 0H100V2.5H0z",
+            (0..300, 0..8),
+        ),
+        // 3.75 x 150
+        (
+            r#"viewBox="0 0 2.5 100""#,
+            "M0 0H2.5V100H0z",
+            (0..4, 0..150),
+        ),
+        // 300 x 85.4
+        (
+            r#"viewBox="0 0 1226 349""#,
+            "M0 0H1226V349H0z",
+            (0..300, 0..85),
+        ),
+        // A square of 20.4 x 20.4 in the middle of 20.4 x 30.6
+        (
+            r#"viewBox="0 0 10 10" width="20.4" height="30.6""#,
+            "M0 0H10V10H0z",
+            (0..20, 6..25),
+        ),
+    ] {
+        let source = with_content(attributes, &format!(r#"<path d="{content}"/>"#));
+        let image = draw(&source, at_resolution(1.0)).await.unwrap();
+        let middle = (image.width / 2, image.height / 2);
+        let columns: Vec<_> = (0..image.width)
+            .filter(|x| pixel(&image, (*x, middle.1))[3] == 255)
+            .collect();
+        let rows: Vec<_> = (0..image.height)
+            .filter(|y| pixel(&image, (middle.0, *y))[3] == 255)
+            .collect();
+        assert_eq!(columns, expected.0.collect::<Vec<_>>(), "{attributes}");
+        assert_eq!(rows, expected.1.collect::<Vec<_>>(), "{attributes}");
+    }
+}
+
+/// What is missing or in percent refers to the pixels of the image, and the content does not grow with them.
+#[async_test]
+async fn relative_sizes_do_not_stretch_the_picture() {
+    let content = r#"<path d="M0 0H10V10H0z" fill="red"/>"#;
+    for (attributes, size, resolution, expected) in [
+        ("", (None, None), 2.0, (10, 10)),
+        ("", (None, None), 0.5, (10, 10)),
+        ("", (Some(70.0), Some(50.0)), 1.0, (10, 10)),
+        ("", (Some(70.0), None), 2.0, (10, 10)),
+        (r#"width="100""#, (None, None), 2.0, (20, 10)),
+        (r#"width="100""#, (Some(50.0), Some(50.0)), 4.0, (20, 10)),
+        (r#"height="80""#, (None, None), 2.0, (10, 20)),
+        (r#"height="80""#, (None, Some(40.0)), 1.0, (10, 5)),
+        (r#"width="50%" height="80""#, (None, None), 2.0, (20, 20)),
+        (r#"width="50%" height="25%""#, (None, None), 2.0, (20, 40)),
+        (r#"width="100%" height="100%""#, (None, None), 3.0, (10, 10)),
+        // The image has whole pixels, 11 x 11.
+        ("", (Some(10.3), Some(10.3)), 1.0, (9, 9)),
+        (r#"width="100" height="80""#, (None, None), 2.0, (20, 20)),
+        (r#"viewBox="0 0 30 15""#, (None, None), 0.5, (50, 50)),
+        (
+            r#"viewBox="0 0 30 15" width="50%""#,
+            (Some(60.0), None),
+            0.5,
+            (10, 50),
+        ),
+    ] {
+        let source = with_content(attributes, content);
+        let options = SvgOptions {
+            width: size.0,
+            height: size.1,
+            ..at_resolution(resolution)
+        };
+        let image = draw(&source, options).await.unwrap();
+        let red = |x, y| pixel(&image, (x, y)) == [255, 0, 0, 255];
+        let count = (
+            (0..image.width).filter(|x| red(*x, 1)).count(),
+            (0..image.height).filter(|y| red(1, *y)).count(),
+        );
+        assert_eq!(count, expected, "{attributes} {size:?} at {resolution}");
+    }
+}
+
+/// Browsers ignore what they cannot read, so that the color around it stays.
+#[async_test]
+async fn colors_are_those_of_chrome() {
+    const STYLE: &str = "<style>:root { --a: var(--b); --b: #f80; --c: nothing }
+        .a { fill: var(--a) } .b { fill: rgb(1 2 3 / 50%); fill: nothing }</style>";
+    for (attributes, expected) in [
+        (r#"fill="nothing""#, [0, 170, 0, 255]),
+        (r#"style="fill:nothing""#, [0, 170, 0, 255]),
+        (r#"fill="var(--none)""#, [0, 170, 0, 255]),
+        (r#"fill="var(--none, #123)""#, [17, 34, 51, 255]),
+        (r#"fill="var(--a)""#, [255, 136, 0, 255]),
+        (r#"fill="red" style="fill:nothing""#, [255, 0, 0, 255]),
+        (r#"fill="red" style="fill:var(--c)""#, [0, 170, 0, 255]),
+        (r#"class="a""#, [255, 136, 0, 255]),
+        (r#"class="b""#, [1, 2, 3, 128]),
+        (r#"fill="rebeccapurple""#, [102, 51, 153, 255]),
+        (r#"fill="rgb(255 0 0 / 50%)""#, [255, 0, 0, 128]),
+        (r#"fill="rgb(10% 200 30)""#, [26, 200, 30, 255]),
+        (r#"fill="oklch(0.7 0.15 50)""#, [231, 127, 62, 255]),
+        (r#"fill="oklab(0.5 0.1 -0.1)""#, [129, 69, 154, 255]),
+        (r#"fill="color(srgb 1 0.5 0)""#, [255, 128, 0, 255]),
+        (
+            r#"fill="color(display-p3 0.8 0.5 0.2)""#,
+            [217, 123, 21, 255],
+        ),
+        (
+            r#"fill="url(#none) oklch(0.7 0.15 50)""#,
+            [231, 127, 62, 255],
+        ),
+    ] {
+        let content =
+            format!(r##"{STYLE}<g fill="#0a0"><path d="M0 0H8V8H0z" {attributes}/></g>"##);
+        let source = with_content(r#"width="8" height="8""#, &content);
+        let image = draw(&source, at_resolution(1.0)).await.unwrap();
+        let actual = pixel(&image, (4, 4));
+        // Browsers can only be asked for colors that were multiplied by alpha.
+        let is_near = actual.iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 1);
+        assert!(is_near, "{actual:?} for {attributes}");
+    }
+}
+
 #[async_test]
 async fn what_makes_no_sense_is_an_error() {
     let mut world = World::ready().await;
@@ -345,6 +472,41 @@ async fn text_is_drawn() {
         let covered = pixels.iter().filter(|[.., alpha]| *alpha > 128).count();
         assert!((800..5000).contains(&covered), "{covered} with {font}");
     }
+}
+
+/// Neither upper and lower case nor the kind of name matters.
+#[cfg(any(target_os = "macos", target_os = "windows", target_arch = "wasm32"))]
+#[async_test]
+async fn fonts_are_found_by_their_names() {
+    let draw_text = async |attributes: &str, text: &str| {
+        let text = format!(r#"<text y="30" font-size="30" {attributes}>{text}</text>"#);
+        let source = with_content(r#"width="90" height="40""#, &text);
+        draw(&source, at_resolution(1.0)).await.unwrap().pixels
+    };
+    let regular = draw_text(r#"font-family="Arial""#, "Hag").await;
+    let bold = draw_text(r#"font-family="Arial" font-weight="bold""#, "Hag").await;
+    let other = draw_text(r#"font-family="Nowhere""#, "Hag").await;
+    assert!(regular != bold && regular != other && bold != other);
+    for (attributes, expected) in [
+        (r#"font-family="arial""#, &regular),
+        (r#"font-family="ArialMT""#, &regular),
+        (r#"font-family="Nowhere, arialmt""#, &regular),
+        (r#"font-family="Arial-BoldMT""#, &bold),
+        (r#"font-family="ArialMT" font-weight="bold""#, &bold),
+        (r#"font-family="Nowhere, Nothing""#, &other),
+    ] {
+        assert!(
+            draw_text(attributes, "Hag").await == *expected,
+            "{attributes}"
+        );
+    }
+    // No font has the last character. The others stay as they are.
+    let start = |pixels: &[u8]| -> Vec<u8> {
+        let (rows, _) = pixels.as_chunks::<{ 90 * 4 }>();
+        rows.iter().flat_map(|row| row[..50 * 4].to_vec()).collect()
+    };
+    let missing = draw_text(r#"font-family="Arial""#, "Hag\u{f0000}").await;
+    assert!(start(&missing) == start(&regular));
 }
 
 struct Backend;
@@ -567,6 +729,12 @@ mod desktop {
                 "",
             ),
             chain(100_000, r##"<g id="n@"><use href="#n+"/></g>"##, ""),
+            // Names in quotes can have spaces.
+            chain(
+                100_000,
+                r##"<pattern id="n @"><path fill="url('#n +')"/></pattern>"##,
+                "",
+            ),
             // Style sheets can connect elements, too.
             chain(
                 100,
@@ -609,6 +777,15 @@ mod desktop {
             let image = embedded("image/svg+xml", picture(&inner).as_bytes());
             let result = draw_picture(&content(4000, &image)).await;
             assert!(result.is_ok(), "{tag}: {result:?}");
+        }
+        // A document in a document may only have half as many.
+        for (length, is_allowed) in [(2000, true), (2500, false)] {
+            let element = r#"<mask id="n@"><path d="M0 0H9V9z" mask="url(#n+)"/></mask>"#;
+            let inner = chain(length, element, "") + r#"<path d="M0 0H9V9H0z"/>"#;
+            assert!(!is_empty(&draw_picture(&inner).await.unwrap()));
+            let image = embedded("image/svg+xml", picture(&inner).as_bytes());
+            let image = draw_picture(&image).await.unwrap();
+            assert_eq!(!is_empty(&image), is_allowed, "{length}");
         }
         // Each document may have half as many levels as the one around it.
         let element = r#"<mask id="n@"><path d="M0 0H9V9z" mask="url(#n+)"/></mask>"#;
@@ -699,6 +876,11 @@ mod desktop {
             r#"<path d="M20 0Q1e6 20 20 40z"/>"#.to_owned(),
             r#"<circle r="1e5" cx="-1e5"/>"#.to_owned(),
             r#"<path d="M0 0L-1e12 9 1e12 30"/>"#.to_owned(),
+            r#"<path d="M0 0L-3e8 9 3e8 30"/>"#.to_owned(),
+            format!(
+                r#"{SQUARE} fill="none" stroke="red" stroke-width="6e3" stroke-linejoin="miter-clip"
+                    stroke-miterlimit="100"/>"#
+            ),
             format!(r#"{SQUARE} fill="none" stroke="red" stroke-width="1e20"/>"#),
             format!(r#"{SQUARE} stroke="red" stroke-width="1e5" stroke-linejoin="round"/>"#),
             format!(r#"{SQUARE} stroke="red" stroke-width="1e5" stroke-linecap="round"/>"#),
@@ -716,6 +898,16 @@ mod desktop {
             format!(
                 r##"<mask id="a">{}</mask>{SQUARE} mask="url(#a)"/>"##,
                 curve("1e6")
+            ),
+            // The shape in the clip path is as large as the picture.
+            format!(
+                r##"<clipPath id="a" transform="scale(1e5)">{}</clipPath>{SQUARE} clip-path="url(#a)"/>"##,
+                curve("9")
+            ),
+            // The mask itself is large, not what is in it.
+            format!(
+                r##"<mask id="a" maskUnits="userSpaceOnUse" x="0" y="-7e6" width="6e7" height="8e6">
+                    {SQUARE}/></mask><g transform="rotate(80) scale(190)">{SQUARE} mask="url(#a)"/></g>"##
             ),
             format!(
                 r##"<pattern id="a" width="1" height="1">{}</pattern>{SQUARE} fill="url(#a)"/>"##,
@@ -750,6 +942,18 @@ mod desktop {
         ] {
             let image = draw_picture(&shape).await.unwrap();
             assert_eq!(pixel(&image, (20, 20))[3], 255, "{shape}");
+        }
+    }
+
+    /// Without a font there is no text.
+    #[cfg(target_os = "macos")]
+    #[pollster::test]
+    async fn too_large_text_is_an_error() {
+        // The lower end of the letter is in the picture.
+        for (size, is_allowed) in [("60", true), ("1e6", false)] {
+            let text =
+                format!(r#"<text x="20" y="20" text-anchor="middle" font-size="{size}">O</text>"#);
+            assert_eq!(draw_picture(&text).await.is_ok(), is_allowed, "{size}");
         }
     }
 
@@ -790,6 +994,31 @@ mod desktop {
         let image = draw_picture(&content).await.unwrap();
         assert_eq!(pixel(&image, (19, 20)), [255, 0, 0, 255]);
         assert_eq!(pixel(&image, (20, 20)), [0; 4]);
+    }
+
+    /// Draws the files that a list in `RPIXI_SVG_DIR` names.
+    #[pollster::test]
+    #[ignore = "a part of tests/compare-svg.mjs"]
+    async fn draw_files() {
+        let directory = std::path::PathBuf::from(std::env::var_os("RPIXI_SVG_DIR").unwrap());
+        for line in std::fs::read_to_string(directory.join("list"))
+            .unwrap()
+            .lines()
+        {
+            let [name, width, height, resolution] = line.split(' ').collect::<Vec<_>>()[..] else {
+                panic!("{line}");
+            };
+            let source = std::fs::read_to_string(directory.join(format!("{name}.svg"))).unwrap();
+            let options = SvgOptions {
+                width: width.parse().ok(),
+                height: height.parse().ok(),
+                ..at_resolution(resolution.parse().unwrap())
+            };
+            let image = draw(&source, options).await.unwrap();
+            let mut bytes = [image.width.to_le_bytes(), image.height.to_le_bytes()].concat();
+            bytes.extend_from_slice(&image.pixels);
+            std::fs::write(directory.join(format!("{name}.rgba")), bytes).unwrap();
+        }
     }
 
     /// More than there are threads.
