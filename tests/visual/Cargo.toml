@@ -1,0 +1,35 @@
+[package]
+name = "rpixi-visual"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = ["webgpu", "webgl"]
+webgpu = ["rpixi-render/webgpu"]
+webgl = ["rpixi-render/webgl"]
+
+[dependencies]
+image.workspace = true
+log.workspace = true
+rpixi-core.workspace = true
+rpixi-render.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+toml = "=1.2.3"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+env_logger.workspace = true
+pollster.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+console_error_panic_hook.workspace = true
+console_log.workspace = true
+js-sys.workspace = true
+wasm-bindgen.workspace = true
+wasm-bindgen-futures.workspace = true
+web-sys = { workspace = true, features = ["Document", "Element", "HtmlCanvasElement", "Window"] }

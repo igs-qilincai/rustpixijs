@@ -1,0 +1,37 @@
+[package]
+name = "rpixi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = ["webgpu", "webgl"]
+webgpu = ["rpixi-render/webgpu"]
+webgl = ["rpixi-render/webgl"]
+
+[dependencies]
+image = { workspace = true, features = ["jpeg", "webp"] }
+log.workspace = true
+rpixi-core.workspace = true
+rpixi-render.workspace = true
+rpixi-text.workspace = true
+serde.workspace = true
+serde_json = "=1.0.158"
+thiserror.workspace = true
+web-time = "=1.1.0"
+winit.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+accesskit_winit = "=0.34.3"
+pollster.workspace = true
+winit = { workspace = true, features = ["wayland", "wayland-csd-adwaita", "wayland-dlopen", "x11"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys.workspace = true
+wasm-bindgen.workspace = true
+wasm-bindgen-futures.workspace = true
+web-sys = { workspace = true, features = ["Document", "Element", "HtmlCanvasElement", "Window"] }

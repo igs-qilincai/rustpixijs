@@ -1,0 +1,17 @@
+[package]
+name = "rpixi-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bitflags = "=2.13.4"
+bytemuck.workspace = true
+earcut = "=0.4.13"
+log.workspace = true
+slotmap = "=1.1.1"
+thiserror.workspace = true
