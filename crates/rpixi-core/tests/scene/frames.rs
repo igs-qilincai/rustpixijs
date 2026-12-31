@@ -396,14 +396,15 @@ fn the_depth_of_what_is_gone_is_forgotten() {
 #[test]
 fn masks_can_be_nested_from_the_outside_too() {
     let mut world = World::new();
-    let mut last = world.square();
+    // Containers do not count themselves, only as masks.
+    let mut last = world.container();
     let first = last;
     for _ in 0..MAX_NESTED {
-        let mask = world.square();
+        let mask = world.container();
         world.set_mask(last, Some(Mask::new(mask))).unwrap();
         last = mask;
     }
-    let mask = world.square();
+    let mask = world.container();
     let too_deep = Err(SceneError::TooDeep(mask));
     assert_eq!(world.set_mask(last, Some(Mask::new(mask))), too_deep);
     world.frame(first);

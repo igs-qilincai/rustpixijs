@@ -77,6 +77,7 @@ impl Scene {
             && let Some(space) = self.spaces.get_mut(index)
             && std::mem::take(&mut space.inlined)
         {
+            // Those who have its content in their instructions do not notice it otherwise.
             let owner = space.owner;
             self.appearance_changed(owner);
         }

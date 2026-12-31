@@ -231,39 +231,40 @@ fn a_former_mask_does_not_move_anything_in_a_new_group() {
     assert_eq!(at(new_content), [0.0, 0.0]);
 }
 
+/// The new root does not walk through what is hidden there, unless something may have come from elsewhere.
 #[test]
-fn nothing_below_a_hidden_node_was_drawn() {
+fn a_node_below_a_hidden_one_is_not_drawn_after_the_root_changed() {
     let mut world = World::new();
-    let [root, hidden, parent, child] = world.containers();
+    let [outer, root, hidden, parent] = world.containers();
+    let group = world.group();
     let block = world.square();
-    world.add(child, [block]);
-    world.add(parent, [child]);
-    world.add(hidden, [parent]);
-    world.add(root, [hidden]);
+    world.add(outer, [root]);
+    world.add(root, [hidden, parent]);
+    world.add(parent, [group]);
+    world.add(group, [block]);
     world.set_visible(hidden, false).unwrap();
-    // As the root of a frame, it gets a render group.
-    world.frame(child);
-    assert!(world.drawn_transform(child).is_some());
+    world.frame(outer);
+    assert!(world.drawn_transform(block).is_some());
+    world.add(hidden, [parent]);
     world.frame(root);
-    assert_eq!(world.drawn_transform(child), None);
     assert_eq!(world.drawn_transform(block), None);
+    assert!(widths(&mut world).is_empty());
 }
 
 /// A group that is drawn in several places is a part of the instructions there. Another one is not.
 #[test]
 fn a_group_that_was_the_root_follows_its_changes_again() {
     let mut world = World::new();
-    let [root, mask] = world.containers();
+    let root = world.container();
     let group = world.group();
     let [first, second] = [(); 2].map(|()| world.group());
     let users: [_; 2] = world.squares();
     let shape = world.block(0.0, 0.0, 1.0, 1.0);
-    world.add(root, [mask, first, second]);
-    world.add(mask, [group]);
+    world.add(root, [first, second]);
     world.add(group, [shape]);
     for (parent, user) in [first, second].into_iter().zip(users) {
         world.add(parent, [user]);
-        world.set_mask(user, Some(Mask::new(mask))).unwrap();
+        world.set_mask(user, Some(Mask::new(group))).unwrap();
     }
     world.frame(root);
     assert_eq!(widths(&mut world), [1.0, 100.0, 1.0, 100.0]);

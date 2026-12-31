@@ -183,8 +183,14 @@ fn a_sortable_layer_sorts_itself_wherever_it_is_drawn() {
     let [source, holder, first, second] = [(); 4].map(|()| world.group());
     let squares: [_; 4] = world.squares();
     let [below, a, b, content] = squares;
-    let own = world.create(RenderLayer::new().sortable());
-    let shared = world.create(RenderLayer::new().sortable());
+    let [own, shared] = [(); 2].map(|()| {
+        // Unlike a new z index, moving something is no reason to write any instructions.
+        let layer = RenderLayer::new().sortable();
+        let place = |scene: &rpixi_core::scene::Scene, node| scene.position(node).x;
+        world.create(
+            layer.ordered_by(move |scene, a, b| place(scene, a).total_cmp(&place(scene, b))),
+        )
+    });
     let others: [_; 2] = world.squares();
     world.add(root, [source, holder, first, second]);
     world.add(source, squares);
@@ -215,7 +221,7 @@ fn a_sortable_layer_sorts_itself_wherever_it_is_drawn() {
 
     // The next new instructions of one user are enough. The others have to follow, with all of their layers.
     for node in [a, others[0]] {
-        world.set_z_index(node, 1.0).unwrap();
+        world.move_to(node, 1.0, 0.0);
     }
     let new = world.square();
     world.add(first, [new]);

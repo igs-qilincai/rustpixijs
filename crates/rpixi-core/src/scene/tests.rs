@@ -2,10 +2,10 @@
 
 use super::{MAX_DEPTH, MAX_NESTED, RenderLayer, Scene, Sprite};
 use crate::bounds::Bounds;
-use crate::interface::TextureId;
 use crate::interface::{
     CacheOptions, Effects, EmitContext, Filter, FilterProgram, FrameInput, Mask, NodeId, NodeKind,
-    Payload, PipeId, Placement, PrepareContext, Structure, UpdateContext, ValidateContext, View,
+    Payload, PipeId, Placement, PrepareContext, Structure, Texture, TextureDescriptor,
+    UpdateContext, ValidateContext, View,
 };
 use crate::math::Point;
 
@@ -153,13 +153,7 @@ fn only_filters_that_follow_something_are_looked_at() {
 #[test]
 fn nothing_is_remembered_forever() {
     type Change = fn(&mut Scene, NodeId, NodeId);
-    let changes: [(&str, Change); 8] = [
-        ("texture", |scene, parent, child| {
-            let sprite = scene.create(Sprite::new(TextureId::default()));
-            scene.add_child(parent, child).unwrap();
-            scene.add_child(parent, sprite).unwrap();
-            scene.destroy(sprite).unwrap();
-        }),
+    let changes: [(&str, Change); 7] = [
         ("child", |scene, parent, child| {
             scene.add_child(parent, child).unwrap();
             scene.detach(child).unwrap();
@@ -220,4 +214,21 @@ fn nothing_is_remembered_forever() {
             }
         }
     }
+}
+
+#[test]
+fn textures_that_nobody_shows_any_more_are_forgotten() {
+    let mut scene = Scene::new();
+    let descriptor = TextureDescriptor::new(1, 1);
+    let source = scene.textures.create_target(descriptor).unwrap();
+    let sprite = scene.create(Sprite::default());
+    for _ in 0..2000 {
+        let texture = Texture::from(source);
+        scene
+            .view_mut::<Sprite>(sprite)
+            .unwrap()
+            .set_texture(texture);
+        draw(&mut scene, sprite);
+    }
+    assert!(scene.notes() < 500, "{}", scene.notes());
 }

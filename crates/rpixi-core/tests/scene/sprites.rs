@@ -456,21 +456,34 @@ fn a_texture_can_have_a_default_anchor() {
 /// The scene remembers textures for a while, because animations come back to them.
 #[test]
 fn a_texture_can_change_while_nobody_shows_it() {
-    let (mut world, node) = start(8, 8);
-    let source = sprite(&mut world, node).texture().unwrap().source();
     let frame = |width| TextureFrame {
         frame: Some(Rectangle::new(0.0, 0.0, width, 4.0)),
         ..TextureFrame::default()
     };
-    let [first, second] = [1.0, 2.0].map(|width| Texture::new(source, frame(width)));
-    for (texture, width) in [(&first, 1.0), (&second, 2.0)] {
-        sprite(&mut world, node).set_texture(texture.clone());
-        world.frame(node);
-        assert_bounds(&sprite(&mut world, node).bounds(), [0.0, 0.0, width, 4.0]);
+    for within_frame in [false, true] {
+        let mut world = World::new();
+        let source = world.texture(8, 8).source();
+        let [first, second] = [1.0, 2.0].map(|width| Texture::new(source, frame(width)));
+        let root = world.container();
+        let node = world.create(Sprite::default());
+        let editor = world.create(NodeKind::Custom(Box::new(Editor {
+            texture: first.clone(),
+            size: 1,
+        })));
+        world.add(root, [editor, node]);
+        for (texture, width) in [(&first, 1.0), (&second, 2.0)] {
+            sprite(&mut world, node).set_texture(texture.clone());
+            world.frame(root);
+            assert_bounds(&sprite(&mut world, node).bounds(), [0.0, 0.0, width, 4.0]);
+        }
+        if within_frame {
+            world.view_mut::<Editor>(editor).unwrap().size = 3;
+        } else {
+            first.set_frame(frame(3.0));
+        }
+        world.frame(root);
+        sprite(&mut world, node).set_texture(first);
+        world.frame(root);
+        assert_bounds(&sprite(&mut world, node).bounds(), [0.0, 0.0, 3.0, 4.0]);
     }
-    first.set_frame(frame(3.0));
-    world.frame(node);
-    sprite(&mut world, node).set_texture(first);
-    world.frame(node);
-    assert_bounds(&sprite(&mut world, node).bounds(), [0.0, 0.0, 3.0, 4.0]);
 }
