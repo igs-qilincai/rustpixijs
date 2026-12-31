@@ -72,7 +72,6 @@ impl Scene {
         if self.masked_nodes.is_empty() && self.layered_nodes.is_empty() && !self.has_inlined {
             return;
         }
-        self.has_inlined = false;
         // The root has its own instructions, however it was drawn in frames with other roots.
         if let Some(&index) = self.below_root.first()
             && let Some(space) = self.spaces.get_mut(index)
@@ -93,7 +92,6 @@ impl Scene {
             let drawn = self.drawn(index, &mut known);
             let owner = space.owner;
             let inlined = drawn == Drawn::Often;
-            self.has_inlined |= inlined;
             let State { transform, paint } = self.group_state(index, drawn);
             if let Some(group) = self.groups.get_mut(group) {
                 group.transform = transform;
@@ -110,6 +108,8 @@ impl Scene {
                 }
             }
         }
+        // Those that take no part in this frame count, too.
+        self.has_inlined = self.spaces.iter_mut().any(|space| space.inlined);
     }
 
     fn drawn(&self, index: u32, known: &mut HashMap<u32, Drawn>) -> Drawn {

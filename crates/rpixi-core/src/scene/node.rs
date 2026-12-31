@@ -37,7 +37,7 @@ bitflags! {
         const LISTENERS = 1 << 14;
 
         // How far the scene knows it.
-        /// Its place in a space is known. Only reliable below nodes that are shown.
+        /// Its place in a space is known. The same goes for everything above it within the space.
         const ENTERED = 1 << 15;
         /// It was added below another node, so everything below it has to be looked at.
         const NEW = 1 << 16;

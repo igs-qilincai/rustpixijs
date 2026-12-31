@@ -471,9 +471,9 @@ impl Scene {
             if was_shown {
                 node.flags.remove(Flags::SHOWN);
                 self.reach_changed = true;
-                return Some(false);
             }
-            return None;
+            // What came from elsewhere may still believe that it is shown.
+            return (was_shown || force).then_some(force);
         }
         let state = around.state.with(&node.placed_state());
         if was_shown && !force && state == node.state {

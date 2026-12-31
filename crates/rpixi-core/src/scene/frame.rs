@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use super::Scene;
 use super::emit::{Emitter, Place, apply};
-use super::node::{Callback, Flags, Inputs, ManyInputs, State, Values};
+use super::node::{Callback, Flags, Inputs, ManyInputs, Node, State, Values};
 use super::space::Space;
 use crate::interface::{
     Counters, FrameError, FrameErrorKind, FrameInput, FrameReport, InstructionSet, NodeId,
@@ -569,6 +569,11 @@ impl Scene {
             });
             if is_shown {
                 self.validate_shown(id, root, report);
+                // Its render group may have been hidden by a view that ran later. It is still waiting then.
+                let is_done = |node: &Node| node.has(Flags::PREPARED | Flags::VALIDATED);
+                if !self.nodes.get(id).is_some_and(is_done) {
+                    self.queue_view(id);
+                }
             }
         }
         for position in 0..self.readers.len() {
