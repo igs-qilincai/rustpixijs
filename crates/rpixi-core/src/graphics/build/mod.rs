@@ -124,7 +124,7 @@ impl GraphicsGeometry {
         &self.batches
     }
 
-    #[cfg(all(test, not(target_arch = "wasm32")))]
+    #[cfg(test)]
     pub fn run_batches(&self, run: &Run) -> &[Batch] {
         slice(&self.batches, &run.batches)
     }
