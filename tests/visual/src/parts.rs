@@ -187,7 +187,11 @@ mod tests {
     const BACKGROUND: [u8; 4] = [16, 153, 187, 255];
     const LIMITS: Limits = Limits {
         max_diff: 100,
-        strict: Strict::default_for(100),
+        // More than `BLOCK_STEP`, so that even a block of its own can be too faint to be noticed.
+        strict: Strict {
+            tolerance: 16,
+            max_diff: 100,
+        },
         control: None,
     };
 

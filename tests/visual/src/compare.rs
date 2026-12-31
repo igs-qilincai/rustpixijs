@@ -24,10 +24,10 @@ impl Strict {
     }
 
     /// The two pictures upstream keeps per scene stay within this, except where they contradict each
-    /// other.
+    /// other. So does what PixiJS 8.24.0 draws, except for a few scenes whose entries say why.
     pub const fn default_for(max_diff: u32) -> Self {
         Self {
-            tolerance: 16,
+            tolerance: 4,
             max_diff,
         }
     }
@@ -315,7 +315,7 @@ mod tests {
         let expected = Failure::Strict {
             off: 3200,
             limit: 100,
-            tolerance: 16,
+            tolerance: 4,
         };
         assert_eq!(outcome.failures, [expected]);
         let diff = outcome.diff.unwrap();

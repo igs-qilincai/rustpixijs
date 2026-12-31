@@ -90,7 +90,7 @@ A picture has to stay within two limits:
 - `max_diff`: the pixels that differ by upstream's own measure. It is lenient: whole shapes can be
   missing if they are, for example, green on blue.
 - `strict`: the pixels with a channel that is off by more than `tolerance`. Unless an entry says
-  otherwise, the tolerance is 16 and `max_diff` pixels are allowed. Both upstream renderers agree within
+  otherwise, the tolerance is 4 and `max_diff` pixels are allowed. Both upstream renderers agree within
   the limits of every scene, or `reference` selects one of the two pictures for all backends.
 
 A shape or block of color that is not larger than the limit can still be missing. `unnoticed` counts
@@ -102,13 +102,15 @@ differ in at least that many pixels, which proves that the content could have be
 
 Limits are calibrated with what PixiJS 8.24.0 really draws, not only by comparing the two upstream
 pictures with each other: some of them were made by older versions or on other machines. When you set a
-limit, run the upstream scene in Chrome and judge its output with it. If the original fails, either the
-limit is wrong or the entry has to explain the difference. Do not commit that output. The first run of all
-scenes led to the exceptions under `CALIBRATED` in `tests/reference.rs`.
+limit, run the upstream scene in Chrome and judge its output with it; this repository contains no tool for
+that. If the original fails, either the limit is wrong or the entry has to explain the difference. Do not
+commit that output. The first run of all scenes led to the exceptions under `CALIBRATED` in
+`tests/reference.rs`.
 
-The default tolerance is still generous. A whole picture that is off by 16 levels passes, and so do most
-scenes of plain colors that are moved by one pixel. Once W1.5 has connected the renderer, evaluate
-lowering it to about 4.
+A passing scene does not prove that every pixel is right. A picture passes if it is off by 4 levels
+everywhere. If everything is one pixel further to the right, 32 of the 505 upstream pictures still pass, and
+30 if it is further down: they are empty, or no more than `max_diff` pixels change enough. The scenes of M0
+and the unit tests have to cover such mistakes.
 
 Never raise a limit to make a scene pass. Leaving out scenes or backends, raising limits and replacing
 references also requires a change in `tests/reference.rs`, so that nobody does it in passing.

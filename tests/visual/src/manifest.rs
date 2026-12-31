@@ -235,7 +235,7 @@ mod tests {
         backends = ["metal", "webgpu", "webgl2"]
         baseline = "upstream"
         max_diff = 100
-        strict = { tolerance = 8, max_diff = 100 }
+        strict = { tolerance = 2, max_diff = 100 }
     "#;
 
     fn problems(change: impl Fn(&str) -> String) -> Vec<String> {
@@ -257,7 +257,7 @@ mod tests {
             ("\"upstream\"", "\"excluded\"", "lists backends"),
             ("needs = \"Graphics\"", "needs = \"\"", "`needs`"),
             ("max_diff = 100 }", "max_diff = 101 }", "above the default"),
-            ("tolerance = 8", "tolerance = 17", "above the default"),
+            ("tolerance = 2", "tolerance = 5", "above the default"),
             (
                 "strict",
                 "reference = { webgl2 = \"webgpu\" }\nstrict",
@@ -323,20 +323,20 @@ mod tests {
 
     #[test]
     fn strict_limits_follow_the_scene_unless_replaced() {
-        let plain = VALID.replacen("strict = { tolerance = 8, max_diff = 100 }", "", 1);
+        let plain = VALID.replacen("strict = { tolerance = 2, max_diff = 100 }", "", 1);
         let strict = |text: &str| Manifest::parse(text).unwrap().scenes[0].limits().strict;
         let scene = plain.replacen("max_diff = 100", "max_diff = 650", 1);
         assert_eq!(
             strict(&scene),
             Strict {
-                tolerance: 16,
+                tolerance: 4,
                 max_diff: 650
             }
         );
         assert_eq!(
             strict(VALID),
             Strict {
-                tolerance: 8,
+                tolerance: 2,
                 max_diff: 100
             }
         );

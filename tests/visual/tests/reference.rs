@@ -50,12 +50,28 @@ const RAISED_LIMIT: [(&str, u32); 2] = [("cube-texture", 650), ("multiple-render
 
 /// Strict limits that were settled by what PixiJS 8.24.0 really draws, because the reference shows
 /// something else: tolerance and pixels. The entries explain it.
-const CALIBRATED: [(&str, u8, u32); 5] = [
+const CALIBRATED: [(&str, u8, u32); 4] = [
     ("ktx", 16, 100),
-    ("anitalias-filter", 8, 100),
     ("cached-containers-advanced-blend-modes", 16, 250),
     ("clip-to-viewport", 32, 100),
     ("graphics-fill-texture-rotated-frame", 32, 100),
+];
+
+/// Strict limits below the default number of pixels, without which more shapes could be missing.
+const TIGHTENED: [(&str, u32); 13] = [
+    ("smooth-dashed-line", 50),
+    ("smooth-scale", 60),
+    ("graphics-lines-arc", 90),
+    ("graphics-tile", 50),
+    ("graphics-v7-compatibility-simple", 80),
+    ("graphics-svg-export-roundtrip", 8),
+    ("graphics-svg-fill-rule-comparison", 90),
+    ("sprite-asset-sheet", 40),
+    ("sprite-trim", 50),
+    ("tiling-sprite-uvs", 50),
+    ("bitmap-text-orient-texture", 60),
+    ("mipmap", 60),
+    ("premultiplied-alpha", 30),
 ];
 
 /// Text in fonts of the operating system, which look different on every machine.
@@ -195,6 +211,41 @@ fn every_reference_rejects_damaged_copies() {
     assert!(results.is_empty(), "{}", results.join("\n"));
 }
 
+/// How many of the pictures pass although everything is one pixel further to the right, or further down.
+/// The README quotes these numbers.
+#[test]
+fn some_pictures_may_move_by_one_pixel() {
+    let paths = Paths::from_env();
+    let results = for_each_parallel(&scenes(&paths).scenes, |entry| {
+        let mut results = Vec::new();
+        if entry.baseline != Baseline::Upstream {
+            return results;
+        }
+        let limits = Limits {
+            control: None,
+            ..entry.limits()
+        };
+        let suite = Suite::Milestone(entry.milestone);
+        for expected in references(&paths, suite, entry).values() {
+            let passes = |right: u32, down: u32| {
+                let moved = expected.map(|x, y, _| {
+                    let source = x.checked_sub(right).zip(y.checked_sub(down));
+                    source
+                        .and_then(|(x, y)| expected.pixel(x, y))
+                        .unwrap_or(BACKGROUND)
+                });
+                let outcome = compare(expected, &moved, &limits, None);
+                outcome.failures.is_empty()
+            };
+            results.push((passes(1, 0), passes(0, 1)));
+        }
+        results
+    });
+    let right = results.iter().filter(|passes| passes.0).count();
+    let down = results.iter().filter(|passes| passes.1).count();
+    assert_eq!((results.len(), right, down), (505, 32, 30));
+}
+
 /// Takes every single shape and block of color out of every reference. The comparison has to notice,
 /// except for the parts that the manifests list.
 #[test]
@@ -271,16 +322,18 @@ fn exceptions_are_approved() {
         .map(|entry| (entry.id.as_str(), entry.max_diff))
         .collect();
     assert_eq!(raised, RAISED_LIMIT);
-    let calibrated: Vec<_> = scenes
-        .iter()
-        .map(|entry| (entry, entry.limits().strict))
-        .filter(|(entry, strict)| {
-            let default = Strict::default_for(entry.max_diff);
-            strict.tolerance > default.tolerance
-                || strict.max_diff > default.max_diff
-                || CALIBRATED.iter().any(|(id, ..)| entry.id == *id)
-        })
-        .map(|(entry, strict)| (entry.id.as_str(), strict.tolerance, strict.max_diff))
-        .collect();
+    let mut calibrated = Vec::new();
+    let mut tightened = Vec::new();
+    for entry in &scenes {
+        let strict = entry.limits().strict;
+        let default = Strict::default_for(entry.max_diff);
+        if strict.tolerance > default.tolerance || strict.max_diff > default.max_diff {
+            calibrated.push((entry.id.as_str(), strict.tolerance, strict.max_diff));
+        } else if strict != default {
+            assert_eq!(strict.tolerance, default.tolerance, "{}", entry.id);
+            tightened.push((entry.id.as_str(), strict.max_diff));
+        }
+    }
     assert_eq!(calibrated, CALIBRATED);
+    assert_eq!(tightened, TIGHTENED);
 }
