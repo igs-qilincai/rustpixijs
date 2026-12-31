@@ -129,6 +129,39 @@ fn descriptor_overrides_the_names_in_the_file() {
 }
 
 #[test]
+fn removing_a_font_changes_nothing_for_the_others() {
+    let mut fonts = library(&["Sans", "TC"]);
+    let removed = fonts.add(font_file("Emoji"), &FontDescriptor::default());
+    let removed = removed.unwrap()[0];
+    fonts
+        .add(font_file("Variable"), &FontDescriptor::default())
+        .unwrap();
+    let style = style(&["Sans", "TC", "Emoji", "Variable"]);
+    let texts = ["Text 中文", "中A"];
+    let before = texts.map(|text| layout_text(&mut fonts, text, &style).unwrap());
+    let emoji = layout_text(&mut fonts, "😀", &style).unwrap();
+    assert_eq!(emoji.glyphs[0].face, removed);
+    let draw = |fonts: &mut FontLibrary, layout: &TextLayout| {
+        let glyphs = layout.glyphs.iter();
+        let keys = glyphs.map(|glyph| glyph.raster(style.font_size, 1.0, style.stroke).0);
+        keys.map(|key| rasterize(fonts, &key)).collect::<Vec<_>>()
+    };
+    // Only one of them is drawn before, so that the other one comes from the font and not from a cache.
+    let image = draw(&mut fonts, &before[0]);
+    assert!(image.iter().any(Option::is_some));
+
+    fonts.remove(removed);
+    assert_eq!(draw(&mut fonts, &before[0]), image);
+    let mut fresh = library(&["Sans", "TC"]);
+    let expected = layout_text(&mut fresh, texts[1], &style).unwrap();
+    assert_eq!(draw(&mut fonts, &before[1]), draw(&mut fresh, &expected));
+    for (text, before) in texts.iter().zip(&before) {
+        assert_eq!(&layout_text(&mut fonts, text, &style).unwrap(), before);
+    }
+    assert_eq!(draw(&mut fonts, &emoji), [None]);
+}
+
+#[test]
 fn each_character_uses_the_first_family_that_has_it() {
     let mut fonts = library(&["Emoji", "TC", "Sans"]);
     let style = style(&["Sans", "TC", "Emoji"]);

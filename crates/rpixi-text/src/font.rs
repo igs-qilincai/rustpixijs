@@ -196,11 +196,17 @@ impl FontLibrary {
         Ok(added)
     }
 
+    /// Frees the memory of the face as well. Nothing changes for the others and for text that uses them.
     pub fn remove(&mut self, id: FaceId) {
-        if let Some(face) = self.faces.remove(&id) {
-            self.system.db_mut().remove_face(face.db_id);
-            self.ink_bounds.retain(|key, _| key.0 != id);
-        }
+        let Some(face) = self.faces.remove(&id) else {
+            return;
+        };
+        self.ink_bounds.retain(|key, _| key.0 != id);
+        // cosmic-text never closes fonts, so it has to start again. Moving the database keeps its ids.
+        let empty = FontSystem::new_with_locale_and_db(String::new(), fontdb::Database::new());
+        let (locale, mut db) = std::mem::replace(&mut self.system, empty).into_locale_and_db();
+        db.remove_face(face.db_id);
+        self.system = FontSystem::new_with_locale_and_db(locale, db);
     }
 
     /// Faces to try for a style: the best match in each requested family, then in every other one.
@@ -538,4 +544,33 @@ fn itemize(text: &str, chain: &[ResolvedFace]) -> Vec<(std::ops::Range<usize>, u
         }
     }
     items
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn removed_faces_free_their_memory() {
+        let mut fonts = FontLibrary::new();
+        let mut add = |weight| {
+            let data = include_bytes!("../tests/fonts/RpixiTestSans.ttf");
+            let descriptor = FontDescriptor {
+                weight: Some(weight),
+                ..FontDescriptor::default()
+            };
+            fonts.add(data.to_vec(), &descriptor).unwrap()[0]
+        };
+        let (regular, bold) = (add(400), add(700));
+        let open = |fonts: &mut FontLibrary, id| {
+            let face = &fonts.faces[&id];
+            let weight = fontdb::Weight(face.file_weight);
+            Arc::downgrade(&fonts.system.get_font(face.db_id, weight).unwrap())
+        };
+        let removed = open(&mut fonts, bold);
+        assert!(removed.upgrade().is_some());
+        fonts.remove(bold);
+        assert!(removed.upgrade().is_none());
+        assert!(open(&mut fonts, regular).upgrade().is_some());
+    }
 }
