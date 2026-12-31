@@ -1,0 +1,16 @@
+/// Everything that can go wrong with fonts and text supplied by the application.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum TextError {
+    /// The bytes are not a TrueType, OpenType or font collection file.
+    #[error("not a usable TrueType or OpenType font")]
+    InvalidFont,
+    /// WOFF and WOFF2 are recognized only to give a useful message.
+    #[error("{0} fonts are not supported, convert the file to TTF or OTF")]
+    CompressedFont(&'static str),
+    /// Text cannot be laid out before at least one font has been added.
+    #[error("no font has been loaded")]
+    NoFonts,
+    /// A bitmap font file is malformed.
+    #[error("invalid bitmap font: {0}")]
+    InvalidBitmapFont(String),
+}

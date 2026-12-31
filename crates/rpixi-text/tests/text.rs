@@ -1,0 +1,580 @@
+//! Fonts, layout and glyph images, using the fonts in `tests/fonts`.
+
+use std::collections::HashSet;
+
+use rpixi_text::TextError;
+use rpixi_text::font::{FontDescriptor, FontLibrary};
+use rpixi_text::layout::{TextLayout, layout_text};
+use rpixi_text::raster::{GlyphContent, GlyphImage, MAX_GLYPH_SIZE, rasterize};
+use rpixi_text::style::{FontStyle, LineBreak, LineJoin, StrokeShape, TextAlign, TextStyle};
+
+fn font_file(name: &str) -> Vec<u8> {
+    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fonts");
+    let extension = if name == "TC" { "otf" } else { "ttf" };
+    std::fs::read(directory.join(format!("RpixiTest{name}.{extension}"))).unwrap()
+}
+
+fn library(names: &[&str]) -> FontLibrary {
+    let mut fonts = FontLibrary::new();
+    for name in names {
+        fonts
+            .add(font_file(name), &FontDescriptor::default())
+            .unwrap();
+    }
+    fonts
+}
+
+fn style(families: &[&str]) -> TextStyle {
+    TextStyle {
+        font_family: families
+            .iter()
+            .map(|name| format!("Rpixi Test {name}"))
+            .collect(),
+        font_size: 20.0,
+        ..TextStyle::default()
+    }
+}
+
+fn wrapped(families: &[&str], width: f32) -> TextStyle {
+    TextStyle {
+        word_wrap: true,
+        word_wrap_width: width,
+        line_break: LineBreak::Unicode,
+        ..style(families)
+    }
+}
+
+fn lines(layout: &TextLayout) -> Vec<&str> {
+    layout.lines.iter().map(|line| line.text.as_str()).collect()
+}
+
+fn near(a: f32, b: f32) -> bool {
+    (a - b).abs() < 0.01
+}
+
+fn images(fonts: &mut FontLibrary, text: &str, style: &TextStyle) -> Vec<Option<GlyphImage>> {
+    let layout = layout_text(fonts, text, style).unwrap();
+    layout
+        .glyphs
+        .iter()
+        .map(|glyph| {
+            let key = glyph.raster(style.font_size, 1.0, style.stroke).0;
+            rasterize(fonts, &key)
+        })
+        .collect()
+}
+
+#[test]
+fn unusable_fonts_are_errors() {
+    let mut fonts = FontLibrary::new();
+    let mut add = |data: &[u8]| fonts.add(data.to_vec(), &FontDescriptor::default());
+    assert!(matches!(add(b""), Err(TextError::InvalidFont)));
+    assert!(matches!(add(b"not a font"), Err(TextError::InvalidFont)));
+    assert!(matches!(
+        add(b"wOF2...."),
+        Err(TextError::CompressedFont("WOFF2"))
+    ));
+    assert!(matches!(
+        add(b"wOFF...."),
+        Err(TextError::CompressedFont("WOFF"))
+    ));
+
+    let result = layout_text(&mut fonts, "text", &TextStyle::default());
+    assert!(matches!(result, Err(TextError::NoFonts)));
+}
+
+#[test]
+fn unknown_families_fall_back_to_a_loaded_font() {
+    let mut fonts = library(&["Sans"]);
+    let layout = layout_text(&mut fonts, "text", &TextStyle::default()).unwrap();
+    assert_eq!(layout.glyphs.len(), 4);
+    assert!(layout.glyphs.iter().all(|glyph| glyph.glyph_id != 0));
+}
+
+#[test]
+fn descriptor_overrides_the_names_in_the_file() {
+    let mut fonts = FontLibrary::new();
+    let mut add = |name: &str, weight| {
+        let descriptor = FontDescriptor {
+            family: Some("Game".to_owned()),
+            weight: Some(weight),
+            style: None,
+        };
+        fonts.add(font_file(name), &descriptor).unwrap()[0]
+    };
+    let regular = add("Sans", 400);
+    let bold = add("Sans", 700);
+
+    for (font_weight, expected) in [(400, regular), (500, regular), (600, bold), (900, bold)] {
+        let style = TextStyle {
+            font_family: vec!["\"game\"".to_owned()],
+            font_weight,
+            ..TextStyle::default()
+        };
+        let layout = layout_text(&mut fonts, "A", &style).unwrap();
+        assert_eq!(layout.glyphs[0].face, expected, "{font_weight}");
+        assert!(!layout.glyphs[0].synthetic_bold);
+    }
+
+    fonts.remove(bold);
+    let style = TextStyle {
+        font_family: vec!["Game".to_owned()],
+        font_weight: 700,
+        font_style: FontStyle::Italic,
+        ..TextStyle::default()
+    };
+    let layout = layout_text(&mut fonts, "A", &style).unwrap();
+    assert_eq!(layout.glyphs[0].face, regular);
+    assert!(layout.glyphs[0].synthetic_bold && layout.glyphs[0].synthetic_italic);
+}
+
+#[test]
+fn each_character_uses_the_first_family_that_has_it() {
+    let mut fonts = library(&["Emoji", "TC", "Sans"]);
+    let style = style(&["Sans", "TC", "Emoji"]);
+    let layout = layout_text(&mut fonts, "a中😀1❤\u{FE0F}", &style).unwrap();
+    let faces: Vec<_> = layout.glyphs.iter().map(|glyph| glyph.face).collect();
+    let [sans, cjk, emoji] = [faces[0], faces[1], faces[2]];
+    assert_eq!(HashSet::from([sans, cjk, emoji]).len(), 3);
+    assert_eq!(faces, [sans, cjk, emoji, sans, emoji]);
+}
+
+#[test]
+fn variable_fonts_use_the_requested_weight() {
+    let mut fonts = library(&["Variable"]);
+    let mut width = |font_weight| {
+        let style = TextStyle {
+            font_weight,
+            ..style(&["Variable"])
+        };
+        let layout = layout_text(&mut fonts, "Weight", &style).unwrap();
+        assert!(!layout.glyphs[0].synthetic_bold);
+        layout.width
+    };
+    assert!(width(400) < width(650) && width(650) < width(900));
+}
+
+#[test]
+fn sizes_follow_the_pixi_formulas() {
+    let mut fonts = library(&["Sans"]);
+    let base = style(&["Sans"]);
+    let plain = layout_text(&mut fonts, "one\ntwo", &base).unwrap();
+    let font_size = plain.font_metrics.font_size;
+    assert!(near(
+        plain.font_metrics.ascent + plain.font_metrics.descent,
+        font_size
+    ));
+    assert!(near(plain.height, font_size * 2.0));
+    assert!(near(plain.lines[0].baseline, plain.font_metrics.ascent));
+
+    let styled = TextStyle {
+        line_height: 50.0,
+        leading: 6.0,
+        stroke: Some(StrokeShape {
+            width: 4.0,
+            join: LineJoin::Miter,
+            miter_limit: 10.0,
+        }),
+        ..base
+    };
+    let layout = layout_text(&mut fonts, "one\ntwo", &styled).unwrap();
+    assert!(near(layout.width, plain.width + 4.0));
+    assert!(near(layout.height, 50.0 + 56.0));
+    assert!(near(
+        layout.lines[1].baseline - layout.lines[0].baseline,
+        56.0
+    ));
+    assert!(near(layout.lines[0].x, 2.0));
+}
+
+#[test]
+fn alignment_is_relative_to_the_widest_line() {
+    let mut fonts = library(&["TC"]);
+    let mut offsets = |align| {
+        let style = TextStyle {
+            align,
+            ..style(&["TC"])
+        };
+        let layout = layout_text(&mut fonts, "中文字\n中", &style).unwrap();
+        assert!(near(layout.max_line_width, 60.0));
+        layout.lines.iter().map(|line| line.x).collect::<Vec<_>>()
+    };
+    assert_eq!(offsets(TextAlign::Left), [0.0, 0.0]);
+    assert_eq!(offsets(TextAlign::Center), [0.0, 20.0]);
+    assert_eq!(offsets(TextAlign::Right), [0.0, 40.0]);
+}
+
+#[test]
+fn justify_widens_spaces_except_on_the_last_line() {
+    let mut fonts = library(&["TC"]);
+    let style = TextStyle {
+        align: TextAlign::Justify,
+        ..wrapped(&["TC"], 100.0)
+    };
+    let layout = layout_text(&mut fonts, "中文 中 文字中文 文 字", &style).unwrap();
+    assert_eq!(lines(&layout), ["中文 中 文", "字中文 文", "字"]);
+    let end = |line: usize| {
+        let glyph = &layout.glyphs[layout.lines[line].glyphs.end - 1];
+        glyph.x + glyph.advance
+    };
+    assert!(near(end(0), layout.max_line_width));
+    assert!(near(end(1), layout.max_line_width));
+    assert!(near(end(2), 20.0));
+}
+
+#[test]
+fn letter_spacing_goes_between_clusters_and_disables_ligatures() {
+    let mut fonts = library(&["Sans", "Emoji"]);
+    let base = style(&["Sans", "Emoji"]);
+    let spaced = TextStyle {
+        letter_spacing: 5.0,
+        ..base.clone()
+    };
+    for (text, gaps) in [
+        ("abc", 2.0),
+        ("e\u{301}a", 1.0),
+        ("👨\u{200D}👩\u{200D}👧a", 1.0),
+    ] {
+        let plain = layout_text(&mut fonts, text, &base).unwrap();
+        let layout = layout_text(&mut fonts, text, &spaced).unwrap();
+        assert!(near(layout.width - plain.width, gaps * 5.0), "{text}");
+        let last = layout.glyphs.last().unwrap().x - plain.glyphs.last().unwrap().x;
+        assert!(near(last, gaps * 5.0), "{text}");
+    }
+}
+
+#[test]
+fn the_chinese_font_has_every_listed_character() {
+    let mut fonts = library(&["TC"]);
+    let listed = include_str!("fonts/characters-tc.txt");
+    let layout = layout_text(&mut fonts, listed, &style(&["TC"])).unwrap();
+    for line in &layout.lines {
+        for glyph in &layout.glyphs[line.glyphs.clone()] {
+            assert!(glyph.glyph_id != 0, "{}", &line.text[glyph.cluster.clone()]);
+        }
+    }
+}
+
+#[test]
+fn chinese_glyphs_fit_the_line_height() {
+    let mut fonts = library(&["TC"]);
+    let text = "龘鷹酬鬱籲龜鑿灣國一，。「」（）";
+    let layout = layout_text(&mut fonts, text, &style(&["TC"])).unwrap();
+    for glyph in &layout.glyphs {
+        let (key, _, y) = glyph.raster(20.0, 1.0, None);
+        let image = rasterize(&mut fonts, &key).unwrap();
+        let (top, bottom) = (y + image.top, y + image.top + image.height as i32);
+        assert!(
+            top >= 0 && bottom <= layout.height.ceil() as i32,
+            "{top} {bottom}"
+        );
+        assert_eq!(glyph.advance, 20.0);
+    }
+}
+
+#[test]
+fn chinese_paragraph_wraps_within_the_width() {
+    let mut fonts = library(&["Sans", "TC"]);
+    let text =
+        "玩家完成每日任務後，即可獲得「黃金寶箱」一個（每日限領三次）；活動期間登入再送 100 枚！";
+    for width in [60.0, 100.0, 170.0, 333.0] {
+        let layout = layout_text(&mut fonts, text, &wrapped(&["Sans", "TC"], width)).unwrap();
+        assert!(layout.lines.len() > 2);
+        assert!(layout.width <= width, "{} > {width}", layout.width);
+        assert!(layout.glyphs.iter().all(|glyph| glyph.glyph_id != 0));
+        let joined: String = lines(&layout).concat();
+        assert_eq!(joined.replace(' ', ""), text.replace(' ', ""));
+    }
+}
+
+#[test]
+fn bidirectional_text_is_reordered() {
+    let mut fonts = library(&["Hebrew", "Sans"]);
+    let text = "ab \u{5D0}\u{5D1}";
+    let layout = layout_text(&mut fonts, text, &style(&["Sans", "Hebrew"])).unwrap();
+    let position = |start| {
+        let glyph = layout
+            .glyphs
+            .iter()
+            .find(|glyph| glyph.cluster.start == start);
+        glyph.unwrap().x
+    };
+    assert!(position(0) < position(1));
+    // Alef comes first in the text and sits to the right of bet.
+    assert!(position(3) > position(5));
+}
+
+#[test]
+fn strings_that_make_cosmic_text_panic_are_handled() {
+    let mut fonts = library(&["Hebrew", "Sans"]);
+    for separator in [
+        "\u{2029}", "\u{2028}", "\u{85}", "\u{1C}", "\u{1D}", "\u{1E}", "\u{0}",
+    ] {
+        let text = format!("\u{5D0}{separator}abc{separator}\u{5D1}");
+        for style in [style(&["Sans"]), wrapped(&["Sans"], 10.0)] {
+            layout_text(&mut fonts, &text, &style).unwrap();
+        }
+    }
+}
+
+#[test]
+fn stroke_surrounds_the_fill() {
+    let mut fonts = library(&["Sans"]);
+    let fill = images(&mut fonts, "H", &style(&["Sans"]))
+        .remove(0)
+        .unwrap();
+    let stroked = TextStyle {
+        stroke: Some(StrokeShape {
+            width: 4.0,
+            join: LineJoin::Miter,
+            miter_limit: 10.0,
+        }),
+        ..style(&["Sans"])
+    };
+    let stroke = images(&mut fonts, "H", &stroked).remove(0).unwrap();
+    assert_eq!(fill.content, GlyphContent::Mask);
+    assert_eq!(fill.data.len(), (fill.width * fill.height) as usize);
+    assert!(fill.data.contains(&255));
+    assert!((2..=3).contains(&(fill.left - stroke.left)));
+    assert!((2..=3).contains(&(fill.top - stroke.top)));
+    assert!((4..=5).contains(&(stroke.width - fill.width)));
+    // The top row of a letter lies above the baseline.
+    assert!(fill.top < 0 && fill.top + fill.height as i32 >= 0);
+}
+
+#[test]
+fn stroke_covers_the_edge_of_every_contour() {
+    let mut fonts = library(&["Sans", "TC"]);
+    let plain = TextStyle {
+        font_size: 60.0,
+        ..style(&["Sans", "TC"])
+    };
+    let stroked = TextStyle {
+        stroke: Some(StrokeShape {
+            width: 4.0,
+            join: LineJoin::Round,
+            miter_limit: 10.0,
+        }),
+        ..plain.clone()
+    };
+    for text in ["B", "8", "國", "龍"] {
+        let fill = images(&mut fonts, text, &plain).remove(0).unwrap();
+        let stroke = images(&mut fonts, text, &stroked).remove(0).unwrap();
+        for (index, coverage) in fill.data.iter().enumerate() {
+            let x = fill.left - stroke.left + (index as u32 % fill.width) as i32;
+            let y = fill.top - stroke.top + (index as u32 / fill.width) as i32;
+            if (1..255).contains(coverage) {
+                let drawn = stroke.data[(y as u32 * stroke.width) as usize + x as usize];
+                assert_eq!(drawn, 255, "{text} at {x}, {y}");
+            }
+        }
+    }
+}
+
+#[test]
+fn color_glyphs_are_premultiplied_images_without_stroke() {
+    for family in ["Emoji", "EmojiBitmap"] {
+        let mut fonts = library(&[family]);
+        let name = if family == "Emoji" {
+            "Emoji"
+        } else {
+            "Emoji Bitmap"
+        };
+        let mut style = style(&[name]);
+        let image = images(&mut fonts, "😀", &style).remove(0).unwrap();
+        assert_eq!(image.content, GlyphContent::Color);
+        assert_eq!(image.data.len(), (image.width * image.height * 4) as usize);
+        assert!((16..=24).contains(&image.width), "{}", image.width);
+        let mut opaque = 0;
+        for pixel in image.data.as_chunks::<4>().0 {
+            assert!(pixel[..3].iter().all(|channel| *channel <= pixel[3]));
+            opaque += u32::from(pixel[3] == 255);
+        }
+        // Half of the glyph is translucent in the bitmap font.
+        assert!(opaque > 40, "{family} {opaque}");
+
+        style.stroke = Some(StrokeShape {
+            width: 2.0,
+            join: LineJoin::Round,
+            miter_limit: 10.0,
+        });
+        assert_eq!(images(&mut fonts, "😀", &style), [None]);
+    }
+}
+
+#[test]
+fn emoji_sequences_become_one_glyph() {
+    let mut fonts = library(&["Emoji"]);
+    for text in ["👨\u{200D}👩\u{200D}👧", "👍🏽", "🇹🇼"] {
+        let layout = layout_text(&mut fonts, text, &style(&["Emoji"])).unwrap();
+        assert_eq!(layout.glyphs.len(), 1, "{text}");
+        assert_eq!(layout.glyphs[0].cluster, 0..text.len());
+    }
+}
+
+#[test]
+fn glyph_keys_share_images_between_equal_positions() {
+    let mut fonts = library(&["Sans"]);
+    let style = style(&["Sans"]);
+    let mut glyph = layout_text(&mut fonts, "l", &style)
+        .unwrap()
+        .glyphs
+        .remove(0);
+    let mut key_at = |x: f32| {
+        glyph.x = x;
+        glyph.raster(20.0, 1.0, None)
+    };
+    let (key, x, _) = key_at(3.0);
+    assert_eq!(x, 3);
+    assert_eq!(key_at(7.1), (key, 7, key_at(0.0).2));
+    assert_eq!(key_at(6.9).1, 7);
+    assert_eq!(key_at(-0.05).1, 0);
+    assert_ne!(key_at(3.25).0, key);
+    assert_eq!((key_at(-0.5).0, key_at(-0.5).1), (key_at(1.5).0, -1));
+
+    let quarter = rasterize(&mut fonts, &key_at(0.25).0).unwrap();
+    let whole = rasterize(&mut fonts, &key).unwrap();
+    assert_ne!(quarter.data, whole.data);
+}
+
+#[test]
+fn extreme_sizes_are_not_rasterized() {
+    let mut fonts = library(&["Sans", "Emoji", "EmojiBitmap", "TC"]);
+    let base = style(&["Sans", "TC", "Emoji"]);
+    let mut glyphs = layout_text(&mut fonts, "W中😀", &base).unwrap().glyphs;
+    let bitmap = style(&["Emoji Bitmap"]);
+    glyphs.extend(layout_text(&mut fonts, "😀", &bitmap).unwrap().glyphs);
+    for size in [
+        0.0,
+        -5.0,
+        1e-30,
+        30000.0,
+        1e6,
+        f32::MAX,
+        f32::INFINITY,
+        f32::NAN,
+    ] {
+        for glyph in &glyphs {
+            for width in [None, Some(0.0), Some(1.0), Some(1e9), Some(f32::NAN)] {
+                let stroke = width.map(|width| StrokeShape {
+                    width,
+                    join: LineJoin::Round,
+                    miter_limit: 10.0,
+                });
+                if let Some(image) = rasterize(&mut fonts, &glyph.raster(size, 1.0, stroke).0) {
+                    assert!(
+                        image.width <= MAX_GLYPH_SIZE + 2 && image.height <= MAX_GLYPH_SIZE + 2
+                    );
+                }
+            }
+        }
+        let style = TextStyle {
+            font_size: size,
+            line_height: size,
+            letter_spacing: size,
+            ..wrapped(&["Sans"], size)
+        };
+        layout_text(&mut fonts, "some 文字", &style).unwrap();
+    }
+}
+
+#[test]
+fn images_that_claim_another_size_are_not_drawn() {
+    for claimed in [0, 1, 95, 97, 2048, 65535, 1 << 31, u32::MAX] {
+        let mut data = font_file("EmojiBitmap");
+        let mut at = 0;
+        while let Some(found) = data[at..].windows(4).position(|bytes| bytes == b"IHDR") {
+            at += found + 4;
+            data[at..at + 4].copy_from_slice(&claimed.to_be_bytes());
+            data[at + 4..at + 8].copy_from_slice(&claimed.to_be_bytes());
+        }
+        let mut fonts = FontLibrary::new();
+        fonts.add(data, &FontDescriptor::default()).unwrap();
+        let style = style(&["Emoji Bitmap"]);
+        assert_eq!(images(&mut fonts, "😀", &style), [None], "{claimed}");
+    }
+}
+
+#[test]
+fn long_miters_count_towards_the_size_limit() {
+    let mut fonts = library(&["Sans"]);
+    let glyph = layout_text(&mut fonts, "W", &style(&["Sans"]))
+        .unwrap()
+        .glyphs
+        .remove(0);
+    let mut drawn = |width, miter_limit| {
+        let stroke = StrokeShape {
+            width,
+            join: LineJoin::Miter,
+            miter_limit,
+        };
+        let key = glyph.raster(500.0, 1.0, Some(stroke)).0;
+        rasterize(&mut fonts, &key).map(|image| image.width.max(image.height))
+    };
+    assert!(drawn(1000.0, 1.0).is_some());
+    for miter_limit in [2.0, 10.0, 1e6, f32::MAX] {
+        let size = drawn(1000.0, miter_limit).unwrap_or(0);
+        assert!(size <= MAX_GLYPH_SIZE + 2, "{size}");
+    }
+    // The limit allows more than the page size here, but the corners do not need it.
+    assert!(drawn(10.0, 1e6).is_some());
+}
+
+/// Small deterministic generator, enough to vary inputs.
+struct Random(u64);
+
+impl Random {
+    fn below(&mut self, limit: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % limit as u64) as usize
+    }
+}
+
+#[test]
+fn random_text_does_not_panic() {
+    let mut fonts = library(&["Sans", "TC", "Emoji", "Hebrew"]);
+    let mut random = Random(0x9E37_79B9_7F4A_7C15);
+    let blocks = [
+        0x0..0x100,
+        0x300..0x370,
+        0x590..0x700,
+        0x900..0x980,
+        0xE00..0xE80,
+        0x1100..0x1200,
+        0x2000..0x2070,
+        0x3000..0x3100,
+        0x4E00..0x9FFF,
+        0xFE00..0x10000,
+        0x1F1E6..0x1F200,
+        0x1F300..0x1F700,
+        0xE0000..0xE01F0,
+    ];
+    for round in 0..500 {
+        let length = random.below(24);
+        let text: String = (0..length)
+            .filter_map(|_| {
+                let block = blocks[random.below(blocks.len())].clone();
+                char::from_u32(block.start + random.below(block.len()) as u32)
+            })
+            .collect();
+        let style = TextStyle {
+            break_words: round % 2 == 0,
+            letter_spacing: if round % 3 == 0 { 2.0 } else { 0.0 },
+            line_break: if round % 5 == 0 {
+                LineBreak::Pixi
+            } else {
+                LineBreak::Unicode
+            },
+            ..wrapped(&["Sans", "TC", "Emoji", "Hebrew"], random.below(100) as f32)
+        };
+        let layout = layout_text(&mut fonts, &text, &style).unwrap();
+        for line in &layout.lines {
+            for glyph in &layout.glyphs[line.glyphs.clone()] {
+                assert!(line.text.get(glyph.cluster.clone()).is_some(), "{text:?}");
+                assert!(glyph.x.is_finite() && glyph.y.is_finite());
+            }
+        }
+    }
+}

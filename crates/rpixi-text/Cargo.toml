@@ -11,6 +11,14 @@ workspace = true
 [dependencies]
 cosmic-text = { version = "=0.19.0", default-features = false, features = ["std", "swash"] }
 log.workspace = true
+png = "=0.18.1"
+# Same version cosmic-text resolves to.
+read-fonts = { version = "=0.37.0", default-features = false, features = ["std"] }
 roxmltree = "=0.21.3"
 rpixi-core.workspace = true
+# Same version cosmic-text resolves to. Used directly because its wrapper cannot stroke, embolden or
+# return color layers.
+swash = { version = "=0.2.11", default-features = false, features = ["std", "scale", "render"] }
 thiserror.workspace = true
+unicode-linebreak = "=0.1.5"
+unicode-segmentation = "=1.14.0"

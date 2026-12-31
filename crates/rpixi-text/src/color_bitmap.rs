@@ -1,0 +1,179 @@
+//! Color glyphs stored as PNG images, in `sbix` and `CBDT` tables.
+//!
+//! Swash can draw these too, but it allocates whatever size an image claims to have and panics when it
+//! scales one very far.
+
+use std::io::Cursor;
+
+use read_fonts::tables::bitmap::{BitmapContent, BitmapDataFormat, BitmapMetrics, BitmapSize};
+use read_fonts::tables::{cbdt::Cbdt, cblc::Cblc, sbix::Strike};
+use read_fonts::types::{GlyphId, Tag};
+use read_fonts::{FontRef, TableProvider};
+
+use crate::raster::{GlyphContent, GlyphImage, MAX_GLYPH_SIZE, scale_by};
+
+type Pixel = [u8; 4];
+
+/// An image as stored in the font. Distances are in its own pixels.
+pub(crate) struct ColorBitmap<'a> {
+    png: &'a [u8],
+    pixels_per_em: u16,
+    left: f32,
+    /// Height of an edge of the image above the baseline: the lower edge in `sbix`, the upper one in
+    /// `CBDT`.
+    edge: f32,
+    from_bottom: bool,
+}
+
+/// The image that suits `size` pixels per em best, if the font has any for this glyph.
+pub(crate) fn find(data: &[u8], index: u32, glyph_id: u16, size: f32) -> Option<ColorBitmap<'_>> {
+    let font = FontRef::from_index(data, index).ok()?;
+    let glyph_id = GlyphId::from(glyph_id);
+    // The smallest one that does not have to be enlarged, else the largest.
+    let rank = |bitmap: &ColorBitmap| {
+        let pixels = i32::from(bitmap.pixels_per_em);
+        let too_small = (pixels as f32) < size;
+        (too_small, if too_small { -pixels } else { pixels })
+    };
+    if let Ok(table) = font.sbix() {
+        let strikes = table.strikes();
+        let bitmaps = strikes
+            .iter()
+            .filter_map(|strike| from_sbix(&strike.ok()?, glyph_id));
+        bitmaps.min_by_key(rank)
+    } else {
+        let (locations, images) = (font.cblc().ok()?, font.cbdt().ok()?);
+        let sizes = locations.bitmap_sizes().iter();
+        let bitmaps = sizes.filter_map(|size| from_cbdt(&locations, &images, size, glyph_id));
+        bitmaps.min_by_key(rank)
+    }
+}
+
+fn from_sbix<'a>(strike: &Strike<'a>, glyph_id: GlyphId) -> Option<ColorBitmap<'a>> {
+    let mut glyph = strike.glyph_data(glyph_id).ok()??;
+    // Stands for the image of another glyph.
+    if glyph.graphic_type() == Tag::new(b"dupe") {
+        let other = u16::from_be_bytes(*glyph.data().first_chunk()?);
+        glyph = strike.glyph_data(GlyphId::from(other)).ok()??;
+    }
+    (glyph.graphic_type() == Tag::new(b"png ")).then(|| ColorBitmap {
+        png: glyph.data(),
+        pixels_per_em: strike.ppem(),
+        left: f32::from(glyph.origin_offset_x()),
+        edge: f32::from(glyph.origin_offset_y()),
+        from_bottom: true,
+    })
+}
+
+fn from_cbdt<'a>(
+    locations: &Cblc<'a>,
+    images: &Cbdt<'a>,
+    size: &BitmapSize,
+    glyph_id: GlyphId,
+) -> Option<ColorBitmap<'a>> {
+    let location = size.location(locations.offset_data(), glyph_id).ok()?;
+    let image = images.data(&location).ok()?;
+    let BitmapContent::Data(BitmapDataFormat::Png, png) = image.content else {
+        return None;
+    };
+    let (left, top) = match image.metrics {
+        BitmapMetrics::Small(metrics) => (metrics.bearing_x(), metrics.bearing_y()),
+        BitmapMetrics::Big(metrics) => (metrics.hori_bearing_x(), metrics.hori_bearing_y()),
+    };
+    Some(ColorBitmap {
+        png,
+        pixels_per_em: size.ppem_y().into(),
+        left: left.into(),
+        edge: top.into(),
+        from_bottom: false,
+    })
+}
+
+/// Draws an image at `size` pixels per em. `None` if it is damaged, or if its stored or its scaled
+/// size exceeds `MAX_GLYPH_SIZE`.
+pub(crate) fn draw(bitmap: &ColorBitmap, size: f32) -> Option<GlyphImage> {
+    let scale = size / f32::from(bitmap.pixels_per_em);
+    let scaled = |length: u32| {
+        let length = (length as f32 * scale).round().max(1.0);
+        // Written so that NaN does not pass.
+        (length <= MAX_GLYPH_SIZE as f32).then_some(length as u32)
+    };
+
+    let mut decoder = png::Decoder::new(Cursor::new(bitmap.png));
+    decoder.set_transformations(
+        png::Transformations::normalize_to_color8() | png::Transformations::ALPHA,
+    );
+    decoder.set_ignore_text_chunk(true);
+    decoder.set_ignore_iccp_chunk(true);
+    let mut reader = decoder.read_info().ok()?;
+    let (from_width, from_height) = reader.info().size();
+    if from_width.max(from_height) > MAX_GLYPH_SIZE {
+        return None;
+    }
+    let (width, height) = (scaled(from_width)?, scaled(from_height)?);
+
+    let mut data = vec![0; reader.output_buffer_size()?];
+    let mut pixels: Vec<Pixel> = match reader.next_frame(&mut data).ok()?.color_type {
+        png::ColorType::Rgba => {
+            let pixels = data.as_chunks::<4>().0.iter();
+            pixels.map(|pixel| premultiply(*pixel)).collect()
+        }
+        png::ColorType::GrayscaleAlpha => {
+            let pixels = data.as_chunks::<2>().0.iter();
+            pixels
+                .map(|[gray, a]| premultiply([*gray, *gray, *gray, *a]))
+                .collect()
+        }
+        _ => return None,
+    };
+    if (width, height) != (from_width, from_height) {
+        // Each call also swaps rows and columns.
+        pixels = resize_rows(&pixels, from_width as usize, width as usize);
+        pixels = resize_rows(&pixels, from_height as usize, height as usize);
+    }
+
+    let above = if bitmap.from_bottom {
+        from_height as f32
+    } else {
+        0.0
+    };
+    Some(GlyphImage {
+        content: GlyphContent::Color,
+        left: (bitmap.left * scale).round() as i32,
+        top: -((bitmap.edge + above) * scale).round() as i32,
+        width,
+        height,
+        data: pixels.into_flattened(),
+    })
+}
+
+fn premultiply([r, g, b, a]: Pixel) -> Pixel {
+    [scale_by(r, a), scale_by(g, a), scale_by(b, a), a]
+}
+
+/// Resizes every row from `from` to `to` pixels and returns the image with rows and columns swapped.
+/// The filter is a triangle that reaches the neighboring pixels of the coarser image.
+fn resize_rows(pixels: &[Pixel], from: usize, to: usize) -> Vec<Pixel> {
+    let ratio = from as f32 / to as f32;
+    let reach = ratio.max(1.0);
+    let mut out = Vec::with_capacity(pixels.len() / from * to);
+    for column in 0..to {
+        let center = (column as f32 + 0.5) * ratio - 0.5;
+        let first = (center - reach).ceil().max(0.0) as usize;
+        let last = ((center + reach).floor() as usize).min(from - 1);
+        let weights: Vec<f32> = (first..=last)
+            .map(|x| 1.0 - (x as f32 - center).abs() / reach)
+            .collect();
+        let total: f32 = weights.iter().sum();
+        for row in pixels.chunks_exact(from) {
+            let mut sums = [0.0; 4];
+            for (pixel, weight) in row[first..=last].iter().zip(&weights) {
+                for (sum, channel) in sums.iter_mut().zip(pixel) {
+                    *sum += f32::from(*channel) * weight;
+                }
+            }
+            out.push(sums.map(|sum| (sum / total).round() as u8));
+        }
+    }
+    out
+}

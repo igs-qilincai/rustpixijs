@@ -2380,9 +2380,14 @@ version = "0.1.0"
 dependencies = [
  "cosmic-text",
  "log",
+ "png",
+ "read-fonts 0.37.0",
  "roxmltree",
  "rpixi-core",
+ "swash",
  "thiserror 2.0.28",
+ "unicode-linebreak",
+ "unicode-segmentation",
 ]
 
 [[package]]
