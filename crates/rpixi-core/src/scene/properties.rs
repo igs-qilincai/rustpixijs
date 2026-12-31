@@ -18,12 +18,13 @@ impl Parts {
     /// What a matrix is made of. `pivot` and `origin` are not in it, so they stay.
     fn of(matrix: &Matrix, pivot: Point, origin: Point) -> Self {
         let mut transform = Transform {
-            pivot,
+            pivot: Point::new(pivot.x + origin.x, pivot.y + origin.y),
             ..Transform::default()
         };
         transform.set_from_matrix(matrix);
+        let position = transform.position;
         Self {
-            position: transform.position,
+            position: Point::new(position.x - origin.x, position.y - origin.y),
             scale: transform.scale,
             pivot,
             skew: transform.skew,
@@ -75,24 +76,19 @@ impl Node {
 
 /// Transforms. Angles are in radians unless they are called angles.
 impl Scene {
-    /// Sets the whole transform. The pivot stays, and the position is what it has to be for that. As in PixiJS, an
-    /// origin other than zero applies on top of it.
+    /// Sets the whole transform. The pivot and the origin stay, and the position is what it has to be for that.
     pub fn set_transform(&mut self, node: NodeId, transform: Matrix) -> Result<(), SceneError> {
         let entry = self.node_mut(node)?;
-        let mut local = transform;
         if let Some(parts) = &mut entry.parts {
             let new = Parts::of(&transform, parts.pivot, parts.origin);
-            if new.origin != Point::ZERO {
-                local = new.matrix();
-            }
             if new.pivot == Point::ZERO && new.origin == Point::ZERO {
                 entry.parts = None;
             } else {
                 **parts = new;
             }
         }
-        if entry.local != local {
-            entry.local = local;
+        if entry.local != transform {
+            entry.local = transform;
             self.moved(node);
         }
         Ok(())

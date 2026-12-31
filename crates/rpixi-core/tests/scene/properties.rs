@@ -157,25 +157,31 @@ fn a_matrix_does_not_change_the_origin() {
     assert_eq!(world.origin(node), Point::new(20.0, 30.0));
 }
 
+/// With an origin, this differs from PixiJS, see docs/DEVIATIONS.md.
 #[test]
-fn a_matrix_keeps_the_pivot_and_what_is_drawn() {
-    let mut world = World::new();
-    let node = world.container();
-    world.set_pivot(node, (5.0, 7.0)).unwrap();
-    let mut matrix = Matrix::IDENTITY;
-    matrix.scale(2.0, 3.0).rotate(0.5).translate(10.0, 20.0);
-    world.set_transform(node, matrix).unwrap();
-    assert_eq!(world.transform(node), matrix);
-    assert_eq!(world.pivot(node), Point::new(5.0, 7.0));
-    assert_near(world.scale(node), (2.0, 3.0));
-    assert_near(world.position(node), matrix.apply(Point::new(5.0, 7.0)));
-    // Changing a part afterwards changes nothing else.
-    world.set_position(node, (0.0, 0.0)).unwrap();
-    assert_near(
-        world.transform(node).apply(Point::new(5.0, 7.0)),
-        (0.0, 0.0),
-    );
-    assert_near(world.scale(node), (2.0, 3.0));
+fn a_matrix_keeps_the_pivot_the_origin_and_what_is_drawn() {
+    for origin in [Point::ZERO, Point::new(20.0, 30.0)] {
+        let mut world = World::new();
+        let node = world.container();
+        world.set_pivot(node, (5.0, 7.0)).unwrap();
+        world.set_origin(node, origin).unwrap();
+        let mut matrix = Matrix::IDENTITY;
+        matrix.scale(2.0, 3.0).rotate(0.5).translate(10.0, 20.0);
+        world.set_transform(node, matrix).unwrap();
+        assert_eq!(world.transform(node), matrix);
+        assert_eq!(world.pivot(node), Point::new(5.0, 7.0));
+        assert_eq!(world.origin(node), origin);
+        assert_near(world.scale(node), (2.0, 3.0));
+        // Changing a part afterwards changes nothing else.
+        let position = world.position(node);
+        world.set_position(node, (0.0, 0.0)).unwrap();
+        for corner in [(0.0, 0.0), (10.0, 0.0), (0.0, 10.0)] {
+            let moved = world.transform(node).apply(corner.into());
+            let expected = matrix.apply(corner.into());
+            assert_near((moved.x + position.x, moved.y + position.y), expected);
+        }
+        assert_near(world.scale(node), (2.0, 3.0));
+    }
 }
 
 /// "Round pixels correctly on a sprite"

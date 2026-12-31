@@ -259,8 +259,15 @@ fn ranges_of_children_can_be_removed() {
     world.add(container, [a]);
     assert_eq!(world.remove_children(container, 0..2), Ok(vec![a]));
     world.add(container, [a]);
-    let error = ChildError::Index { index: 2, count: 1 };
-    assert_eq!(world.remove_children(container, 2..3), Err(error));
+    // The end is the number of children if PixiJS gets none.
+    for (start, end) in [(2, 1), (1, 1), (0, 0)] {
+        let error = ChildError::Index {
+            index: start,
+            count: 1,
+        };
+        assert_eq!(world.remove_children(container, start..end), Err(error));
+    }
+    assert_eq!(world.remove_children(container, 2..3), Ok(vec![]));
     assert_eq!(world.children(container), [a]);
 }
 
@@ -278,6 +285,27 @@ fn a_reparented_child_stays_where_it_is() {
     world.frame(stage);
     assert_eq!(world.children(new_parent), [child]);
     assert_eq!(world.drawn_at(child), [-100.0, 0.0]);
+}
+
+/// See docs/DEVIATIONS.md
+#[test]
+fn a_reparented_child_with_an_origin_stays_where_it_is() {
+    let mut world = World::new();
+    let [stage, new_parent] = world.containers();
+    let child = world.square();
+    world.set_scale(new_parent, (2.0, 2.0)).unwrap();
+    world.set_origin(child, (50.0, 50.0)).unwrap();
+    world.set_rotation(child, 1.0).unwrap();
+    world.add(stage, [child, new_parent]);
+    world.frame(stage);
+    let before = world.drawn_transform(child).unwrap();
+    world.reparent_child(new_parent, child).unwrap();
+    world.frame(stage);
+    let after = world.drawn_transform(child).unwrap();
+    for corner in [(0.0, 0.0), (100.0, 0.0), (0.0, 100.0)] {
+        assert_near(after.apply(corner.into()), before.apply(corner.into()));
+    }
+    assert_near(world.origin(child), (50.0, 50.0));
 }
 
 /// "should reparent if container does not have a parent"

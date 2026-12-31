@@ -85,6 +85,25 @@ fn a_layer_can_be_emptied() {
     assert_eq!(nodes.map(|node| world.layer_of(node)), [None; 2]);
 }
 
+/// See docs/DEVIATIONS.md
+#[test]
+fn nodes_of_an_emptied_layer_are_at_their_own_places_at_once() {
+    let mut world = World::new();
+    let (root, layer) = (world.group(), world.create(RenderLayer::new()));
+    let [first, second] = world.squares();
+    world.add(root, [first, second, layer]);
+    world.attach_to_layer(layer, first).unwrap();
+    world.frame(root);
+    let order = |world: &mut World| -> Vec<NodeId> {
+        let picture = world.record();
+        picture.elements().map(|element| element.node).collect()
+    };
+    assert_eq!(order(&mut world), [second, first]);
+    world.detach_all_from_layer(layer).unwrap();
+    world.frame(root);
+    assert_eq!(order(&mut world), [first, second]);
+}
+
 /// "should sort children by zIndex", "should use custom sort function when provided"
 #[test]
 fn a_layer_can_be_sorted() {

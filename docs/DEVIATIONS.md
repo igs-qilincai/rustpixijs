@@ -15,6 +15,46 @@ Every deviation is listed here and confirmed in review.
 - **Ported test:** "should measure correctly multiple children" in
   `src/scene/container/__tests__/getGlobalFastBounds.test.ts` expects the corrected values.
 
+## Fast global bounds of a render group with effects
+
+- **Upstream:** if a render group inside another one has a mask or a filter, `getFastGlobalBounds` adds its bounds to
+  those around it without its transform (`src/scene/container/container-mixins/getFastGlobalBoundsMixin.ts`).
+- **rpixi:** applies the transform, as for groups without effects.
+- **Example:** a nested group at x = 100 with a mask that is 50 wide spans x 100 to 150. Upstream returns 0 to 50 for
+  everything around that group.
+- **Ported test:** none covers this. The tests in `crates/rpixi-core/tests/scene/fast_bounds.rs` do.
+
+## Fast global bounds with a bounds area
+
+- **Upstream:** `getFastGlobalBounds` adds a `boundsArea` with its world transform to bounds that are relative to a
+  render group, which counts that group twice, and masks of the node do not limit it.
+- **rpixi:** treats it like the content that it replaces, as `getGlobalBounds` does in both.
+- **Example:** a node with an area that is 30 wide spans x 100 to 130 if its render group is at x = 100. Upstream
+  returns 200 to 230.
+- **Ported test:** the two cases with a `boundsArea` in
+  `src/scene/container/__tests__/getGlobalFastBounds.test.ts` have no transform on the group and stay the same. The
+  tests in `crates/rpixi-core/tests/scene/fast_bounds.rs` cover the rest.
+
+## Transform of a node with an origin
+
+- **Upstream:** `setFromMatrix` ignores the `origin`, which then applies on top of the matrix (`decompose` in
+  `src/maths/matrix/Matrix.ts`). `reparentChild` and `replaceChild` use it, so they move such a node.
+- **rpixi:** the position makes up for the origin as it does for the pivot, so that the node has the given transform.
+  The origin itself stays, as in PixiJS.
+- **Example:** a node with the origin (50, 50) and a rotation of 90 degrees stays where it is when it gets another
+  parent. Upstream moves it by (100, 0).
+- **Ported test:** "should preserve origin when using setFromMatrix" in
+  `src/scene/container/__tests__/Container.test.ts` stays the same. The tests in
+  `crates/rpixi-core/tests/scene/properties.rs` and `children.rs` cover the rest.
+
+## Emptying a render layer
+
+- **Upstream:** `detachAll` does not ask for new instructions, unlike `detach`, so the picture stays as it was until
+  something else changes (`src/scene/layers/RenderLayer.ts`).
+- **rpixi:** the next frame draws the nodes at their own places.
+- **Example:** a node that a layer draws on top of its siblings is among them again right after `detachAll`.
+- **Ported test:** none covers this. The tests in `crates/rpixi-core/tests/scene/layers.rs` do.
+
 ## Callbacks added during onRender
 
 - **Upstream:** they run in the same frame or in the next one, depending on their render group, and removing one can

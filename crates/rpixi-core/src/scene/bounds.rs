@@ -348,13 +348,10 @@ impl Scene {
         let mut own = Bounds::default();
         let is_separate = group.is_some() || node.has(Flags::EFFECTS);
         let area = node.extras.as_ref().and_then(|extras| extras.bounds_area);
+        let target = if is_separate { &mut own } else { &mut *bounds };
         if let Some(area) = area {
-            // As in PixiJS, this counts the render group twice.
-            let mut transform = self.chain(node.space).0;
-            transform.append(&node.state.transform);
-            bounds.add_rect(&area, Some(&transform));
+            target.add_rect(&area, Some(&node.state.transform));
         } else {
-            let target = if is_separate { &mut own } else { &mut *bounds };
             if let Some(view) = node.kind.view() {
                 let view = view.bounds();
                 if !view.is_empty() {
@@ -365,32 +362,25 @@ impl Scene {
                 self.add_fast_bounds(child, top, layers, target);
             }
         }
-        if node.has(Flags::EFFECTS) {
-            if let Some(mask) = mask
-                && !(mask.inverse && self.mask_method(&mask) == MaskMethod::Alpha)
-            {
-                let world = self.chain(node.space).0;
-                own.apply_matrix(&world);
-                let mut measure = Measure::new(self, Frame::Global);
-                if let Some(mask) = measure.mask_bounds(id, &mask) {
-                    own.add_bounds_mask(&mask);
-                }
-                let mut inverse = world;
-                inverse.invert();
-                own.apply_matrix(&inverse);
-            }
-            // As in PixiJS, this leaves out the transform of a render group with effects.
-            if own.is_valid() {
-                bounds.add_bounds(&own, None);
-            }
-        } else if let Some(space) = group
-            && own.is_valid()
+        if node.has(Flags::EFFECTS)
+            && let Some(mask) = mask
+            && !(mask.inverse && self.mask_method(&mask) == MaskMethod::Alpha)
         {
-            // The caller adds that of the node it asked for.
-            let transform = if id == top {
-                Matrix::IDENTITY
-            } else {
-                space.outer.transform
+            let world = self.chain(node.space).0;
+            own.apply_matrix(&world);
+            let mut measure = Measure::new(self, Frame::Global);
+            if let Some(mask) = measure.mask_bounds(id, &mask) {
+                own.add_bounds_mask(&mask);
+            }
+            let mut inverse = world;
+            inverse.invert();
+            own.apply_matrix(&inverse);
+        }
+        if is_separate && own.is_valid() {
+            // The caller adds the transform of the node it asked for.
+            let transform = match group {
+                Some(space) if id != top => space.outer.transform,
+                _ => Matrix::IDENTITY,
             };
             bounds.add_bounds(&own, Some(&transform));
         }

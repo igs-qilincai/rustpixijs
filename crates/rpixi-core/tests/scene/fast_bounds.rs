@@ -5,7 +5,7 @@ use rpixi_core::interface::{Mask, NodeId};
 use rpixi_core::scene::RenderLayer;
 use rpixi_core::shapes::Rectangle;
 
-use crate::support::{World, assert_bounds};
+use crate::support::{Random, World, assert_bounds, assert_near};
 
 const NOTHING: [f32; 4] = [0.0; 4];
 const SQUARE: [f32; 4] = [0.0, 0.0, 100.0, 100.0];
@@ -201,4 +201,85 @@ fn a_node_in_a_layer_has_its_own_bounds() {
     world.attach_to_layer(layer, front).unwrap();
     world.frame(root);
     assert_fast(&world, front, true, SQUARE);
+}
+
+/// See docs/DEVIATIONS.md
+#[test]
+fn effects_and_bounds_areas_keep_the_place_of_a_nested_render_group() {
+    for has_area in [false, true] {
+        let mut world = World::new();
+        let (root, outer, inner) = (world.group(), world.group(), world.group());
+        let (child, mask) = (world.square(), world.block(0.0, 0.0, 50.0, 50.0));
+        world.move_to(outer, 100.0, 0.0);
+        world.move_to(inner, 0.0, 10.0);
+        world.add(inner, [child, mask]);
+        world.add(outer, [inner]);
+        world.add(root, [outer]);
+        let expected = if has_area {
+            let area = Rectangle::new(0.0, 0.0, 30.0, 40.0);
+            world.set_bounds_area(inner, Some(area)).unwrap();
+            [100.0, 10.0, 130.0, 50.0]
+        } else {
+            world.set_mask(inner, Some(Mask::new(mask))).unwrap();
+            [100.0, 10.0, 150.0, 60.0]
+        };
+        world.frame(root);
+        for node in [root, outer, inner] {
+            assert_fast(&world, node, false, expected);
+        }
+    }
+}
+
+/// Without rotation, there is no reason for a difference.
+#[test]
+fn fast_bounds_are_the_same_as_the_others() {
+    let mut compared = 0;
+    for seed in 0..1000 {
+        let mut world = World::new();
+        let random = &mut Random::new(seed);
+        let mut nodes = vec![world.group()];
+        for _ in 0..12 {
+            let parent = random.pick(&nodes);
+            let node = if random.one_in(2) {
+                world.container()
+            } else {
+                world.block(0.0, 0.0, 10.0, 20.0)
+            };
+            let [x, y] = [(); 2].map(|()| random.below(100) as f32);
+            world.move_to(node, x, y);
+            let scale = random.pick(&[0.5, 1.0, 2.0]);
+            world.set_scale(node, (scale, scale)).unwrap();
+            world.set_render_group(node, random.one_in(3)).unwrap();
+            if random.one_in(6) {
+                let area = Rectangle::new(-5.0, -5.0, 40.0, 30.0);
+                world.set_bounds_area(node, Some(area)).unwrap();
+            }
+            world.add(parent, [node]);
+            if random.one_in(4) {
+                let mask = world.block(-50.0, -50.0, 200.0, 200.0);
+                world.add(random.pick(&nodes), [mask]);
+                world.set_mask(node, Some(Mask::new(mask))).unwrap();
+            }
+            nodes.push(node);
+        }
+        world.frame(nodes[0]);
+        // As in PixiJS, both are odd if a mask is nowhere above the content.
+        let is_odd = nodes.iter().any(|&node| {
+            world.mask(node).is_some() && !world.global_bounds(node).unwrap().is_positive()
+        });
+        if is_odd {
+            continue;
+        }
+        compared += 1;
+        for &node in &nodes {
+            let fast = world.fast_global_bounds(node, false).unwrap().rectangle();
+            let exact = world.global_bounds(node).unwrap().rectangle();
+            assert_near((fast.x, fast.y), (exact.x, exact.y));
+            assert_near(
+                (fast.right(), fast.bottom()),
+                (exact.right(), exact.bottom()),
+            );
+        }
+    }
+    assert!(compared > 100, "{compared}");
 }

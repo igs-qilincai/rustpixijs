@@ -259,7 +259,7 @@ impl Scene {
     }
 
     /// Removes the children in a range of indices and returns them, last one first. The end can be larger than the
-    /// number of children.
+    /// number of children. An empty range is an error unless there are no children.
     pub fn remove_children(
         &mut self,
         parent: NodeId,
@@ -267,11 +267,12 @@ impl Scene {
     ) -> Result<Vec<NodeId>, ChildError> {
         let children = self.node(parent)?.children.as_slice();
         let count = children.len();
-        let range = range.start..range.end.min(count);
-        let Some(removed) = children.get(range.clone()) else {
-            let index = range.start;
+        let index = range.start;
+        if range.is_empty() && (range.start != range.end || count > 0) {
             return Err(ChildError::Index { index, count });
-        };
+        }
+        let range = index.min(count)..range.end.min(count);
+        let removed = children.get(range.clone()).unwrap_or_default();
         let removed: Vec<_> = removed.iter().rev().copied().collect();
         if removed.is_empty() {
             return Ok(removed);
