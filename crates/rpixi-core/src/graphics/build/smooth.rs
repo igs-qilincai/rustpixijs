@@ -419,10 +419,7 @@ impl GraphicsGeometry {
                 [previous, next]
             }));
         }
-        let points = scratch.points.iter().copied();
-        scratch
-            .earcut
-            .earcut(points, &scratch.holes, &mut scratch.indices);
+        scratch.divide();
         let points = &scratch.points[..];
         let (triangles, _) = scratch.indices.as_chunks::<3>();
         smooth.find_directions(points, triangles);

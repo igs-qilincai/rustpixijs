@@ -176,6 +176,63 @@ fn any_number_can_be_drawn() {
     }
 }
 
+#[test]
+fn large_polygons_can_have_holes_without_points() {
+    for is_smooth in [false, true] {
+        let triangles = |has_hole: bool| {
+            let context = GraphicsContext::new();
+            context.star(0.0, 0.0, 50, 100.0, 50.0, 0.0).fill("red");
+            if has_hole {
+                let none: [f32; 0] = [];
+                context.poly(none, true).cut();
+            }
+            let mut library = TextureLibrary::default();
+            let geometry = context.geometry(is_smooth, &mut library, &mut Counters::default());
+            counts(&geometry)
+        };
+        assert_ne!(triangles(true), [0; 2]);
+        assert_eq!(triangles(true), triangles(false));
+    }
+}
+
+/// Earcut never ends for the first polygon, and panics for the second.
+#[test]
+fn holes_can_touch_the_outline_and_each_other() {
+    let draw = |outline: &[f32], holes: &[Vec<f32>]| {
+        for is_smooth in [false, true] {
+            let mut path = GraphicsPath::new();
+            path.poly(outline, true);
+            let context = GraphicsContext::new();
+            context.path(&path).fill("red");
+            let mut path = GraphicsPath::new();
+            for hole in holes {
+                path.poly(&hole[..], true);
+            }
+            context.path(&path).cut();
+            let mut library = TextureLibrary::default();
+            let geometry = context.geometry(is_smooth, &mut library, &mut Counters::default());
+            counts(&geometry);
+        }
+    };
+    let holes = [vec![1.0, 1.0, 2.0, 2.0], vec![1.0, 2.0, 1.0, 2.0, 1.0, 2.0]];
+    draw(&[0.0, 2.0, 0.0, 1.0, 2.0, 1.0, 2.0, 0.0], &holes);
+
+    let holes = (0..60).map(|index| {
+        let y = (index * 7 % 60) as f32;
+        let x = if index % 3 == 0 { 50.0 } else { 60.0 };
+        vec![
+            50.0,
+            50.0,
+            x,
+            if index % 3 == 0 { 50.0 } else { y },
+            61.0,
+            y,
+        ]
+    });
+    let holes: Vec<_> = holes.collect();
+    draw(&[0.0, 0.0, 90.0, 0.0, 90.0, 90.0, 0.0, 90.0], &holes);
+}
+
 /// Of vertices and indices.
 fn counts(geometry: &GraphicsGeometry) -> [usize; 2] {
     let runs = geometry.runs().iter();

@@ -4,6 +4,7 @@
 //! Divides shapes into triangles.
 
 mod effort;
+mod holes;
 mod line;
 mod shapes;
 mod smooth;
@@ -15,6 +16,7 @@ use std::rc::Rc;
 
 use earcut::Earcut;
 use effort::Effort;
+use holes::Holes;
 use shapes::outline;
 
 use super::affine::{Affine, Vertex};
@@ -479,6 +481,9 @@ pub(crate) struct Scratch {
     indices: Vec<u32>,
     earcut: Earcut<f64>,
     effort: Effort,
+    merged: Holes,
+    /// Indices of points
+    ring: Vec<u32>,
 }
 
 thread_local! {
@@ -505,10 +510,26 @@ impl Scratch {
                 .filter(|value| value.is_infinite())
                 .for_each(|value| *value = f64::NAN);
         }
-        let points = self.points.iter().copied();
-        self.earcut.earcut(points, &self.holes, &mut self.indices);
+        self.divide();
         out.indices
             .extend(self.indices.iter().map(|index| first + index));
+    }
+
+    /// Replaces `indices` by those of the triangles, if `effort` allowed the polygon.
+    fn divide(&mut self) {
+        if self.merged.are_safe(&self.points, &self.holes) {
+            let points = self.points.iter().copied();
+            self.earcut.earcut(points, &self.holes, &mut self.indices);
+            return;
+        }
+        self.ring.clear();
+        self.ring
+            .extend(self.merged.connected(&self.points, &self.holes));
+        let points = self.ring.iter().map(|index| self.points[*index as usize]);
+        self.earcut.earcut(points, &[], &mut self.indices);
+        for index in &mut self.indices {
+            *index = self.ring[*index as usize];
+        }
     }
 }
 

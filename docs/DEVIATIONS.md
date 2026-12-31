@@ -504,6 +504,21 @@ masks in each other, each used twice, took longer than that and needed 3 GB unti
   length of 0.00005.
 - **Ported test:** none covers this. `crates/rpixi-core/src/graphics/path/tests.rs` does.
 
+## Holes that touch something
+
+- **Upstream:** Earcut 3.0.2, which divides polygons, never ends for some of those whose holes touch or cross each
+  other or the outline, or have the same point twice. It connects each hole with the outline and removes points that are
+  in line with their neighbors, but goes on from the first one even if it was removed
+  (`eliminateHole` in `src/earcut.js`). That stops the application.
+- **rpixi:** finds these polygons before, and does not go on from points that were removed. It draws nothing if more is
+  cut out than there is. The version of earcut for Rust also panics if more than 20 holes have no order, because they
+  start at the same point and some have it twice. Then the holes are connected in the same way.
+- **Example:** the outline (0, 2), (0, 1), (2, 1), (2, 0) with the holes (1, 1), (2, 2) and (1, 2), (1, 2), (1, 2).
+  About one of 8,000 random polygons with coordinates from 0 to 2 is like that. None was found among several million
+  whose holes touch nothing.
+- **Ported test:** none covers this. `crates/rpixi-core/src/graphics/build/holes.rs` and
+  `crates/rpixi-core/src/graphics/tests/robustness.rs` do.
+
 ## Limits of Graphics
 
 - **Upstream:** the time and memory for a drawing are only limited by its numbers, so that a single one of them can
@@ -518,7 +533,11 @@ masks in each other, each used twice, took longer than that and needed 3 GB unti
     with a message in the log.
   - Polygons are left out, with a message in the log, if dividing all of them could take more than about ten seconds.
     That happens with about 1,200 random points, 85,000 points and a few crossings, or 130,000 points without any.
-  - Holes in path data are only searched until 268,435,456 pairs of points were compared. Later ones are drawn as shapes.
+  - Holes count like two crossings each, so polygons with 10,000 points can have about 1,300 of them, with 20,000
+    about 300, and with 50,000 about 40. Most polygons with more holes would only take milliseconds, but there are also
+    some that take minutes. Those that are allowed took up to 72 seconds in the worst case that was found.
+  - Holes in path data are only searched until 268,435,456 pairs of points were compared. Later ones are drawn as
+    shapes.
   - An SVG document has at most about 8,388,608 points. After its first 1,024 radial gradients, others have textures
     with a width of 32 pixels.
   - Textures of gradients are at most 4,096 pixels wide.

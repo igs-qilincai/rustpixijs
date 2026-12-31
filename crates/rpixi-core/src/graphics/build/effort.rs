@@ -5,17 +5,20 @@
 
 use crate::graphics::affine::Vertex;
 
-/// What all polygons of a drawing may take together, which was measured to be less than ten seconds
+/// What all polygons of a drawing may take together, which was measured to be less than ten seconds without holes. With
+/// many holes, it was up to 72 seconds in the worst case that was found, while most of them take less than one.
 const MOST_EFFORT: f64 = (1_u64 << 40) as f64;
 /// For comparing two edges
 const PAIR_EFFORT: f64 = 1024.0;
-/// For each hole and point, because the way from a hole to the outline is searched among all points
-const HOLE_EFFORT: f64 = 1024.0;
+/// For each hole and point, because the way from a hole to the outline is searched among all points, once by `Holes` and
+/// once by earcut
+const HOLE_EFFORT: f64 = 2048.0;
 /// For each pair of points of a polygon without crossings, because there can be many points near each ear
 const SIMPLE_EFFORT: f64 = 64.0;
 /// For each pair of points as soon as there is a crossing, which can leave half of the points without an ear
 const CROSSED_EFFORT: f64 = 128.0;
-/// For each pair of points and each crossing
+/// For each pair of points and each crossing. The ways to a hole and back count like one each, because those to many
+/// holes can be so close to each other that there are no ears either.
 const CROSSING_EFFORT: f64 = 4.0;
 /// Polygons with fewer points are divided faster than checked.
 const SMALL: usize = 64;
@@ -78,7 +81,7 @@ impl Effort {
 
     /// Finds the pairs of edges that cross or touch each other. Returns `false` if they need more than what is left.
     fn use_crossings(&mut self, points: &[Vertex], holes: &[u32], effort: f64) -> bool {
-        let unknown = self.collect_edges(points, holes);
+        let unknown = self.collect_edges(points, holes) + 2 * holes.len() as u32;
         self.crossings.clear();
         self.crossings.resize(self.edges.len(), 0);
         self.active.clear();
@@ -134,6 +137,9 @@ impl Effort {
             let boundary = |index: usize| holes.get(index).copied();
             let start = index.checked_sub(1).and_then(boundary).unwrap_or(0);
             let mut end = boundary(index).unwrap_or(points.len() as u32);
+            if end <= start {
+                continue;
+            }
             while end > start + 1 && points[end as usize - 1] == points[start as usize] {
                 end -= 1;
             }
@@ -286,8 +292,26 @@ mod tests {
             let holes: Vec<_> = (1..=count).map(|index| index * 4).collect();
             effort(&points, &holes).is_some()
         };
-        assert!(squares(5000));
-        assert!(!squares(20_000));
+        assert!(squares(2000));
+        assert!(!squares(3000));
+    }
+
+    /// Earcut can take more than a minute for these.
+    #[test]
+    fn many_points_and_holes_together_are_not_allowed() {
+        let rings = |outline: u32, count: u32, size: u32| {
+            let mut points = curve(outline, 1.0, |_| 100.0);
+            let mut holes = Vec::new();
+            for index in 0..count {
+                holes.push(points.len() as u32);
+                let hole = curve(size, 1.0, |_| 0.1);
+                points.extend(hole.iter().map(|[x, y]| [x + f64::from(index) * 0.25, *y]));
+            }
+            effort(&points, &holes).is_some()
+        };
+        assert!(rings(30_000, 100, 5));
+        assert!(rings(1000, 100, 200));
+        assert!(!rings(1000, 250, 200));
     }
 
     #[test]
