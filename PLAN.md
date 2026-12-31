@@ -1,6 +1,6 @@
 # rpixi：以 Rust 重寫 PixiJS 的實作計畫
 
-狀態：v18 草案（SVG 圖片與 earcut 版本），待複核
+狀態：v18，已通過子代理複核（2026-12-31）
 基準版本：PixiJS 8.24.0（tag `v8.24.0`，MIT）
 工具鏈：Rust 1.101.0，targets `aarch64-apple-darwin`、`wasm32-unknown-unknown`
 鎖定版本：wgpu 31.0.1、winit 0.30.13（不用 0.31 beta）、accesskit_winit 0.34.3、cosmic-text 0.19.0、earcut 0.4.10（與上游鎖定的 earcut 3.0.2 演算法相同）
@@ -109,7 +109,7 @@ examples/             桌面與 Web 共用範例
 | M2 Graphics | 路徑、fill、stroke、漸層、pattern、SVG path 與 SVG 文件解析、GraphicsContext、graphics-smooth | — |
 | M3 特效 | scissor／stencil／alpha／color mask、filter 管線、內建 filter 與自訂 WGSL filter、進階混色、cacheAsTexture | — |
 | M4 文字 | Text、BitmapText、由字型檔動態產生 BitmapFont、SplitText、SDF | 列出 text-bitmap 中使用預製字型、可比對上游的場景；其餘自建基準圖；中英文換行測試 |
-| M5 應用層 | Application、主執行緒的 OffscreenCanvas、ticker、事件、自訂游標圖片、資源載入、SVG 檔載入為貼圖（Web 照上游由瀏覽器的 `Image` 與 2D canvas 點陣化；桌面用 `resvg`，只在桌面編入，以 Cargo feature `svg` 控制，預設開啟；沒有寬高時尺寸以鎖定的 Chrome 實測為準；`parseAsGraphicsContext` 則由 Graphics 解析，照上游不套用 transform）、spritesheet、AnimatedSprite、壓縮貼圖、擷取結果編碼為 PNG | 桌面與 Web 都能玩的小遊戲範例；事件語意測試 |
+| M5 應用層 | Application、主執行緒的 OffscreenCanvas、ticker、事件、自訂游標圖片、資源載入、SVG 檔載入為貼圖（Web 照上游：以 data URI 交給 `Image`，畫到 2D canvas 後讀回，canvas 不設 `willReadFrequently`；桌面用 `resvg` 0.51.0，只在桌面編入，以 Cargo feature `svg` 控制，預設開啟，`<text>` 使用系統字型，與瀏覽器相同；沒有寬高時尺寸以鎖定的 Chrome 實測為準；`parseAsGraphicsContext` 由 Graphics 解析，照上游不套用 transform 與 viewBox）、spritesheet、AnimatedSprite、壓縮貼圖、擷取結果編碼為 PNG | 桌面與 Web 都能玩的小遊戲範例；事件語意測試 |
 | M6 其餘物件 | Mesh、Rope、Plane、PerspectiveMesh、TilingSprite、NineSliceSprite、ParticleContainer、culling、自訂 Shader／UniformGroup／Geometry／State、MRT、3D／array／cube 貼圖、prepare、GC、math-extras、SVG 匯出 | — |
 | M7 收尾 | 效能調校、API 文件、範例 | 調校前後的數據與改動說明；全部里程碑的場景、demo 與測試重跑通過 |
 | M8 Spine | skeleton、atlas、動畫、skin、mesh attachment、clipping、混色、雙色染色、slot 物件（在指定 slot 插入節點）、動畫事件、hit test | 骨架姿勢與頂點對照官方 runtime 的輸出；桌面與 Web 播放正確 |
@@ -142,6 +142,7 @@ examples/             桌面與 Web 共用範例
 | 事件與 hit test（56） | M5 | 桌面由 winit 事件轉換層注入，Web 由 Chrome 自動化送出真實指標事件。比對事件型別、target、currentTarget、階段、全域座標（誤差 ≤ 1 px）、button、buttons、detail；連續的 move 先合併；時間戳與 pointerId 不比對 |
 | ticker（30） | M5 | 可注入時鐘；測試不依賴實際時間 |
 | 資源與 spritesheet（149） | M5 | 桌面讀檔、Web 用 fetch，各測成功、來源不存在（桌面為檔案不存在，Web 為 404）與損壞檔；失敗回傳錯誤而不 panic。WOFF 與 WOFF2 依檔頭辨識，不看副檔名；每個檔案只解碼一次，再依各字重登記。`wuff` 0.2.10 對 WOFF 1 沒有輸出上限，所以呼叫前先檢查表格目錄：每張表的壓縮長度不大於原始長度，且範圍不超出檔案；全部原始長度（各補齊到 4 位元組）加檔頭與目錄不超過 128 MiB，與 `wuff` 對 WOFF2 的上限相同。不符即回報錯誤。測試含：原始長度造假、多張表指向同一段資料、截斷、隨機損壞、WOFF2 字型集合，桌面與 Chrome 都跑。測試直接呼叫解碼函式，不經背景執行緒，因為它會把 panic 轉成錯誤而掩蓋問題 |
+| SVG 貼圖（桌面） | M5 | 不讀取外部檔案與網路，只接受內嵌的 data URI 圖片，內嵌圖片也受 `AssetLimits` 限制。在獨立的執行緒點陣化，不占用共用的載入執行緒；panic 轉成錯誤，超過 10 秒回報逾時。測試含外部引用、循環與大量展開的 `<use>`、深層巢狀、巢狀 mask。逾時的執行緒無法中止，記憶體也無法由外部限制，記入 `docs/DEVIATIONS.md` 為已知限制 |
 | 壓縮貼圖（46） | M5 | 先列出支援表（容器 × 像素格式 × 後端）。有對應 GPU feature 的組合與基準圖比對，其餘測試回傳明確錯誤。KTX2 與 Basis 須自備測試檔 |
 | Application 與 resize（15） | M5 | 桌面視窗與 Web 容器改變大小、resolution 為 1 與 2 時，畫布實際像素、投影與指標座標都正確 |
 | 裝置或 context 遺失 | M5 | 回報遺失事件，並能以 CPU 端保留的來源資料重建 renderer 後畫出相同畫面。wgpu 不會回報 WebGL2 context 遺失，由 rpixi 自行偵測；遺失後擷取須回傳錯誤，不得無限等待 |
@@ -215,6 +216,7 @@ PixiJS 的 `SoftLightBlend` 在 WGSL 把 `select` 的兩個分支寫反，與 GL
 - 門檻：每通道容差 4。超出容差的像素數不得高於「PixiJS 截圖中與背景不同的像素數」的 0.6%，下限 20 px。
 - 逐節點檢查：在 PixiJS 端逐一隱藏每個可見的非文字節點並重畫，隱藏前後超出容差的像素即該節點的範圍；rpixi 在每個範圍內超出容差的像素不得超過一半。範圍不足 20 px 的節點合併成一組檢查。葉節點超過 200 個時，以固定間隔取 200 個。葉節點量不到變化時（例如已快取），改隱藏其父容器；仍量不到者，由複核者看圖。
 - 另外，以 16 px 為間隔取 32×32 區塊（相鄰區塊重疊），任一區塊內超出容差的像素不得超過 25%，避免漏掉整個小物件。例外由主 session 核可並附理由，不得依 rpixi 的輸出放寬。
+- `sprite_svg` 與 `sprite_svg_custom-data` 的 R-N 標為 `adapted`，以 `resvg` 取代瀏覽器的點陣化。兩者的邊緣反鋸齒不同，所以分兩項驗收，都須通過：(1) 只在比對時改用 Chrome 點陣化的同一張貼圖，R-N 須通過上面全部規則；(2) `resvg` 與 Chrome 的貼圖大小相同，換成預乘值後以 8×8 區塊取平均，每通道差 ≤ 4，並由複核者並排看圖。整張平移 1 px 須不通過。視覺場景 `graphics-svg-texture` 與 `svg-decimal-resolution` 的 Metal 若因同一原因超過嚴格守門，比照第 (2) 項。
 - 執行狀態：任一端在執行期間有錯誤、裝置或 context 遺失、實際後端不符、結果檔缺漏，或畫面為單一顏色（隱藏文字的那張，若 PixiJS 的也是單一顏色則不算），該格即失敗；比對工具須自行檢查，不得只看圖片。
 - 自我檢查：以空白畫面代入必須不通過；內容有變化時，以前一張截圖代入也必須不通過。只移除文字、移除文字後方的物件、整塊塗滿雜訊，也都必須不通過。
 - 文字：兩端每張截圖另交一張隱藏全部文字節點的圖，以 `renderable = false` 隱藏，不用 `visible`。這張不豁免任何區域，照上面全部規則。有文字的那一張，文字節點的 bounds 以外照上面的規則，bounds 內另外判定：字串、字級、行數、顏色相同；位置差 ≤ 2 px，寬高差 ≤ 5%。以兩張圖每像素最大的通道差為筆墨量：總量差 ≤ 25%；筆墨量最大的 10% 像素（至少 20 個），平均顏色每通道差 ≤ 24。24 是估計值，由 W2-D 以 `rpixi-text` 評估的 Chrome 對照校準後定案。文字占內容一半以上的 demo，由複核者逐張並排看圖。
@@ -281,6 +283,8 @@ PixiJS 的 `SoftLightBlend` 在 WGSL 把 `select` 的兩個分支寫反，與 GL
 | W4.5 | (a) M9：GIF、HTMLText、DOM 疊層、accessibility、VideoSource。官網 demo 三線，範圍為 `examples/demos/src/<分組>/**`（objects、content、effects，依 `tests/demos.toml` 的 `group`）：(b) gsap，以及其餘 graphics、container、sprite；(c) text、events、assets、文件頁與官網 repo 的 demo；(d) mesh、filters、rendering、misc，以及所有依賴 M9 的 demo。未列的類別由主 session 平衡數量。引擎缺陷由主 session 指派給其中一線修正，不另開第五線 | W4 |
 | W5 | MD 驗收（全部 demo 重跑一次），接著 M7 | W4.5 |
 | W6 | M10：由未參與調校的子代理單獨執行，期間不得有其他工作線在跑 | W5 |
+
+W2 (c) 刪除 SVG 影像模式（`svg/{image,sweep,outline}.rs`、相關測試，以及 `docs/DEVIATIONS.md` 的對應段落），並把 `rpixi-core` 與 `rpixi-text` 的 earcut 改鎖 0.4.10。W2 (d) 內建兩個平台的點陣化，應用程式不必再設定 `set_svg_backend`；`parseAsGraphicsContext` 等 (c) 合併後接上。W2 (d) 另可修改 `rpixi/Cargo.toml`、`Cargo.lock`、`scenes.toml` 與 `upstream-tests.toml` 的 SVG 備註，以及 `scripts/check.sh` 的 `single_version`：`resvg` 的文字功能會帶入另一版 skrifa，改為只檢查 `rpixi-text` 的相依樹。
 
 PixiJS 端的性能場景依官方效能指南撰寫，由複核者確認沒有刻意寫慢。W3.5 與 W4 的驗收線各移植至少 3 個所屬里程碑的 demo，以便提早發現功能缺口。W5 的調校開始前凍結場景、demo 與 PixiJS 端，之後的修改由主 session 核可。
 
