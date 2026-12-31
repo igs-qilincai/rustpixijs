@@ -1,6 +1,6 @@
 # rpixi：以 Rust 重寫 PixiJS 的實作計畫
 
-狀態：v11 草案（W1.5 介面定案），待確認
+狀態：v12 草案（納入官網 demo），待複核
 基準版本：PixiJS 8.24.0（tag `v8.24.0`，MIT）
 工具鏈：Rust 1.101.0，targets `aarch64-apple-darwin`、`wasm32-unknown-unknown`
 鎖定版本：wgpu 31.0.1、winit 0.30.13（不用 0.31 beta）、accesskit_winit 0.34.3、cosmic-text 0.19.0、earcut 0.4.13
@@ -12,6 +12,7 @@
 - 桌面與 Web 並重，兩者都是每個里程碑的驗收平台。
 - 用途：純技術測試。原始碼放在公開的 GitHub repo；不上 crates.io，所有 crate 維持 `publish = false`。README 寫明：自行撰寫的部分保留所有權利，尚未授權他人使用；移植自第三方的部分依其原授權；`rpixi-spine` 另依 Spine Runtimes License。
 - 最後要與 PixiJS 做性能比較，見第 8 節。
+- 官網全部 demo 都要實作、驗證並比較性能，見第 4.2 節。
 - Spine 要做；GIF、HTMLText、DOM 疊層、accessibility 也納入範圍，排在核心之後。
 
 各平台定義：
@@ -29,8 +30,8 @@
 | 功能 | 決定 |
 |---|---|
 | prepare、GC 系統、math-extras、Graphics 匯出 SVG | 做，排入 M6 |
-| Web Worker／OffscreenCanvas | 先不做；設計上不得假設一定有 `window` |
-| html-source | 不做，上游標示為實驗性且依賴瀏覽器專屬 API |
+| OffscreenCanvas | 支援在主執行緒使用；Web Worker 先不做，設計上不得假設一定有 `window` |
+| html-source | 上游標示為實驗性且依賴瀏覽器專屬 API，引擎不提供；對應的 demo 依第 4.2 節處理 |
 | WebGL1、Canvas 2D renderer | 不做，wgpu 沒有這兩種後端 |
 | 既有 Pixi JS 程式碼相容層 | 不做 |
 
@@ -109,7 +110,8 @@ examples/             桌面與 Web 共用範例
 | M7 收尾 | 效能調校、API 文件、範例 | 調校前後的數據與改動說明；全部里程碑的場景與測試重跑通過 |
 | M8 Spine | skeleton、atlas、動畫、skin、mesh attachment、clipping、混色、雙色染色、slot 物件（在指定 slot 插入節點）、動畫事件、hit test | 骨架姿勢與頂點對照官方 runtime 的輸出；桌面與 Web 播放正確 |
 | M9 延伸 | GIF、HTMLText、DOM 疊層、accessibility、VideoSource | 第 1 節表格 |
-| M10 性能比較 | 依第 8 節執行 | `benchmarks/REPORT.md` 與原始數據齊全，並經獨立重測 |
+| MD 官網 demo | 第 4.2 節 | `tests/demos.toml` 的 111 個 demo 都有結論：`full` 與 `adapted` 在適用後端全部通過，`n/a` 經使用者同意 |
+| M10 性能比較 | 依第 8 節執行，含全部官網 demo | `benchmarks/REPORT.md`、`benchmarks/DEMOS.md` 與原始數據齊全，並經獨立重測 |
 
 比對工具自我測試：空白畫面不得通過。以下 7 個場景的基準圖與純背景差異不到 100 px，要加額外斷言：`alpha-tint`、`graphics-roundrect`、`skip-filter`、`alpha-mask-multiple-render-to-texture`、`invisible-stage-test`、`mask-out-of-viewport`、`root-container-visibility`。
 
@@ -148,6 +150,34 @@ examples/             桌面與 Web 共用範例
 | Spine | M8 | 見第 4 節表格與第 7 節 |
 | GIF（21）、DOM 疊層（22）、accessibility（15） | M9 | 見第 1 節表格 |
 
+### 4.2 官網 demo
+
+使用者要求：官網全部 demo 都要做，逐一驗證並逐一比較性能。
+
+範圍以 2026-12-31 的官網 8.x 範例頁為準，共 111 個：
+- PixiJS repo 8.24.0 的 `examples/`：103 個（MIT）。
+- 官網 repo（pixijs/pixijs.com，commit 4379ea2）的 `blog/examples/`：8 個。該 repo 沒有授權聲明。
+- 其中 3 個在官網上隱藏（`html-source_interactive_form`、`graphics_svg-export`、`sprite_mask-channel`），一併納入。
+- 不含 3D 範例，那是另一個產品 `@pixi/3d`。
+
+清單 `tests/demos.toml`：每個 demo 標示所需功能與對應里程碑、適用後端、使用的第三方套件、驗證方式、截圖時間點、輸入腳本、性能放大方式與狀態。所需功能若不在任何里程碑內，由主 session 補進計畫。狀態只有三種：
+- `full`：內容與行為相同。
+- `adapted`：依賴 rpixi 沒有的東西，改用等價做法，並寫明差異。預計包含：Canvas 2D renderer（改以 rpixi 現有後端畫同一畫面）、與 three.js 共用 context、GSAP（以相同的 easing 與時間軸公式自行實作，不移植其原始碼）、`pixi-filters` 的 DropShadowFilter（MIT，以自訂 filter 移植）。
+- `n/a`：確實無法在該平台執行。每一筆都要說明理由並經使用者同意，不得自行略過。
+
+rpixi 端放在 `examples/demos/**`，每個 demo 一個模組，同一份程式碼在桌面與 Web 執行。PixiJS 端執行上游原始檔，只在外層注入可控的時間、亂數與輸入，以及固定字型，不改 demo 內容；確需修改者逐筆列出。`offscreen-canvas` 在主執行緒使用 OffscreenCanvas，要支援；在 Worker 執行仍不做。
+
+驗證：
+- 決定性執行：時間以每步 1/60 秒推進；亂數用同一個種子與演算法，兩端呼叫順序相同；指標與鍵盤輸入由腳本送出；GSAP、影片、GIF 與物理模擬都跟著同一個時鐘。
+- 截圖至少三個時間點：載入完成、動畫中、結束或循環後；有互動者在每個互動步驟後各截一張。
+- P-GPU 對 R-GPU、P-GL 對 R-GL 用第 4 節的嚴格守門比對，R-N 對 P-GPU。含動態文字的區域用第 8 節 Text 的規則，文字以外的區域照常比對。
+- PixiJS 端每次由上游原始碼即時產生，不提交截圖。
+- 另提供本機檢視頁，選一個 demo 即可並排播放兩端，供人工檢查。
+
+公開 repo 的限制：上游素材的來源授權不一，不提交，由腳本從上游取得。`mesh_shader-toy` 的 shader 取自 Shadertoy，授權可能與本 repo 不相容；移植前先查明，不相容者只在本機執行，不提交。其餘 demo 逐檔查來源，規則同第 6 節。
+
+性能：見第 8 節「官網 demo」。
+
 ## 5. 風險
 
 | 風險 | 對策 |
@@ -158,6 +188,7 @@ examples/             桌面與 Web 共用範例
 | wgpu 約每季一個大版本 | 鎖定版本；型別限制在 render crate |
 | Basis 轉碼依賴外部轉碼器 | M5 評估純 Rust 的 `basisu`；不可用時先支援不需轉碼的格式並回報 |
 | 效能未必優於 JS | 不預先宣稱；以第 8 節的結果為準，較慢的項目照實列出 |
+| 官網 demo 用到計畫外的功能 | W2 開工時就完成盤點，缺的功能當下補進里程碑；每個里程碑驗收時先移植幾個，提早發現缺口 |
 | 公開 repo 洩漏內部資訊或違反第三方授權 | 每次推送前依 6.2 檢查 |
 
 ## 6. 工作方式
@@ -194,15 +225,16 @@ examples/             桌面與 Web 共用範例
 | W1 | (a) 三後端 spike：`rpixi-render/**`、`examples/spike/**`；(b) 比對工具、瀏覽器執行器、`scenes.toml`、`upstream-tests.toml`：`tests/visual/**`、`tests/upstream-tests.toml`、`scripts/fetch-reference.sh`；(c) Spine 可行性：`rpixi-spine/**`；(d) 文字可行性：`rpixi-text/**` | W0 |
 | W1.5 | (a) 整合與 M0 驗收：以 W1 (a) 現有的公開 API 實作比對工具的 `Engine`，場景定義於 M0 模組；處理合一 skrifa 版本、文字 feature、共用的 `wasm-bindgen-test`、把自我測試納入 `scripts/check.sh`。範圍：`tests/visual/**`、根 `Cargo.toml`、`Cargo.lock`、`scripts/check.sh`、各 crate 的 `Cargo.toml`、`rpixi-text/src/**`。(b) 凍結介面：`rpixi-core/src/{interface,scene,hit_test,graphics}/**`、`rpixi-render/src/{stats,registry}.rs`、`rpixi/src/events/**`，以及 core、render、facade 的 `lib.rs`；不改 W1 (a) 既有函式的簽名，所以 (a) 不必等 (b) | W1 全部 |
 | W2 | (a) `rpixi-core/src/{scene,hit_test}/**`；(b) `rpixi-render/**`，含共用的 shader 資源綁定 `rpixi-render/src/shader/**`，並實作 `RenderStats` 與資源登記表、偵測 context 遺失，且能由貼圖庫的來源資料重建；(c) `rpixi-core/src/graphics/**`；(d) `rpixi/src/assets/**` | W1.5 |
-| W2.5 | 單一子代理：M1 整合與驗收，並記錄 sprite 場景的初步幀時間，供日後發現效能退步 | W2 |
+| W2-D | demo 盤點與工具，與 W2 平行、不占實作工作線：`tests/demos.toml`、`tests/demos/**`、`scripts/fetch-reference.sh`。完成 111 個 demo 的清單、PixiJS 端的決定性執行與截圖、並排檢視頁；並預先建立 `examples/demos/**` 的骨架與各 demo 的空模組 | 計畫 v12 通過 |
+| W2.5 | 單一子代理：M1 整合與驗收，並記錄 sprite 場景的初步幀時間，供日後發現效能退步；另移植至少 3 個 demo 並通過驗證 | W2 |
 | W3 | (a) M2：`rpixi-render/src/graphics/**`、`rpixi-core/src/graphics/**`；(b) filter、混色、cacheAsTexture：`rpixi-render/src/{filter,render_group}/**`；(c) 排版與字型解析：`rpixi-text/**`；(d) 事件、Application、ticker：`rpixi/src/{events,app}/**`、`rpixi-core/src/hit_test/**` | W2.5 |
 | W3.5 | (a) mask 與 M3 驗收：`rpixi-render/src/{mask,filter,render_group}/**`；(b) 文字渲染與 M4 驗收：`rpixi-render/src/text/**`、`rpixi-text/**`；(c) 性能測試工具：`benchmarks/**`（可改根 `Cargo.toml` 的成員與 `scripts/check.sh`）；完成 harness，以及 sprite、巢狀樹、混色、Graphics、filter、hit test 場景的兩端實作，並預先建立其餘場景的目錄 | W3 |
 | W4 | (a) M6a 物件與工具：TilingSprite、NineSliceSprite、ParticleContainer、culling、prepare、GC、math-extras、SVG 匯出；(b) M6b Mesh 與材質：Mesh、Rope、Plane、PerspectiveMesh、自訂 Shader 的公開 API、MRT、3D／array／cube 貼圖；(c) M8；(d) M5 其餘與 M5 驗收：AnimatedSprite、壓縮貼圖、小遊戲。各線在 `benchmarks/scenes/<名稱>/**` 補上兩端場景：(a) ParticleContainer、TilingSprite、NineSliceSprite；(b) Mesh；(c) Spine；(d) mask、Text、BitmapText | W3.5 |
-| W4.5 | M9 | W4 |
-| W5 | M7 | W4.5 |
+| W4.5 | (a) M9：GIF、HTMLText、DOM 疊層、accessibility、VideoSource；(b)(c)(d) 官網 demo 三線，依 `tests/demos.toml` 的分組各做約三分之一：`examples/demos/<分組>/**`。發現引擎缺陷時回報，由主 session 指派修正。依賴 M9 的 demo 排在 (a) 合併之後 | W4 |
+| W5 | MD 驗收（全部 demo 重跑一次），接著 M7 | W4.5 |
 | W6 | M10：由未參與調校的子代理單獨執行，期間不得有其他工作線在跑 | W5 |
 
-PixiJS 端的性能場景依官方效能指南撰寫，由複核者確認沒有刻意寫慢。W5 開始前凍結場景與 PixiJS 端，之後的修改由主 session 核可。
+PixiJS 端的性能場景依官方效能指南撰寫，由複核者確認沒有刻意寫慢。W3.5 與 W4 的驗收線各移植至少 3 個所屬里程碑的 demo，以便提早發現功能缺口。W5 的調校開始前凍結場景、demo 與 PixiJS 端，之後的修改由主 session 核可。
 
 W1.5 凍結的介面：`NodeId`／`NodeKind`／`View`、InstructionSet 與元素型別、pipe 登記方式、`TextureId`／TextureSource／frame、BlendMode、Effect（mask 與 filter）描述、可自訂頂點格式的 batcher、事件與 onRender 簽名、離屏擷取函式（非同步，帶逾時與遺失錯誤）、renderer 的 destroy、實際後端與 adapter 的回報、貼圖的局部更新與 alpha 模式、錯誤型別、Shader／UniformGroup／Geometry／State 的描述型別（filter、Graphics、Mesh 共用）、`RenderStats`（本幀元素數、draw call、貼圖上傳、緩衝上傳、三角化與 glyph 光柵化次數，以及存活的貼圖與緩衝數）、GPU 資源登記表（建立、觸碰、釋放、最後使用時間，時鐘可注入）；`View` 的執行順序與 `ctx`、元素鍵、區段指令、共用資源表與版本號、節點移除通知；貼圖庫（core 持有 `TextureId` 與 CPU 端來源資料，負責建立、局部更新與銷毀，render 依 id 延遲上傳）；`FillStyle`／`StrokeStyle`（Graphics 與 Text 共用）。
 
@@ -298,6 +330,14 @@ W1 (c) 的結論：選用 `spine2d` =0.7.1。以官方 4.3 素材比對 1,091 �
 - 記憶體：用 `measureUserAgentSpecificMemory()`，先以已知大小的 ArrayBuffer 與 WASM 記憶體校準；無法涵蓋兩者時改報 renderer process 記憶體。R-N 另列，不跨平台比較。
 - 冷啟動：全新 profile，從導覽開始到第一幀送出，含 WASM 編譯。下載大小比較功能相同的建置，並列出 WASM 加 JS glue 的總和。
 
+官網 demo（第 4.2 節的 111 個，`n/a` 除外，全部逐一比較）：
+- 五組都量。指標為 CPU 幀時間、吞吐量與 draw call 數；只能在 Web 執行者量四組。
+- 每個 demo 量兩種負載。「原樣」：官網的內容與參數不變。「放大」：把整個 demo 的內容複製 N 份放進同一場景，N 取 1、4、16、64、256 中第一個讓 P-GPU 或 P-GL 每幀達到 4 ms 的值，五組用同一個 N。多數 demo 原樣負載很輕，差距會落在量測誤差內，要靠放大才看得出來；兩種結果都要列。不適合複製者（全螢幕效果等）改為放大畫布或物件數，方式記在 `tests/demos.toml`。
+- 計時用與驗證相同的決定性執行，互動由腳本持續輸入。計時前先通過第 4.2 節的畫面比對，不符者不計，並列入報告。
+- 暖機至少 2 秒並達到下方的穩定條件，再量 300 幀，重複 3 次，各組交錯。兩端差距在 5% 到 15% 之間，或範圍重疊的 demo，改用下方完整的重複次數重測。
+- `adapted` 的 demo 另外標示，不計入總結的快慢統計。
+- 報告 `benchmarks/DEMOS.md`：一個 demo 一列，不得省略較慢或失敗的項目；另依類別彙整較快、無明顯差異、較慢的數量，以及耗時比的幾何平均。
+
 方法：
 - 同一台機器、接電源、沒有其他高負載程式；前景有視窗。畫布大小、DPR、抗鋸齒、貼圖與更新邏輯完全相同。
 - 使用固定版本的 Chrome for Testing 與全新 profile，關閉背景與遮蔽視窗節流，螢幕固定 60 Hz。每輪前後記錄系統負載、溫度與螢幕鎖定狀態，並偵測畫面停頓；異常就重跑。
@@ -310,6 +350,6 @@ W1 (c) 的結論：選用 `spine2d` =0.7.1。以官方 4.3 素材比對 1,091 �
 
 產出與驗收：
 - `benchmarks/REPORT.md`：環境、版本、各場景結果、較慢的項目與可能原因、限制。原始數據以 JSON 一併提交，不含機器名稱或使用者名稱。
-- 一個指令即可重跑全部測試。
+- 一個指令即可重跑全部測試，demo 可單獨重跑一個、一類或全部。
 - 不設必須贏過 PixiJS 的門檻；完成條件是數據完整、可重現。
-- 由另一個子代理重測至少 3 個場景與對照組的組合，中位數相差 ≤ 10%，且快慢結論相同。
+- 由另一個子代理重測至少 3 個場景與對照組的組合，另隨機抽 10 個 demo，中位數相差 ≤ 10%，且快慢結論相同。
