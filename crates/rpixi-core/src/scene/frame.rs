@@ -363,17 +363,17 @@ impl Scene {
         }
     }
 
-    /// Does all steps for a sprite if nothing but its own instructions depends on it, and returns whether that was the
-    /// case. With many sprites, coming back to the nodes for every step takes longer than the steps themselves.
+    /// Does all steps for a sprite whose instructions stay. Returns whether that was possible. With many sprites, coming
+    /// back to the nodes for every step takes longer than the steps themselves.
     fn finish_sprite(&mut self, id: NodeId, report: &mut FrameReport) -> bool {
         let Some(node) = self.nodes.get_mut(id) else {
             return true;
         };
         let has_instructions = |space: &Space| space.active && !space.outdated;
         if !matches!(node.kind, NodeKind::Sprite(_))
-            || !node.has(Flags::SHOWN)
-            || node.has(Flags::COPIED)
+            // Those around it have to run before it.
             || self.nests_views
+            // New instructions contain it anyway.
             || !self.restructured.is_empty()
             || !self.spaces.get(node.space).is_some_and(has_instructions)
         {

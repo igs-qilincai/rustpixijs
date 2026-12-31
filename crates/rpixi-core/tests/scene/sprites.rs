@@ -434,6 +434,58 @@ fn a_sprite_sees_what_a_view_before_it_did_to_its_texture() {
     }
 }
 
+/// Even if the sprite changed first.
+#[test]
+fn a_sprite_sees_what_the_view_around_it_did_to_its_texture() {
+    let mut world = World::new();
+    let source = world.texture(8, 1).source();
+    let frame = TextureFrame {
+        frame: Some(Rectangle::new(0.0, 0.0, 1.0, 1.0)),
+        ..TextureFrame::default()
+    };
+    let texture = Texture::new(source, frame);
+    let root = world.container();
+    let editor = world.create(NodeKind::Custom(Box::new(Editor {
+        texture: texture.clone(),
+        size: 2,
+    })));
+    let node = world.create(Sprite::new(texture));
+    world.add(root, [editor]);
+    world.add(editor, [node]);
+    world.frame(root);
+    for size in 3..6 {
+        sprite(&mut world, node);
+        world.view_mut::<Editor>(editor).unwrap().size = size;
+        world.frame(root);
+        let recording = world.record();
+        let element = recording.elements().next().unwrap();
+        assert_eq!(element.positions[1][0], size as f32);
+    }
+}
+
+/// Instructions are either changed or written from scratch.
+#[test]
+fn sprites_in_new_instructions_are_not_updated() {
+    let mut world = World::new();
+    let [root, other] = world.containers();
+    let textures = [1, 2].map(|size| world.texture(size, size));
+    let node = world.create(Sprite::default());
+    world.add(root, [node]);
+    world.frame(root);
+    sprite(&mut world, node).set_texture(textures[0].clone());
+    let report = world.frame(root);
+    assert!(report.rebuilt_groups.is_empty());
+    assert_eq!(report.updated_views, [node]);
+    sprite(&mut world, node).set_texture(textures[1].clone());
+    world.add(root, [other]);
+    let report = world.frame(root);
+    assert_eq!(report.rebuilt_groups.len(), 1);
+    assert!(report.updated_views.is_empty());
+    let recording = world.record();
+    let element = recording.elements().next().unwrap();
+    assert_eq!(element.positions[2], [2.0, 2.0]);
+}
+
 /// "should support ColorSource inputs"
 #[test]
 fn a_tint_can_come_from_a_color() {
