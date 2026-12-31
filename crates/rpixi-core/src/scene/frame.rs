@@ -1,11 +1,13 @@
-use std::collections::HashSet;
+use std::collections::HashMap;
 
-use super::{Callback, Inherited, Node, Scene, Values};
+use super::Scene;
+use super::emit::{Emitter, Place, apply};
+use super::node::{Callback, Flags, Inputs, ManyInputs, State, Values};
 use crate::interface::{
     Counters, FrameError, FrameErrorKind, FrameInput, FrameReport, InstructionSet, NodeId,
-    NodeKind, OnRenderContext, Pending, Preload, PrepareContext, RenderFrame, RenderGroup,
-    RenderGroups, Revision, SceneError, Structure, TextureId, UpdateContext, ValidateContext,
-    ViewInputs, ViewServices,
+    NodeKind, OnRenderContext, Placement, Preload, PrepareContext, RenderFrame, RenderGroup,
+    RenderGroups, SceneError, Structure, UpdateContext, ValidateContext, View, ViewInputs,
+    ViewServices,
 };
 use crate::math::Matrix;
 
@@ -19,8 +21,20 @@ pub(super) struct CurrentFrame {
 
 /// The order of steps in here is part of the interface.
 impl Scene {
-    /// Brings the instructions up to date with the scene.
+    /// Brings the instructions up to date with the scene. The cost depends on what changed since the last frame
+    /// with this root, not on the size of the scene.
+    ///
+    /// Callbacks from `set_on_render` cannot call it. That is reported, changes nothing, and the frame they belong to
+    /// goes on.
     pub fn update(&mut self, input: &FrameInput) -> FrameReport {
+        if self.in_callbacks {
+            let mut report = FrameReport::default();
+            report.errors.push(FrameError {
+                node: None,
+                kind: FrameErrorKind::UpdateInCallback,
+            });
+            return report;
+        }
         let mut report = std::mem::take(&mut self.pending);
         self.frame = None;
         self.run_callbacks(input);
@@ -31,20 +45,20 @@ impl Scene {
             });
             return report;
         }
-        self.resolution = input.resolution;
 
         let nodes = &self.nodes;
         self.resources
             .maintain(&mut self.textures, &|node| nodes.contains_key(node));
         self.collect_changes();
-
-        let shown = self.prepare(input.root, Some(input.root), false, &mut report);
-        self.inherit(&shown, true);
-        self.find_masks(&shown);
-        self.move_instructions(&shown);
-        self.validate(&shown, Some(input.root), &mut report);
-        self.write_instructions(&shown, &mut report);
-        self.update_sections(&shown, input.root);
+        let root_changed = self.root.replace(input.root) != Some(input.root);
+        let resolution_changed = self.resolution != input.resolution;
+        self.resolution = input.resolution;
+        if self.work || root_changed || resolution_changed {
+            self.root_changed |= root_changed;
+            self.work = false;
+            self.run += 1;
+            self.bring_up_to_date(input.root, &mut report);
+        }
 
         self.report_late_changes(&mut report);
         self.frame = Some(CurrentFrame {
@@ -55,13 +69,55 @@ impl Scene {
         report
     }
 
+    fn bring_up_to_date(&mut self, root: NodeId, report: &mut FrameReport) {
+        self.clean_lists();
+        self.sort_changed_children();
+        self.settle_all(root);
+        let views = self.prepare(root, report);
+        self.prepare_followed(root, report);
+        self.find_portals();
+        self.place_groups();
+        self.find_outdated();
+        self.validate(&views, root, report);
+        self.find_outdated();
+        self.sort_layers();
+        self.find_outdated();
+        self.write_states();
+        for position in 0..self.below_root.len() {
+            let index = self.below_root[position];
+            if self.is_active(index) {
+                self.update_copies(index);
+            }
+        }
+        self.update_views(&views, report);
+        for position in 0..self.below_root.len() {
+            let index = self.below_root[position];
+            if self.is_active(index) && self.spaces.get(index).is_some_and(|space| space.outdated) {
+                self.emit_space(index, report);
+            }
+        }
+        self.update_sections(root);
+        for position in 0..self.below_root.len() {
+            let index = self.below_root[position];
+            if let Some(space) = self.spaces.get_mut(index).filter(|space| space.active) {
+                space.last_run = self.run;
+            }
+        }
+        self.todo = views;
+        self.todo.clear();
+    }
+
+    pub(super) fn is_active(&self, index: u32) -> bool {
+        self.spaces.get(index).is_some_and(|space| space.active)
+    }
+
     /// What renderers draw. `None` if the root of the last frame is hidden or gone, then the target should
     /// stay as it is.
     pub fn render_frame(&mut self) -> Option<RenderFrame<'_>> {
         let frame = self.frame?;
-        let root = self.nodes.get(frame.root).filter(|root| root.visible)?;
+        let is_visible = self.nodes.get(frame.root)?.has(Flags::VISIBLE);
         Some(RenderFrame {
-            root: root.group?,
+            root: self.render_group(frame.root).filter(|_| is_visible)?,
             groups: &self.groups,
             textures: &mut self.textures,
             resolution: frame.resolution,
@@ -78,15 +134,56 @@ impl Scene {
         self.node(node)?;
         let mut report = FrameReport::default();
         self.collect_changes();
-        let mut around = self.prepare_parents(node, None, &mut report);
-        let nodes = self.prepare(node, None, true, &mut report);
-        around.extend(&nodes);
-        self.inherit(&around, false);
-        self.validate(&nodes, None, &mut report);
+        self.prepare_parents(node, None, &mut report);
+
+        // The node inherits what is around it, but is drawn without that.
+        let mut around = State::default();
+        let mut next = self.parent(node);
+        while let Some(parent) = next.and_then(|id| self.nodes.get(id)) {
+            around = parent.placed_state().with(&around);
+            next = parent.parent;
+        }
+        let mut states = HashMap::new();
+        let mut order = Vec::new();
+        let mut stack = vec![(node, State::default())];
+        while let Some((id, around)) = stack.pop() {
+            if states.contains_key(&id) {
+                continue;
+            }
+            self.prepare_view(id, None, &mut report);
+            let Some(node) = self.nodes.get(id) else {
+                continue;
+            };
+            let state = around.with(&node.placed_state());
+            states.insert(id, state);
+            order.push(id);
+            let children = node.children.as_slice().iter().rev();
+            stack.extend(children.map(|child| (*child, state)));
+            let mask = self.mask(id).map(|mask| mask.node);
+            let mask = mask.filter(|mask| self.parent(*mask).is_none());
+            stack.extend(mask.map(|mask| (mask, State::default())));
+        }
+        for &id in &order {
+            if self.nodes.get(id).is_some_and(|node| node.has(Flags::VIEW)) {
+                let state = states.get(&id).copied().unwrap_or_default();
+                let paint = around.paint.with(&state.paint);
+                let values = Values {
+                    resolution: self.resolution,
+                    alpha: paint.alpha,
+                    blend: paint.blend.or(crate::interface::BlendMode::Normal),
+                    ..Values::default()
+                };
+                self.validate_view(id, values, None, &mut report);
+                // The instructions of the scene do not have it yet.
+                self.queue_view(id);
+                self.work = true;
+            }
+        }
         self.report_late_changes(&mut report);
 
-        let old = InstructionSet::default();
-        let (instructions, _) = self.emit(old, node, true, &mut report);
+        let mut emitter = Emitter::new(self, u32::MAX);
+        emitter.states = Some(&states);
+        let instructions = emitter.write(InstructionSet::default(), node, &mut report);
         let mut groups = RenderGroups::default();
         let root = groups.insert(RenderGroup {
             instructions,
@@ -100,35 +197,25 @@ impl Scene {
         })
     }
 
-    /// Prepares what the bounds of a node depend on.
-    pub(super) fn prepare_query(&mut self, node: NodeId) -> Result<(), SceneError> {
-        self.node(node)?;
-        let mut report = std::mem::take(&mut self.pending);
-        self.collect_changes();
-        self.prepare_parents(node, None, &mut report);
-        self.prepare(node, None, true, &mut report);
-        self.pending = report;
-        Ok(())
-    }
-
     fn run_callbacks(&mut self, input: &FrameInput) {
-        let mut waiting = self.subtree(input.root);
-        waiting.retain(|node| {
-            let node = self.nodes.get(*node);
-            node.is_some_and(|node| matches!(node.on_render, Callback::Set(_)))
-        });
-        for id in waiting {
+        if self.callbacks.is_empty() {
+            return;
+        }
+        let revision = (self.tree_revision, self.callback_revision);
+        let waiting = self.callbacks_in_order(input.root, revision);
+        self.in_callbacks = true;
+        for &id in &waiting {
             // An earlier callback may have removed it.
             if !self.is_inside(id, input.root) {
                 continue;
             }
-            let Some(node) = self.nodes.get_mut(id) else {
+            let Some(extras) = self.nodes.get_mut(id).and_then(|node| node.extras.as_mut()) else {
                 continue;
             };
-            let Callback::Set(mut callback) = std::mem::take(&mut node.on_render) else {
+            let Callback::Set(mut callback) = std::mem::take(&mut extras.on_render) else {
                 continue;
             };
-            node.on_render = Callback::Running;
+            extras.on_render = Callback::Running;
             callback(
                 self,
                 &OnRenderContext {
@@ -137,159 +224,238 @@ impl Scene {
                     resolution: input.resolution,
                 },
             );
-            if let Some(node) = self.nodes.get_mut(id)
-                && matches!(node.on_render, Callback::Running)
+            // It may have replaced the whole scene.
+            self.in_callbacks = true;
+            if let Some(extras) = self.nodes.get_mut(id).and_then(|node| node.extras.as_mut())
+                && matches!(extras.on_render, Callback::Running)
             {
-                node.on_render = Callback::Set(callback);
+                extras.on_render = Callback::Set(callback);
             }
         }
+        self.in_callbacks = false;
+        self.ordered_callbacks = Some((input.root, revision, waiting));
+    }
+
+    /// The nodes with a callback below the root, in the order of the tree.
+    fn callbacks_in_order(&mut self, root: NodeId, revision: (u64, u64)) -> Vec<NodeId> {
+        if let Some((known_root, known, nodes)) = self.ordered_callbacks.take()
+            && known_root == root
+            && known == revision
+        {
+            return nodes;
+        }
+        self.clean_lists();
+        let mut found: Vec<(Vec<u32>, NodeId)> = Vec::new();
+        for &id in &self.callbacks {
+            let is_set = self.nodes.get(id).is_some_and(|node| {
+                let extras = node.extras.as_ref();
+                extras.is_some_and(|extras| matches!(extras.on_render, Callback::Set(_)))
+            });
+            if !is_set {
+                continue;
+            }
+            let mut path = Vec::new();
+            let mut next = Some(id);
+            while let Some(node) = next.filter(|node| *node != root) {
+                next = self.parent(node);
+                if let Some(parent) = next {
+                    path.push(self.child_position(parent, node).unwrap_or(0) as u32);
+                }
+            }
+            if next == Some(root) {
+                path.reverse();
+                found.push((path, id));
+            }
+        }
+        found.sort_unstable();
+        found.into_iter().map(|(_, id)| id).collect()
     }
 
     /// Finds the views that depend on something that changed outside of them.
-    fn collect_changes(&mut self) {
-        for node in self.queue.take() {
-            if let Some(node) = self.nodes.get_mut(node) {
-                node.view.prepared = false;
+    pub(super) fn collect_changes(&mut self) {
+        if !self.queue.is_empty() {
+            for node in self.queue.take() {
+                self.view_changed(node);
             }
         }
-
-        let mut changed = Vec::new();
-        for (key, seen) in &mut self.versions {
-            let version = self.resources.version(*key);
-            if *seen != version {
-                *seen = version;
-                changed.push(*key);
+        if self.dependencies.have_changes(&self.resources, &self.textures) {
+            let mut found = std::mem::take(&mut self.stack);
+            let start = found.len();
+            self.dependencies.collect(
+                &mut self.nodes,
+                &self.resources,
+                &self.textures,
+                &mut found,
+            );
+            for &id in &found[start..] {
+                self.queue_view(id);
+                self.bounds_changed(Some(id));
+                self.work = true;
             }
-        }
-        let resized = self.textures.pending_layouts(self.layouts);
-        self.layouts = self.textures.layout_revision();
-        if changed.is_empty() && resized == Pending::Nothing {
-            return;
-        }
-        for node in self.nodes.values_mut() {
-            let view = &mut node.view;
-            for (inputs, done) in [
-                (&mut view.prepare_inputs, &mut view.prepared),
-                (&mut view.validate_inputs, &mut view.validated),
-            ] {
-                let new_version = inputs.resources.iter().any(|key| changed.contains(key));
-                let new_size = depends_on(inputs, &resized);
-                *done &= !new_version && !new_size;
-                if new_size {
-                    inputs.textures.retain(|id| self.textures.contains(*id));
-                }
-            }
+            found.truncate(start);
+            self.stack = found;
         }
     }
 
     fn report_late_changes(&self, report: &mut FrameReport) {
-        let mut late = |name| {
+        for name in self.dependencies.late_resources(&self.resources) {
             report.errors.push(FrameError {
                 node: None,
                 kind: FrameErrorKind::LateVersion(name),
             });
             report.needs_frame = true;
-        };
-        for (key, seen) in &self.versions {
-            if self.resources.version(*key) != *seen {
-                late(key.name());
-            }
         }
         // A view may resize its own texture, so this is no mistake.
-        let resized = self.textures.pending_layouts(self.layouts);
-        report.needs_frame |= !self.queue.is_empty()
-            || resized != Pending::Nothing
-                && self.nodes.values().any(|node| {
-                    depends_on(&node.view.prepare_inputs, &resized)
-                        || depends_on(&node.view.validate_inputs, &resized)
-                });
+        report.needs_frame |=
+            !self.queue.is_empty() || self.dependencies.has_late_textures(&self.textures);
     }
 
-    /// Prepares the views that decide where a node is. Returns its parents up to `top`, topmost first.
-    fn prepare_parents(
+    /// Lets the view of a node run in the next frame.
+    pub(super) fn view_changed(&mut self, node: NodeId) {
+        if let Some(entry) = self.nodes.get_mut(node)
+            && entry.has(Flags::VIEW)
+        {
+            entry.flags.remove(Flags::PREPARED);
+            self.work = true;
+            self.queue_view(node);
+            self.bounds_changed(Some(node));
+        }
+    }
+}
+
+/// Views that prepare.
+impl Scene {
+    /// Prepares all shown views that need it, parents first. Returns those that may have to be validated, too.
+    fn prepare(&mut self, root: NodeId, report: &mut FrameReport) -> Vec<NodeId> {
+        let mut views = std::mem::take(&mut self.todo);
+        let mut next = 0;
+        loop {
+            for position in 0..self.below_root.len() {
+                let index = self.below_root[position];
+                if let Some(space) = self.spaces.get_mut(index).filter(|space| space.active) {
+                    views.append(&mut space.stale);
+                }
+            }
+            if next == views.len() {
+                self.find_changed_readers(root, &mut views);
+            }
+            if next == views.len() {
+                return views;
+            }
+            while let Some(&id) = views.get(next) {
+                next += 1;
+                self.prepare_in_order(id, root, report);
+            }
+        }
+    }
+
+    /// Adds the views that have read something in `prepare` that is different now.
+    fn find_changed_readers(&self, root: NodeId, views: &mut Vec<NodeId>) {
+        for &id in &self.readers {
+            if self.is_drawn(id) && self.has_changed_values(id, Some(root)) {
+                views.push(id);
+            }
+        }
+    }
+
+    fn has_changed_values(&self, id: NodeId, top: Option<NodeId>) -> bool {
+        let Some(Inputs::Many(inputs)) = self.nodes.get(id).map(|node| &node.inputs) else {
+            return false;
+        };
+        let (read, with) = (&inputs.prepare, &inputs.prepared_with);
+        read.resolution && self.resolution != with.resolution
+            || read.world_transform && self.chain_transform(id, top) != with.world_transform
+    }
+
+    fn needs_prepare(&self, id: NodeId, top: Option<NodeId>) -> bool {
+        self.nodes.get(id).is_some_and(|node| {
+            node.has(Flags::VIEW)
+                && (!node.has(Flags::PREPARED)
+                    || node.has(Flags::READER) && self.has_changed_values(id, top))
+        })
+    }
+
+    /// Prepares a view after those above it.
+    fn prepare_in_order(&mut self, id: NodeId, root: NodeId, report: &mut FrameReport) {
+        if self.nests_views {
+            let above = |id: NodeId| self.parent(id).filter(|_| id != root);
+            let mut waiting: Vec<_> = std::iter::successors(above(id), |id| above(*id)).collect();
+            waiting.retain(|id| self.needs_prepare(*id, Some(root)));
+            for &id in waiting.iter().rev() {
+                self.prepare_shown(id, root, report);
+            }
+        }
+        self.prepare_shown(id, root, report);
+    }
+
+    fn prepare_shown(&mut self, id: NodeId, root: NodeId, report: &mut FrameReport) {
+        let is_shown = self.nodes.get(id).is_some_and(|node| {
+            node.has(Flags::SHOWN) && self.is_active(node.space)
+        });
+        if is_shown && self.prepare_view(id, Some(root), report) {
+            self.settle_all(root);
+        }
+    }
+
+    /// Prepares the views that decide where the nodes are that filters follow. They may be hidden.
+    fn prepare_followed(&mut self, root: NodeId, report: &mut FrameReport) {
+        if self.following.is_empty() {
+            return;
+        }
+        let mut followed = Vec::new();
+        for &id in &self.following {
+            if self.is_drawn(id)
+                && let Some(effects) = self.nodes.get(id).and_then(|node| node.effects())
+            {
+                let filters = effects.filters.as_deref().unwrap_or_default();
+                followed.extend(filters.iter().filter_map(|filter| filter.follow));
+            }
+        }
+        for node in followed {
+            self.prepare_parents(node, Some(root), report);
+        }
+        self.settle_all(root);
+    }
+
+    /// Prepares the views that decide where a node is.
+    pub(super) fn prepare_parents(
         &mut self,
         node: NodeId,
         top: Option<NodeId>,
         report: &mut FrameReport,
-    ) -> Vec<NodeId> {
+    ) {
+        if !self.nests_views {
+            return;
+        }
         let parent = |node: NodeId| self.parent(node).filter(|_| Some(node) != top);
-        let mut parents: Vec<_> =
+        let parents: Vec<_> =
             std::iter::successors(parent(node), |node| parent(*node)).collect();
-        parents.reverse();
-        for &parent in &parents {
+        for &parent in parents.iter().rev() {
             self.prepare_view(parent, top, report);
         }
-        parents
     }
 
-    /// Returns the nodes that take part in the frame, parents first. Masks without a parent follow the node
-    /// that uses them.
-    fn prepare(
+    /// Returns whether the view has placed something in another way.
+    pub(super) fn prepare_view(
         &mut self,
-        start: NodeId,
+        id: NodeId,
         top: Option<NodeId>,
-        hidden: bool,
         report: &mut FrameReport,
-    ) -> Vec<NodeId> {
-        self.current = Revision::next();
-        let mut done = Vec::new();
-        let mut masks = HashSet::new();
-        let mut followed = Vec::new();
-        let mut stack = vec![start];
-        while let Some(id) = stack.pop() {
-            // Whether the view around the first node shows it does not matter here.
-            let is_shown =
-                |node: &Node| hidden || node.visible && (id == start || node.placement.visible);
-            if !self.nodes.get(id).is_some_and(is_shown) {
-                continue;
-            }
-            self.prepare_view(id, top, report);
-            done.push(id);
-            if let Some(node) = self.nodes.get_mut(id) {
-                node.shown_in = Some(self.current);
-                stack.extend(node.children.iter().rev());
-                let filters = node.effects.filters.as_deref().unwrap_or_default();
-                followed.extend(filters.iter().filter_map(|filter| filter.follow));
-                let mask = node.effects.mask.map(|mask| mask.node);
-                stack.extend(
-                    mask.filter(|mask| self.parent(*mask).is_none() && masks.insert(*mask)),
-                );
-            }
+    ) -> bool {
+        if !self.needs_prepare(id, top) {
+            return false;
         }
-        for node in followed {
-            // It may be hidden.
-            self.prepare_parents(node, top, report);
-        }
-        done
-    }
-
-    fn prepare_view(&mut self, id: NodeId, top: Option<NodeId>, report: &mut FrameReport) {
-        let Some(node) = self.nodes.get(id) else {
-            return;
-        };
-        if node.kind.view().is_none() {
-            return;
-        }
-        let state = &node.view;
-        let mut values = Values {
-            resolution: self.resolution,
-            ..state.prepared_with
-        };
-        if state.prepare_inputs.world_transform {
-            values.world_transform = Self::world_transform(&self.nodes, id, top);
-        }
-        if state.prepared && !values.differ_in(&state.prepared_with, &state.prepare_inputs) {
-            return;
-        }
-
-        // The view is taken out, so that it can use the scene.
+        self.bounds_changed(Some(id));
         let Some(node) = self.nodes.get_mut(id) else {
-            return;
+            return false;
         };
-        let mut kind = std::mem::replace(&mut node.kind, NodeKind::Container);
-        let mut inputs = std::mem::take(&mut node.view.prepare_inputs);
-        let nodes = &self.nodes;
-        let world_transform = || Self::world_transform(nodes, id, top);
+        node.flags
+            .insert(Flags::PREPARED | Flags::IN_USE);
+        node.flags.remove(Flags::VALIDATED);
+
+        let mut read = std::mem::take(&mut self.read);
+        node.inputs.load(&mut read);
+        let (known_textures, known_resources) = (read.textures.len(), read.resources.len());
         let services = ViewServices {
             textures: &mut self.textures,
             resources: &self.resources,
@@ -298,273 +464,437 @@ impl Scene {
             errors: &mut report.errors,
             resolution: self.resolution,
         };
-        let children = nodes.get(id).map_or(&[][..], |node| &node.children);
-        let is_child = |child| nodes.get(child).is_some_and(|node| node.parent == Some(id));
-        let mut ctx = PrepareContext::new(id, services, &world_transform, children, &is_child);
-        if let Some(view) = kind.view_mut() {
-            view.prepare(&mut ctx);
+        let mut placements = Vec::new();
+        let is_sprite = matches!(node.kind, NodeKind::Sprite(_));
+        if let NodeKind::Sprite(sprite) = &mut node.kind {
+            // Sprites look at nothing around them, so this one can stay where it is.
+            let world_transform = || Matrix::IDENTITY;
+            let mut ctx = PrepareContext::new(id, services, &world_transform, &[], &|_| false);
+            sprite.prepare(&mut ctx);
+            ctx.finish(&mut read);
+        } else {
+            // The view is taken out, so that it can use the scene.
+            let mut kind = std::mem::replace(&mut node.kind, NodeKind::Container);
+            node.children.close_gaps();
+            let nodes = &self.nodes;
+            let world_transform = || Self::chain_of(nodes, id, top);
+            let children = nodes.get(id).map_or(&[][..], |node| node.children.as_slice());
+            let is_child = |child| nodes.get(child).is_some_and(|node| node.parent == Some(id));
+            let mut ctx =
+                PrepareContext::new(id, services, &world_transform, children, &is_child);
+            if let Some(view) = kind.view_mut() {
+                view.prepare(&mut ctx);
+            }
+            placements = ctx.finish(&mut read);
+            if let Some(node) = self.nodes.get_mut(id) {
+                node.kind = kind;
+            }
         }
-        let placements = ctx.finish(&mut inputs);
-        if inputs.world_transform {
-            values.world_transform = world_transform();
+        for &texture in &read.textures[known_textures..] {
+            self.dependencies
+                .add_texture(texture, id, &self.nodes, &self.textures);
         }
-        self.watch(&inputs);
+        for &resource in &read.resources[known_resources..] {
+            self.dependencies
+                .add_resource(resource, id, &self.nodes, &self.resources);
+        }
+        let is_reader = read.resolution || read.world_transform;
+        let values = Values {
+            resolution: self.resolution,
+            world_transform: if read.world_transform {
+                self.chain_transform(id, top)
+            } else {
+                Matrix::IDENTITY
+            },
+            ..Values::default()
+        };
+        if let Some(node) = self.nodes.get_mut(id) {
+            node.inputs.store_prepare(&mut read, values);
+        }
+        self.read = read;
+        if is_reader {
+            self.add_reader(id);
+        }
+        let mut changed = is_sprite && self.fit_sprite(id);
+        for (child, placement) in placements {
+            changed |= self.place(child, placement);
+        }
+        changed
+    }
+
+    fn add_reader(&mut self, id: NodeId) {
+        if let Some(node) = self.nodes.get_mut(id)
+            && !node.has(Flags::READER)
+        {
+            node.flags.insert(Flags::READER);
+            self.readers.push(id);
+        }
+    }
+
+    /// Returns whether that is another place.
+    fn place(&mut self, child: NodeId, placement: Placement) -> bool {
+        let Some(node) = self.nodes.get_mut(child) else {
+            return false;
+        };
+        if node.has(Flags::PLACED) || placement != Placement::default() {
+            node.flags.insert(Flags::PLACED);
+        }
+        let extras = node.extras_mut();
+        if std::mem::replace(&mut extras.placement, placement) == placement {
+            return false;
+        }
+        let was_hidden = node.has(Flags::PLACED_HIDDEN);
+        node.flags.set(Flags::PLACED_HIDDEN, !placement.visible);
+        self.state_changed(child);
+        if was_hidden == placement.visible {
+            self.appearance_changed(child);
+        }
+        let parent = self.parent(child);
+        self.bounds_changed(parent);
+        self.mask_bounds_changed(child);
+        true
+    }
+}
+
+/// Views that validate and write.
+impl Scene {
+    fn validate(&mut self, views: &[NodeId], root: NodeId, report: &mut FrameReport) {
+        for &id in views {
+            let is_shown = self.nodes.get_mut(id).is_some_and(|node| {
+                node.flags.remove(Flags::QUEUED);
+                node.has(Flags::SHOWN)
+            });
+            if is_shown {
+                self.validate_shown(id, root, report);
+            }
+        }
+        for position in 0..self.readers.len() {
+            let id = self.readers[position];
+            if self.is_drawn(id) {
+                self.validate_shown(id, root, report);
+            }
+        }
+    }
+
+    fn validate_shown(&mut self, id: NodeId, root: NodeId, report: &mut FrameReport) {
+        let Some(node) = self.nodes.get(id).filter(|node| node.has(Flags::PREPARED)) else {
+            return;
+        };
+        let Some(space) = self.spaces.get(node.space).filter(|space| space.active) else {
+            return;
+        };
+        let paint = space.paint.with(&node.state.paint);
+        let mut values = Values {
+            resolution: self.resolution,
+            alpha: paint.alpha,
+            blend: paint.blend,
+            ..Values::default()
+        };
+        if let Inputs::Many(inputs) = &node.inputs {
+            let (read, with) = (&inputs.validate, &inputs.validated_with);
+            if read.world_transform {
+                values.world_transform = self.chain_transform(id, Some(root));
+            }
+            let is_same = !(read.resolution && values.resolution != with.resolution
+                || read.world_transform && values.world_transform != with.world_transform
+                || read.alpha && values.alpha != with.alpha
+                || read.blend && values.blend != with.blend);
+            if node.has(Flags::VALIDATED) && is_same {
+                return;
+            }
+        } else if node.has(Flags::VALIDATED) {
+            return;
+        }
+        self.validate_view(id, values, Some(root), report);
+    }
+
+    /// `values` does not need the world transform if the view has not read it before.
+    fn validate_view(
+        &mut self,
+        id: NodeId,
+        mut values: Values,
+        top: Option<NodeId>,
+        report: &mut FrameReport,
+    ) {
+        let Some(node) = self.nodes.get_mut(id) else {
+            return;
+        };
+        node.flags.insert(Flags::VALIDATED);
+        node.flags.remove(Flags::WRITTEN);
+        if matches!(node.kind, NodeKind::Sprite(_)) {
+            // There is nothing to compute, and the structure is always the same.
+            return;
+        }
+        let mut kind = std::mem::replace(&mut node.kind, NodeKind::Container);
+        let mut read = match &mut node.inputs {
+            Inputs::Many(inputs) => std::mem::take(&mut inputs.validate),
+            _ => ViewInputs::default(),
+        };
+        let (known_textures, known_resources) = (read.textures.len(), read.resources.len());
+        let nodes = &self.nodes;
+        let world_transform = || Self::chain_of(nodes, id, top);
+        let services = ViewServices {
+            textures: &mut self.textures,
+            resources: &self.resources,
+            queue: &self.queue,
+            counters: &mut report.counters,
+            errors: &mut report.errors,
+            resolution: self.resolution,
+        };
+        let mut ctx =
+            ValidateContext::new(id, services, &world_transform, values.alpha, values.blend);
+        let structure = match kind.view_mut() {
+            Some(view) => view.validate(&mut ctx),
+            None => Structure::Unchanged,
+        };
+        ctx.finish(&mut read);
         if let Some(node) = self.nodes.get_mut(id) {
             node.kind = kind;
-            node.view.prepared = true;
-            node.view.validated = false;
-            node.view.in_use = true;
-            node.view.prepare_inputs = inputs;
-            node.view.prepared_with = values;
         }
-        for (child, placement) in placements {
-            if let Some(node) = self.nodes.get_mut(child) {
-                let shown = node.is_shown();
-                node.placement = placement;
-                if shown != node.is_shown() {
-                    self.structure_changed(child);
-                }
-            }
+        for &texture in &read.textures[known_textures..] {
+            self.dependencies
+                .add_texture(texture, id, &self.nodes, &self.textures);
         }
-    }
-
-    /// Remembers the versions of resources that are used for the first time.
-    fn watch(&mut self, inputs: &ViewInputs) {
-        for key in &inputs.resources {
-            if !self.versions.iter().any(|(other, _)| other == key) {
-                self.versions.push((*key, self.resources.version(*key)));
-            }
+        for &resource in &read.resources[known_resources..] {
+            self.dependencies
+                .add_resource(resource, id, &self.nodes, &self.resources);
         }
-    }
-
-    /// Computes transforms, tint, alpha and blend modes. The first node inherits nothing, and is not placed by the
-    /// view around it either.
-    fn inherit(&mut self, nodes: &[NodeId], update_groups: bool) {
-        for &id in nodes {
-            let Some(node) = self.nodes.get(id) else {
-                continue;
-            };
-            let is_first = Some(&id) == nodes.first();
-            let from = node
-                .parent
-                .filter(|_| !is_first)
-                .and_then(|parent| self.nodes.get(parent))
-                .map_or_else(Inherited::default, |parent| parent.inherited);
-            let (local, alpha) = if is_first {
-                (node.transform, node.alpha)
-            } else {
-                (node.local_transform(), node.placement.alpha * node.alpha)
-            };
-            let mut own = Inherited {
-                world_transform: from.world_transform,
-                surface_transform: from.surface_transform,
-                transform: from.transform,
-                tint: multiply(from.tint, node.tint),
-                alpha: from.alpha * alpha,
-                total_tint: multiply(from.total_tint, node.tint),
-                total_alpha: from.total_alpha * alpha,
-                blend: node.blend.or(from.blend),
-            };
-            own.world_transform.append(&local);
-            own.surface_transform.append(&local);
-            own.transform.append(&local);
-            if let Some(group) = node.group.and_then(|group| self.groups.get_mut(group)) {
-                if update_groups {
-                    group.transform = own.surface_transform;
-                    group.tint = own.total_tint;
-                    group.alpha = own.total_alpha;
-                    group.blend = own.blend;
-                }
-                own = if group.cache.is_some() {
-                    // Its texture is drawn with transform, tint, alpha and blend mode as a whole.
-                    Inherited {
-                        world_transform: own.world_transform,
-                        ..Inherited::default()
-                    }
-                } else {
-                    Inherited {
-                        surface_transform: if is_first {
-                            Matrix::IDENTITY
-                        } else {
-                            own.surface_transform
-                        },
-                        transform: Matrix::IDENTITY,
-                        tint: [255; 3],
-                        alpha: 1.0,
-                        ..own
-                    }
-                };
-            }
-            if let Some(node) = self.nodes.get_mut(id) {
-                node.inherited = own;
-            }
+        if read.world_transform {
+            values.world_transform = self.chain_transform(id, top);
         }
-    }
-
-    /// Masks can appear and disappear together with the nodes around them.
-    fn find_masks(&mut self, nodes: &[NodeId]) {
-        for &id in nodes {
-            let mask = self.nodes.get(id).and_then(|node| node.effects.mask);
-            let has_mask = mask.is_some_and(|mask| self.is_current(mask.node));
-            if let Some(node) = self.nodes.get_mut(id)
-                && std::mem::replace(&mut node.has_mask, has_mask) != has_mask
-            {
-                self.structure_changed(id);
-            }
+        let is_reader = read.resolution || read.world_transform || read.alpha || read.blend;
+        if let Some(node) = self.nodes.get_mut(id) {
+            node.inputs.store_validate(read, values);
         }
-    }
-
-    /// Whether the node takes part in the current frame.
-    pub(super) fn is_current(&self, node: NodeId) -> bool {
-        let node = self.nodes.get(node);
-        node.is_some_and(|node| node.shown_in == Some(self.current))
+        if is_reader {
+            self.add_reader(id);
+        }
+        if structure == Structure::Changed {
+            self.restructure(id);
+        }
     }
 
     /// Passes transforms, tint and alpha on to the instructions that stay. Another blend mode needs new ones.
-    fn move_instructions(&mut self, nodes: &[NodeId]) {
-        for (_, group) in self.groups.iter_mut() {
-            group.instructions.begin_frame();
-        }
-        for node in nodes.iter().filter_map(|id| self.nodes.get(*id)) {
-            for (id, slot) in &node.view.slots {
-                if self.outdated.contains(id) {
-                    continue;
-                }
-                let Some(group) = self.groups.get_mut(*id) else {
+    fn write_states(&mut self) {
+        for position in 0..self.below_root.len() {
+            let Some(space) = self.spaces.get_mut(self.below_root[position]) else {
+                continue;
+            };
+            if !space.active || space.moved.is_empty() {
+                continue;
+            }
+            let index = self.below_root[position];
+            let mut moved = std::mem::take(&mut space.moved);
+            let group = space.group.and_then(|group| self.groups.get_mut(group));
+            let blend = space.paint.blend;
+            let mut set = group.map(|group| &mut group.instructions);
+            if let Some(set) = &mut set
+                && !space.outdated
+                && std::mem::replace(&mut space.changes_since, self.run) != self.run
+            {
+                set.begin_frame();
+            }
+            let mut copied = Vec::new();
+            for &id in &moved {
+                let Some(node) = self.nodes.get_mut(id) else {
                     continue;
                 };
-                let Inherited {
-                    transform,
-                    tint,
-                    alpha,
-                    blend,
-                    ..
-                } = node.inherited;
-                let set = &mut group.instructions;
-                if set.nodes().get(slot.index()).map(|state| state.blend) == Some(blend) {
-                    set.set_node(*slot, transform, tint, alpha, node.round_pixels);
+                if node.space != index || !node.has(Flags::MOVED) {
+                    continue;
+                }
+                node.flags.remove(Flags::MOVED);
+                if node.has(Flags::COPIED) {
+                    copied.push(id);
+                }
+                let (Some(set), Some(slot)) = (&mut set, node.slot.get()) else {
+                    continue;
+                };
+                if space.outdated {
+                    continue;
+                }
+                let current = set.nodes().get(slot.index());
+                let Some(current) = current.filter(|state| state.node == id) else {
+                    continue;
+                };
+                let State { transform, paint } = node.state;
+                if current.blend == paint.blend.or(blend) {
+                    let round = node.has(Flags::ROUND_PIXELS);
+                    set.set_node(slot, transform, paint.tint, paint.alpha, round);
                 } else {
-                    self.outdated.insert(*id);
+                    space.outdated = true;
                 }
             }
-        }
-    }
-
-    fn validate(&mut self, nodes: &[NodeId], top: Option<NodeId>, report: &mut FrameReport) {
-        for &id in nodes {
-            let Some(node) = self.nodes.get(id) else {
-                continue;
-            };
-            let state = &node.view;
-            let values = Values {
-                resolution: self.resolution,
-                world_transform: node.inherited.world_transform,
-                alpha: node.inherited.total_alpha,
-                blend: node.inherited.blend,
-            };
-            if node.kind.view().is_none()
-                || state.validated
-                    && !values.differ_in(&state.validated_with, &state.validate_inputs)
-            {
-                continue;
-            }
-
-            let Some(node) = self.nodes.get_mut(id) else {
-                continue;
-            };
-            let mut kind = std::mem::replace(&mut node.kind, NodeKind::Container);
-            let mut inputs = std::mem::take(&mut node.view.validate_inputs);
-            let nodes = &self.nodes;
-            let world_transform = || Self::world_transform(nodes, id, top);
-            let services = ViewServices {
-                textures: &mut self.textures,
-                resources: &self.resources,
-                queue: &self.queue,
-                counters: &mut report.counters,
-                errors: &mut report.errors,
-                resolution: self.resolution,
-            };
-            let mut ctx =
-                ValidateContext::new(id, services, &world_transform, values.alpha, values.blend);
-            let structure = match kind.view_mut() {
-                Some(view) => view.validate(&mut ctx),
-                None => Structure::Unchanged,
-            };
-            ctx.finish(&mut inputs);
-            self.watch(&inputs);
-            if let Some(node) = self.nodes.get_mut(id) {
-                node.kind = kind;
-                node.view.validated = true;
-                node.view.written = false;
-                node.view.validate_inputs = inputs;
-                node.view.validated_with = values;
-            }
-            if structure == Structure::Changed {
-                self.structure_changed(id);
+            moved.clear();
+            space.moved = moved;
+            for id in copied {
+                self.write_copies(id);
             }
         }
     }
 
-    fn write_instructions(&mut self, nodes: &[NodeId], report: &mut FrameReport) {
-        for &id in nodes {
+    fn write_copies(&mut self, id: NodeId) {
+        let (Some(places), Some(node)) = (self.copies.get(&id), self.nodes.get(id)) else {
+            return;
+        };
+        for &Place {
+            space,
+            slot,
+            relation,
+        } in places
+        {
+            let Some(space) = self.spaces.get_mut(space) else {
+                continue;
+            };
+            // Others look at all copies when they take part again.
+            if space.outdated || !space.active {
+                continue;
+            }
+            let Some(value) = space.relations.get(relation as usize) else {
+                continue;
+            };
+            let state = apply(&value.value, relation, &node.state);
+            let group = space.group.and_then(|group| self.groups.get_mut(group));
+            let Some(set) = group.map(|group| &mut group.instructions) else {
+                continue;
+            };
+            let current = set.nodes().get(slot.index()).map(|state| state.blend);
+            if current != Some(state.paint.blend) {
+                space.outdated = true;
+                continue;
+            }
+            if std::mem::replace(&mut space.changes_since, self.run) != self.run {
+                set.begin_frame();
+            }
+            let State { transform, paint } = state;
+            let round = node.has(Flags::ROUND_PIXELS);
+            set.set_node(slot, transform, paint.tint, paint.alpha, round);
+        }
+    }
+
+    /// Lets the views write into the instructions that contain them already.
+    fn update_views(&mut self, views: &[NodeId], report: &mut FrameReport) {
+        for &id in views {
             self.update_view(id, report);
         }
-        for &id in nodes {
-            if let Some(group) = self.render_group(id)
-                && self.outdated.remove(&group)
-            {
-                self.emit_group(group, id, report);
-                report.rebuilt_groups.push(group);
-            }
-        }
-        for id in nodes {
-            if let Some(node) = self.nodes.get_mut(*id) {
-                node.view.written = true;
-            }
+        for position in 0..self.readers.len() {
+            let id = self.readers[position];
+            self.update_view(id, report);
         }
     }
 
-    /// Lets a view write into the instructions that contain it already.
     fn update_view(&mut self, id: NodeId, report: &mut FrameReport) {
-        let Some(node) = self.nodes.get(id).filter(|node| !node.view.written) else {
+        let Some(node) = self.nodes.get_mut(id) else {
             return;
         };
-        let Some(view) = node.kind.view() else {
+        if !node.has(Flags::VALIDATED | Flags::SHOWN) || node.has(Flags::WRITTEN) {
             return;
-        };
-        for (group_id, slot) in &node.view.slots {
-            if self.outdated.contains(group_id) {
-                continue;
+        }
+        node.flags.insert(Flags::WRITTEN);
+        let own = node.slot.get().map(|slot| (node.space, slot));
+        let is_copied = node.has(Flags::COPIED);
+        if let Some((space, slot)) = own {
+            self.update_view_at(id, space, slot, report);
+        }
+        if is_copied && let Some(places) = self.copies.remove(&id) {
+            for place in &places {
+                self.update_view_at(id, place.space, place.slot, report);
             }
-            let Some(group) = self.groups.get_mut(*group_id) else {
-                continue;
-            };
-            let mut ctx = UpdateContext::new(id, *slot, &mut group.instructions);
-            view.update(&mut ctx);
-            let failed = ctx.finish();
-            if !failed.is_empty() {
-                self.outdated.insert(*group_id);
-            }
-            let failed = failed.into_iter().map(|error| FrameError {
-                node: Some(id),
-                kind: error.into(),
-            });
-            report.errors.extend(failed);
-            report.updated_views.push(id);
+            self.copies.insert(id, places);
         }
     }
-}
 
-/// Whether a view has looked at a texture that got another size or is gone.
-fn depends_on(inputs: &ViewInputs, resized: &Pending<'_, TextureId>) -> bool {
-    match resized {
-        Pending::Nothing => false,
-        Pending::Parts(parts) => parts.iter().any(|(_, id)| inputs.textures.contains(id)),
-        Pending::Everything => !inputs.textures.is_empty(),
+    fn update_view_at(
+        &mut self,
+        id: NodeId,
+        space: u32,
+        slot: crate::interface::NodeSlot,
+        report: &mut FrameReport,
+    ) {
+        let Some(space) = self.spaces.get_mut(space).filter(|space| !space.outdated) else {
+            return;
+        };
+        if !space.active {
+            space.outdated = true;
+            return;
+        }
+        let group = space.group.and_then(|group| self.groups.get_mut(group));
+        let Some(set) = group.map(|group| &mut group.instructions) else {
+            return;
+        };
+        let is_there = set.nodes().get(slot.index()).is_some_and(|state| state.node == id);
+        let Some(view) = self.nodes.get(id).and_then(|node| node.kind.view()) else {
+            return;
+        };
+        if !is_there {
+            return;
+        }
+        if std::mem::replace(&mut space.changes_since, self.run) != self.run {
+            set.begin_frame();
+        }
+        let mut ctx = UpdateContext::new(id, slot, set);
+        view.update(&mut ctx);
+        let failed = ctx.finish();
+        space.outdated |= !failed.is_empty();
+        let failed = failed.into_iter().map(|error| FrameError {
+            node: Some(id),
+            kind: error.into(),
+        });
+        report.errors.extend(failed);
+        report.updated_views.push(id);
     }
 }
 
-/// Multiplies like PixiJS, which drops the fraction.
-fn multiply(a: [u8; 3], b: [u8; 3]) -> [u8; 3] {
-    std::array::from_fn(|i| (u16::from(a[i]) * u16::from(b[i]) / 255) as u8)
+impl Inputs {
+    /// Copies what was read in `prepare`.
+    fn load(&mut self, read: &mut ViewInputs) {
+        match self {
+            Self::None | Self::Texture(_) => {
+                read.resources.clear();
+                read.textures.clear();
+                read.resolution = false;
+                read.world_transform = false;
+                if let Self::Texture(id) = self {
+                    read.textures.push(*id);
+                }
+            }
+            Self::Many(inputs) => std::mem::swap(read, &mut inputs.prepare),
+        }
+    }
+
+    fn store_prepare(&mut self, read: &mut ViewInputs, values: Values) {
+        if let Self::Many(inputs) = self {
+            std::mem::swap(read, &mut inputs.prepare);
+            inputs.prepared_with = values;
+            return;
+        }
+        let is_simple = read.resources.is_empty() && !read.resolution && !read.world_transform;
+        match read.textures[..] {
+            [] if is_simple => *self = Self::None,
+            [id] if is_simple => *self = Self::Texture(id),
+            _ => {
+                *self = Self::Many(Box::new(ManyInputs {
+                    prepare: std::mem::take(read),
+                    prepared_with: values,
+                    ..ManyInputs::default()
+                }));
+            }
+        }
+    }
+
+    fn store_validate(&mut self, read: ViewInputs, values: Values) {
+        if read == ViewInputs::default() {
+            return;
+        }
+        if !matches!(self, Self::Many(_)) {
+            let mut inputs = ManyInputs::default();
+            if let Self::Texture(id) = self {
+                inputs.prepare.textures.push(*id);
+            }
+            *self = Self::Many(Box::new(inputs));
+        }
+        if let Self::Many(inputs) = self {
+            inputs.validate = read;
+            inputs.validated_with = values;
+        }
+    }
 }

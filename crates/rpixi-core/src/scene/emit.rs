@@ -1,288 +1,621 @@
-use std::collections::HashSet;
-use std::rc::Rc;
+use std::collections::{HashMap, HashSet};
 
-use super::{Node, Scene};
-use crate::bounds::Bounds;
+use super::Scene;
+use super::node::{Flags, Node, Paint, State};
 use crate::interface::{
-    ChildEmitter, ContractError, EmitContext, Filter, FrameError, FrameReport, InstructionSet,
-    InstructionWriter, Mask, MaskMethod, NodeId, NodeKind, NodeSlot, NodeState, RenderGroupId,
+    ChildEmitter, ContractError, EmitContext, FrameError, FrameReport, InstructionSet,
+    InstructionWriter, Mask, MaskMethod, NodeId, NodeKind, NodeSlot, NodeState, SceneError,
     SectionKind,
 };
-use crate::math::Matrix;
+
+/// How many nodes masks within masks may add to a space. Every level can multiply them, so that a scene
+/// with few nodes could take forever.
+const MAX_NESTED_COPIES: usize = 1 << 18;
+
+/// A node in the instructions of a space at another place than its own: in a mask, in a layer of another space, or
+/// in a render group that is drawn in several places.
+#[derive(Clone, Copy)]
+pub(super) struct Copied {
+    pub node: NodeId,
+    pub slot: NodeSlot,
+    /// Position in [`Space::relations`](super::space::Space::relations).
+    pub relation: u32,
+}
+
+/// Where a copy of a node is.
+pub(super) struct Place {
+    pub space: u32,
+    pub slot: NodeSlot,
+    pub relation: u32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum Step {
+    /// The space whose instructions these are.
+    Start,
+    /// From a space to one directly within it.
+    Inwards,
+    /// To any other space, for something that is drawn away from its own place.
+    Across,
+}
+
+/// How the states of a space have to be changed to be relative to another one.
+#[derive(Clone, Copy)]
+pub(super) struct Relation {
+    pub step: Step,
+    /// The relation from which the step starts.
+    pub base: u32,
+    pub from: u32,
+    pub to: u32,
+    pub value: State,
+}
 
 impl Scene {
-    pub(super) fn emit_group(&mut self, id: RenderGroupId, root: NodeId, report: &mut FrameReport) {
-        let Some(group) = self.groups.get_mut(id) else {
+    /// Writes the instructions of a space from scratch.
+    pub(super) fn emit_space(&mut self, index: u32, report: &mut FrameReport) {
+        let Some(space) = self.spaces.get_mut(index) else {
+            return;
+        };
+        let owner = space.owner;
+        let copies = std::mem::take(&mut space.copies);
+        let Some(group_id) = space.group else {
+            return;
+        };
+        self.forget_copies(index, &copies);
+        let Some(group) = self.groups.get_mut(group_id) else {
             return;
         };
         let old = std::mem::take(&mut group.instructions);
-        for state in old.nodes() {
-            if let Some(node) = self.nodes.get_mut(state.node) {
-                node.view.slots.retain(|(group, _)| *group != id);
+
+        let mut emitter = Emitter::new(self, index);
+        emitter.copies = copies;
+        emitter.copies.clear();
+        let instructions = emitter.write(old, owner, report);
+        let Emitter {
+            copies, relations, ..
+        } = emitter;
+        for copied in &copies {
+            if let Some(node) = self.nodes.get_mut(copied.node) {
+                node.flags.insert(Flags::COPIED);
             }
+            self.copies.entry(copied.node).or_default().push(Place {
+                space: index,
+                slot: copied.slot,
+                relation: copied.relation,
+            });
         }
-        let (instructions, slots) = self.emit(old, root, false, report);
-        for (node, slot) in slots {
-            if let Some(node) = self.nodes.get_mut(node) {
-                node.view.slots.push((id, slot));
-            }
-        }
-        if let Some(group) = self.groups.get_mut(id) {
+        if let Some(group) = self.groups.get_mut(group_id) {
             group.instructions = instructions;
+        }
+        if let Some(space) = self.spaces.get_mut(index) {
+            space.outdated = false;
+            space.changes_since = self.run;
+            space.copies = copies;
+            space.relations = relations;
+        }
+        if let Some(group) = self.groups.get(group_id) {
+            let sections = self.find_sections(index, &group.instructions);
+            if let Some(space) = self.spaces.get_mut(index) {
+                space.sections = sections;
+            }
+        }
+        report.rebuilt_groups.push(group_id);
+    }
+
+    pub(super) fn forget_copies(&mut self, space: u32, copies: &[Copied]) {
+        for copied in copies {
+            let Some(places) = self.copies.get_mut(&copied.node) else {
+                continue;
+            };
+            places.retain(|place| place.space != space);
+            if places.is_empty() {
+                self.copies.remove(&copied.node);
+                if let Some(node) = self.nodes.get_mut(copied.node) {
+                    node.flags.remove(Flags::COPIED);
+                }
+            }
         }
     }
 
-    /// Writes the instructions of a node with everything below it that takes part in the current frame.
+    /// The mask section of a node, if it has a mask that exists.
+    pub(super) fn mask_method(&self, mask: &Mask) -> MaskMethod {
+        let is_sprite = self
+            .nodes
+            .get(mask.node)
+            .is_some_and(|node| matches!(node.kind, NodeKind::Sprite(_)));
+        mask.method.unwrap_or(if is_sprite {
+            MaskMethod::Alpha
+        } else {
+            MaskMethod::Stencil
+        })
+    }
+}
+
+/// Where the walk through the tree is.
+#[derive(Clone, Copy)]
+struct Position {
+    relation: u32,
+    /// The space of the nodes.
+    space: u32,
+    /// The layer that is being drawn.
+    layer: Option<NodeId>,
+    /// How many masks are around it.
+    masks: u32,
+    /// Whether the nodes can also be somewhere else in the same instructions.
+    is_copy: bool,
+}
+
+enum Stage {
+    /// The mask was written, the content follows.
+    Content,
+    Children,
+    Layer,
+}
+
+/// A node that is being written.
+struct Open {
+    node: NodeId,
+    position: Position,
+    stage: Stage,
+    /// The next child.
+    next: usize,
+    /// `None` for nodes that write nothing themselves.
+    slot: Option<NodeSlot>,
+    sections: u32,
+    /// Children that the view has inserted.
+    inserted: HashSet<NodeId>,
+}
+
+pub(super) struct Emitter<'a> {
+    scene: &'a Scene,
+    /// The states of nodes that are written although they are not shown, together with everything around them.
+    /// Render groups are merged.
+    pub states: Option<&'a HashMap<NodeId, State>>,
+    copies: Vec<Copied>,
+    relations: Vec<Relation>,
+    known: HashMap<(Step, u32, u32, u32), u32>,
+    /// Nodes that are being written, from the outside to the inside.
+    open: Vec<Open>,
+    /// The views that are being asked, with the children they have inserted.
+    views: Vec<(Position, HashSet<NodeId>)>,
+    nested_copies: usize,
+    /// The first mask that was left out.
+    refused: Option<NodeId>,
+}
+
+impl<'a> Emitter<'a> {
+    pub fn new(scene: &'a Scene, space: u32) -> Self {
+        let blend = scene.spaces.get(space).map(|space| space.paint.blend);
+        let start = Relation {
+            step: Step::Start,
+            base: 0,
+            from: space,
+            to: space,
+            value: State {
+                paint: Paint {
+                    blend: blend.unwrap_or_default(),
+                    ..Paint::default()
+                },
+                ..State::default()
+            },
+        };
+        Self {
+            scene,
+            states: None,
+            copies: Vec::new(),
+            relations: vec![start],
+            known: HashMap::new(),
+            open: Vec::new(),
+            views: Vec::new(),
+            nested_copies: 0,
+            refused: None,
+        }
+    }
+
     /// Reuses the memory of `old`.
-    pub(super) fn emit(
-        &self,
+    pub fn write(
+        &mut self,
         old: InstructionSet,
         root: NodeId,
-        merge_groups: bool,
         report: &mut FrameReport,
-    ) -> (InstructionSet, Vec<(NodeId, NodeSlot)>) {
-        let mut emitter = Emitter {
-            scene: self,
-            merge_groups,
-            inserted: Vec::new(),
-            slots: Vec::new(),
-        };
+    ) -> InstructionSet {
         let mut writer = InstructionWriter::new(old);
-        emitter.emit_content(&mut writer, root);
-        let slots = emitter.slots;
+        if let Some(node) = self.scene.nodes.get(root) {
+            let position = Position {
+                relation: 0,
+                space: node.space,
+                layer: None,
+                masks: 0,
+                is_copy: false,
+            };
+            self.begin(&mut writer, root, node, position);
+            self.finish(&mut writer, 0);
+        }
         let (instructions, errors) = writer.finish();
         let errors = errors.into_iter().map(|(node, error)| FrameError {
             node: Some(node),
             kind: error.into(),
         });
         report.errors.extend(errors);
-        (instructions, slots)
+        report.errors.extend(self.refused.map(|mask| FrameError {
+            node: Some(mask),
+            kind: SceneError::TooDeep(mask).into(),
+        }));
+        instructions
     }
 
-    /// Keeps the bounds and filters of sections up to date.
-    pub(super) fn update_sections(&mut self, nodes: &[NodeId], root: NodeId) {
-        for id in nodes {
-            let Some(group_id) = self.render_group(*id) else {
+    /// Writes until only `count` nodes are open.
+    fn finish(&mut self, writer: &mut InstructionWriter, count: usize) {
+        while self.open.len() > count
+            && let Some(open) = self.open.last_mut()
+        {
+            let scene = self.scene;
+            let (id, position) = (open.node, open.position);
+            let Some(node) = scene.nodes.get(id) else {
+                self.open.pop();
                 continue;
             };
-            let Some(group) = self.groups.get(group_id) else {
-                continue;
-            };
-            let mut changes = Vec::new();
-            let set = &group.instructions;
-            for (index, section) in set.sections_with_index() {
-                let Some(owner) = set
-                    .nodes()
-                    .get(section.slot.index())
-                    .map(|state| state.node)
-                else {
+            let children = match open.stage {
+                Stage::Content => {
+                    _ = writer.mask_ready();
+                    open.stage = Stage::Children;
+                    self.write_content(writer, id, node, position);
                     continue;
-                };
-                let Some(node) = self.nodes.get(owner) else {
-                    continue;
-                };
-                let transform = node.inherited.transform;
-                let mut bounds = Bounds::default();
-                let mut mask_bounds = Bounds::default();
-                let mut new_filters = None;
-                let mut followed = Vec::new();
-                match &section.kind {
-                    SectionKind::Mask { method, .. } => {
-                        if *method != MaskMethod::Stencil
-                            && let Some(mask) = node.effects.mask
-                            && let Some(mask_node) = self.nodes.get(mask.node)
-                        {
-                            bounds = self.content_bounds(owner, transform);
-                            if self.is_current(mask.node) {
-                                let transform = mask_node.inherited.transform;
-                                mask_bounds = self.content_bounds(mask.node, transform);
-                            }
-                        }
-                    }
-                    SectionKind::Filter { filters } => {
-                        match &node.effects.filter_area {
-                            Some(area) => bounds.add_rect(area, Some(&transform)),
-                            None => bounds = self.content_bounds(owner, transform),
-                        }
-                        new_filters = node.effects.filters.clone();
-                        followed = self.followed(new_filters.as_deref(), *id, root);
-                        new_filters.take_if(|new| Rc::ptr_eq(new, filters));
-                    }
-                    SectionKind::Isolated { .. } => {
-                        if let Some(view) =
-                            node.kind.view().filter(|view| !view.bounds().is_empty())
-                        {
-                            bounds.add_bounds(&view.bounds(), Some(&transform));
-                        }
-                    }
-                    SectionKind::PolygonMask { .. } | SectionKind::ColorMask { .. } => continue,
                 }
-                changes.push((index, bounds, mask_bounds, new_filters, followed));
-            }
-            let content = group
-                .cache
-                .map(|_| self.content_bounds(*id, Matrix::IDENTITY));
-            let Some(group) = self.groups.get_mut(group_id) else {
-                continue;
+                Stage::Children => node.children.entries(),
+                Stage::Layer => match &node.kind {
+                    NodeKind::RenderLayer(layer) => layer.children(),
+                    _ => &[],
+                },
             };
-            for (index, bounds, mask_bounds, filters, followed) in changes {
-                let set = &mut group.instructions;
-                set.set_section_bounds(index, bounds, mask_bounds);
-                set.set_followed(index, followed);
-                if let Some(filters) = filters {
-                    set.set_filters(index, filters);
+            let is_layer = matches!(open.stage, Stage::Layer);
+            let first = open.next;
+            // Goes on until one of them has something below it.
+            let depth = self.open.len();
+            let mut next = first;
+            while let Some(&child) = children.get(next) {
+                next += 1;
+                if is_layer {
+                    self.write_layered(writer, id, child, position);
+                } else if let Some(node) = scene.nodes.get(child) {
+                    node.index.set(next as u32 - 1);
+                    let is_inserted = self.open.last().is_some_and(|open| {
+                        !open.inserted.is_empty() && open.inserted.contains(&child)
+                    });
+                    if !is_inserted {
+                        self.write_child(writer, child, node, position);
+                    }
+                }
+                if self.open.len() > depth {
+                    break;
                 }
             }
-            if let Some(content) = content {
-                group.bounds = content;
+            if self.open.len() > depth {
+                self.open[depth - 1].next = next;
+            } else if let Some(open) = self.open.pop()
+                && open.slot.is_some()
+            {
+                for _ in 0..open.sections {
+                    _ = writer.end_section();
+                }
+                writer.end_node();
             }
         }
     }
 
-    /// See [`Section::followed`](crate::interface::Section::followed). `owner` is the node with the render
-    /// group.
-    fn followed(
-        &self,
-        filters: Option<&[Filter]>,
-        owner: NodeId,
-        root: NodeId,
-    ) -> Vec<Option<Matrix>> {
-        let filters = filters.unwrap_or_default();
-        if filters.iter().all(|filter| filter.follow.is_none()) {
-            return Vec::new();
+    /// Writes a node at its own place, or nothing if it is drawn elsewhere or not at all.
+    fn write_child(
+        &mut self,
+        writer: &mut InstructionWriter,
+        id: NodeId,
+        node: &Node,
+        mut position: Position,
+    ) {
+        if node
+            .flags
+            .intersects(Flags::IS_MASK | Flags::LAYERED | Flags::OWNER)
+        {
+            // Masks are only drawn for the nodes that use them.
+            if node.has(Flags::IS_MASK) {
+                return;
+            }
+            if node.has(Flags::LAYERED) {
+                if node.layer() != position.layer {
+                    return;
+                }
+                // As in PixiJS, it is drawn again if something above it is in the same layer.
+                position.is_copy = true;
+            }
+            if node.has(Flags::OWNER) {
+                self.write_group(writer, id, node, position);
+                return;
+            }
         }
-        let mut to_group = Self::world_transform(&self.nodes, owner, Some(root));
-        to_group.invert();
-        let follow = |filter: &Filter| {
-            let node = filter.follow.filter(|node| self.contains(*node))?;
-            let mut transform = Self::world_transform(&self.nodes, node, Some(root));
-            transform.prepend(&to_group);
-            Some(transform)
-        };
-        filters.iter().map(follow).collect()
+        if node.has(Flags::ENTERED | Flags::SHOWN) || self.states.is_some() {
+            self.begin(writer, id, node, position);
+        }
     }
-}
 
-struct Emitter<'a> {
-    scene: &'a Scene,
-    /// Whether everything goes into one set.
-    merge_groups: bool,
-    /// For each view that is being emitted, the children it has inserted.
-    inserted: Vec<HashSet<NodeId>>,
-    slots: Vec<(NodeId, NodeSlot)>,
-}
-
-impl Emitter<'_> {
-    fn emit_node(&mut self, writer: &mut InstructionWriter, id: NodeId) {
-        // All others were neither prepared nor validated.
-        if !self.scene.is_current(id) {
+    /// Writes a node with a render group.
+    fn write_group(
+        &mut self,
+        writer: &mut InstructionWriter,
+        id: NodeId,
+        node: &Node,
+        position: Position,
+    ) {
+        if self.states.is_some() {
+            self.begin(writer, id, node, position);
             return;
         }
-        match self.scene.nodes.get(id).and_then(|node| node.group) {
-            Some(group) if !self.merge_groups => writer.group(group),
-            _ => self.emit_content(writer, id),
+        let Some(space) = self.scene.spaces.get(node.space).filter(|space| space.active) else {
+            return;
+        };
+        if !space.inlined {
+            if let Some(group) = space.group {
+                writer.group(group);
+            }
+            return;
         }
+        let relation = self.relate(Step::Inwards, position, node.space);
+        let position = Position {
+            relation,
+            space: node.space,
+            // The instructions of a render group know nothing about the layers around it.
+            layer: None,
+            is_copy: true,
+            ..position
+        };
+        self.begin(writer, id, node, position);
     }
 
-    fn emit_content(&mut self, writer: &mut InstructionWriter, id: NodeId) {
+    /// Writes a node that is attached to a layer.
+    fn write_layered(
+        &mut self,
+        writer: &mut InstructionWriter,
+        layer: NodeId,
+        id: NodeId,
+        position: Position,
+    ) {
         let Some(node) = self.scene.nodes.get(id) else {
             return;
         };
-        let mask = node.effects.mask;
-        let mask = mask.filter(|mask| self.scene.nodes.contains_key(mask.node));
-        let has_effects =
-            mask.is_some() || node.effects.color_mask.is_some() || node.effects.has_filters();
-        let view = node.kind.view();
-        if view.is_none() && !has_effects {
-            self.emit_children(writer, node, &HashSet::new());
+        if node.has(Flags::IS_MASK) {
             return;
         }
-
-        let slot = writer.begin_node(NodeState {
-            node: id,
-            transform: node.inherited.transform,
-            tint: node.inherited.tint,
-            alpha: node.inherited.alpha,
-            blend: node.inherited.blend,
-            round_pixels: node.round_pixels,
-        });
-        self.slots.push((id, slot));
-
-        // None of these sections can fail, because a node is open and they have no key.
-        let mut open = 0;
-        if let Some(channels) = node.effects.color_mask {
-            open += u32::from(
-                writer
-                    .begin_section(SectionKind::ColorMask { channels })
-                    .is_ok(),
-            );
-        }
-        if let Some(mask) = mask {
-            open += u32::from(writer.begin_section(self.mask_section(&mask)).is_ok());
-            self.emit_node(writer, mask.node);
-            _ = writer.mask_ready();
-        }
-        if let Some(filters) = node.effects.filters.clone()
-            && node.effects.has_filters()
-        {
-            open += u32::from(
-                writer
-                    .begin_section(SectionKind::Filter { filters })
-                    .is_ok(),
-            );
-        }
-
-        self.inserted.push(HashSet::new());
-        if let Some(view) = view {
-            writer.begin_scope(slot);
-            view.emit(&mut EmitContext::new(id, slot, writer, self));
-            writer.end_node();
-        }
-        let inserted = self.inserted.pop().unwrap_or_default();
-        self.emit_children(writer, node, &inserted);
-
-        for _ in 0..open {
-            _ = writer.end_section();
-        }
-        writer.end_node();
+        let position = Position {
+            layer: Some(layer),
+            ..position
+        };
+        self.write_elsewhere(writer, id, node, position);
     }
 
-    fn emit_children(
+    fn write_mask(&mut self, writer: &mut InstructionWriter, id: NodeId, position: Position) {
+        let Some(node) = self.scene.nodes.get(id) else {
+            return;
+        };
+        // As in PixiJS, a mask that is attached to a layer is not drawn.
+        if node.has(Flags::LAYERED) {
+            return;
+        }
+        if position.masks > 0 && self.nested_copies > MAX_NESTED_COPIES {
+            self.refused.get_or_insert(id);
+            return;
+        }
+        let position = Position {
+            layer: None,
+            masks: position.masks + 1,
+            is_copy: true,
+            ..position
+        };
+        self.write_elsewhere(writer, id, node, position);
+    }
+
+    /// Writes a node with the state it has at its own place, which may be in another space.
+    fn write_elsewhere(
         &mut self,
         writer: &mut InstructionWriter,
+        id: NodeId,
         node: &Node,
-        except: &HashSet<NodeId>,
+        mut position: Position,
     ) {
-        for &child in &node.children {
-            if !except.contains(&child) && !self.is_mask(child) {
-                self.emit_node(writer, child);
+        if let Some(states) = self.states {
+            if states.contains_key(&id) {
+                self.begin(writer, id, node, position);
+            }
+            return;
+        }
+        if !self.scene.is_drawn(id) {
+            return;
+        }
+        let parent = node.parent.and_then(|parent| self.scene.nodes.get(parent));
+        // The top of a tree without a parent is the owner of its space.
+        let space = parent.map_or(node.space, |parent| parent.space);
+        if space != position.space {
+            position.relation = self.relate(Step::Across, position, space);
+            position.space = space;
+            position.is_copy = true;
+        }
+        let has_group = |space: u32| {
+            let space = self.scene.spaces.get(space);
+            space.is_some_and(|space| space.group.is_some())
+        };
+        if !node.has(Flags::OWNER) || !has_group(node.space) {
+            self.begin(writer, id, node, position);
+        } else if parent.is_some() {
+            self.write_group(writer, id, node, position);
+        } else if let Some(space) = self.scene.spaces.get(space) {
+            match space.group {
+                Some(group) if !space.inlined => writer.group(group),
+                _ => self.begin(writer, id, node, position),
             }
         }
     }
 
-    /// Masks are only drawn for the nodes that use them.
-    fn is_mask(&self, id: NodeId) -> bool {
-        let node = self.scene.nodes.get(id);
-        node.is_some_and(|node| !node.masked.is_empty())
+    /// Begins to write a node. If something has to follow, it stays open.
+    fn begin(
+        &mut self,
+        writer: &mut InstructionWriter,
+        id: NodeId,
+        node: &Node,
+        position: Position,
+    ) {
+        let open = Open {
+            node: id,
+            position,
+            stage: Stage::Children,
+            next: 0,
+            slot: None,
+            sections: 0,
+            inserted: HashSet::new(),
+        };
+        if !node.flags.intersects(Flags::VIEW | Flags::EFFECTS) {
+            if matches!(node.kind, NodeKind::RenderLayer(_)) {
+                self.open.push(Open {
+                    stage: Stage::Layer,
+                    ..open
+                });
+            } else if !node.children.is_empty() {
+                self.open.push(open);
+            }
+            return;
+        }
+
+        let state = self.state(id, node, position);
+        let slot = writer.begin_node(NodeState {
+            node: id,
+            transform: state.transform,
+            tint: state.paint.tint,
+            alpha: state.paint.alpha,
+            blend: state.paint.blend,
+            round_pixels: node.has(Flags::ROUND_PIXELS),
+        });
+        if self.states.is_some() {
+            // These instructions do not belong to the scene.
+        } else if position.is_copy {
+            self.copies.push(Copied {
+                node: id,
+                slot,
+                relation: position.relation,
+            });
+            self.nested_copies += usize::from(position.masks > 1);
+        } else {
+            node.slot.set(Some(slot));
+        }
+
+        // None of these sections can fail, because a node is open and they have no key.
+        let mut sections = 0;
+        let effects = node.effects().filter(|_| node.has(Flags::EFFECTS));
+        if let Some(effects) = effects {
+            if let Some(channels) = effects.color_mask {
+                _ = writer.begin_section(SectionKind::ColorMask { channels });
+                sections += 1;
+            }
+            let mask = effects.mask.as_ref();
+            if let Some(mask) = mask.filter(|mask| self.scene.contains(mask.node)) {
+                _ = writer.begin_section(SectionKind::Mask {
+                    method: self.scene.mask_method(mask),
+                    inverse: mask.inverse,
+                    channel: mask.channel,
+                });
+                self.open.push(Open {
+                    stage: Stage::Content,
+                    slot: Some(slot),
+                    sections: sections + 1,
+                    ..open
+                });
+                self.write_mask(writer, mask.node, position);
+                return;
+            }
+        } else if node.children.is_empty() {
+            // The most frequent case by far.
+            if let Some(view) = node.kind.view() {
+                view.emit(&mut EmitContext::new(id, slot, writer, self));
+            }
+            writer.end_node();
+            return;
+        }
+        self.open.push(Open {
+            slot: Some(slot),
+            sections,
+            ..open
+        });
+        self.write_content(writer, id, node, position);
     }
 
-    fn mask_section(&self, mask: &Mask) -> SectionKind {
-        let is_sprite = self
-            .scene
-            .nodes
-            .get(mask.node)
-            .is_some_and(|node| matches!(node.kind, NodeKind::Sprite(_)));
-        let default = if is_sprite {
-            MaskMethod::Alpha
-        } else {
-            MaskMethod::Stencil
-        };
-        SectionKind::Mask {
-            method: mask.method.unwrap_or(default),
-            inverse: mask.inverse,
-            channel: mask.channel,
+    /// Writes the filters and the view of the node that was opened last. Its children follow.
+    fn write_content(
+        &mut self,
+        writer: &mut InstructionWriter,
+        id: NodeId,
+        node: &Node,
+        position: Position,
+    ) {
+        let mut sections = 0;
+        if let Some(effects) = node.effects()
+            && let Some(filters) = &effects.filters
+            && effects.has_filters()
+        {
+            let filters = std::rc::Rc::clone(filters);
+            _ = writer.begin_section(SectionKind::Filter { filters });
+            sections = 1;
+        }
+        let slot = self.open.last().and_then(|open| open.slot);
+        let mut inserted = HashSet::new();
+        if let Some(view) = node.kind.view()
+            && let Some(slot) = slot
+        {
+            self.views.push((position, inserted));
+            // Whatever the view leaves open must not contain the children.
+            writer.begin_scope(slot);
+            view.emit(&mut EmitContext::new(id, slot, writer, self));
+            writer.end_node();
+            inserted = self.views.pop().unwrap_or((position, HashSet::new())).1;
+        }
+        if let Some(open) = self.open.last_mut() {
+            open.sections += sections;
+            open.inserted = inserted;
         }
     }
+
+    fn state(&self, id: NodeId, node: &Node, position: Position) -> State {
+        if let Some(states) = self.states {
+            return states.get(&id).copied().unwrap_or_default();
+        }
+        let relation = self.relations.get(position.relation as usize);
+        let value = relation.map(|relation| relation.value).unwrap_or_default();
+        apply(&value, position.relation, &node.state)
+    }
+
+    /// The relation after another step.
+    fn relate(&mut self, step: Step, position: Position, to: u32) -> u32 {
+        let key = (step, position.relation, position.space, to);
+        if let Some(&relation) = self.known.get(&key) {
+            return relation;
+        }
+        let mut relation = Relation {
+            step,
+            base: position.relation,
+            from: position.space,
+            to,
+            value: State::default(),
+        };
+        relation.value = self.scene.relation_value(&self.relations, &relation);
+        self.relations.push(relation);
+        let index = self.relations.len() as u32 - 1;
+        self.known.insert(key, index);
+        index
+    }
+}
+
+/// The state of a node in the instructions of another space. The first relation only knows the blend mode.
+pub(super) fn apply(relation: &State, index: u32, state: &State) -> State {
+    if index == 0 {
+        let mut state = *state;
+        state.paint.blend = state.paint.blend.or(relation.paint.blend);
+        return state;
+    }
+    relation.with(state)
 }
 
 impl ChildEmitter for Emitter<'_> {
@@ -292,17 +625,20 @@ impl ChildEmitter for Emitter<'_> {
         parent: NodeId,
         child: NodeId,
     ) -> Result<(), ContractError> {
-        if self.scene.nodes.get(child).and_then(|node| node.parent) != Some(parent) {
+        let node = self.scene.nodes.get(child);
+        let Some(node) = node.filter(|node| node.parent == Some(parent)) else {
             return Err(ContractError::NotAChild(child));
-        }
-        if let Some(inserted) = self.inserted.last_mut()
-            && !inserted.insert(child)
-        {
+        };
+        let Some((position, inserted)) = self.views.last_mut() else {
+            return Err(ContractError::NotAChild(child));
+        };
+        if !inserted.insert(child) {
             return Err(ContractError::ChildTwice(child));
         }
-        if !self.is_mask(child) {
-            self.emit_node(writer, child);
-        }
+        let position = *position;
+        let count = self.open.len();
+        self.write_child(writer, child, node, position);
+        self.finish(writer, count);
         Ok(())
     }
 }

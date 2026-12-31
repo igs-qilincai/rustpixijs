@@ -1,0 +1,284 @@
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
+
+use slotmap::SlotMap;
+
+use super::node::{Flags, Inputs, Node};
+use crate::interface::{
+    NodeId, Pending, ResourceKey, ResourceVersion, Resources, Revision, TextureId, TextureLibrary,
+    ViewInputs,
+};
+
+/// Nodes whose views have read something. Nodes that left stay on the list until it is cleaned up.
+#[derive(Default)]
+struct Users {
+    nodes: Vec<NodeId>,
+    count: usize,
+}
+
+impl Users {
+    /// Whether the list should be cleaned up.
+    fn add(&mut self, node: NodeId) -> bool {
+        self.nodes.push(node);
+        self.count += 1;
+        self.nodes.len() > 2 * self.count + 64
+    }
+
+    fn keep(&mut self, is_user: impl Fn(NodeId) -> bool) {
+        let mut seen = HashSet::new();
+        self.nodes.retain(|node| is_user(*node) && seen.insert(*node));
+        self.count = self.nodes.len();
+    }
+}
+
+struct ResourceUsers {
+    key: ResourceKey,
+    /// As of the last look for changes.
+    version: Option<ResourceVersion>,
+    users: Users,
+}
+
+/// What views see of a texture: width, height and resolution. `None` if it is gone.
+type Layout = Option<(u32, u32, f32)>;
+
+struct TextureUsers {
+    /// As of the last look for changes.
+    layout: Layout,
+    users: Users,
+}
+
+fn layout(textures: &TextureLibrary, id: TextureId) -> Layout {
+    let descriptor = textures.get(id)?.descriptor();
+    Some((descriptor.width, descriptor.height, descriptor.resolution))
+}
+
+/// Knows which views depend on which resources and textures, so that a change does not have to look at all nodes.
+pub(super) struct Dependencies {
+    resources: Vec<ResourceUsers>,
+    textures: HashMap<TextureId, TextureUsers>,
+    layouts: Revision,
+}
+
+impl Dependencies {
+    pub fn new(textures: &TextureLibrary) -> Self {
+        Self {
+            resources: Vec::new(),
+            textures: HashMap::new(),
+            layouts: textures.layout_revision(),
+        }
+    }
+
+    pub fn add_resource(
+        &mut self,
+        key: ResourceKey,
+        node: NodeId,
+        nodes: &SlotMap<NodeId, Node>,
+        resources: &Resources,
+    ) {
+        let position = self.resources.iter().position(|entry| entry.key == key);
+        let position = position.unwrap_or_else(|| {
+            self.resources.push(ResourceUsers {
+                key,
+                version: resources.version(key),
+                users: Users::default(),
+            });
+            self.resources.len() - 1
+        });
+        let users = &mut self.resources[position].users;
+        if users.add(node) {
+            users.keep(|node| {
+                let node = nodes.get(node);
+                node.is_some_and(|node| node.inputs.contain_resource(&key).contains(&true))
+            });
+        }
+    }
+
+    pub fn add_texture(
+        &mut self,
+        id: TextureId,
+        node: NodeId,
+        nodes: &SlotMap<NodeId, Node>,
+        textures: &TextureLibrary,
+    ) {
+        let entry = match self.textures.entry(id) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => entry.insert(TextureUsers {
+                layout: layout(textures, id),
+                users: Users::default(),
+            }),
+        };
+        if entry.users.add(node) {
+            entry.users.keep(|node| {
+                let node = nodes.get(node);
+                node.is_some_and(|node| node.inputs.contain_texture(id).contains(&true))
+            });
+        }
+    }
+
+    /// The inputs of a view do not count any more.
+    pub fn release(&mut self, inputs: &Inputs) {
+        inputs.for_each(
+            |key| {
+                let mut entries = self.resources.iter_mut();
+                if let Some(entry) = entries.find(|entry| entry.key == *key) {
+                    entry.users.count = entry.users.count.saturating_sub(1);
+                }
+            },
+            |id| {
+                if let Some(entry) = self.textures.get_mut(&id) {
+                    entry.users.count = entry.users.count.saturating_sub(1);
+                    if entry.users.count == 0 {
+                        self.textures.remove(&id);
+                    }
+                }
+            },
+        );
+    }
+
+    /// Finds the nodes whose views have read something that changed since the last time, and forgets textures that
+    /// are gone. The flags are those that do not hold any more.
+    pub fn collect(
+        &mut self,
+        nodes: &mut SlotMap<NodeId, Node>,
+        resources: &Resources,
+        textures: &TextureLibrary,
+        found: &mut Vec<NodeId>,
+    ) {
+        for entry in &mut self.resources {
+            let version = resources.version(entry.key);
+            if entry.version != version {
+                entry.version = version;
+                for &id in &entry.users.nodes {
+                    let node = nodes.get(id);
+                    let read = node.map(|node| node.inputs.contain_resource(&entry.key));
+                    mark(nodes, id, read, found);
+                }
+            }
+        }
+        let changed: Vec<TextureId> = match textures.pending_layouts(self.layouts) {
+            Pending::Nothing => return,
+            Pending::Parts(parts) => parts.iter().map(|(_, id)| *id).collect(),
+            Pending::Everything => self.textures.keys().copied().collect(),
+        };
+        self.layouts = textures.layout_revision();
+        for id in changed {
+            let Some(entry) = self.textures.get_mut(&id) else {
+                continue;
+            };
+            let layout = layout(textures, id);
+            if entry.layout == layout {
+                continue;
+            }
+            entry.layout = layout;
+            let is_gone = layout.is_none();
+            for &node in &entry.users.nodes {
+                let read = nodes.get(node).map(|node| node.inputs.contain_texture(id));
+                mark(nodes, node, read, found);
+                if is_gone && let Some(node) = nodes.get_mut(node) {
+                    node.inputs.forget_texture(id);
+                }
+            }
+            if is_gone {
+                self.textures.remove(&id);
+            }
+        }
+    }
+
+    /// The names of resources that changed since the last look.
+    pub fn late_resources<'a>(
+        &'a self,
+        resources: &'a Resources,
+    ) -> impl Iterator<Item = &'static str> + 'a {
+        let entries = self.resources.iter();
+        let late = entries.filter(|entry| resources.version(entry.key) != entry.version);
+        late.map(|entry| entry.key.name())
+    }
+
+    /// Whether a view has looked at a texture that got another size since the last look, or is gone.
+    pub fn has_late_textures(&self, textures: &TextureLibrary) -> bool {
+        let is_late = |id: &TextureId| {
+            let entry = self.textures.get(id);
+            entry.is_some_and(|entry| entry.layout != layout(textures, *id))
+        };
+        match textures.pending_layouts(self.layouts) {
+            Pending::Nothing => false,
+            Pending::Parts(parts) => parts.iter().any(|(_, id)| is_late(id)),
+            Pending::Everything => self.textures.keys().any(is_late),
+        }
+    }
+
+    /// Whether there is anything to collect.
+    pub fn have_changes(&self, resources: &Resources, textures: &TextureLibrary) -> bool {
+        textures.layout_revision() != self.layouts
+            || self.late_resources(resources).next().is_some()
+    }
+}
+
+fn mark(
+    nodes: &mut SlotMap<NodeId, Node>,
+    id: NodeId,
+    read: Option<[bool; 2]>,
+    found: &mut Vec<NodeId>,
+) {
+    let Some(([prepare, validate], node)) = read.zip(nodes.get_mut(id)) else {
+        return;
+    };
+    let mut flags = Flags::empty();
+    flags.set(Flags::PREPARED, prepare);
+    flags.set(Flags::VALIDATED, validate);
+    if node.flags.intersects(flags) {
+        node.flags.remove(flags);
+        found.push(id);
+    }
+}
+
+impl Inputs {
+    /// Whether it was read in `prepare` and in `validate`.
+    fn contain_resource(&self, key: &ResourceKey) -> [bool; 2] {
+        match self {
+            Self::Many(inputs) => {
+                [&inputs.prepare, &inputs.validate].map(|inputs| inputs.resources.contains(key))
+            }
+            _ => [false; 2],
+        }
+    }
+
+    fn contain_texture(&self, id: TextureId) -> [bool; 2] {
+        match self {
+            Self::None => [false; 2],
+            Self::Texture(texture) => [*texture == id, false],
+            Self::Many(inputs) => {
+                [&inputs.prepare, &inputs.validate].map(|inputs| inputs.textures.contains(&id))
+            }
+        }
+    }
+
+    fn forget_texture(&mut self, id: TextureId) {
+        match self {
+            Self::Texture(texture) if *texture == id => *self = Self::None,
+            Self::Many(inputs) => {
+                inputs.prepare.textures.retain(|texture| *texture != id);
+                inputs.validate.textures.retain(|texture| *texture != id);
+            }
+            _ => {}
+        }
+    }
+
+    fn for_each(&self, mut resource: impl FnMut(&ResourceKey), mut texture: impl FnMut(TextureId)) {
+        match self {
+            Self::None => {}
+            Self::Texture(id) => texture(*id),
+            Self::Many(inputs) => {
+                for ViewInputs {
+                    resources,
+                    textures,
+                    ..
+                } in [&inputs.prepare, &inputs.validate]
+                {
+                    resources.iter().for_each(&mut resource);
+                    textures.iter().copied().for_each(&mut texture);
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,501 @@
+// Ported from PixiJS v8.24.0 src/scene/container/bounds/getLocalBounds.ts, getGlobalBounds.ts,
+// src/scene/container/container-mixins/getFastGlobalBoundsMixin.ts and src/rendering/mask/utils
+// (MIT, see THIRD_PARTY_NOTICES.md).
+
+use std::collections::HashMap;
+
+use super::Scene;
+use super::node::{Flags, Node};
+use crate::bounds::Bounds;
+use crate::interface::{Mask, MaskMethod, NodeId, SceneError};
+use crate::math::{Matrix, Point};
+use crate::shapes::Rectangle;
+
+/// In which coordinates bounds are measured, which decides where masks are.
+#[derive(Clone, Copy)]
+pub(super) enum Frame {
+    /// Those of a node.
+    Local(NodeId),
+    /// Those around the topmost parent.
+    Global,
+    /// Those into which `transform` leads from a node. `space` leads there from the space that contains the node.
+    Drawn {
+        node: NodeId,
+        transform: Matrix,
+        space: Matrix,
+    },
+}
+
+/// Collects the bounds of nodes with everything below them.
+pub(super) struct Measure<'a> {
+    scene: &'a Scene,
+    frame: Frame,
+    /// The bounds of masks, so that those that are used within each other are not measured again and again.
+    masks: HashMap<(NodeId, Option<NodeId>), Bounds>,
+    /// Everything that was looked at.
+    pub seen: Vec<NodeId>,
+    /// Whether the result depends on nodes that are elsewhere.
+    pub is_volatile: bool,
+}
+
+impl<'a> Measure<'a> {
+    pub fn new(scene: &'a Scene, frame: Frame) -> Self {
+        Self {
+            scene,
+            frame,
+            masks: HashMap::new(),
+            seen: Vec::new(),
+            is_volatile: false,
+        }
+    }
+
+    /// The bounds of a node, whether it is visible or not. `with_mask` includes its own mask.
+    pub fn measure(&mut self, id: NodeId, transform: Matrix, with_mask: bool) -> Bounds {
+        let mut bounds = Bounds::default();
+        self.add_content(id, transform, &mut bounds);
+        if with_mask {
+            self.apply_mask(id, &mut bounds);
+        }
+        bounds
+    }
+
+    fn is_measured(&self, node: &Node) -> bool {
+        // Masks only count for those who use them.
+        !node.has(Flags::IS_MASK)
+            && match self.frame {
+                Frame::Drawn { .. } => node.is_displayed(),
+                _ => node.is_visible(),
+            }
+    }
+
+    fn add_content(&mut self, id: NodeId, transform: Matrix, bounds: &mut Bounds) {
+        let scene = self.scene;
+        let mut stack = vec![(id, transform)];
+        while let Some((id, transform)) = stack.pop() {
+            let Some(node) = scene.nodes.get(id) else {
+                continue;
+            };
+            self.seen.push(id);
+            let area = node.extras.as_ref().and_then(|extras| extras.bounds_area);
+            if let Some(area) = area {
+                bounds.add_rect(&area, Some(&transform));
+                continue;
+            }
+            if let Some(view) = node.kind.view() {
+                let own = view.bounds();
+                if !own.is_empty() {
+                    bounds.add_bounds(&own, Some(&transform));
+                }
+            }
+            for &child in node.children.entries() {
+                let Some(node) = scene.nodes.get(child) else {
+                    continue;
+                };
+                if !self.is_measured(node) {
+                    continue;
+                }
+                let mut transform = transform;
+                transform.append(&node.placed_transform());
+                if node.has(Flags::MASKED) {
+                    let masked = self.measure(child, transform, true);
+                    if !masked.is_empty() {
+                        bounds.add_bounds(&masked, Some(&Matrix::IDENTITY));
+                    }
+                } else if node.children.is_empty()
+                    && node.extras.is_none()
+                    && let Some(view) = node.kind.view()
+                {
+                    self.seen.push(child);
+                    let own = view.bounds();
+                    if !own.is_empty() {
+                        bounds.add_bounds(&own, Some(&transform));
+                    }
+                } else {
+                    stack.push((child, transform));
+                }
+            }
+        }
+    }
+
+    /// Reduces the bounds of a node to those of its mask.
+    fn apply_mask(&mut self, id: NodeId, bounds: &mut Bounds) {
+        let Some(mask) = self.scene.mask(id) else {
+            return;
+        };
+        let is_local = matches!(self.frame, Frame::Local(_));
+        let is_alpha = self.scene.mask_method(&mask) == MaskMethod::Alpha;
+        if mask.inverse && is_alpha && !is_local {
+            return;
+        }
+        if let Some(mask) = self.mask_bounds(id, &mask) {
+            bounds.add_bounds_mask(&mask);
+        }
+    }
+
+    /// The bounds of the mask that a node uses.
+    fn mask_bounds(&mut self, user: NodeId, mask: &Mask) -> Option<Bounds> {
+        let node = self.scene.nodes.get(mask.node)?;
+        // Without a parent, it is where its user is.
+        let around = match self.frame {
+            Frame::Drawn { .. } if node.parent.is_none() => self.scene.group_owner(user),
+            _ => None,
+        };
+        let key = (mask.node, around);
+        if let Some(bounds) = self.masks.get(&key) {
+            return Some(bounds.clone());
+        }
+        let is_visible = match self.frame {
+            Frame::Local(_) => true,
+            Frame::Global => node.is_visible(),
+            Frame::Drawn { .. } => self.scene.is_drawn(mask.node),
+        };
+        let transform = self.mask_transform(mask.node, node, around);
+        let mut bounds = if !is_visible {
+            Bounds::default()
+        } else if let Frame::Local(_) = self.frame {
+            // As in PixiJS, masks within it are relative to it.
+            let mut inner = Measure::new(self.scene, Frame::Local(mask.node));
+            let bounds = inner.measure(mask.node, transform, true);
+            self.seen.append(&mut inner.seen);
+            self.is_volatile |= inner.is_volatile;
+            bounds
+        } else {
+            self.measure(mask.node, transform, true)
+        };
+        if !bounds.is_valid() {
+            bounds.set(0.0, 0.0, 0.0, 0.0);
+        }
+        self.masks.insert(key, bounds.clone());
+        Some(bounds)
+    }
+
+    fn mask_transform(&mut self, id: NodeId, node: &Node, around: Option<NodeId>) -> Matrix {
+        let scene = self.scene;
+        match self.frame {
+            Frame::Local(root) => {
+                let (transform, is_inside) = scene.transform_within(id, root);
+                self.is_volatile |= !is_inside;
+                transform
+            }
+            Frame::Global => scene.chain_transform(id, None),
+            Frame::Drawn {
+                node: root,
+                transform,
+                space,
+            } => {
+                let (inner, is_inside) = scene.transform_within(id, root);
+                let mut result = transform;
+                if is_inside {
+                    result.append(&inner);
+                    return result;
+                }
+                self.is_volatile = true;
+                if node.parent.is_none() {
+                    // In the coordinates of the space of its user.
+                    result = match around {
+                        Some(owner) if owner != root && scene.is_inside(owner, root) => {
+                            result.append(&scene.transform_within(owner, root).0);
+                            result
+                        }
+                        _ => space,
+                    };
+                    result.append(&node.local);
+                } else {
+                    let mut to_root = scene.chain_transform(root, None);
+                    to_root.invert();
+                    result.append(&to_root);
+                    result.append(&inner);
+                }
+                result
+            }
+        }
+    }
+}
+
+impl Scene {
+    /// The transform of a node relative to another one, and whether it is somewhere below that. If not, the
+    /// transform is the global one, as in PixiJS.
+    fn transform_within(&self, node: NodeId, root: NodeId) -> (Matrix, bool) {
+        let mut transform = Matrix::IDENTITY;
+        let mut next = Some(node);
+        while let Some(id) = next
+            && let Some(node) = self.nodes.get(id)
+        {
+            if id == root {
+                return (transform, true);
+            }
+            transform.prepend(&node.placed_transform());
+            next = node.parent;
+        }
+        (transform, false)
+    }
+
+    /// The closest node with a render group that is or contains a node.
+    fn group_owner(&self, node: NodeId) -> Option<NodeId> {
+        let has_group = |id: &NodeId| self.render_group(*id).is_some();
+        std::iter::successors(Some(node), |node| self.parent(*node)).find(has_group)
+    }
+
+    /// Bounds of a node with everything below it, in its local coordinates. Empty if there is nothing.
+    ///
+    /// Views that changed are prepared before. What they report is part of the next
+    /// [`FrameReport`](crate::interface::FrameReport).
+    pub fn local_bounds(&mut self, node: NodeId) -> Result<Bounds, SceneError> {
+        self.prepare_query(node)?;
+        let entry = self.node(node)?;
+        if entry.has(Flags::MEASURED | Flags::HAS_BOUNDS)
+            && let Some(extras) = &entry.extras
+        {
+            return Ok(extras.local_bounds.clone());
+        }
+        let mut measure = Measure::new(self, Frame::Local(node));
+        let mut bounds = measure.measure(node, Matrix::IDENTITY, true);
+        let Measure {
+            seen, is_volatile, ..
+        } = measure;
+        if !bounds.is_valid() {
+            bounds = Bounds::default();
+        }
+        self.remember_seen(&seen);
+        if !is_volatile {
+            let entry = self.node_mut(node)?;
+            entry.extras_mut().local_bounds = bounds.clone();
+            entry.flags.insert(Flags::HAS_BOUNDS);
+        }
+        Ok(bounds)
+    }
+
+    /// Bounds of a node with everything below it, in the coordinates around its topmost parent. Empty if it is
+    /// not visible.
+    pub fn global_bounds(&mut self, node: NodeId) -> Result<Bounds, SceneError> {
+        self.prepare_query(node)?;
+        let entry = self.node(node)?;
+        if !entry.is_visible() || entry.has(Flags::IS_MASK) {
+            return Ok(Bounds::default());
+        }
+        let transform = self.chain_transform(node, None);
+        let mut measure = Measure::new(self, Frame::Global);
+        let bounds = measure.measure(node, transform, true);
+        Ok(if bounds.is_valid() {
+            bounds
+        } else {
+            Bounds::default()
+        })
+    }
+
+    /// Bounds of a node in the coordinates around the root of the last frame, as they were in that frame. Faster than
+    /// [`Scene::global_bounds`], and larger if a render group is rotated. Nodes that were not shown do not count.
+    ///
+    /// `with_layers` counts nodes in layers where they are drawn instead of where their parent is.
+    pub fn fast_global_bounds(
+        &self,
+        node: NodeId,
+        with_layers: bool,
+    ) -> Result<Bounds, SceneError> {
+        let entry = self.node(node)?;
+        let mut bounds = Bounds::default();
+        self.add_fast_bounds(node, with_layers, entry.layer(), &mut bounds);
+        if !bounds.is_valid() {
+            return Ok(Bounds::default());
+        }
+        bounds.apply_matrix(&self.chain(entry.space).0);
+        Ok(bounds)
+    }
+
+    fn add_fast_bounds(
+        &self,
+        id: NodeId,
+        with_layers: bool,
+        layer: Option<NodeId>,
+        bounds: &mut Bounds,
+    ) {
+        let Some(node) = self.nodes.get(id) else {
+            return;
+        };
+        if let crate::interface::NodeKind::RenderLayer(render_layer) = &node.kind {
+            if with_layers {
+                for &child in render_layer.children() {
+                    self.add_fast_bounds(child, true, Some(id), bounds);
+                }
+            }
+            return;
+        }
+        if with_layers && node.layer().is_some() && node.layer() != layer {
+            return;
+        }
+        let is_known = node.has(Flags::ENTERED | Flags::SHOWN) || node.has(Flags::OWNER);
+        if !is_known || !node.is_displayed() || node.has(Flags::IS_MASK) {
+            return;
+        }
+        let space = self.spaces.get(node.space);
+        let group = space.filter(|space| space.owner == id && space.group.is_some());
+        let mask = self.mask(id);
+        let mut own = Bounds::default();
+        let is_separate = group.is_some() || node.has(Flags::EFFECTS);
+        let area = node.extras.as_ref().and_then(|extras| extras.bounds_area);
+        if let Some(area) = area {
+            // As in PixiJS, this counts the render group twice.
+            let mut transform = self.chain(node.space).0;
+            transform.append(&node.state.transform);
+            bounds.add_rect(&area, Some(&transform));
+        } else {
+            let target = if is_separate { &mut own } else { &mut *bounds };
+            if let Some(view) = node.kind.view() {
+                let view = view.bounds();
+                if !view.is_empty() {
+                    target.add_bounds(&view, Some(&node.state.transform));
+                }
+            }
+            for &child in node.children.entries() {
+                self.add_fast_bounds(child, with_layers, layer, target);
+            }
+        }
+        if node.has(Flags::EFFECTS) {
+            if let Some(mask) = mask
+                && !(mask.inverse && self.mask_method(&mask) == MaskMethod::Alpha)
+            {
+                let world = self.chain(node.space).0;
+                own.apply_matrix(&world);
+                let mut measure = Measure::new(self, Frame::Global);
+                if let Some(mask) = measure.mask_bounds(id, &mask) {
+                    own.add_bounds_mask(&mask);
+                }
+                let mut inverse = world;
+                inverse.invert();
+                own.apply_matrix(&inverse);
+            }
+            // As in PixiJS, this leaves out the transform of a render group with effects.
+            if own.is_valid() {
+                bounds.add_bounds(&own, None);
+            }
+        } else if let Some(space) = group
+            && own.is_valid()
+        {
+            let transform = if space.parent.is_some() {
+                space.outer.transform
+            } else {
+                Matrix::IDENTITY
+            };
+            bounds.add_bounds(&own, Some(&transform));
+        }
+    }
+
+    /// Whether the view of a node contains a point in local coordinates. Views that changed are prepared
+    /// before, as for [`Scene::local_bounds`].
+    pub fn view_contains(&mut self, node: NodeId, point: Point) -> Result<bool, SceneError> {
+        self.prepare_query(node)?;
+        let view = self.node(node)?.kind.view();
+        Ok(view.is_some_and(|view| view.contains_point(point)))
+    }
+
+    /// Prepares what the bounds of a node depend on.
+    pub(super) fn prepare_query(&mut self, node: NodeId) -> Result<(), SceneError> {
+        self.node(node)?;
+        let mut report = std::mem::take(&mut self.pending);
+        self.collect_changes();
+        self.prepare_parents(node, None, &mut report);
+        self.prepare_below(node, &mut report);
+        self.pending = report;
+        Ok(())
+    }
+
+    /// Prepares the views of a node and everything below it, including the masks there.
+    fn prepare_below(&mut self, node: NodeId, report: &mut crate::interface::FrameReport) {
+        let mut seen_masks = std::collections::HashSet::new();
+        let mut stack = std::mem::take(&mut self.stack);
+        let start = stack.len();
+        stack.push(node);
+        while stack.len() > start
+            && let Some(id) = stack.pop()
+        {
+            let Some(node) = self.nodes.get(id) else {
+                continue;
+            };
+            // Everything below it was measured, so nothing there has changed.
+            if node.has(Flags::MEASURED | Flags::HAS_BOUNDS) && self.readers.is_empty() {
+                continue;
+            }
+            if node.has(Flags::VIEW) && (!node.has(Flags::PREPARED) || node.has(Flags::READER)) {
+                self.prepare_view(id, None, report);
+                // Its instructions are not up to date any more.
+                self.queue_view(id);
+                self.work = true;
+            }
+            let Some(node) = self.nodes.get(id) else {
+                continue;
+            };
+            stack.extend(node.children.entries());
+            if node.has(Flags::MASKED) {
+                let mask = self.mask(id).map(|mask| mask.node);
+                stack.extend(mask.filter(|mask| seen_masks.insert(*mask)));
+            }
+        }
+        stack.truncate(start);
+        self.stack = stack;
+    }
+
+    /// Remembers whose changes have an effect on something that was measured.
+    pub(super) fn remember_seen(&mut self, seen: &[NodeId]) {
+        for id in seen {
+            if let Some(node) = self.nodes.get_mut(*id)
+                && !node.has(Flags::MEASURED)
+            {
+                node.flags.insert(Flags::MEASURED);
+                node.flags.remove(Flags::HAS_BOUNDS);
+            }
+        }
+    }
+
+    /// The bounds of a node changed, and with them those of everything around it.
+    pub(super) fn bounds_changed(&mut self, node: Option<NodeId>) {
+        let mut waiting = Vec::new();
+        let mut next = node;
+        while let Some(id) = next.or_else(|| waiting.pop()) {
+            next = None;
+            let Some(node) = self.nodes.get_mut(id).filter(|node| node.has(Flags::MEASURED))
+            else {
+                continue;
+            };
+            node.flags.remove(Flags::MEASURED | Flags::HAS_BOUNDS);
+            if node.flags.intersects(Flags::EFFECTS | Flags::OWNER)
+                && !node.has(Flags::REMEASURE)
+            {
+                node.flags.insert(Flags::REMEASURE);
+                self.remeasured.push(id);
+            }
+            if node.has(Flags::IS_MASK) {
+                waiting.extend(node.masked());
+            }
+            next = node.parent;
+        }
+    }
+
+    /// The node moved. If it is a mask, that changes what is visible of others.
+    pub(super) fn mask_bounds_changed(&mut self, node: NodeId) {
+        let Some(entry) = self.nodes.get(node).filter(|node| node.has(Flags::IS_MASK)) else {
+            return;
+        };
+        for user in entry.masked().to_vec() {
+            self.bounds_changed(Some(user));
+        }
+    }
+
+    /// Replaces the bounds of a node and everything below it, in local coordinates.
+    pub fn set_bounds_area(
+        &mut self,
+        node: NodeId,
+        area: Option<Rectangle>,
+    ) -> Result<(), SceneError> {
+        let entry = self.node_mut(node)?;
+        if area.is_some() || entry.extras.is_some() {
+            entry.extras_mut().bounds_area = area;
+        }
+        self.work = true;
+        self.bounds_changed(Some(node));
+        Ok(())
+    }
+
+    pub fn bounds_area(&self, node: NodeId) -> Option<Rectangle> {
+        self.nodes.get(node)?.extras.as_ref()?.bounds_area
+    }
+}

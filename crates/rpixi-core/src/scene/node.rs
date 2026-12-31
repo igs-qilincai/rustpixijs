@@ -1,0 +1,341 @@
+use std::cell::Cell;
+
+use bitflags::bitflags;
+
+use super::children::Children;
+use super::layer::Layered;
+use super::lifecycle::Listeners;
+use crate::bounds::Bounds;
+use crate::interface::{
+    BlendMode, Effects, EventMode, HitArea, NodeId, NodeKind, NodeSlot, OnRender, Placement, TextureId,
+    ViewInputs,
+};
+use crate::math::{Matrix, Point};
+use crate::shapes::Rectangle;
+
+bitflags! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(super) struct Flags: u32 {
+        // What the application or the view of the parent says.
+        const VISIBLE = 1;
+        const RENDERABLE = 1 << 1;
+        const CULLED = 1 << 2;
+        const PLACED_HIDDEN = 1 << 3;
+        const ROUND_PIXELS = 1 << 4;
+        const SORTABLE = 1 << 5;
+        const SORT_DIRTY = 1 << 6;
+
+        // What a node is.
+        const VIEW = 1 << 7;
+        /// Has a space of its own.
+        const OWNER = 1 << 8;
+        const MASKED = 1 << 9;
+        const IS_MASK = 1 << 10;
+        const LAYERED = 1 << 11;
+        const EFFECTS = 1 << 12;
+        const PLACED = 1 << 13;
+        const LISTENERS = 1 << 14;
+
+        // How far the scene knows it.
+        /// Its place in a space is known. Only reliable below nodes that are shown.
+        const ENTERED = 1 << 15;
+        /// It was added below another node, so everything below it has to be looked at.
+        const NEW = 1 << 16;
+        /// Waits for its state to be computed again.
+        const DIRTY = 1 << 17;
+        /// It and everything above it within the space is shown.
+        const SHOWN = 1 << 18;
+        /// Its state is new, but not in the instructions yet.
+        const MOVED = 1 << 19;
+        const RESTRUCTURED = 1 << 20;
+        /// Its instructions are also at other places than its own.
+        const COPIED = 1 << 21;
+
+        // What its view did.
+        const PREPARED = 1 << 22;
+        const VALIDATED = 1 << 23;
+        const WRITTEN = 1 << 24;
+        /// `removed` has something to release.
+        const IN_USE = 1 << 25;
+        const QUEUED = 1 << 26;
+        /// Has read something that depends on the nodes around it.
+        const READER = 1 << 27;
+
+        /// Is part of bounds that someone remembers.
+        const MEASURED = 1 << 28;
+        /// Remembers its own local bounds.
+        const HAS_BOUNDS = 1 << 29;
+        /// Is in the list of nodes with callbacks.
+        const CALLED = 1 << 30;
+        /// The bounds of its sections or its render group have to be measured again.
+        const REMEASURE = 1 << 31;
+    }
+}
+
+/// How a node looks, apart from its place.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Paint {
+    pub alpha: f32,
+    pub tint: [u8; 3],
+    /// `Inherit` leaves it to what is around the space.
+    pub blend: BlendMode,
+}
+
+impl Default for Paint {
+    fn default() -> Self {
+        Self {
+            alpha: 1.0,
+            tint: [255; 3],
+            blend: BlendMode::Inherit,
+        }
+    }
+}
+
+impl Paint {
+    /// `self` is on the outside.
+    pub fn with(&self, inner: &Self) -> Self {
+        Self {
+            alpha: self.alpha * inner.alpha,
+            tint: multiply(self.tint, inner.tint),
+            blend: inner.blend.or(self.blend),
+        }
+    }
+}
+
+/// Multiplies like PixiJS, which drops the fraction.
+pub(super) fn multiply(a: [u8; 3], b: [u8; 3]) -> [u8; 3] {
+    if a == [255; 3] {
+        return b;
+    }
+    if b == [255; 3] {
+        return a;
+    }
+    std::array::from_fn(|i| (u16::from(a[i]) * u16::from(b[i]) / 255) as u8)
+}
+
+/// Transform and paint of a node, relative to something around it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct State {
+    pub transform: Matrix,
+    pub paint: Paint,
+}
+
+impl State {
+    /// `self` is on the outside.
+    pub fn with(&self, inner: &Self) -> Self {
+        Self {
+            transform: product(&self.transform, &inner.transform),
+            paint: self.paint.with(&inner.paint),
+        }
+    }
+}
+
+pub(super) fn product(outer: &Matrix, inner: &Matrix) -> Matrix {
+    let mut matrix = *outer;
+    matrix.append(inner);
+    matrix
+}
+
+/// What a transform is made of, for nodes that do more than move.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Parts {
+    pub position: Point,
+    pub scale: Point,
+    pub pivot: Point,
+    pub skew: Point,
+    pub origin: Point,
+    pub rotation: f32,
+}
+
+/// What the view of a node has read, for finding out when it has to run again.
+#[derive(Default)]
+pub(super) enum Inputs {
+    #[default]
+    None,
+    /// `prepare` has only looked at one texture. This is what sprites do.
+    Texture(TextureId),
+    Many(Box<ManyInputs>),
+}
+
+#[derive(Default)]
+pub(super) struct ManyInputs {
+    pub prepare: ViewInputs,
+    pub validate: ViewInputs,
+    pub prepared_with: Values,
+    pub validated_with: Values,
+}
+
+/// What a view may have read about the nodes around it.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct Values {
+    pub resolution: f32,
+    pub world_transform: Matrix,
+    pub alpha: f32,
+    pub blend: BlendMode,
+}
+
+impl Default for Values {
+    fn default() -> Self {
+        Self {
+            resolution: 1.0,
+            world_transform: Matrix::IDENTITY,
+            alpha: 1.0,
+            blend: BlendMode::Normal,
+        }
+    }
+}
+
+/// The callback of a node. It is taken out while it runs.
+#[derive(Default)]
+pub(super) enum Callback {
+    #[default]
+    None,
+    Set(OnRender),
+    Running,
+}
+
+/// What only few nodes have.
+#[derive(Default)]
+pub(super) struct Extras {
+    pub effects: Effects,
+    /// The nodes that use this one as their mask.
+    pub masked: Vec<NodeId>,
+    /// Whether the mask took part in the last frame.
+    pub mask_shown: bool,
+    pub placement: Placement,
+    pub on_render: Callback,
+    pub listeners: Listeners,
+    pub label: Option<Box<str>>,
+    pub z_index: f32,
+    pub bounds_area: Option<Rectangle>,
+    pub event_mode: EventMode,
+    pub hit_area: Option<HitArea>,
+    pub ignores_children: bool,
+    pub layer: Option<Layered>,
+    pub local_bounds: Bounds,
+}
+
+/// The first fields are those that a frame looks at for every node that changed.
+#[repr(C)]
+pub(super) struct Node {
+    pub flags: Flags,
+    /// The space that has its content.
+    pub space: u32,
+    pub parent: Option<NodeId>,
+    /// Where it probably is among the children of its parent.
+    pub index: Cell<u32>,
+    /// Where it probably is in the instructions of its space.
+    pub slot: Cell<Option<NodeSlot>>,
+    /// Distance to the owner of the space.
+    pub depth: u32,
+    /// At least the number of levels below it, through children and masks.
+    pub height: u32,
+    pub paint: Paint,
+    /// From its own coordinates to those around it, without the placement by a view.
+    pub local: Matrix,
+    /// Relative to the space. Outdated while the node is hidden.
+    pub state: State,
+
+    pub children: Children,
+    pub parts: Option<Box<Parts>>,
+    pub extras: Option<Box<Extras>>,
+    pub inputs: Inputs,
+    pub kind: NodeKind,
+}
+
+impl Node {
+    pub fn new(kind: NodeKind) -> Self {
+        let mut flags = Flags::VISIBLE | Flags::RENDERABLE;
+        flags.set(Flags::VIEW, kind.view().is_some());
+        Self {
+            flags,
+            space: 0,
+            parent: None,
+            index: Cell::new(0),
+            slot: Cell::new(None),
+            depth: 0,
+            height: 0,
+            paint: Paint::default(),
+            local: Matrix::IDENTITY,
+            state: State::default(),
+            children: Children::default(),
+            parts: None,
+            extras: None,
+            inputs: Inputs::None,
+            kind,
+        }
+    }
+
+    /// The lists of the old space do not count any more.
+    pub fn change_space(&mut self, space: u32) {
+        if self.space != space {
+            self.space = space;
+            self.flags.remove(Flags::MOVED | Flags::QUEUED);
+        }
+    }
+
+    /// The layer it was attached to.
+    pub fn layer(&self) -> Option<NodeId> {
+        Some(self.extras.as_ref()?.layer.as_ref()?.layer)
+    }
+
+    pub const fn has(&self, flags: Flags) -> bool {
+        self.flags.contains(flags)
+    }
+
+    /// Whether the node itself, its layer and the view around it want it to be drawn.
+    pub const fn is_displayed(&self) -> bool {
+        const RELEVANT: Flags = Flags::VISIBLE
+            .union(Flags::RENDERABLE)
+            .union(Flags::CULLED)
+            .union(Flags::PLACED_HIDDEN);
+        const DISPLAYED: Flags = Flags::VISIBLE.union(Flags::RENDERABLE);
+        self.flags.intersection(RELEVANT).bits() == DISPLAYED.bits()
+    }
+
+    /// Whether it counts for bounds. As in PixiJS, nodes that are culled or not renderable do.
+    pub const fn is_visible(&self) -> bool {
+        self.has(Flags::VISIBLE) && !self.has(Flags::PLACED_HIDDEN)
+    }
+
+    pub fn extras_mut(&mut self) -> &mut Extras {
+        self.extras.get_or_insert_default()
+    }
+
+    pub fn z_index(&self) -> f32 {
+        self.extras.as_ref().map_or(0.0, |extras| extras.z_index)
+    }
+
+    pub fn effects(&self) -> Option<&Effects> {
+        self.extras.as_ref().map(|extras| &extras.effects)
+    }
+
+    /// The nodes that use this one as their mask.
+    pub fn masked(&self) -> &[NodeId] {
+        self.extras.as_ref().map_or(&[], |extras| &extras.masked)
+    }
+
+    /// Including the placement by the view of the parent.
+    pub fn placed_transform(&self) -> Matrix {
+        match &self.extras {
+            Some(extras) if self.has(Flags::PLACED) => {
+                product(&extras.placement.transform, &self.local)
+            }
+            _ => self.local,
+        }
+    }
+
+    /// Relative to the parent.
+    pub fn placed_state(&self) -> State {
+        let mut paint = self.paint;
+        if self.has(Flags::PLACED)
+            && let Some(extras) = &self.extras
+        {
+            paint.alpha *= extras.placement.alpha;
+        }
+        State {
+            transform: self.placed_transform(),
+            paint,
+        }
+    }
+}

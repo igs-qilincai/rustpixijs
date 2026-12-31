@@ -95,4 +95,8 @@ pub enum FrameErrorKind {
     /// again in the next frame, until then they may show outdated content.
     #[error("the version of {0} changed in the middle of a frame")]
     LateVersion(&'static str),
+    /// An `onRender` callback called `Scene::update`. The call changed nothing, and the frame that the
+    /// callback belongs to goes on.
+    #[error("an onRender callback cannot update the scene")]
+    UpdateInCallback,
 }
