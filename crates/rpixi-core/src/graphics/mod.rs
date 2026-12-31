@@ -1,22 +1,26 @@
+// Ported from PixiJS v8.24.0 src/scene/graphics/shared/Graphics.ts and src/scene/graphics-smooth/shared/SmoothGraphics.ts
+// (MIT, see THIRD_PARTY_NOTICES.md).
+
 //! Vector graphics.
 
-use crate::bounds::Bounds;
-use crate::interface::{EmitContext, Structure, UpdateContext, ValidateContext, View};
+mod affine;
+mod build;
+mod context;
+mod gradient;
+mod path;
+mod style;
+mod svg;
+#[cfg(test)]
+mod tests;
+mod view;
 
-/// Draws shapes. It is still empty.
-#[derive(Debug, Default)]
-pub struct Graphics {}
-
-impl View for Graphics {
-    fn bounds(&self) -> Bounds {
-        Bounds::default()
-    }
-
-    fn validate(&mut self, _ctx: &mut ValidateContext<'_>) -> Structure {
-        Structure::Unchanged
-    }
-
-    fn emit(&self, _ctx: &mut EmitContext<'_>) {}
-
-    fn update(&self, _ctx: &mut UpdateContext<'_>) {}
-}
+pub use build::{PathGeometry, build_geometry_from_path};
+pub use context::{GraphicsContext, GraphicsInstruction, TextureInstruction};
+pub use gradient::{GradientTextures, gradient_matrix};
+pub use path::{
+    GraphicsPath, PathInstruction, RoundedPoint, default_bezier_smoothness,
+    set_default_bezier_smoothness,
+};
+pub use style::{FillInput, StrokeInput};
+pub use svg::{SvgDocument, SvgError};
+pub use view::{Graphics, SmoothGraphics};
