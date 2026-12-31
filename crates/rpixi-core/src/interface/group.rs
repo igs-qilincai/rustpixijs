@@ -93,6 +93,10 @@ impl RenderGroups {
         self.0.iter()
     }
 
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = (RenderGroupId, &mut RenderGroup)> {
+        self.0.iter_mut()
+    }
+
     pub fn len(&self) -> usize {
         self.0.len()
     }

@@ -282,6 +282,9 @@ pub struct Section {
     pub bounds: Bounds,
     /// Box around the mask in the coordinates of the render group, for alpha masks and scissors.
     pub mask_bounds: Bounds,
+    /// For each filter the transform from the local coordinates of the node in [`Filter::follow`] to the
+    /// coordinates of the render group. `None` if there is no such node. Empty if no filter follows one.
+    pub followed: Vec<Option<Matrix>>,
 }
 
 /// One step of drawing a render group. Steps are executed in order.

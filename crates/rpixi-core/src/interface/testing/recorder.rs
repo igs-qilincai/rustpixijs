@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::fmt::Debug;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -48,6 +49,7 @@ pub enum Step {
         kind: SectionKind,
         bounds: Bounds,
         mask_bounds: Bounds,
+        followed: Vec<Option<Matrix>>,
     },
     MaskReady,
     /// `alpha` is that of the node, including the render group. Isolated sections are drawn with it.
@@ -191,8 +193,8 @@ impl Mirror {
 
     fn is_complete(&self, set: &InstructionSet) -> bool {
         let payloads = read_payloads(set);
-        self.elements == read_elements(set)
-            && self.nodes == set.nodes()
+        same(&self.elements[..], &read_elements(set))
+            && same(&self.nodes[..], set.nodes())
             && self.sections.len() == set.sections().len()
             && self.sections.iter().zip(set.sections()).all(same_section)
             && self.payloads.len() == payloads.len()
@@ -209,19 +211,27 @@ fn read_payloads(set: &InstructionSet) -> Vec<Payload> {
     customs.map(|custom| custom.payload.clone()).collect()
 }
 
+/// Whether two values are equal, or would be if NaN was equal to itself.
+fn same<T: Debug + PartialEq + ?Sized>(a: &T, b: &T) -> bool {
+    a == b || format!("{a:?}") == format!("{b:?}")
+}
+
 /// Only compares what can change without a new structure.
 fn same_section((a, b): (&Section, &Section)) -> bool {
     let same_kind = match (&a.kind, &b.kind) {
         (
             SectionKind::PolygonMask { points: a, .. },
             SectionKind::PolygonMask { points: b, .. },
-        ) => a == b,
+        ) => same(a, b),
         (SectionKind::Filter { filters: a }, SectionKind::Filter { filters: b }) => {
             Rc::ptr_eq(a, b)
         }
         _ => true,
     };
-    same_kind && a.bounds == b.bounds && a.mask_bounds == b.mask_bounds
+    same_kind
+        && same(&a.bounds, &b.bounds)
+        && same(&a.mask_bounds, &b.mask_bounds)
+        && same(&a.followed, &b.followed)
 }
 
 /// What the texture of a cached group was drawn with.
@@ -247,6 +257,8 @@ pub struct RecordingRenderer {
     groups: HashMap<RenderGroupId, Mirror>,
     caches: HashMap<RenderGroupId, CacheTexture>,
     textures: HashMap<TextureId, MirroredTexture>,
+    /// When it last looked for textures to free.
+    released: Option<Revision>,
     recording: Recording,
 }
 
@@ -264,6 +276,7 @@ impl Default for RecordingRenderer {
             groups: HashMap::new(),
             caches: HashMap::new(),
             textures: HashMap::new(),
+            released: None,
             recording: Recording::default(),
         }
     }
@@ -299,6 +312,10 @@ impl RecordingRenderer {
     }
 
     fn release_textures(&mut self, library: &TextureLibrary) {
+        let revision = library.release_revision();
+        if self.released.replace(revision) == Some(revision) {
+            return;
+        }
         let released = &mut self.recording.released;
         self.textures.retain(|id, texture| {
             let keep = library
@@ -468,6 +485,7 @@ impl RecordingRenderer {
                             kind: section.kind.clone(),
                             bounds: section.bounds.clone(),
                             mask_bounds: section.mask_bounds.clone(),
+                            followed: section.followed.clone(),
                         });
                     }
                 }

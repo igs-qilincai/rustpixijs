@@ -420,6 +420,8 @@ pub struct FilterPass<'a> {
     pub area: Rectangle,
     /// Size of the target of the frame in logical units, for patterns that do not move with the content.
     pub frame_size: Point,
+    /// From the local coordinates of the node in [`Filter::follow`] to those of `area`.
+    pub followed: Option<Matrix>,
     /// What is behind the content, at the same texture coordinates as the input but perhaps with another
     /// resolution. Only there if [`Filter::blend_required`].
     pub backdrop: Option<&'a wgpu::TextureView>,
@@ -1026,6 +1028,7 @@ fn mixed(in: Varying) -> @location(0) vec4f {
             input_area: [0, 0, 4, 4],
             area,
             frame_size: Point::new(4.0, 2.0),
+            followed: None,
             backdrop: Some(&backdrop.view),
             output: &output,
             target: TargetInfo {

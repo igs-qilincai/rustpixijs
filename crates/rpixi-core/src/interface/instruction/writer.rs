@@ -170,7 +170,7 @@ impl InstructionWriter {
             listed: None,
         });
         match set.instructions.last_mut() {
-            Some(Instruction::Elements(range)) if range.end == index => range.end += 1,
+            Some(Instruction::Elements(range)) => range.end += 1,
             _ => set
                 .instructions
                 .push(Instruction::Elements(index..index + 1)),
@@ -228,6 +228,7 @@ impl InstructionWriter {
             kind,
             bounds: Bounds::default(),
             mask_bounds: Bounds::default(),
+            followed: Vec::new(),
         });
         self.set.instructions.push(Instruction::Begin(index));
         self.open_sections.push(index);

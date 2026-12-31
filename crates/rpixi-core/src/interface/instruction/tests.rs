@@ -2,6 +2,9 @@ use super::*;
 use crate::interface::ContractError;
 use crate::interface::testing::FrameBuilder;
 
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
+
 const UVS: [[f32; 2]; 3] = [[0.0; 2]; 3];
 const POSITIONS: [[f32; 2]; 3] = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]];
 
@@ -223,10 +226,11 @@ fn every_renderer_finds_out_what_it_has_missed() {
     set.begin_frame();
     assert!(matches!(set.pending(Some(second)), PendingChanges::Nothing));
     set.update_element(slot, &triangle(0)).unwrap();
-    assert!(matches!(
-        set.pending(Some(second)),
-        PendingChanges::Changes(_)
-    ));
+    let PendingChanges::Changes(changes) = set.pending(Some(second)) else {
+        panic!("the changes are missing");
+    };
+    assert_eq!(changes.elements, [0]);
+    assert_eq!(changes.nodes, []);
     assert!(matches!(
         set.pending(Some(first)),
         PendingChanges::Everything
@@ -248,7 +252,123 @@ fn many_keys_are_checked_and_found() {
     });
     assert_eq!(errors, [ContractError::DuplicateKey(ElementKey(500))]);
     // In any order.
-    for key in (0..1000).rev().step_by(100) {
+    set.begin_frame();
+    let first = set.revision();
+    let keys = (0..1000).rev().step_by(100).chain([3, 4, 900]);
+    for key in keys.clone() {
         set.update_element(NodeSlot(0), &triangle(key)).unwrap();
+    }
+    let PendingChanges::Changes(changes) = set.pending(Some(first)) else {
+        panic!("the changes are missing");
+    };
+    assert!(
+        changes
+            .elements
+            .iter()
+            .map(|index| u64::from(*index))
+            .eq(keys)
+    );
+    let unknown = |key| Err(ContractError::UnknownKey(ElementKey(key)));
+    assert_eq!(
+        set.update_element(NodeSlot(0), &triangle(1000)),
+        unknown(1000)
+    );
+
+    // Nothing is left of the keys when the memory is used again.
+    let mut writer = InstructionWriter::new(set);
+    writer.begin_node(NodeState::new(NodeId::default()));
+    for key in 1000..1100 {
+        writer.element(&triangle(key)).unwrap();
+    }
+    let (mut set, _) = writer.finish();
+    assert_eq!(set.update_element(NodeSlot(0), &triangle(50)), unknown(50));
+    assert_eq!(set.update_element(NodeSlot(0), &triangle(1050)), Ok(()));
+}
+
+#[test]
+fn an_update_replaces_all_vertices_of_a_mesh() {
+    let (mut set, _) = write(|writer| writer.element(&triangle(0)));
+    let (positions, uvs) = (POSITIONS.map(|[x, y]| [x + 1.0, y]), [[0.5; 2]; 3]);
+    let desc = ElementDesc {
+        geometry: GeometryRef::Mesh {
+            positions: &positions,
+            uvs: &uvs,
+            indices: &[0, 1, 2],
+        },
+        ..triangle(0)
+    };
+    set.update_element(NodeSlot(0), &desc).unwrap();
+    let geometry = set.element(0).unwrap().geometry;
+    for (index, position) in positions.into_iter().enumerate() {
+        assert_eq!(geometry.vertex(index), Some((position, [0.5; 2])));
+    }
+}
+
+#[test]
+fn sections_that_stay_as_they_are_do_not_count_as_changed() {
+    let (mut set, _) = write(|writer| {
+        let blend = BlendMode::Inherit;
+        writer.begin_section(SectionKind::Isolated { blend })?;
+        writer.end_section()
+    });
+    let index = SectionIndex(0);
+    // Renderers never have to look for the blend mode of the node.
+    let kind = &set.section(index).unwrap().kind;
+    assert!(matches!(
+        kind,
+        SectionKind::Isolated {
+            blend: BlendMode::Normal
+        }
+    ));
+
+    let bounds = Bounds::new(0.0, 0.0, 1.0, 1.0);
+    let followed = vec![Some(Matrix::IDENTITY)];
+    let mut revisions = Vec::new();
+    for _ in 0..2 {
+        set.begin_frame();
+        set.set_section_bounds(index, bounds.clone(), bounds.clone());
+        revisions.push(set.revision());
+        set.begin_frame();
+        set.set_followed(index, followed.clone());
+        revisions.push(set.revision());
+    }
+    assert!(revisions[0] < revisions[1]);
+    assert_eq!(revisions[1..], [revisions[1]; 3]);
+}
+
+#[test]
+fn customs_and_sections_are_listed_once_per_frame() {
+    let (mut set, errors) = write(|writer| {
+        for key in 0..3 {
+            let pipe = PipeId("pipe");
+            writer.custom(ElementKey(key), pipe, BlendMode::Normal, Payload::new(()))?;
+            writer.begin_section(SectionKind::PolygonMask {
+                key: ElementKey(10 + key),
+                points: Vec::new(),
+            })?;
+            writer.end_section()?;
+        }
+        Ok(())
+    });
+    assert_eq!(errors, []);
+    for _ in 0..2 {
+        set.begin_frame();
+        let before = set.revision();
+        let slot = NodeSlot(0);
+        let bounds = Bounds::new(0.0, 0.0, 1.0, 1.0);
+        for _ in 0..2 {
+            for key in [2, 0] {
+                let payload = Payload::new(());
+                set.update_custom(slot, ElementKey(key), payload).unwrap();
+                let key = ElementKey(10 + key);
+                set.update_polygon(slot, key, &[Point::default()]).unwrap();
+            }
+        }
+        set.set_section_bounds(SectionIndex(0), bounds.clone(), bounds);
+        let PendingChanges::Changes(changes) = set.pending(Some(before)) else {
+            panic!("the changes are missing");
+        };
+        assert_eq!(changes.customs, [2, 0]);
+        assert_eq!(changes.sections, [SectionIndex(2), SectionIndex(0)]);
     }
 }

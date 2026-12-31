@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use super::{
     BlendMode, Custom, ElementColor, ElementDesc, ElementKey, ElementRef, GeometryRef, Instruction,
     MaterialId, NodeSlot, NodeState, Payload, Section, SectionIndex, SectionKind, TextureId,
@@ -71,7 +73,29 @@ pub(super) struct NodeItems {
     pub last: Option<u32>,
     /// Where the next search starts. Views update their items in the order in which they emitted them.
     pub cursor: Option<u32>,
+    /// Whether the items are in [`InstructionSet::index`].
+    pub indexed: bool,
     pub listed: Option<Revision>,
+}
+
+/// How many items a search looks at before it uses the index.
+const SEARCHED_ITEMS: usize = 16;
+
+/// Remembers when each entry of another list was last put on the list of changes.
+#[derive(Clone, Debug, Default)]
+struct Marks(Vec<Option<Revision>>);
+
+impl Marks {
+    fn reset(&mut self, length: usize) {
+        self.0.clear();
+        self.0.resize(length, None);
+    }
+
+    /// Whether this is the first time in `revision`.
+    fn mark(&mut self, index: usize, revision: Revision) -> bool {
+        let mark = self.0.get_mut(index);
+        mark.is_some_and(|mark| mark.replace(revision) != Some(revision))
+    }
 }
 
 /// What changed in the last frame that changed anything, without a new structure. Nothing is listed twice.
@@ -82,7 +106,7 @@ pub struct Changes {
     pub elements: Vec<u32>,
     /// Nodes with a new transform, tint or alpha. It concerns everything they emitted.
     pub nodes: Vec<NodeSlot>,
-    /// Sections with new bounds, filters or polygons.
+    /// Sections with new bounds, filters, transforms or polygons.
     pub sections: Vec<SectionIndex>,
     /// Custom instructions with a new payload.
     pub customs: Vec<u32>,
@@ -116,8 +140,12 @@ pub struct InstructionSet {
     pub(super) nodes: Vec<NodeState>,
     pub(super) items: Vec<NodeItems>,
     pub(super) keyed: Vec<Keyed>,
+    /// Positions in `keyed`, only for nodes with many items that are not updated in order.
+    index: HashMap<(NodeSlot, ElementKey), u32>,
     pub(super) customs: Vec<Custom>,
+    listed_customs: Marks,
     pub(super) sections: Vec<Section>,
+    listed_sections: Marks,
     structure: Revision,
     revision: Revision,
     changes: Changes,
@@ -138,8 +166,11 @@ impl Default for InstructionSet {
             nodes: Vec::new(),
             items: Vec::new(),
             keyed: Vec::new(),
+            index: HashMap::new(),
             customs: Vec::new(),
+            listed_customs: Marks::default(),
             sections: Vec::new(),
+            listed_sections: Marks::default(),
             structure: revision,
             revision,
             changes: Changes {
@@ -255,9 +286,7 @@ impl InstructionSet {
     pub fn pending(&self, seen: Option<Revision>) -> PendingChanges<'_> {
         match seen {
             Some(seen) if seen == self.revision => PendingChanges::Nothing,
-            Some(seen) if seen == self.changes.since && seen >= self.structure => {
-                PendingChanges::Changes(&self.changes)
-            }
+            Some(seen) if seen == self.changes.since => PendingChanges::Changes(&self.changes),
             _ => PendingChanges::Everything,
         }
     }
@@ -415,8 +444,8 @@ impl InstructionSet {
             return Err(ContractError::UnknownKey(key));
         };
         self.customs[index as usize].payload = payload;
-        self.touch();
-        if !self.changes.customs.contains(&index) {
+        let revision = self.touch();
+        if self.listed_customs.mark(index as usize, revision) {
             self.changes.customs.push(index);
         }
         Ok(())
@@ -467,9 +496,19 @@ impl InstructionSet {
         }
     }
 
+    /// Moves what the filters of a section follow, see [`Section::followed`].
+    pub fn set_followed(&mut self, index: SectionIndex, followed: Vec<Option<Matrix>>) {
+        if let Some(section) = self.sections.get_mut(index.index())
+            && section.followed != followed
+        {
+            section.followed = followed;
+            self.section_changed(index);
+        }
+    }
+
     fn section_changed(&mut self, index: SectionIndex) {
-        self.touch();
-        if !self.changes.sections.contains(&index) {
+        let revision = self.touch();
+        if self.listed_sections.mark(index.index(), revision) {
             self.changes.sections.push(index);
         }
     }
@@ -482,21 +521,36 @@ impl InstructionSet {
     }
 
     fn find(&mut self, slot: NodeSlot, key: ElementKey) -> Option<Item> {
-        let items = self.items.get_mut(slot.index())?;
+        let items = self.items.get(slot.index())?;
         let start = items.cursor.or(items.first)?;
         let mut index = start;
-        loop {
+        for _ in 0..SEARCHED_ITEMS {
             let keyed = self.keyed.get(index as usize)?;
-            let next = keyed.next.or(items.first)?;
             if keyed.key == key {
-                items.cursor = Some(next);
-                return Some(keyed.item);
+                return self.found(slot, index);
             }
-            if next == start {
+            index = keyed.next.or(items.first)?;
+            if index == start {
                 return None;
             }
-            index = next;
         }
+        if !items.indexed {
+            let mut next = items.first;
+            while let Some(index) = next {
+                let keyed = self.keyed.get(index as usize)?;
+                self.index.insert((slot, keyed.key), index);
+                next = keyed.next;
+            }
+            self.items[slot.index()].indexed = true;
+        }
+        let index = *self.index.get(&(slot, key))?;
+        self.found(slot, index)
+    }
+
+    fn found(&mut self, slot: NodeSlot, index: u32) -> Option<Item> {
+        let keyed = self.keyed.get(index as usize)?;
+        self.items.get_mut(slot.index())?.cursor = keyed.next;
+        Some(keyed.item)
     }
 
     pub(super) fn clear(&mut self) {
@@ -511,6 +565,7 @@ impl InstructionSet {
         self.nodes.clear();
         self.items.clear();
         self.keyed.clear();
+        self.index.clear();
         self.customs.clear();
         self.sections.clear();
     }
@@ -518,6 +573,8 @@ impl InstructionSet {
     pub(super) fn finish_structure(&mut self) {
         self.structure = Revision::next();
         self.revision = self.structure;
+        self.listed_customs.reset(self.customs.len());
+        self.listed_sections.reset(self.sections.len());
         self.begin_frame();
     }
 }

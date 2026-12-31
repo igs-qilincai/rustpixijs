@@ -90,6 +90,9 @@ pub struct Filter {
     pub blend_required: bool,
     /// Whether parts outside of the target are left out.
     pub clip_to_viewport: bool,
+    /// A node whose transform the program gets, such as the sprite that places a displacement map. It can be
+    /// hidden or have no parent. Everything else about it, such as its texture, belongs into the parameters.
+    pub follow: Option<NodeId>,
 }
 
 impl Filter {
@@ -103,6 +106,7 @@ impl Filter {
             antialias: FilterAntialias::Off,
             blend_required: false,
             clip_to_viewport: true,
+            follow: None,
         }
     }
 }
