@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Checks everything a push of a ref would publish against the rules in PLAN.md 6.2.
 #
-#   scripts/prepush-check.sh [ref] [published-commit]
+#   scripts/prepush-check.sh [ref]
 #
-# The ref defaults to main. Its whole history is always checked; the second argument only limits the
-# list of images to review by eye to those added since that commit.
+# The ref defaults to main, and its whole history is checked. Files that cannot be searched, such as
+# images, must be listed in scripts/prepush-allow.txt.
 # Run it from inside the repository. Exit status: 0 clean, 1 violations, 2 the check could not run.
 set -euo pipefail
 

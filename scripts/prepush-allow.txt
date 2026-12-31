@@ -1,2 +1,5 @@
-# Files over 1 MB that may be published, one per line: <blob id> <file and reason>
-# The entry covers that exact content. Get the id with: git rev-parse <ref>:<path>
+# Files that prepush-check.sh cannot vouch for: images, archives, anything else that is not text, and files
+# over 1 MB. One per line, confirmed by a reviewer who has looked at the content:
+#   <blob id> <file>: <reason>
+# An entry covers that exact content and must stay, because the file remains in the history.
+# Get the id with: git hash-object <file>

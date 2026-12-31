@@ -1,4 +1,5 @@
 // Implementation of prepush-check.sh. Reports where a rule is broken, never the text that broke it.
+import { isUtf8 } from 'node:buffer';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -14,6 +15,7 @@ process.env.GIT_NO_REPLACE_OBJECTS = '1';
 const git = (args, input) => execFileSync('git', args, { input, maxBuffer: Infinity });
 const gitText = (...args) => git(args).toString().trim();
 const lines = (text) => text.split('\n').filter((line) => line !== '');
+const r = String.raw;
 
 // ---- Text rules ----
 
@@ -23,13 +25,20 @@ const RETINA = /^\d+(?:\.\d+)?x(?:\.(?:png|jpe?g|webp|avif|gif|svg|json|fnt|ktx2
 const COPYRIGHT = /copyright|\(c\)|©/i;
 const NOTICE_FILE = /^THIRD_PARTY_NOTICES\.md$|(?:^|\/)(?:licen[cs]e|copying|notice|ofl)(?:[-_][^/.]*)?(?:\.(?:md|txt))?$/i;
 
-const HOME = new RegExp(
+// Home and per-user temporary directories. "~" is a path separator, plain, JSON-escaped or URL-encoded.
+const LOCAL_PATH = new RegExp(
     [
-        String.raw`(?:/|%2[Ff])Users(?:\\?/|%2[Ff])[\p{L}\p{N}_-]`,
+        r`~Users~[\p{L}\p{N}_-]`,
         // Not preceded by a word, so that web addresses ending in /home/... pass.
-        String.raw`(?<![\w.-])(?:/|%2[Ff])home(?:\\?/|%2[Ff])[\p{L}\p{N}_-]`,
-        String.raw`[A-Za-z]:[\\/]+Users[\\/]+[\p{L}\p{N}_-]`,
-    ].join('|'),
+        r`(?<![\w.-])~home~[\p{L}\p{N}_-]`,
+        r`[A-Za-z]:[\\/]+Users[\\/]+[\p{L}\p{N}_-]`,
+        r`~var~folders~\w`,
+        r`~private~tmp~\w`,
+        // Tools that name a directory after a path turn its separators into dashes.
+        r`(?<!\w)-Users-[\p{L}\p{N}]`,
+    ]
+        .join('|')
+        .replaceAll('~', r`(?:\\?/|%2[Ff])`),
     'gu',
 );
 
@@ -49,13 +58,19 @@ const KEYS = [
     /(?<![A-Za-z0-9])[rs]k_live_[A-Za-z0-9]{20}/g,
     /(?<![A-Za-z0-9-])sk-[\w-]{32}/g,
     /(?<![A-Za-z0-9])npm_[A-Za-z0-9]{36}/g,
+    /(?<![A-Za-z0-9])hf_[A-Za-z0-9]{30}/g,
     /(?<![A-Za-z0-9])cio[A-Za-z0-9]{32}(?![A-Za-z0-9])/g,
     /(?<![A-Za-z0-9])eyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10}/g,
     /(?:api[_-]?key|secret|token|passw(?:or)?d)["']?\s*[:=]\s*["'][A-Za-z0-9+/_=-]{20,}["']/gi,
+    // Unquoted values: with a digit after an upper-case name, otherwise with two separate numbers, which
+    // identifiers in code hardly ever have. A "=" after the value makes it a type.
+    /(?:API_?KEY|SECRET|TOKEN|PASSW(?:OR)?D)[A-Z0-9_]*\s*[:=]\s*(?=[\w+/=-]*\d)[\w+/=-]{16,}(?![\w(.:<[!]|\s*=)/g,
+    /(?:api[_-]?key|secret|token|passw(?:or)?d)\w*\s*[:=]\s*(?=[\w+/=-]*\d[A-Za-z_+/=-]+\d)[\w+/=-]{20,}(?![\w(.:<[!]|\s*=)/gi,
 ];
 
 function* emails(text, isNotice) {
-    for (const { index, 1: domain } of text.matchAll(/@((?:[\p{L}\p{N}-]+\.)+\p{L}{2,})/gu)) {
+    const host = /(?:@|%40|&#64;)((?:[\p{L}\p{N}-]+\.)+\p{L}{2,}|\d{1,3}(?:\.\d{1,3}){3})/gu;
+    for (const { index, 1: domain } of text.matchAll(host)) {
         const [local] = /[^\s@<>()[\]{}"'`,;:|\\/=]*$/.exec(text.slice(Math.max(0, index - 64), index));
         if (local === '' || RETINA.test(domain) || ALLOWED_EMAIL.test(`${local}@${domain}`)) continue;
         if (isNotice && COPYRIGHT.test(lineAround(text, index))) continue;
@@ -78,6 +93,18 @@ function decode(bytes) {
     if (!text.includes('\0')) return text;
     // Without its NULs, UTF-16 text inside a binary file becomes readable.
     return `${text.replaceAll('\0', '\n')}\n${text.replaceAll('\0', '')}`;
+}
+
+const isText = (bytes) => isUtf8(bytes) && !/[\0-\x08\x0b\x0e-\x1f\x7f]|^%PDF-/.test(bytes.toString());
+
+/** Whether author and committer both use the given mailbox. Anything unusual counts as a no. */
+function hasIdentity(commit, mailbox) {
+    const header = commit.toString('latin1').split('\n\n', 1)[0].split('\n');
+    return ['author', 'committer'].every((role) => {
+        const found = header.filter((line) => line.startsWith(`${role} `));
+        const person = /^\w+ [^<>]*<([^<>]*)> \d+ [+-]\d{4}$/.exec(found[0]);
+        return found.length === 1 && person?.[1] === mailbox;
+    });
 }
 
 // ---- File rules ----
@@ -107,8 +134,9 @@ function inspectImage(bytes, paths) {
     if (head.startsWith('\x89PNG\r\n\x1a\n')) return inspectPng(bytes);
     if (head.startsWith('\xff\xd8\xff')) return inspectJpeg(bytes);
     if (/^RIFF[^]{4}WEBP$/.test(head)) return inspectWebp(bytes);
-    // SVG is text and gets searched like any other text file.
-    if (paths.some((path) => /\.svg$/i.test(path))) return { metadata: [] };
+    // SVG is text, so its metadata gets searched with the rest.
+    const svg = /^\s*(?:<[?!][^>]*>\s*)*<svg\b/i.test(bytes.toString('utf8', 0, 4096));
+    if (svg || paths.some((path) => /\.svg$/i.test(path))) return { metadata: [] };
     const other = /\.(?:a?png|jpe?g|webp|gif|bmp|ico|tiff?|avif|hei[cf]|tga|psd|ktx2?|basis|dds)$/i;
     return paths.some((path) => other.test(path)) ? { metadata: [], unread: true } : null;
 }
@@ -220,8 +248,8 @@ function readAllowList(commit) {
         .split('\n')
         .forEach((line, index) => {
             if (/^\s*(?:#|$)/.test(line)) return;
-            const entry = /^([0-9a-f]{40,64})\s+\S/.exec(line);
-            if (!entry) throw new Error(`${ALLOW_FILE}:${index + 1}: expected "<blob id> <file and reason>"`);
+            const entry = /^([0-9a-f]{40,64})\s+\S.*:\s+\S/.exec(line);
+            if (!entry) throw new Error(`${ALLOW_FILE}:${index + 1}: expected "<blob id> <file>: <reason>"`);
             allowed.add(entry[1]);
         });
     return allowed;
@@ -255,28 +283,33 @@ function readDenylist(commonDir, emptyFile) {
     return patterns;
 }
 
-/** Hides the account name in the configured noreply mailbox and in this repository's own address, nowhere else. */
-function accountMask() {
-    const read = (...args) => spawnSync('git', args).stdout.toString().trim();
-    const own = [];
-    const mailbox = /^(?:\d+\+)?([\w-]+)@users\.noreply\.github\.com$/i.exec(read('config', 'user.email'));
-    if (mailbox) {
-        const account = RegExp.escape(mailbox[1]);
-        own.push(`(?<![\\w.%+-])(?:\\d+\\+)?${account}@users\\.noreply\\.github\\.com(?![\\w-]|\\.\\w)`);
+/** The only mailbox commits may use. */
+function readMailbox() {
+    const mailbox = spawnSync('git', ['config', 'user.email']).stdout.toString().trim();
+    if (!/^(?:\d+\+)?[\w-]+@users\.noreply\.github\.com$/i.test(mailbox)) {
+        throw new Error('git config user.email is not a GitHub noreply mailbox');
     }
-    const url = process.env.PREPUSH_REMOTE_URL ?? read('remote', 'get-url', 'origin');
+    return mailbox;
+}
+
+/** Hides the account's noreply mailbox and this repository's own address, and nothing around them. */
+function ownMask(mailbox) {
+    const account = RegExp.escape(mailbox.replace(/^\d+\+|@.*$/g, ''));
+    const own = [r`(?<![\w.%+-])(?:\d+\+)?` + account + r`@users\.noreply\.github\.com(?![\w-]|\.\w)`];
+    const url = process.env.PREPUSH_REMOTE_URL ?? spawnSync('git', ['remote', 'get-url', 'origin']).stdout.toString();
     const host = /^(?:https:\/\/(?:[^/@]*@)?|(?:ssh:\/\/)?git@)github\.com[/:]/i;
-    const name = host.test(url) && /^([\w-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(url.replace(host, ''));
+    const name = host.test(url) && /^([\w-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(url.trim().replace(host, ''));
     if (name) {
         const repo = RegExp.escape(name[1]);
-        own.push(`(?<=(?:https://|git@)github\\.com[/:])${repo}(?:\\.git)?(?![\\w-]|\\.\\w)`);
+        own.push(r`(?<![\w.%+-])(?:https://|git@)github\.com[/:]` + repo + r`(?:\.git)?(?![\w-]|\.\w)`);
     }
-    return own.length > 0 ? (text) => text.replace(new RegExp(own.join('|'), 'gi'), ' ') : (text) => text;
+    const pattern = new RegExp(own.join('|'), 'gi');
+    return (text) => text.replace(pattern, ' ');
 }
 
 // ---- Main ----
 
-function main([ref = 'refs/heads/main', published], workDir) {
+function main([ref = 'refs/heads/main'], workDir) {
     const commonDir = gitText('rev-parse', '--path-format=absolute', '--git-common-dir');
     const shallow = gitText('rev-parse', '--is-shallow-repository') !== 'false';
     if (shallow || existsSync(join(commonDir, 'info', 'grafts'))) {
@@ -287,7 +320,8 @@ function main([ref = 'refs/heads/main', published], workDir) {
     const denylist = readDenylist(commonDir, emptyFile);
     const commit = gitText('rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`);
     const allowed = readAllowList(commit);
-    const mask = accountMask();
+    const mailbox = readMailbox();
+    const mask = ownMask(mailbox);
     const { blobs, paths, commits } = listBlobs(commit);
 
     const findings = [];
@@ -296,10 +330,11 @@ function main([ref = 'refs/heads/main', published], workDir) {
     const docDir = join(workDir, 'docs');
     mkdirSync(docDir);
 
-    const scan = (doc, text, isNotice = false) => {
-        writeFileSync(join(docDir, String(docs.push(doc) - 1)), `${mask(text.normalize('NFC'))}\n`);
+    const scan = (doc, content, isNotice = false) => {
+        const text = mask(content.normalize('NFC'));
+        writeFileSync(join(docDir, String(docs.push(doc) - 1)), `${text}\n`);
         for (const index of emails(text, isNotice)) report('email address', doc, lineNumber(text, index));
-        for (const { index } of text.matchAll(HOME)) report('home directory path', doc, lineNumber(text, index));
+        for (const { index } of text.matchAll(LOCAL_PATH)) report('local path', doc, lineNumber(text, index));
         for (const key of KEYS) {
             for (const { index } of text.matchAll(key)) report('key or token', doc, lineNumber(text, index));
         }
@@ -308,32 +343,45 @@ function main([ref = 'refs/heads/main', published], workDir) {
     const names = { kind: 'path' };
     scan(names, paths.map((path) => path.replaceAll('\n', ' ')).join('\n'));
 
-    for (const [id, bytes] of readObjects(commits)) {
-        // The object ids in the header are noise.
-        scan({ kind: 'commit', id }, decode(bytes).replace(/^(?:tree|parent) [0-9a-f]{40,}$/gm, ''));
+    // A second root means that a branch from another history was merged in.
+    const roots = lines(gitText('rev-list', '--max-parents=0', commit));
+    if (roots.length > 1) {
+        for (const id of roots) report(`one of ${roots.length} root commits`, { kind: 'commit', id });
     }
 
-    const images = [];
+    for (const [id, bytes] of readObjects(commits)) {
+        const doc = { kind: 'commit', id };
+        if (!hasIdentity(bytes, mailbox)) report('author or committer is not the configured mailbox', doc);
+        // The object ids in the header are noise.
+        const text = decode(bytes).replace(/^(?:tree|parent) [0-9a-f]{40,}$/gm, '');
+        scan(doc, text);
+        // Trailers may name mailboxes on hosts that do not look like one, such as a machine name.
+        for (const [, address] of text.matchAll(/<([^<>\s]*@[^<>\s]*)>/g)) {
+            if (!ALLOWED_EMAIL.test(address)) report('email address', doc);
+        }
+    }
+
     for (const [id, bytes] of readObjects([...blobs.keys()])) {
         const blob = blobs.get(id);
         const blobPaths = [...blob.paths];
-        let searched = bytes;
+        let image = null;
         try {
-            const image = inspectImage(bytes, blobPaths);
-            if (image) {
-                images.push({ blob, unread: image.unread });
-                for (const kind of new Set(image.metadata)) report(`image metadata (${kind})`, blob);
-                searched = image.rest ?? bytes;
-            }
+            image = inspectImage(bytes, blobPaths);
+            for (const kind of new Set(image?.metadata)) report(`image metadata (${kind})`, blob);
         } catch (error) {
             if (!(error instanceof RangeError)) throw error;
-            images.push({ blob, unread: true });
             report('image that cannot be read', blob);
         }
-        const text = decode(searched);
+        const text = decode(image?.rest ?? bytes);
         scan(blob, text, blobPaths.length > 0 && blobPaths.every((path) => NOTICE_FILE.test(path)));
-        if (bytes.length > LARGE_FILE && !allowed.has(id)) report(`file over 1 MB, not in ${ALLOW_FILE}`, blob);
         if (isSpineExport(bytes, text, blobPaths)) report('Spine export', blob);
+        // What cannot be searched, or not completely, needs a person to vouch for it.
+        if (!allowed.has(id)) {
+            if (image?.unread) report(`image with unchecked metadata, not in ${ALLOW_FILE}`, blob);
+            else if (image) report(`image, not in ${ALLOW_FILE}`, blob);
+            else if (!isText(bytes)) report(`not a text file, not in ${ALLOW_FILE}`, blob);
+            if (bytes.length > LARGE_FILE) report(`file over 1 MB, not in ${ALLOW_FILE}`, blob);
+        }
     }
 
     for (const { line: entry, pattern } of denylist) {
@@ -348,7 +396,7 @@ function main([ref = 'refs/heads/main', published], workDir) {
     // A path that breaks a rule is not printed either.
     const withheld = new Set(findings.filter(({ doc }) => doc === names).map(({ line }) => paths[line - 1]));
     const describe = (doc, line) => {
-        if (doc.kind === 'commit') return `commit ${doc.id.slice(0, 10)} (metadata or message)`;
+        if (doc.kind === 'commit') return `commit ${doc.id.slice(0, 10)}`;
         if (doc.kind === 'path') {
             const id = [...blobs.values()].find((blob) => blob.paths.has(paths[line - 1]))?.id;
             return `file name of ${id ? `blob ${id.slice(0, 10)}` : 'a submodule'}`;
@@ -359,17 +407,7 @@ function main([ref = 'refs/heads/main', published], workDir) {
     };
 
     const total = `${commits.length} commits, ${blobs.size} files and ${paths.length} paths`;
-    console.log(`Checked ${total} of ${commit.slice(0, 10)}.`);
-
-    const old = published ? gitText('rev-list', '--objects', '--no-object-names', published) : '';
-    const oldIds = new Set(lines(old));
-    const review = images.filter(({ blob }) => !oldIds.has(blob.id));
-    if (review.length > 0) {
-        console.log('\nLook at these images for text that must not be published:');
-        for (const { blob, unread } of review) {
-            console.log(`  ${describe(blob)}${unread ? ' - metadata not checked' : ''}`);
-        }
-    }
+    console.log(`Checked ${total} of ${commit.slice(0, 10)}, root ${roots[0].slice(0, 10)}.`);
 
     const failures = new Set(findings.map(({ rule, doc, line }) => `  ${rule}: ${describe(doc, line)}`));
     if (failures.size === 0) {
