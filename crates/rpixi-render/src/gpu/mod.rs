@@ -3,10 +3,12 @@
 #[cfg(all(target_arch = "wasm32", feature = "webgl"))]
 mod webgl;
 
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 use std::ops::Deref;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::task::{Context, Poll, Waker};
 
 use rpixi_core::interface::{Backend, RenderError, RendererInfo};
 
@@ -76,12 +78,32 @@ struct Errors {
 #[derive(Debug, Default)]
 struct Condition {
     errors: Mutex<Errors>,
+    /// How many errors there were, including those in error scopes.
+    failures: AtomicU32,
     lost: Mutex<Option<String>>,
 }
 
 impl Condition {
     fn lose(&self, reason: impl FnOnce() -> String) {
         lock(&self.lost).get_or_insert_with(reason);
+    }
+
+    fn fail(&self) {
+        self.failures.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Whether the GPU accepted some commands, which browsers only tell later.
+#[derive(Clone)]
+pub(crate) struct Outcome(Rc<OnceCell<Option<wgpu::Error>>>);
+
+impl Outcome {
+    pub fn get(&self) -> Poll<Result<(), RenderError>> {
+        match self.0.get() {
+            Some(None) => Poll::Ready(Ok(())),
+            Some(Some(error)) => Poll::Ready(Err(RenderError::Gpu(error.to_string()))),
+            None => Poll::Pending,
+        }
     }
 }
 
@@ -372,6 +394,42 @@ impl Gpu {
         Ok(configuration)
     }
 
+    /// Changes with every error. Whoever relies on earlier commands has to submit them again then.
+    pub(crate) fn failures(&self) -> u32 {
+        self.0.condition.failures.load(Ordering::Relaxed)
+    }
+
+    /// Ends an error scope. An error in it counts even if nobody asks for the outcome.
+    pub(crate) fn end_scope(&self, scope: wgpu::ErrorScopeGuard) -> Outcome {
+        let outcome = Rc::new(OnceCell::new());
+        let settle = {
+            let (outcome, condition) = (Rc::clone(&outcome), Arc::clone(&self.0.condition));
+            move |error: Option<wgpu::Error>| {
+                if error.is_some() {
+                    condition.fail();
+                }
+                _ = outcome.set(error);
+            }
+        };
+        let mut context = Context::from_waker(Waker::noop());
+        // Everywhere else, the answer is there at once.
+        #[cfg(target_arch = "wasm32")]
+        {
+            let mut answer = Box::pin(scope.pop());
+            match answer.as_mut().poll(&mut context) {
+                Poll::Ready(error) => settle(error),
+                Poll::Pending => {
+                    wasm_bindgen_futures::spawn_local(async move { settle(answer.await) });
+                }
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Poll::Ready(error) = std::pin::pin!(scope.pop()).poll(&mut context) {
+            settle(error);
+        }
+        Outcome(outcome)
+    }
+
     fn error_count(&self) -> usize {
         let errors = lock(&self.0.condition.errors);
         errors.messages.len() + errors.omitted
@@ -509,6 +567,7 @@ async fn request_device(
     device.on_uncaptured_error(Arc::new({
         let condition = Arc::clone(&condition);
         move |error: wgpu::Error| {
+            condition.fail();
             let mut errors = lock(&condition.errors);
             if errors.messages.len() < KEPT_ERRORS {
                 log::error!("{error}");

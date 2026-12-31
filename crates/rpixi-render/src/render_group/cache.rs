@@ -161,9 +161,9 @@ impl Caches {
         });
     }
 
-    /// Lets every group of the scene be drawn again, for example because the call failed that should have drawn them.
+    /// Lets every group be drawn again, for example because the call failed that should have drawn them.
     pub fn forget(&mut self, resources: &mut GpuResources) {
-        for (_, cache) in self.0.drain() {
+        for (_, cache) in self.0.all().flat_map(IdMap::drain) {
             if let Some(texture) = cache.texture {
                 resources.release_texture(texture.handle);
             }

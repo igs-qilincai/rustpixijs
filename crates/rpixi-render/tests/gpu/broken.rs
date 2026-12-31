@@ -5,8 +5,9 @@ use std::rc::Rc;
 
 use rpixi_core::bounds::Bounds;
 use rpixi_core::interface::{
-    CacheOptions, ElementDesc, Filter, FilterProgram, GeometryRef, Payload, PipeId, RenderFrame,
-    RenderGroup, RenderOptions, Renderer, SamplerStyle, SectionKind, TextureDescriptor,
+    BlendMode, CacheOptions, ElementDesc, ElementKey, Filter, FilterProgram, GeometryRef, Payload,
+    PipeId, RenderFrame, RenderGroup, RenderOptions, Renderer, SamplerStyle, SectionKind,
+    TextureDescriptor,
 };
 use rpixi_core::math::Matrix;
 use rpixi_core::shapes::Rectangle;
@@ -245,7 +246,114 @@ async fn odd_calls_do_no_harm(backend: Backends) {
     }
 }
 
+/// Lets browsers report what was wrong with the last frame.
+async fn wait_for_errors() {
+    #[cfg(target_arch = "wasm32")]
+    crate::browser::sleep(50).await;
+}
+
+/// The GPU rejects all commands of a frame if a shader does not compile, and browsers only say so later. Until then, the
+/// renderer believes that it drew the cached group and made the mipmaps.
+async fn one_broken_frame_does_not_spoil_the_next(backend: Backends) {
+    let broken = PLAIN.replace("return color *", "return colour *");
+    let mismatched = PLAIN.replace("@location(1) aShift: vec2f", "@location(1) aShift: vec3f");
+    for (wgsl, is_captured) in [
+        (&broken, true),
+        (&broken, false),
+        (&mismatched, true),
+        (&mismatched, false),
+    ] {
+        let mut stage = stage(backend).await;
+        let nodes = [(); 2].map(|()| stage.builder.node());
+        let descriptor = TextureDescriptor {
+            mip_level_count: 3,
+            generate_mipmaps: true,
+            ..TextureDescriptor::new(4, 4)
+        };
+        let library = &mut stage.builder.textures;
+        let picture = library.create(descriptor, RED.repeat(16)).unwrap();
+        let id = library.create_target(TextureDescriptor::new(5, 1)).unwrap();
+        let cached = stage.builder.groups.insert(RenderGroup {
+            bounds: Bounds::new(0.0, 0.0, 1.0, 1.0),
+            transform: Matrix::new(1.0, 0.0, 0.0, 1.0, 1.0, 0.0),
+            cache: Some(CacheOptions::default()),
+            ..RenderGroup::default()
+        });
+        let unit = [0.0, 0.0, 1.0, 1.0];
+        stage.write_group(cached, |writer| {
+            draw(writer, nodes[0], &[colored(0, unit, OPAQUE_GREEN)])
+        });
+        let write = |stage: &mut Stage, wgsl: &str| {
+            let mesh = flat(&source(wgsl), unit, 0.0, &[0.0, 0.0], OPAQUE_RED);
+            stage.write(|writer| {
+                writer.begin_node(nodes[1]);
+                writer.custom(ElementKey(0), ID, BlendMode::Normal, Payload::new(mesh))?;
+                writer.group(cached);
+                writer.element(&sprite(1, [2.0, 0.0, 1.0, 1.0], picture))?;
+                writer.element(&colored(2, [3.0, 0.0, 1.0, 1.0], [0.0, 0.0, 1.0, 1.0]))
+            });
+        };
+        write(&mut stage, wgsl);
+        if is_captured {
+            let mut frame = stage.builder.frame();
+            let shown = stage.renderer.capture(&mut frame, &image(5, 1)).await;
+            assert!(shown.is_err());
+        } else {
+            let first = stage.render_to(id, None, None);
+            wait_for_errors().await;
+            let second = stage.render_to(id, None, None);
+            assert!(first.is_err() || second.is_err());
+            wait_for_errors().await;
+        }
+        write(&mut stage, PLAIN);
+        // Reports what is left of the errors.
+        _ = stage.render_to(id, Some([0.0; 4]), None);
+        assert_eq!(rows(&stage.capture(5, 1).await), ["RGRB."]);
+        assert_eq!(rows(&stage.read(id).await), ["RGRB."]);
+    }
+}
+
+/// So many elements that the changed ones are copied into the buffer, which the GPU could reject together with the frame.
+async fn changes_survive_a_broken_frame(backend: Backends) {
+    let mut stage = stage(backend).await;
+    let unit = [0.0, 0.0, 1.0, 1.0];
+    let mesh = |wgsl: &str| Payload::new(flat(&source(wgsl), unit, 0.0, &[0.0, 0.0], OPAQUE_RED));
+    let node = stage.builder.node();
+    let elements: Vec<_> = (0..3000)
+        .map(|key| colored(key, [(key % 4) as f32, 1.0, 1.0, 1.0], OPAQUE_GREEN))
+        .collect();
+    let custom = ElementKey(10_000);
+    stage.write(|writer| {
+        writer.begin_node(node);
+        writer.custom(custom, ID, BlendMode::Normal, mesh(PLAIN))?;
+        elements
+            .iter()
+            .try_for_each(|element| writer.element(element))
+    });
+    assert_eq!(rows(&stage.capture(4, 2).await), ["R...", "GGGG"]);
+
+    let set = &mut stage.root().instructions;
+    set.begin_frame();
+    let slot = set.element(0).unwrap().slot;
+    for key in [1, 700, 1400, 2100, 2997] {
+        let blue = colored(key, [1.0, 1.0, 1.0, 1.0], [0.0, 0.0, 1.0, 1.0]);
+        set.update_element(slot, &blue).unwrap();
+    }
+    let broken = mesh(&PLAIN.replace("return color *", "return colour *"));
+    set.update_custom(slot, custom, broken).unwrap();
+    let mut frame = stage.builder.frame();
+    let shown = stage.renderer.capture(&mut frame, &image(4, 2)).await;
+    assert!(shown.is_err());
+
+    let set = &mut stage.root().instructions;
+    set.begin_frame();
+    set.update_custom(slot, custom, mesh(PLAIN)).unwrap();
+    assert_eq!(rows(&stage.capture(4, 2).await), ["R...", "GBGG"]);
+}
+
 on_all_backends!(
+    one_broken_frame_does_not_spoil_the_next,
+    changes_survive_a_broken_frame,
     odd_numbers_do_no_harm,
     odd_areas_do_no_harm,
     odd_groups_do_no_harm,

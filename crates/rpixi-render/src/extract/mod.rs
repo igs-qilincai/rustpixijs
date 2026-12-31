@@ -1,7 +1,7 @@
 //! Reading pixels back from the GPU.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::future::poll_fn;
-use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::Poll;
@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use rpixi_core::interface::{CapturedImage, RenderError};
 
-use crate::gpu::Gpu;
+use crate::gpu::{Gpu, Outcome};
 use crate::registry::{Clock, GpuResources, Handle};
 
 pub use encode::{EncodeError, encode_png, png_data_url};
@@ -55,11 +55,7 @@ pub(crate) struct Readback {
     stride: u32,
     swap_red_blue: bool,
     premultiplied: bool,
-    failure: Option<Failure>,
 }
-
-/// Tells later whether the GPU rejected something.
-pub(crate) type Failure = Pin<Box<dyn Future<Output = Option<wgpu::Error>>>>;
 
 /// Fails for formats that are no 8-bit colors.
 pub(crate) fn check_format(format: wgpu::TextureFormat) -> Result<(), RenderError> {
@@ -130,21 +126,14 @@ impl Readback {
                 wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
             ),
             premultiplied,
-            failure: None,
         })
     }
 
-    /// Lets the pixels fail together with the commands that make them. Browsers only report it later, and there would
-    /// just be an empty image.
-    #[must_use]
-    pub fn unless(mut self, failure: Failure) -> Self {
-        self.failure = Some(failure);
-        self
-    }
-
-    /// Asks for the pixels. The commands have to be submitted before.
+    /// Asks for the pixels. The commands have to be submitted before. If their outcome is an error, there would only be
+    /// an empty image.
     pub fn start(
         self,
+        outcome: Outcome,
         timeout: Duration,
         clock: Rc<dyn Clock>,
     ) -> impl Future<Output = Result<CapturedImage, RenderError>> {
@@ -153,12 +142,13 @@ impl Readback {
             let result = Arc::clone(&result);
             move |mapped| *result.lock().unwrap_or_else(PoisonError::into_inner) = Some(mapped)
         });
-        self.finish(result, timeout, clock)
+        self.finish(result, outcome, timeout, clock)
     }
 
     async fn finish(
-        mut self,
+        self,
         result: MapResult,
+        outcome: Outcome,
         timeout: Duration,
         clock: Rc<dyn Clock>,
     ) -> Result<CapturedImage, RenderError> {
@@ -171,21 +161,16 @@ impl Readback {
             let mapped = result.lock().unwrap_or_else(PoisonError::into_inner).take();
             // The fences of a lost WebGL2 context are never signaled, so waiting would not end.
             self.gpu.check()?;
-            if let Some(failure) = &mut self.failure {
-                let answer = poll_fn(|context| Poll::Ready(failure.as_mut().poll(context))).await;
-                if let Poll::Ready(error) = answer {
-                    self.failure = None;
-                    if let Some(error) = error {
-                        return Err(RenderError::Gpu(error.to_string()));
-                    }
-                }
+            let outcome = outcome.get();
+            if let Poll::Ready(Err(error)) = outcome {
+                return Err(error);
             }
             match mapped {
                 Some(Ok(())) => is_mapped = true,
                 Some(Err(error)) => return Err(RenderError::Gpu(error.to_string())),
                 None => {}
             }
-            if is_mapped && self.failure.is_none() {
+            if is_mapped && outcome.is_ready() {
                 return self.read();
             }
             if clock.now_ms() - start > timeout.as_secs_f64() * 1000.0 {

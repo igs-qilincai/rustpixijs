@@ -149,8 +149,13 @@ impl WgpuRenderer {
         let patches = self
             .patches
             .finish(&self.gpu, &mut self.resources, &mut self.stats)?;
+        // On their own, because they count as done even if the GPU rejects what a pipe added to the others.
         let commands = patches.into_iter().chain(self.store.take_commands());
-        self.gpu.queue().submit(commands.chain([encoder.finish()]));
+        let mut commands = commands.peekable();
+        if commands.peek().is_some() {
+            self.gpu.queue().submit(commands);
+        }
+        self.gpu.queue().submit([encoder.finish()]);
         result.and(finished)
     }
 

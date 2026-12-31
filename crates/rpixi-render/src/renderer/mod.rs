@@ -148,6 +148,8 @@ pub struct WgpuRenderer {
     stats: RenderStats,
     released: Released,
     last_idle_check_ms: f64,
+    /// [`Gpu::failures`] when it was last looked at.
+    known_failures: u32,
     /// Pipes that were asked for but do not exist, each of which is only logged once.
     unknown_pipes: HashSet<PipeId>,
 }
@@ -218,6 +220,7 @@ impl WgpuRenderer {
             stats: RenderStats::default(),
             released: Released::default(),
             last_idle_check_ms: 0.0,
+            known_failures: 0,
             unknown_pipes: HashSet::new(),
         })
     }
@@ -444,11 +447,11 @@ impl WgpuRenderer {
             .device()
             .push_error_scope(wgpu::ErrorFilter::Validation);
         let started = start(self);
-        let failure = Box::pin(scope.pop());
+        let outcome = self.gpu.end_scope(scope);
         match started {
             Ok(readback) => {
                 let clock = Rc::clone(self.resources.time().clock());
-                Box::pin(readback.unless(failure).start(timeout, clock))
+                Box::pin(readback.start(outcome, timeout, clock))
             }
             Err(error) => Box::pin(std::future::ready(Err(error))),
         }
@@ -734,6 +737,11 @@ impl WgpuRenderer {
         self.resources.time().advance();
         self.stats = RenderStats::begin(frame.counters);
         self.released.free(&mut self.resources);
+        let failures = self.gpu.failures();
+        if std::mem::replace(&mut self.known_failures, failures) != failures {
+            // The GPU rejects all commands that were submitted together.
+            self.caches.forget(&mut self.resources);
+        }
         self.store.select(&mut self.resources, frame.textures);
         Ok(())
     }
