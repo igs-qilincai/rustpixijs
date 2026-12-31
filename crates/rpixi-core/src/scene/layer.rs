@@ -56,6 +56,10 @@ impl RenderLayer {
     pub const fn is_sortable(&self) -> bool {
         self.is_sortable
     }
+
+    pub(super) const fn set_sortable(&mut self, sortable: bool) {
+        self.is_sortable = sortable;
+    }
 }
 
 /// The nodes in the layer belong to that layer only, so the new one is empty.

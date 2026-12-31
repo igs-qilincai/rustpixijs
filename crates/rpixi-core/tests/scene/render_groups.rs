@@ -7,7 +7,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use rpixi_core::interface::{BlendMode, NodeId, RenderGroupId};
+use rpixi_core::interface::{BlendMode, CacheOptions, NodeId, RenderGroupId};
 
 use crate::support::{Block, World};
 
@@ -688,4 +688,45 @@ fn visibility_depends_on_the_parent() {
         assert_eq!(world.is_shown(child), expected);
         assert_eq!(world.emitted(child).is_some(), expected);
     }
+}
+
+/// Nodes with a render group are only looked at together with what is below them.
+#[test]
+fn a_render_group_is_shown_wherever_it_moves() {
+    let mut world = World::new();
+    let root = world.container();
+    let [first, second] = world.containers();
+    let (node, child) = (world.container(), world.square());
+    world.add(root, [first, second]);
+    world.add(first, [node]);
+    world.add(node, [child]);
+    let expect = |world: &World, shown: bool, case: &str| {
+        for node in [node, child] {
+            assert_eq!(world.is_shown(node), shown, "{case}");
+        }
+    };
+    world.frame(root);
+    world.set_render_group(node, true).unwrap();
+    expect(&world, false, "a new group");
+    world.frame(root);
+    expect(&world, true, "a new group after a frame");
+    world.add(second, [node]);
+    assert!(!world.is_shown(node));
+    for frame in 0..2 {
+        world.frame(root);
+        expect(&world, true, &format!("frame {frame} after a move"));
+    }
+    world.set_render_group(node, false).unwrap();
+    world.frame(root);
+    expect(&world, true, "no group any more");
+    world
+        .set_cache(node, Some(CacheOptions::default()))
+        .unwrap();
+    world.frame(root);
+    world.add(first, [node]);
+    world.frame(root);
+    expect(&world, true, "a cached one after a move");
+    world.set_visible(first, false).unwrap();
+    world.frame(root);
+    expect(&world, false, "hidden");
 }

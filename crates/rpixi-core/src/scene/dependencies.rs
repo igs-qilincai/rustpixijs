@@ -13,22 +13,28 @@ use crate::interface::{
 #[derive(Default)]
 struct Users {
     nodes: Vec<NodeId>,
+    /// How often it was read, which can be twice per node: in `prepare` and in `validate`.
     count: usize,
 }
 
 impl Users {
-    /// Whether the list should be cleaned up.
-    fn add(&mut self, node: NodeId) -> bool {
+    /// `reads` tells how often the inputs that are stored for a node contain this. Those of the new node are not
+    /// stored yet.
+    fn add(&mut self, node: NodeId, reads: impl Fn(NodeId) -> [bool; 2]) {
+        if self.nodes.len() > 2 * self.count + 64 {
+            let mut seen = HashSet::new();
+            self.count = 0;
+            self.nodes.retain(|node| {
+                let reads = reads(*node).into_iter().filter(|read| *read).count();
+                let stays = reads > 0 && seen.insert(*node);
+                if stays {
+                    self.count += reads;
+                }
+                stays
+            });
+        }
         self.nodes.push(node);
         self.count += 1;
-        self.nodes.len() > 2 * self.count + 64
-    }
-
-    fn keep(&mut self, is_user: impl Fn(NodeId) -> bool) {
-        let mut seen = HashSet::new();
-        self.nodes
-            .retain(|node| is_user(*node) && seen.insert(*node));
-        self.count = self.nodes.len();
     }
 }
 
@@ -85,13 +91,11 @@ impl Dependencies {
             });
             self.resources.len() - 1
         });
-        let users = &mut self.resources[position].users;
-        if users.add(node) {
-            users.keep(|node| {
-                let node = nodes.get(node);
-                node.is_some_and(|node| node.inputs.contain_resource(&key).contains(&true))
-            });
-        }
+        self.resources[position].users.add(node, |node| {
+            nodes
+                .get(node)
+                .map_or([false; 2], |node| node.inputs.contain_resource(&key))
+        });
     }
 
     pub fn add_texture(
@@ -108,12 +112,11 @@ impl Dependencies {
                 users: Users::default(),
             }),
         };
-        if entry.users.add(node) {
-            entry.users.keep(|node| {
-                let node = nodes.get(node);
-                node.is_some_and(|node| node.inputs.contain_texture(id).contains(&true))
-            });
-        }
+        entry.users.add(node, |node| {
+            nodes
+                .get(node)
+                .map_or([false; 2], |node| node.inputs.contain_texture(id))
+        });
     }
 
     /// The inputs of a view do not count any more.

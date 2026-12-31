@@ -225,7 +225,6 @@ impl Scene {
                 .is_some_and(|space| space.group.is_none());
         if is_loose {
             entry.flags.remove(Flags::OWNER);
-            entry.flags.insert(Flags::NEW);
             self.free_space(space);
         }
     }
@@ -244,9 +243,8 @@ impl Scene {
         if enabled {
             let group = self.groups.insert(RenderGroup::default());
             self.create_space(node, Some(group));
-            // Its children still belong to the space around it.
-            self.node_mut(node)?.flags.insert(Flags::NEW);
         } else {
+            // What is below it belongs to another space now.
             self.node_mut(node)?.flags.insert(Flags::NEW);
             self.create_loose_space(node);
         }
@@ -276,14 +274,12 @@ impl Scene {
 
 /// States of nodes.
 impl Scene {
-    /// Lets the next frame compute the state of a node that was put below another one.
+    /// Lets the next frame compute the state of a node that was put below another one. It is marked as new already.
     pub(super) fn enter(&mut self, node: NodeId, space: u32, depth: u32) {
         self.work = true;
-        let Some(entry) = self.nodes.get_mut(node) else {
-            return;
-        };
-        entry.flags.insert(Flags::NEW);
-        if !entry.has(Flags::OWNER) {
+        if let Some(entry) = self.nodes.get_mut(node)
+            && !entry.has(Flags::OWNER)
+        {
             entry.flags.insert(Flags::DIRTY);
             entry.change_space(space);
             entry.depth = depth;
@@ -313,10 +309,12 @@ impl Scene {
             return;
         };
         let owner = space.owner;
+        if let Some(node) = self.nodes.get_mut(owner) {
+            node.flags.remove(Flags::NEW);
+        }
         if std::mem::take(&mut space.fresh) {
             let is_loose = space.group.is_none();
             if let Some(node) = self.nodes.get_mut(owner) {
-                node.flags.remove(Flags::NEW);
                 if !is_loose {
                     node.flags.insert(Flags::ENTERED | Flags::SHOWN);
                     if node.has(Flags::VIEW) {

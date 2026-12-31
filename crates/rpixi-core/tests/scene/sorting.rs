@@ -178,6 +178,120 @@ fn a_child_with_a_depth_makes_its_new_parent_sortable() {
     assert!(world.sort_dirty(container));
 }
 
+/// What the children are called in the order in which they are drawn, after a change of a, b and a node z with a depth.
+fn after(change: impl FnOnce(&mut World, NodeId, [NodeId; 3])) -> String {
+    let mut world = World::new();
+    let [parent, elsewhere] = world.containers();
+    let nodes = world.squares();
+    let [a, b, z] = nodes;
+    world.add(parent, [a, b]);
+    world.add(elsewhere, [z]);
+    world.set_z_index(z, -1.0).unwrap();
+    world.frame(parent);
+    change(&mut world, parent, nodes);
+    world.frame(parent);
+    let names = ["a", "b", "z"];
+    let name = |child| names[nodes.iter().position(|node| node == child).unwrap()];
+    world.children(parent).iter().map(name).collect()
+}
+
+/// PixiJS looks at the depth of a new child only in `addChild`. The other ways to add one sort if the parent is sortable
+/// already.
+#[test]
+fn only_adding_a_child_on_top_makes_the_parent_sortable() {
+    assert_eq!(
+        after(|world, parent, [_, _, z]| world.add(parent, [z])),
+        "zab"
+    );
+    let add_at = |world: &mut World, parent, [_, _, z]: [NodeId; 3]| {
+        world.add_child_at(parent, z, 1).unwrap();
+        assert!(!world.sort_dirty(parent) && !world.sortable_children(parent));
+    };
+    assert_eq!(after(add_at), "azb");
+    let reparent = |world: &mut World, parent, [_, _, z]: [NodeId; 3]| {
+        world.reparent_child(parent, z).unwrap();
+    };
+    assert_eq!(after(reparent), "abz");
+    let replace = |world: &mut World, _, [_, b, z]: [NodeId; 3]| {
+        world.replace_child(b, z).unwrap();
+    };
+    assert_eq!(after(replace), "az");
+    assert_eq!(
+        after(|world, parent, nodes| {
+            world.set_sortable_children(parent, true).unwrap();
+            replace(world, parent, nodes);
+        }),
+        "za"
+    );
+    assert_eq!(
+        after(|world, parent, nodes| {
+            world.set_sortable_children(parent, true).unwrap();
+            add_at_sorted(world, parent, nodes);
+        }),
+        "zab"
+    );
+}
+
+fn add_at_sorted(world: &mut World, parent: NodeId, [_, _, z]: [NodeId; 3]) {
+    world.add_child_at(parent, z, 2).unwrap();
+    assert!(world.sort_dirty(parent));
+}
+
+/// Children that were there already are only sorted again if they got another index.
+#[test]
+fn moving_a_child_sorts_only_as_in_pixijs() {
+    let sorted = |world: &mut World, parent, [_, _, z]: [NodeId; 3]| {
+        world.add(parent, [z]);
+        world.frame(parent);
+        assert_eq!(world.children(parent)[0], z);
+    };
+    // On top again: it stays there.
+    let on_top = |world: &mut World, parent, nodes: [NodeId; 3]| {
+        sorted(world, parent, nodes);
+        world.add(parent, [nodes[2]]);
+        assert!(!world.sort_dirty(parent));
+    };
+    assert_eq!(after(on_top), "abz");
+    // At another index: sorted back.
+    let at_index = |world: &mut World, parent, nodes: [NodeId; 3]| {
+        sorted(world, parent, nodes);
+        world.set_child_index(parent, nodes[2], 1).unwrap();
+        assert!(world.sort_dirty(parent));
+    };
+    assert_eq!(after(at_index), "zab");
+    let added_at_index = |world: &mut World, parent, nodes: [NodeId; 3]| {
+        sorted(world, parent, nodes);
+        world.add_child_at(parent, nodes[2], 2).unwrap();
+        assert!(world.sort_dirty(parent));
+    };
+    assert_eq!(after(added_at_index), "zab");
+    // At the index that it has already: nothing.
+    let same_index = |world: &mut World, parent, nodes: [NodeId; 3]| {
+        sorted(world, parent, nodes);
+        world.add(parent, [nodes[2]]);
+        world.set_child_index(parent, nodes[2], 2).unwrap();
+        world.add_child_at(parent, nodes[2], 2).unwrap();
+        assert!(!world.sort_dirty(parent));
+    };
+    assert_eq!(after(same_index), "abz");
+    // Exchanged, and then another one leaves.
+    let exchanged = |world: &mut World, parent, nodes: [NodeId; 3]| {
+        sorted(world, parent, nodes);
+        let [a, b, z] = nodes;
+        world.swap_children(parent, z, b).unwrap();
+        world.detach(a).unwrap();
+        world.remove_children(parent, 1..1).unwrap_err();
+        assert!(!world.sort_dirty(parent));
+    };
+    assert_eq!(after(exchanged), "bz");
+    let removed_at_once = |world: &mut World, parent, nodes: [NodeId; 3]| {
+        sorted(world, parent, nodes);
+        world.swap_children(parent, nodes[2], nodes[1]).unwrap();
+        world.remove_children(parent, 1..2).unwrap();
+    };
+    assert_eq!(after(removed_at_once), "bz");
+}
+
 #[test]
 fn children_can_be_sorted_by_anything() {
     let (mut world, container, [a, b, c, d]) = start([0.0; 4]);

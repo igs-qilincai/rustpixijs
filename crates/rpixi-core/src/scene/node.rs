@@ -188,12 +188,29 @@ pub(super) struct ManyInputs {
 }
 
 /// What a view may have read about the nodes around it.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy)]
 pub(super) struct Values {
     pub resolution: f32,
     pub world_transform: Matrix,
     pub alpha: f32,
     pub blend: BlendMode,
+}
+
+impl Values {
+    /// Whether they are the same as others as far as they were read. Not a number equals itself here, otherwise views
+    /// would run again and again.
+    pub fn are_as(&self, other: &Self, read: &ViewInputs) -> bool {
+        let same = |a: f32, b: f32| a.to_bits() == b.to_bits();
+        let numbers = |matrix: &Matrix| {
+            let Matrix { a, b, c, d, tx, ty } = *matrix;
+            [a, b, c, d, tx, ty].map(f32::to_bits)
+        };
+        (!read.resolution || same(self.resolution, other.resolution))
+            && (!read.world_transform
+                || numbers(&self.world_transform) == numbers(&other.world_transform))
+            && (!read.alpha || same(self.alpha, other.alpha))
+            && (!read.blend || self.blend == other.blend)
+    }
 }
 
 impl Default for Values {

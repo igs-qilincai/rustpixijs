@@ -56,7 +56,17 @@ impl Scene {
     /// Adds a node on top of the other children. A node that has a parent already changes to the new one
     /// without leaving the scene. Nothing can become a part of itself, not even through a mask or a layer.
     pub fn add_child(&mut self, parent: NodeId, child: NodeId) -> Result<(), SceneError> {
-        self.insert_child(parent, child, usize::MAX)
+        if self.node(child)?.parent == Some(parent) {
+            // As in PixiJS, it stays there even if the children are sorted.
+            self.move_child(parent, child, usize::MAX);
+            return Ok(());
+        }
+        self.insert_child(parent, child, usize::MAX)?;
+        // PixiJS does this for no other way to add children.
+        if self.z_index(child) != 0.0 {
+            self.z_index_changed(child);
+        }
+        Ok(())
     }
 
     /// Like [`Scene::add_child`], at an index of the children.
@@ -83,7 +93,9 @@ impl Scene {
         self.check_child(parent, child)?;
         let old_parent = self.node(child)?.parent;
         if old_parent == Some(parent) {
-            self.move_child(parent, child, index);
+            if self.move_child(parent, child, index) {
+                self.children_need_sort(parent);
+            }
             return Ok(());
         }
         if old_parent.is_some() {
@@ -149,17 +161,17 @@ impl Scene {
         self.reserve_depth(parent, child)
     }
 
-    /// Changes the place among the children of the same parent.
-    fn move_child(&mut self, parent: NodeId, child: NodeId, index: usize) {
+    /// Changes the place among the children of the same parent. Returns whether it was at another one.
+    fn move_child(&mut self, parent: NodeId, child: NodeId, index: usize) -> bool {
         let Some(position) = self.child_position(parent, child) else {
-            return;
+            return false;
         };
         let Some(entry) = self.nodes.get_mut(parent) else {
-            return;
+            return false;
         };
         if index >= entry.children.len() - 1 {
             if position + 1 == entry.children.entries().len() {
-                return;
+                return false;
             }
             entry.children.remove(position);
             let position = entry.children.push(child);
@@ -169,7 +181,7 @@ impl Scene {
         } else {
             let position = entry.children.dense_position(position);
             if position == index {
-                return;
+                return false;
             }
             let list = entry.children.list();
             list.remove(position);
@@ -178,7 +190,8 @@ impl Scene {
                 child.index.set(index as u32);
             }
         }
-        self.children_changed(parent);
+        self.order_changed(parent);
+        true
     }
 
     /// Returns the index of the child, which must not have a parent.
@@ -206,19 +219,26 @@ impl Scene {
         if is_entered {
             self.enter(child, space, depth);
         }
+        self.children_need_sort(parent);
         self.children_changed(parent);
         self.appearance_changed(child);
-        if self.z_index(child) != 0.0 {
-            self.z_index_changed(child);
-        }
         index.min(count)
     }
 
-    /// The list of children is another one.
-    fn children_changed(&mut self, parent: NodeId) {
-        if self.sortable_children(parent) {
+    /// A child came or changed its index. As in PixiJS, children that left or exchanged their places are no reason to
+    /// sort.
+    fn children_need_sort(&mut self, parent: NodeId) {
+        if self
+            .nodes
+            .get(parent)
+            .is_some_and(|node| node.has(Flags::SORTABLE))
+        {
             self.needs_sort(parent);
         }
+    }
+
+    /// Other children are there than before.
+    fn children_changed(&mut self, parent: NodeId) {
         self.order_changed(parent);
         self.bounds_changed(Some(parent));
     }
@@ -328,7 +348,9 @@ impl Scene {
         if self.child_position(parent, child).is_none() {
             return Err(ChildError::NotAChild(child));
         }
-        self.move_child(parent, child, index);
+        if self.move_child(parent, child, index) {
+            self.children_need_sort(parent);
+        }
         Ok(())
     }
 
@@ -393,7 +415,7 @@ impl Scene {
     /// Puts a node into the place of another one, with the same transform, and detaches that one.
     pub fn replace_child(&mut self, old: NodeId, new: NodeId) -> Result<(), ChildError> {
         let parent = self.node(old)?.parent.ok_or(ChildError::NotAChild(old))?;
-        let transform = self.node(old)?.local;
+        let transform = self.transform(old);
         let index = self.child_index(parent, old)?;
         if old == new {
             return Ok(());

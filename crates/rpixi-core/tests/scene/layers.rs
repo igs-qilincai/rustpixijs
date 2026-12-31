@@ -175,6 +175,36 @@ fn a_sortable_layer_sorts_itself() {
     assert_eq!(drawn(&world, root), [a, b, c]);
 }
 
+/// The setting is that of the layer, which has no children of its own.
+#[test]
+fn a_layer_can_become_sortable_later() {
+    let mut world = World::new();
+    let root = world.container();
+    let [a, b, c] = world.squares();
+    let sortable = world.create(RenderLayer::new().sortable());
+    assert!(world.sortable_children(sortable));
+    world.set_sortable_children(sortable, false).unwrap();
+    assert!(!world.sortable_children(sortable));
+
+    let layer = world.create(RenderLayer::new());
+    assert!(!world.sortable_children(layer));
+    world.add(root, [a, b, c, layer]);
+    for (node, z_index) in [(a, 3.0), (b, 1.0), (c, 2.0)] {
+        world.attach_to_layer(layer, node).unwrap();
+        world.set_z_index(node, z_index).unwrap();
+    }
+    world.set_sortable_children(root, false).unwrap();
+    world.frame(root);
+    assert_eq!(drawn(&world, root), [a, b, c]);
+    world.set_sortable_children(layer, true).unwrap();
+    assert!(world.sortable_children(layer));
+    // As in PixiJS, that happens with the next new instructions.
+    assert!(!world.rebuilds(root));
+    world.set_z_index(c, 0.0).unwrap();
+    world.frame(root);
+    assert_eq!(drawn(&world, root), [c, b, a]);
+}
+
 /// Without a check, the layer would be drawn again and again in itself.
 #[test]
 fn a_layer_cannot_contain_itself() {

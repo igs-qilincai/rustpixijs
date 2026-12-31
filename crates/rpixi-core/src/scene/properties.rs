@@ -6,6 +6,7 @@ use slotmap::Key;
 use super::Scene;
 use super::lifecycle::NodeEvent;
 use super::node::{Callback, Flags, Node, Parts};
+use super::sprite::scale_for;
 use crate::interface::{
     BlendMode, CacheOptions, Effects, EventMode, HitArea, Mask, NodeId, NodeKind, OnRender,
     RenderGroups, Revision, SceneError,
@@ -78,6 +79,7 @@ impl Node {
 impl Scene {
     /// Sets the whole transform. The pivot and the origin stay, and the position is what it has to be for that.
     pub fn set_transform(&mut self, node: NodeId, transform: Matrix) -> Result<(), SceneError> {
+        self.fit_sprites();
         let entry = self.node_mut(node)?;
         if let Some(parts) = &mut entry.parts {
             let new = Parts::of(&transform, parts.pivot, parts.origin);
@@ -96,6 +98,12 @@ impl Scene {
 
     /// From the coordinates of a node to those of its parent, without what the view of the parent adds.
     pub fn transform(&self, node: NodeId) -> Matrix {
+        if !self.unfitted.is_empty()
+            && self.fitting_scale(node).is_some()
+            && let Some(parts) = self.parts(node)
+        {
+            return parts.matrix();
+        }
         self.nodes
             .get(node)
             .map_or(Matrix::IDENTITY, |node| node.local)
@@ -138,9 +146,7 @@ impl Scene {
     }
 
     fn part<T>(&self, node: NodeId, get: impl FnOnce(&Parts) -> T, default: T) -> T {
-        self.nodes
-            .get(node)
-            .map_or(default, |node| get(&node.parts()))
+        self.parts(node).map_or(default, |parts| get(&parts))
     }
 
     pub fn set_position(
@@ -167,6 +173,7 @@ impl Scene {
 
     pub fn set_scale(&mut self, node: NodeId, scale: impl Into<Point>) -> Result<(), SceneError> {
         let scale = scale.into();
+        self.fit_sprites();
         self.change_parts(node, |parts| parts.scale = scale)
     }
 
@@ -265,11 +272,8 @@ impl Scene {
     }
 
     fn unscaled_size(&mut self, node: NodeId) -> Result<Point, SceneError> {
-        if let NodeKind::Sprite(_) = &self.node(node)?.kind {
-            self.prepare_query(node)?;
-            if let NodeKind::Sprite(sprite) = &self.node(node)?.kind {
-                return Ok(sprite.unscaled_size());
-            }
+        if let NodeKind::Sprite(sprite) = &self.node(node)?.kind {
+            return Ok(sprite.unscaled_size(&self.textures));
         }
         let bounds = self.local_bounds(node)?.rectangle();
         Ok(Point::new(bounds.width, bounds.height))
@@ -292,37 +296,41 @@ impl Scene {
         self.set_scale(node, scale)
     }
 
-    /// Gives a sprite the size again that it had with another texture. Returns whether that changed the scale.
-    pub(super) fn fit_sprite(&mut self, node: NodeId) -> bool {
-        let Some(NodeKind::Sprite(sprite)) = self.nodes.get_mut(node).map(|node| &mut node.kind)
-        else {
-            return false;
-        };
-        let size = sprite.unscaled_size();
-        let Some(wanted) = sprite.take_wanted_size() else {
-            return false;
-        };
-        let mut scale = self.scale(node);
-        if wanted.x != 0.0 {
-            scale.x = scale_for(wanted.x, size.x, scale.x);
+    /// Gives sprites with another texture the size again that the application asked for. PixiJS does this as soon as
+    /// they get the texture, so nobody must see or change a transform before this.
+    pub(super) fn fit_sprites(&mut self) {
+        while let Some(node) = self.unfitted.pop() {
+            let scale = self.fitting_scale(node);
+            if let Some(NodeKind::Sprite(sprite)) =
+                self.nodes.get_mut(node).map(|node| &mut node.kind)
+            {
+                sprite.take_off_list();
+            }
+            if let Some(scale) = scale {
+                // The node exists.
+                _ = self.change_parts(node, |parts| parts.scale = scale);
+            }
         }
-        if wanted.y != 0.0 {
-            scale.y = scale_for(wanted.y, size.y, scale.y);
-        }
-        let is_changed = scale != self.scale(node);
-        // The node exists.
-        _ = self.set_scale(node, scale);
-        is_changed
     }
-}
 
-/// The scale that makes something as large as wanted, with the sign of the present one.
-fn scale_for(wanted: f32, size: f32, scale: f32) -> f32 {
-    let sign = if scale == 0.0 { 1.0 } else { scale.signum() };
-    if size == 0.0 {
-        sign
-    } else {
-        wanted / size * sign
+    /// The scale that a node will have after [`Scene::fit_sprites`], if it is another one.
+    fn fitting_scale(&self, node: NodeId) -> Option<Point> {
+        let node = self.nodes.get(node)?;
+        let NodeKind::Sprite(sprite) = &node.kind else {
+            return None;
+        };
+        sprite.fitting_scale(node.parts().scale, &self.textures)
+    }
+
+    /// What the transform of a node is made of.
+    fn parts(&self, node: NodeId) -> Option<Parts> {
+        let mut parts = self.nodes.get(node)?.parts();
+        if !self.unfitted.is_empty()
+            && let Some(scale) = self.fitting_scale(node)
+        {
+            parts.scale = scale;
+        }
+        Some(parts)
     }
 }
 
@@ -762,6 +770,11 @@ impl Scene {
             return None;
         }
         self.view_changed(node);
+        if let NodeKind::Sprite(sprite) = &mut self.nodes.get_mut(node)?.kind
+            && sprite.put_on_list()
+        {
+            self.unfitted.push(node);
+        }
         let view: &mut dyn std::any::Any = self.nodes.get_mut(node)?.kind.view_mut()?;
         view.downcast_mut()
     }

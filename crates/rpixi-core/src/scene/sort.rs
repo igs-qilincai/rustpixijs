@@ -2,7 +2,7 @@ use std::cmp::Ordering;
 
 use super::node::Flags;
 use super::{ChildError, Scene};
-use crate::interface::{NodeId, SceneError};
+use crate::interface::{NodeId, NodeKind, SceneError};
 
 /// Runs shorter than this are extended.
 const SHORT_RUN: usize = 16;
@@ -105,13 +105,19 @@ impl Scene {
         }
     }
 
-    /// Whether the children are sorted by their z index in the frame after they changed.
+    /// Whether the children are sorted by their z index in the frame after they changed. For a
+    /// [`RenderLayer`](super::RenderLayer), this is about the nodes in the layer.
     pub fn set_sortable_children(
         &mut self,
         node: NodeId,
         sortable: bool,
     ) -> Result<(), SceneError> {
         let entry = self.node_mut(node)?;
+        if let NodeKind::RenderLayer(layer) = &mut entry.kind {
+            // As in PixiJS, this alone is no reason to write new instructions.
+            layer.set_sortable(sortable);
+            return Ok(());
+        }
         let was_sortable = entry.has(Flags::SORTABLE);
         entry.flags.set(Flags::SORTABLE, sortable);
         // Frames forget about nodes that are not sortable.
@@ -123,9 +129,10 @@ impl Scene {
     }
 
     pub fn sortable_children(&self, node: NodeId) -> bool {
-        self.nodes
-            .get(node)
-            .is_some_and(|node| node.has(Flags::SORTABLE))
+        self.nodes.get(node).is_some_and(|node| match &node.kind {
+            NodeKind::RenderLayer(layer) => layer.is_sortable(),
+            _ => node.has(Flags::SORTABLE),
+        })
     }
 
     /// Whether [`Scene::sort_children`] has something to do.

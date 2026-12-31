@@ -98,6 +98,8 @@ pub struct Scene {
     unsorted: Vec<NodeId>,
     with_gaps: Vec<NodeId>,
     remeasured: Vec<NodeId>,
+    /// Sprites that may have to be scaled for another texture.
+    unfitted: Vec<NodeId>,
 
     // Nodes that every frame may have to look at. They can be outdated or contain a node twice until they are
     // cleaned up.
@@ -158,6 +160,7 @@ impl Default for Scene {
             unsorted: Vec::new(),
             with_gaps: Vec::new(),
             remeasured: Vec::new(),
+            unfitted: Vec::new(),
             masked_nodes: Vec::new(),
             layered_nodes: Vec::new(),
             layers: Vec::new(),

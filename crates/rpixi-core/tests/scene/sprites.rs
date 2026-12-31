@@ -3,7 +3,7 @@
 
 use rpixi_core::color::Color;
 use rpixi_core::interface::{NodeId, SceneError, Texture, TextureFrame};
-use rpixi_core::math::{GroupD8, Point};
+use rpixi_core::math::{GroupD8, Matrix, Point};
 use rpixi_core::scene::Sprite;
 use rpixi_core::shapes::Rectangle;
 
@@ -117,6 +117,120 @@ fn a_size_stays_with_another_texture() {
     sprite(&mut world, node).set_texture(texture);
     assert_eq!(world.size(node), Ok(Point::new(50.0, 5.0)));
     assert_eq!(world.scale(node), Point::new(2.5, 1.0));
+}
+
+/// In PixiJS, the scale fits as soon as the texture is there. Nothing that comes later sees or changes an older one.
+#[test]
+fn the_scale_fits_at_once() {
+    type Change = fn(&mut World, NodeId);
+    let changes: [(Change, f32, f32); 6] = [
+        (|_, _| {}, 5.0, 100.0),
+        (
+            |world, node| world.set_scale(node, (1.0, 1.0)).unwrap(),
+            1.0,
+            20.0,
+        ),
+        (
+            |world, node| {
+                world
+                    .set_transform(node, Matrix::new(-3.0, 0.0, 0.0, 1.0, 0.0, 0.0))
+                    .unwrap()
+            },
+            -3.0,
+            60.0,
+        ),
+        (
+            |world, node| world.set_width(node, 40.0).unwrap(),
+            2.0,
+            40.0,
+        ),
+        (
+            |world, node| world.set_size(node, (50.0, 1.0)).unwrap(),
+            2.5,
+            50.0,
+        ),
+        (
+            // Another texture before anyone looks.
+            |world, node| {
+                let texture = world.texture(50, 50);
+                sprite(world, node).set_texture(texture);
+            },
+            2.0,
+            100.0,
+        ),
+    ];
+    for (change, scale, width) in changes {
+        let (mut world, node) = start(10, 10);
+        let root = world.container();
+        world.add(root, [node]);
+        world.set_width(node, 100.0).unwrap();
+        world.frame(root);
+        let texture = world.texture(20, 20);
+        sprite(&mut world, node).set_texture(texture);
+        change(&mut world, node);
+        // The matrix may have a negative scale as a rotation.
+        assert_eq!(world.transform(node).a, scale);
+        world.frame(root);
+        assert_eq!(world.state(node).transform.a, scale);
+        assert_eq!(world.width(node), Ok(width));
+        world.frame(root);
+        assert_eq!(world.state(node).transform.a, scale);
+    }
+
+    let (mut world, node) = start(10, 10);
+    let [root, parent] = world.containers();
+    let other = world.container();
+    world.add(root, [parent]);
+    world.add(parent, [node]);
+    world.set_width(node, 100.0).unwrap();
+    let texture = world.texture(20, 20);
+    sprite(&mut world, node).set_texture(texture);
+    assert_eq!(world.scale(node), Point::new(5.0, 1.0));
+    assert_eq!(world.global_transform(node).unwrap().a, 5.0);
+    let small = world.texture(4, 4);
+    sprite(&mut world, node).set_texture(small.clone());
+    world.replace_child(node, other).unwrap();
+    assert_eq!(world.scale(other), Point::new(25.0, 1.0));
+    // The size counts from now on, but the scale stays when nothing else changes.
+    world.set_scale(node, (1.0, 1.0)).unwrap();
+    sprite(&mut world, node).set_texture(small);
+    assert_eq!(world.scale(node), Point::new(1.0, 1.0));
+}
+
+/// As `texture = Texture.EMPTY` in PixiJS
+#[test]
+fn a_texture_can_be_taken_away() {
+    let (mut world, node) = start(10, 10);
+    let root = world.container();
+    world.add(root, [node]);
+    world.set_width(node, 50.0).unwrap();
+    world.frame(root);
+    assert!(
+        world
+            .record()
+            .elements()
+            .any(|element| element.texture.is_some())
+    );
+    sprite(&mut world, node).clear_texture();
+    // The empty texture is 1 by 1.
+    assert_eq!(world.scale(node), Point::new(50.0, 1.0));
+    assert_eq!(world.size(node), Ok(Point::new(50.0, 1.0)));
+    assert!(!world.rebuilds(root));
+    let picture = world.record();
+    let mut elements = picture.elements();
+    // Without a new structure, the element is still there, but has no area.
+    assert!(elements.all(|element| {
+        let [first, others @ ..] = &element.positions[..] else {
+            return true;
+        };
+        element.texture.is_none() && others.iter().all(|other| other == first)
+    }));
+    assert!(sprite(&mut world, node).texture().is_none());
+    let texture = world.texture(5, 5);
+    sprite(&mut world, node).set_texture(texture);
+    assert!(!world.rebuilds(root));
+    assert_eq!(world.size(node), Ok(Point::new(50.0, 5.0)));
+    assert_eq!(world.record().elements().count(), 1);
 }
 
 /// "must have correct value according to texture size, width, height and anchor" for `getBounds`

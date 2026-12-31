@@ -52,7 +52,7 @@ impl Scene {
             .maintain(&mut self.textures, &|node| nodes.contains_key(node));
         self.collect_changes();
         let root_changed = self.root.replace(input.root) != Some(input.root);
-        let resolution_changed = self.resolution != input.resolution;
+        let resolution_changed = self.resolution.to_bits() != input.resolution.to_bits();
         self.resolution = input.resolution;
         if self.work || root_changed || resolution_changed {
             self.root_changed |= root_changed;
@@ -275,8 +275,9 @@ impl Scene {
         found.into_iter().map(|(_, id)| id).collect()
     }
 
-    /// Finds the views that depend on something that changed outside of them.
+    /// Finds the views that depend on something that changed outside of them, before anyone looks at them.
     pub(super) fn collect_changes(&mut self) {
+        self.fit_sprites();
         if !self.queue.is_empty() {
             for node in self.queue.take() {
                 self.view_changed(node);
@@ -365,9 +366,23 @@ impl Scene {
         let Some(Inputs::Many(inputs)) = self.nodes.get(id).map(|node| &node.inputs) else {
             return false;
         };
-        let (read, with) = (&inputs.prepare, &inputs.prepared_with);
-        read.resolution && self.resolution != with.resolution
-            || read.world_transform && self.chain_transform(id, top) != with.world_transform
+        let read = &inputs.prepare;
+        !self
+            .values_for_prepare(id, top, read)
+            .are_as(&inputs.prepared_with, read)
+    }
+
+    /// What a view can read in `prepare`. The transform is only there if it has read that.
+    fn values_for_prepare(&self, id: NodeId, top: Option<NodeId>, read: &ViewInputs) -> Values {
+        Values {
+            resolution: self.resolution,
+            world_transform: if read.world_transform {
+                self.chain_transform(id, top)
+            } else {
+                Matrix::IDENTITY
+            },
+            ..Values::default()
+        }
     }
 
     pub(super) fn needs_prepare(&self, id: NodeId, top: Option<NodeId>) -> bool {
@@ -467,7 +482,6 @@ impl Scene {
             resolution: self.resolution,
         };
         let mut placements = Vec::new();
-        let is_sprite = matches!(node.kind, NodeKind::Sprite(_));
         if let NodeKind::Sprite(sprite) = &mut node.kind {
             // Sprites look at nothing around them, so this one can stay where it is.
             let world_transform = || Matrix::IDENTITY;
@@ -502,15 +516,7 @@ impl Scene {
                 .add_resource(resource, id, &self.nodes, &self.resources);
         }
         let is_reader = read.resolution || read.world_transform;
-        let values = Values {
-            resolution: self.resolution,
-            world_transform: if read.world_transform {
-                self.chain_transform(id, top)
-            } else {
-                Matrix::IDENTITY
-            },
-            ..Values::default()
-        };
+        let values = self.values_for_prepare(id, top, &read);
         if let Some(node) = self.nodes.get_mut(id) {
             node.inputs.store_prepare(&mut read, values);
         }
@@ -518,7 +524,7 @@ impl Scene {
         if is_reader {
             self.add_reader(id);
         }
-        let mut changed = is_sprite && self.fit_sprite(id);
+        let mut changed = false;
         for (child, placement) in placements {
             changed |= self.place(child, placement);
         }
@@ -599,15 +605,11 @@ impl Scene {
             ..Values::default()
         };
         if let Inputs::Many(inputs) = &node.inputs {
-            let (read, with) = (&inputs.validate, &inputs.validated_with);
+            let read = &inputs.validate;
             if read.world_transform {
                 values.world_transform = self.chain_transform(id, Some(root));
             }
-            let is_same = !(read.resolution && values.resolution != with.resolution
-                || read.world_transform && values.world_transform != with.world_transform
-                || read.alpha && values.alpha != with.alpha
-                || read.blend && values.blend != with.blend);
-            if node.has(Flags::VALIDATED) && is_same {
+            if node.has(Flags::VALIDATED) && values.are_as(&inputs.validated_with, read) {
                 return;
             }
         } else if node.has(Flags::VALIDATED) {
@@ -856,18 +858,15 @@ impl Scene {
 }
 
 impl Inputs {
-    /// Copies what was read in `prepare`.
+    /// Takes out what was read in `prepare`. `read` lends its memory.
     fn load(&mut self, read: &mut ViewInputs) {
+        read.resources.clear();
+        read.textures.clear();
+        read.resolution = false;
+        read.world_transform = false;
         match self {
-            Self::None | Self::Texture(_) => {
-                read.resources.clear();
-                read.textures.clear();
-                read.resolution = false;
-                read.world_transform = false;
-                if let Self::Texture(id) = self {
-                    read.textures.push(*id);
-                }
-            }
+            Self::None => {}
+            Self::Texture(id) => read.textures.push(*id),
             Self::Many(inputs) => std::mem::swap(read, &mut inputs.prepare),
         }
     }

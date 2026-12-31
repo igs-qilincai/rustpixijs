@@ -4,7 +4,8 @@
 use crate::bounds::Bounds;
 use crate::interface::{
     ChangeNotifier, ElementDesc, ElementKey, EmitContext, GeometryRef, PrepareContext,
-    RemoveContext, Structure, Texture, TextureFrame, UpdateContext, ValidateContext, View,
+    RemoveContext, Structure, Texture, TextureFrame, TextureLibrary, UpdateContext,
+    ValidateContext, View,
 };
 use crate::math::Point;
 use crate::shapes::Rectangle;
@@ -30,6 +31,8 @@ pub struct Sprite {
     wanted: Point,
     /// Whether the node has to be scaled for another texture.
     needs_fit: bool,
+    /// Whether the scene has it on its list of those to be scaled.
+    is_listed: bool,
 }
 
 impl Sprite {
@@ -51,6 +54,14 @@ impl Sprite {
         if current.is_none_or(|current| !current.same_as(&texture)) {
             self.needs_fit = self.wanted != Point::ZERO;
             self.texture = Some(texture);
+        }
+    }
+
+    /// Draws nothing until there is another texture. The size is that of `Texture.EMPTY` in PixiJS, 1 by 1, and
+    /// everything else is as for [`Sprite::set_texture`].
+    pub fn clear_texture(&mut self) {
+        if self.texture.take().is_some() {
+            self.needs_fit = self.wanted != Point::ZERO;
         }
     }
 
@@ -77,8 +88,16 @@ impl Sprite {
         bounds
     }
 
-    pub(super) const fn unscaled_size(&self) -> Point {
-        Point::new(self.area.width, self.area.height)
+    /// The size of the texture without what was trimmed from it.
+    pub(super) fn unscaled_size(&self, textures: &TextureLibrary) -> Point {
+        let size = match &self.texture {
+            None => Some(EMPTY_TEXTURE),
+            Some(texture) => match textures.layout(texture) {
+                Some(layout) => Some(layout.orig),
+                None => remembered_size(texture),
+            },
+        };
+        size.map_or(Point::ZERO, |size| Point::new(size.width, size.height))
     }
 
     pub(super) const fn want_width(&mut self, width: f32) {
@@ -89,13 +108,34 @@ impl Sprite {
         self.wanted.y = height;
     }
 
-    /// The size for which the node has to be scaled again.
-    pub(super) const fn take_wanted_size(&mut self) -> Option<Point> {
+    /// Whether it may get another texture for which the node has to be scaled, and is not on the list yet. It is then.
+    pub(super) fn put_on_list(&mut self) -> bool {
+        self.wanted != Point::ZERO && !std::mem::replace(&mut self.is_listed, true)
+    }
+
+    /// The scale for the size that the application asked for, if the texture is another one since then.
+    pub(super) fn fitting_scale(&self, scale: Point, textures: &TextureLibrary) -> Option<Point> {
         if !self.needs_fit {
             return None;
         }
+        let size = self.unscaled_size(textures);
+        let fit = |wanted: f32, size: f32, scale: f32| {
+            if wanted.abs() > 0.0 {
+                scale_for(wanted, size, scale)
+            } else {
+                scale
+            }
+        };
+        Some(Point::new(
+            fit(self.wanted.x, size.x, scale.x),
+            fit(self.wanted.y, size.y, scale.y),
+        ))
+    }
+
+    /// The node was scaled.
+    pub(super) const fn take_off_list(&mut self) {
+        self.is_listed = false;
         self.needs_fit = false;
-        Some(self.wanted)
     }
 
     /// Empty without a texture, so that a texture can be set later without a new structure.
@@ -133,6 +173,23 @@ impl Sprite {
     }
 }
 
+/// The scale that makes something as large as wanted, with the sign of the present one.
+pub(super) fn scale_for(wanted: f32, size: f32, scale: f32) -> f32 {
+    let sign = if scale == 0.0 { 1.0 } else { scale.signum() };
+    if size == 0.0 {
+        sign
+    } else {
+        wanted / size * sign
+    }
+}
+
+/// What is known of the size of a texture whose source is gone. As in PixiJS, it stays the same. That of a whole
+/// source is not known any more.
+fn remembered_size(texture: &Texture) -> Option<Rectangle> {
+    let TextureFrame { frame, orig, .. } = texture.frame();
+    orig.or(frame)
+}
+
 /// The untrimmed area of a texture around an anchor, and the part of it that is not transparent.
 fn quad(orig: &Rectangle, trim: Option<Rectangle>, anchor: Point) -> (Rectangle, Rectangle) {
     let Rectangle { width, height, .. } = *orig;
@@ -157,12 +214,8 @@ impl View for Sprite {
             self.has_source = true;
             return;
         }
-        // As in PixiJS, the size outlives the source. That of a whole source is not known any more.
-        let TextureFrame {
-            frame, orig, trim, ..
-        } = texture.frame();
-        (self.area, self.quad) = orig
-            .or(frame)
+        let trim = texture.frame().trim;
+        (self.area, self.quad) = remembered_size(&texture)
             .map_or_else(Default::default, |orig| quad(&orig, trim, self.anchor));
     }
 
