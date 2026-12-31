@@ -1,4 +1,6 @@
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::rc::{Rc, Weak};
 
 use super::NodeId;
@@ -65,47 +67,82 @@ impl ChangeNotifier {
         self.0.queue.strong_count() == 0
     }
 
-    fn same_target(&self, other: &Self) -> bool {
-        self.0.node == other.0.node && Weak::ptr_eq(&self.0.queue, &other.0.queue)
+    /// The address of the queue stays taken as long as the notifier exists.
+    fn target(&self) -> Target {
+        (self.0.queue.as_ptr(), self.0.node)
     }
 }
+
+type Target = (*const RefCell<Vec<Rc<Notice>>>, NodeId);
 
 /// The views that show a piece of shared content.
 ///
 /// The content calls [`Observers::notify`] whenever it changes. Views subscribe in `prepare` and
 /// unsubscribe in `removed`.
 #[derive(Debug, Default)]
-pub struct Observers(RefCell<Vec<ChangeNotifier>>);
+pub struct Observers(RefCell<Subscriptions>);
+
+#[derive(Debug, Default)]
+struct Subscriptions {
+    /// In the order in which they subscribed. `None` has unsubscribed.
+    entries: Vec<Option<ChangeNotifier>>,
+    positions: HashMap<Target, usize>,
+}
+
+impl Subscriptions {
+    /// Drops the gaps and the notifiers of scenes that are gone.
+    fn compact(&mut self) {
+        let is_used = |entry: &Option<ChangeNotifier>| {
+            let notifier = entry.as_ref();
+            notifier.is_some_and(|notifier| !notifier.is_dead())
+        };
+        if self.entries.iter().all(is_used) {
+            return;
+        }
+        self.entries.retain(is_used);
+        let notifiers = self.entries.iter().flatten().enumerate();
+        self.positions = notifiers
+            .map(|(position, notifier)| (notifier.target(), position))
+            .collect();
+    }
+}
 
 impl Observers {
     /// Does nothing if the node is subscribed already.
     pub fn subscribe(&self, notifier: &ChangeNotifier) {
-        let mut observers = self.0.borrow_mut();
-        if !observers.iter().any(|other| other.same_target(notifier)) {
-            observers.push(notifier.clone());
+        let list = &mut *self.0.borrow_mut();
+        // Waiting until the list has doubled keeps the average cost constant.
+        if list.entries.len() == list.entries.capacity() {
+            list.compact();
+            list.entries.reserve(list.entries.len() + 1);
+        }
+        if let Entry::Vacant(position) = list.positions.entry(notifier.target()) {
+            position.insert(list.entries.len());
+            list.entries.push(Some(notifier.clone()));
         }
     }
 
     pub fn unsubscribe(&self, notifier: &ChangeNotifier) {
-        self.0
-            .borrow_mut()
-            .retain(|other| !other.same_target(notifier));
+        let list = &mut *self.0.borrow_mut();
+        if let Some(position) = list.positions.remove(&notifier.target()) {
+            list.entries[position] = None;
+        }
     }
 
     pub fn notify(&self) {
-        let mut observers = self.0.borrow_mut();
-        observers.retain(|observer| !observer.is_dead());
-        for observer in &*observers {
+        let list = &mut *self.0.borrow_mut();
+        list.compact();
+        for observer in list.entries.iter().flatten() {
             observer.notify();
         }
     }
 
     pub fn len(&self) -> usize {
-        self.0.borrow().len()
+        self.0.borrow().positions.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.borrow().is_empty()
+        self.len() == 0
     }
 }
 
@@ -114,6 +151,9 @@ mod tests {
     use slotmap::SlotMap;
 
     use super::*;
+
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
 
     #[test]
     fn a_node_is_queued_once_until_the_queue_is_taken() {
@@ -134,6 +174,39 @@ mod tests {
         observers.unsubscribe(&queue.notifier(a));
         observers.notify();
         assert_eq!(queue.take(), [b]);
+    }
+
+    #[test]
+    fn many_nodes_keep_their_order() {
+        let mut nodes = SlotMap::<NodeId, ()>::with_key();
+        let nodes: Vec<_> = (0..100).map(|_| nodes.insert(())).collect();
+        let (queue, other) = (ChangeQueue::default(), ChangeQueue::default());
+        let observers = Observers::default();
+        for node in &nodes {
+            observers.subscribe(&queue.notifier(*node));
+        }
+        // The same node of another scene is another subscriber.
+        observers.subscribe(&other.notifier(nodes[0]));
+        for node in nodes.iter().step_by(2) {
+            observers.unsubscribe(&queue.notifier(*node));
+            observers.unsubscribe(&queue.notifier(*node));
+        }
+        observers.subscribe(&queue.notifier(nodes[0]));
+        assert_eq!(observers.len(), 52);
+        observers.notify();
+        let odd = nodes.iter().skip(1).step_by(2);
+        assert!(queue.take().iter().eq(odd.chain(&nodes[..1])));
+        assert_eq!(other.take(), [nodes[0]]);
+    }
+
+    #[test]
+    fn content_that_never_changes_forgets_dropped_scenes() {
+        let observers = Observers::default();
+        for _ in 0..1000 {
+            let queue = ChangeQueue::default();
+            observers.subscribe(&queue.notifier(NodeId::default()));
+        }
+        assert!(observers.len() < 10);
     }
 
     #[test]
