@@ -2,9 +2,12 @@
 
 use rpixi_core::interface::{
     AlphaMode, ElementColor, ElementDesc, ElementKey, GeometryRef, RenderError, SamplerStyle,
-    ScaleMode, TextureDescriptor, TextureFormat, TextureId, TextureRegion, TextureShape, WrapMode,
+    ScaleMode, Texture, TextureDescriptor, TextureFormat, TextureFrame, TextureId, TextureRegion,
+    TextureShape, WrapMode,
 };
+use rpixi_core::math::{GroupD8, Point};
 use rpixi_core::shapes::Rectangle;
+use rpixi_render::texture::texel_range_regions;
 use rpixi_render::wgpu::{self, Backends};
 
 use crate::harness::*;
@@ -354,7 +357,123 @@ async fn targets_do_not_contain_themselves(backend: Backends) {
     assert_eq!(rows(&stage.capture(2, 1).await), ["?G"]);
 }
 
+/// Ported from PixiJS v8.24.0 src/rendering/renderers/shared/texture/__tests__/{TextureSource,Textures}.test.ts.
+async fn textures_can_change_completely(backend: Backends) {
+    let mut stage = Stage::new(backend).await;
+    let id = texture(&mut stage.builder.textures, 2, &[RED, BLUE]);
+    let node = stage.builder.node();
+    stage.write(|writer| draw(writer, node, &[sprite(0, [0.0, 0.0, 4.0, 1.0], id)]));
+    assert_eq!(rows(&stage.capture(4, 1).await), ["RRBB"]);
+    let live = stage.renderer.stats().live_textures;
+
+    // Another filter needs no upload.
+    let smooth = SamplerStyle::new(WrapMode::ClampToEdge, ScaleMode::Linear);
+    stage.builder.textures.set_style(id, smooth).unwrap();
+    let shown = stage.capture(4, 1).await;
+    assert_eq!(rows(&shown), ["R??B"]);
+    assert_near(pixel(&shown, 1, 0), [191, 0, 64, 255], 2);
+    assert_eq!(stage.renderer.stats().texture_uploads, 0);
+
+    // Another size needs another texture, and unloading does too.
+    stage.builder.textures.set_style(id, NEAREST).unwrap();
+    let pixels = [RED, GREEN, BLUE, WHITE].as_flattened().to_vec();
+    stage.builder.textures.replace(id, 4, 1, pixels).unwrap();
+    assert_eq!(rows(&stage.capture(4, 1).await), ["RGBW"]);
+    assert_eq!(stage.renderer.stats().live_textures, live);
+    for _ in 0..3 {
+        stage.builder.textures.unload(id).unwrap();
+        assert_eq!(rows(&stage.capture(4, 1).await), ["RGBW"]);
+        let stats = stage.renderer.stats();
+        assert_eq!((stats.live_textures, stats.texture_uploads), (live, 1));
+    }
+    assert!(stage.builder.textures.destroy(id));
+    assert!(!stage.builder.textures.destroy(id));
+    assert_eq!(rows(&stage.capture(4, 1).await), ["...."]);
+}
+
+/// Ported from PixiJS v8.24.0 src/rendering/renderers/shared/texture/__tests__/BufferImageSource.test.ts.
+async fn ranges_of_texels_can_be_uploaded(backend: Backends) {
+    let mut stage = Stage::new(backend).await;
+    let id = texture(&mut stage.builder.textures, 4, &[RED; 12]);
+    let node = stage.builder.node();
+    stage.write(|writer| draw(writer, node, &[sprite(0, [0.0, 0.0, 4.0, 3.0], id)]));
+    let fill = |stage: &mut Stage, start, end, color: [u8; 4]| {
+        for region in texel_range_regions(start, end, 4, 3, 1) {
+            let pixels = vec![color; (region.width * region.height) as usize];
+            let library = &mut stage.builder.textures;
+            library.write(id, region, pixels.as_flattened()).unwrap();
+        }
+    };
+    // Before the first upload, everything is uploaded at once.
+    fill(&mut stage, 0, 1, BLUE);
+    assert_eq!(rows(&stage.capture(4, 3).await), ["BRRR", "RRRR", "RRRR"]);
+    let stats = *stage.renderer.stats();
+    assert_eq!(
+        (stats.texture_uploads, stats.uploaded_bytes >= 48),
+        (1, true)
+    );
+    for (range, color, bytes, expected) in [
+        (5..7, GREEN, 8, ["BRRR", "RGGR", "RRRR"]),
+        // Partial and whole rows.
+        (3..9, WHITE, 24, ["BRRW", "WWWW", "WRRR"]),
+        (0..12, BLUE, 48, ["BBBB"; 3]),
+    ] {
+        fill(&mut stage, range.start, range.end, color);
+        assert_eq!(rows(&stage.capture(4, 3).await), expected);
+        assert_eq!(stage.renderer.stats().uploaded_bytes, bytes);
+        stage.capture(4, 3).await;
+        assert_eq!(stage.renderer.stats().uploaded_bytes, 0);
+    }
+}
+
+/// Atlases rotate their images. Ported from the last case of PixiJS v8.24.0
+/// src/scene/sprite/__tests__/Sprite.test.ts.
+async fn frames_can_be_rotated(backend: Backends) {
+    let mut stage = Stage::new(backend).await;
+    let half = |[r, g, b, _]: [u8; 4]| [r, g, b, 128];
+    let pixels = [RED, half(GREEN), BLUE, half(WHITE), RED, half(BLUE)];
+    let id = texture(&mut stage.builder.textures, 2, &pixels);
+    let node = stage.builder.node();
+    // All of it, 2 wide and 3 high, but shown as 3 wide and 2 high.
+    for (rotate, expected) in [
+        (GroupD8::E, ["Rg.", "Bw.", "Rb."]),
+        (GroupD8::S, ["gwb", "RBR", "..."]),
+        (GroupD8::N, ["RBR", "bwg", "..."]),
+    ] {
+        let swapped = rotate != GroupD8::E;
+        let size = if swapped { [3.0, 2.0] } else { [2.0, 3.0] };
+        let picture = Texture::with_defaults(
+            id,
+            TextureFrame {
+                frame: Some(Rectangle::new(0.0, 0.0, 2.0, 3.0)),
+                orig: Some(Rectangle::new(0.0, 0.0, size[0], size[1])),
+                rotate,
+                ..TextureFrame::default()
+            },
+            Some(Point::new(0.5, 0.5)),
+            None,
+        );
+        assert_eq!(picture.default_anchor().map(|anchor| anchor.x), Some(0.5));
+        let layout = stage.builder.textures.layout(&picture).unwrap();
+        let element = ElementDesc {
+            texture: Some(id),
+            ..ElementDesc::new(
+                ElementKey(0),
+                GeometryRef::Quad {
+                    rect: Rectangle::new(0.0, 0.0, size[0], size[1]),
+                    uvs: layout.uvs,
+                },
+            )
+        };
+        stage.write(|writer| draw(writer, node, &[element]));
+        assert_eq!(rows(&stage.capture(3, 3).await), expected, "{rotate:?}");
+    }
+}
+
 on_all_backends!(
+    textures_can_change_completely,
+    ranges_of_texels_can_be_uploaded,
+    frames_can_be_rotated,
     only_changed_parts_are_uploaded,
     alpha_is_multiplied_once,
     wrap_modes_continue_the_texture,

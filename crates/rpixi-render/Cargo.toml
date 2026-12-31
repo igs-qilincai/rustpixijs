@@ -17,6 +17,7 @@ webgl = ["wgpu/webgl"]
 [dependencies]
 bytemuck.workspace = true
 log.workspace = true
+png = "=0.18.1"
 rpixi-core.workspace = true
 thiserror.workspace = true
 wgpu = { version = "=31.0.1", default-features = false, features = ["std", "wgsl"] }

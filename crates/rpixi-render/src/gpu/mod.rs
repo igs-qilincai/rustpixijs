@@ -3,8 +3,9 @@
 #[cfg(all(target_arch = "wasm32", feature = "webgl"))]
 mod webgl;
 
+use std::cell::Cell;
+use std::ops::Deref;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use rpixi_core::interface::{Backend, RenderError, RendererInfo};
@@ -31,8 +32,8 @@ pub enum Screen<'a> {
 pub enum GpuError {
     #[error("no usable GPU backend: {}", .0.join("; "))]
     NoBackend(Vec<String>),
-    #[error("the surface does not support any 8-bit unorm format")]
-    SurfaceFormat,
+    #[error("the surface does not support {}", .0.map_or("any 8-bit unorm format".to_owned(), |format| format!("{format:?}")))]
+    SurfaceFormat(Option<wgpu::TextureFormat>),
     #[error("a surface of {width}x{height} pixels is not between 1 and {max}")]
     SurfaceSize { width: u32, height: u32, max: u32 },
     #[error("the surface could not be configured: {0}")]
@@ -76,7 +77,6 @@ struct Errors {
 struct Condition {
     errors: Mutex<Errors>,
     lost: Mutex<Option<String>>,
-    destroyed: AtomicBool,
 }
 
 impl Condition {
@@ -86,6 +86,7 @@ impl Condition {
 }
 
 struct Inner {
+    instance: wgpu::Instance,
     adapter: wgpu::Adapter,
     backend: wgpu::Backend,
     device: wgpu::Device,
@@ -96,11 +97,37 @@ struct Inner {
     condition: Arc<Condition>,
     #[cfg(all(target_arch = "wasm32", feature = "webgl"))]
     context: Option<webgl::Context>,
+    /// How many [`User`]s were not destroyed yet.
+    users: Cell<usize>,
 }
 
-/// A device together with what was learned while opening it. Clones share it.
+/// A renderer that uses the device.
+struct User {
+    inner: Rc<Inner>,
+    destroyed: Cell<bool>,
+}
+
+impl User {
+    fn new(inner: Rc<Inner>) -> Self {
+        inner.users.set(inner.users.get() + 1);
+        Self {
+            inner,
+            destroyed: Cell::new(false),
+        }
+    }
+}
+
+impl Deref for User {
+    type Target = Inner;
+
+    fn deref(&self) -> &Inner {
+        &self.inner
+    }
+}
+
+/// A device together with what was learned while opening it. Clones share it, and all of them are destroyed together.
 #[derive(Clone)]
-pub struct Gpu(Rc<Inner>);
+pub struct Gpu(Rc<User>);
 
 const CANDIDATES: &[wgpu::Backends] = if cfg!(target_arch = "wasm32") {
     &[wgpu::Backends::BROWSER_WEBGPU, wgpu::Backends::GL]
@@ -132,7 +159,7 @@ impl Gpu {
             match open_backend(backends, options, screen).await {
                 Ok((mut inner, surface)) => {
                     inner.skipped = skipped;
-                    return Ok((Self(Rc::new(inner)), surface));
+                    return Ok((Self(Rc::new(User::new(Rc::new(inner)))), surface));
                 }
                 Err(error) => {
                     log::warn!("{backends:?} is not usable: {error}");
@@ -141,6 +168,28 @@ impl Gpu {
             }
         }
         Err(GpuError::NoBackend(skipped))
+    }
+
+    /// The same device for another renderer. It exists until both are destroyed, and both notice when it is lost.
+    /// Errors that wgpu reports late can reach the wrong one.
+    ///
+    /// Fails if the device cannot be used any more, and with WebGL2, which can only draw into its first canvas, if there
+    /// is a `screen`.
+    pub fn share(
+        &self,
+        screen: Option<&Screen<'_>>,
+    ) -> Result<(Self, Option<wgpu::Surface<'static>>), GpuError> {
+        if let Err(error) = self.check() {
+            return Err(GpuError::Lost(error.to_string()));
+        }
+        if self.is_webgl2() && screen.is_some() {
+            let reason = "WebGL2 cannot draw into a second canvas";
+            return Err(GpuError::NoBackend(vec![reason.to_owned()]));
+        }
+        let surface = screen.map(|screen| create_surface(&self.0.instance, screen));
+        let surface = surface.transpose();
+        let surface = surface.map_err(|error| GpuError::SurfaceConfiguration(error.to_string()))?;
+        Ok((Self(Rc::new(User::new(Rc::clone(&self.0.inner)))), surface))
     }
 
     /// For creating resources to share with the renderer. Buffers and textures of the renderer itself are created
@@ -234,7 +283,7 @@ impl Gpu {
     }
 
     pub fn is_destroyed(&self) -> bool {
-        self.0.condition.destroyed.load(Ordering::Relaxed)
+        self.0.destroyed.get()
     }
 
     /// Whether the device can still be used.
@@ -255,20 +304,19 @@ impl Gpu {
         }
     }
 
-    /// Releases the device, and with WebGL2 the context of the canvas. Unlike `wgpu::Device::destroy`, which
-    /// reports the loss at some later point, this is noticed at once.
+    /// Releases the device, and with WebGL2 the context of the canvas, unless another renderer
+    /// [shares](Self::share) it. In contrast to `wgpu::Device::destroy`, which reports the loss at some later point,
+    /// this is noticed at once.
     pub fn destroy(&self) {
-        if self.0.condition.destroyed.swap(true, Ordering::Relaxed) {
-            return;
-        }
-        self.0.release("it was destroyed");
+        self.0.destroy();
     }
 
-    /// Configures `surface` with a format that stores sRGB-encoded values without converting them,
+    /// Configures `surface`. Without a `format`, it gets one that stores sRGB-encoded values without converting them,
     /// because blending happens on encoded values.
     pub fn configure_surface(
         &self,
         surface: &wgpu::Surface<'_>,
+        format: Option<wgpu::TextureFormat>,
         width: u32,
         height: u32,
     ) -> Result<wgpu::SurfaceConfiguration, GpuError> {
@@ -285,13 +333,14 @@ impl Gpu {
             .formats
             .iter()
             .copied()
-            .find(|format| {
-                matches!(
-                    format,
+            .find(|candidate| match format {
+                Some(format) => format == *candidate,
+                None => matches!(
+                    candidate,
                     wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Bgra8Unorm
-                )
+                ),
             })
-            .ok_or(GpuError::SurfaceFormat)?;
+            .ok_or(GpuError::SurfaceFormat(format))?;
         let premultiplied = wgpu::CompositeAlphaMode::PreMultiplied;
         let configuration = wgpu::SurfaceConfiguration {
             format,
@@ -305,7 +354,7 @@ impl Gpu {
             },
             ..surface
                 .get_default_config(&self.0.adapter, width, height)
-                .ok_or(GpuError::SurfaceFormat)?
+                .ok_or(GpuError::SurfaceFormat(None))?
         };
         // If a surface was never configured successfully, wgpu panics as soon as it is asked for a
         // texture, so other failures are returned as errors too.
@@ -337,6 +386,25 @@ impl Inner {
         if let Some(context) = &self.context {
             context.release();
         }
+    }
+}
+
+impl User {
+    fn destroy(&self) {
+        if self.destroyed.replace(true) {
+            return;
+        }
+        let users = self.inner.users.get() - 1;
+        self.inner.users.set(users);
+        if users == 0 {
+            self.inner.release("it was destroyed");
+        }
+    }
+}
+
+impl Drop for User {
+    fn drop(&mut self) {
+        self.destroy();
     }
 }
 
@@ -460,6 +528,7 @@ async fn request_device(
         }
     });
     Ok(Inner {
+        instance: instance.clone(),
         backend: adapter.get_info().backend,
         adapter,
         device,
@@ -470,6 +539,7 @@ async fn request_device(
         condition,
         #[cfg(all(target_arch = "wasm32", feature = "webgl"))]
         context: None,
+        users: Cell::new(0),
     })
 }
 

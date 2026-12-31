@@ -710,7 +710,7 @@ mod tests {
         let id = pool.get(request(800.0, 600.0));
         pool.screen(1, 640, 480, 1.0);
         assert!(pool.is_alive(id));
-        assert_eq!(calls.take(), []);
+        assert!(calls.take().is_empty());
         pool.put(id);
         assert!(!pool.is_alive(id));
         assert_eq!(calls.take(), [true]);
@@ -718,7 +718,7 @@ mod tests {
         let id = pool.get(request(64.0, 64.0));
         pool.put(id);
         pool.pool.clear(&mut pool.library, false);
-        assert_eq!(calls.take(), []);
+        assert!(calls.take().is_empty());
     }
 
     #[test]

@@ -12,6 +12,10 @@ use rpixi_core::interface::{CapturedImage, RenderError};
 use crate::gpu::Gpu;
 use crate::registry::{Clock, GpuResources, Handle};
 
+pub use encode::{EncodeError, encode_png, png_data_url};
+
+mod encode;
+
 mod released {
     use std::cell::RefCell;
     use std::rc::Rc;

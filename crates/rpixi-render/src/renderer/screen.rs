@@ -8,6 +8,8 @@ use crate::target::Attachments;
 
 pub(super) struct ScreenSurface {
     surface: wgpu::Surface<'static>,
+    /// What the application asked for.
+    format: Option<wgpu::TextureFormat>,
     /// `None` if the size changed since.
     configuration: Option<wgpu::SurfaceConfiguration>,
     width: u32,
@@ -23,10 +25,12 @@ impl ScreenSurface {
     pub fn new(
         gpu: &Gpu,
         surface: wgpu::Surface<'static>,
+        format: Option<wgpu::TextureFormat>,
         (width, height): (u32, u32),
     ) -> Result<Self, GpuError> {
         let mut screen = Self {
             surface,
+            format,
             configuration: None,
             width,
             height,
@@ -42,7 +46,8 @@ impl ScreenSurface {
     fn configure(&mut self, gpu: &Gpu) -> Result<(), GpuError> {
         // wgpu panics if an image is still in use.
         self.current = None;
-        let configuration = gpu.configure_surface(&self.surface, self.width, self.height)?;
+        let configuration =
+            gpu.configure_surface(&self.surface, self.format, self.width, self.height)?;
         self.configuration = Some(configuration);
         Ok(())
     }
@@ -130,6 +135,13 @@ impl ScreenSurface {
         Err(RenderError::Gpu(
             "the window has no image to draw into".to_owned(),
         ))
+    }
+
+    /// `None` while the size is not known to the surface.
+    pub fn format(&self) -> Option<wgpu::TextureFormat> {
+        self.configuration
+            .as_ref()
+            .map(|configuration| configuration.format)
     }
 
     /// The image that was not presented yet.

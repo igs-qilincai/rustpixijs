@@ -6,9 +6,12 @@ wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
 mod batches;
 #[cfg(target_arch = "wasm32")]
 mod browser;
+mod buffers;
 mod calls;
 mod groups;
 mod harness;
 mod loss;
+mod meshes;
 mod shaders;
+mod targets;
 mod textures;

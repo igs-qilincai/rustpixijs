@@ -189,3 +189,138 @@ pub fn geometry_bounds(geometry: &Geometry, name: &str) -> Bounds {
     });
     bounds
 }
+
+/// Ported from PixiJS v8.24.0 src/rendering/renderers/__tests__/{Geometry,GeometryIndexCount}.test.ts and
+/// src/rendering/renderers/shared/geometry/utils/__tests__/getGeometryBounds.test.ts.
+#[cfg(test)]
+mod tests {
+    use rpixi_core::interface::{Buffer, BufferUsage};
+
+    use super::*;
+
+    fn bytes(values: &[f32]) -> Vec<u8> {
+        bytemuck::cast_slice(values).to_vec()
+    }
+
+    fn points(name: &str, values: &[f32]) -> Attribute {
+        Attribute {
+            name: name.to_owned(),
+            buffer: Buffer::new(BufferUsage::Vertex, bytes(values)),
+            format: VertexFormat::Float32x2,
+            stride: 8,
+            offset: 0,
+            step: StepMode::Vertex,
+        }
+    }
+
+    fn per_instance(attribute: Attribute) -> Attribute {
+        Attribute {
+            step: StepMode::Instance,
+            ..attribute
+        }
+    }
+
+    fn geometry(attributes: impl Into<Vec<Attribute>>) -> Geometry {
+        Geometry {
+            attributes: attributes.into(),
+            ..Geometry::default()
+        }
+    }
+
+    const SQUARE: [f32; 8] = [0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0];
+
+    #[test]
+    fn vertices_are_counted() {
+        let positions = points("aPosition", &SQUARE[..6]);
+        let buffer = positions.buffer.clone();
+        let mut shape = geometry([positions]);
+        assert_eq!(vertex_count(&shape), 3);
+        buffer.replace(bytes(&SQUARE)).unwrap();
+        assert_eq!(vertex_count(&shape), 4);
+        // All attributes need enough data.
+        shape.attributes.push(points("aUV", &SQUARE[..4]));
+        assert_eq!(vertex_count(&shape), 2);
+    }
+
+    #[test]
+    fn instances_are_no_vertices() {
+        let offsets = || per_instance(points("aOffset", &[10.0, 20.0, 30.0, 40.0, 50.0, 60.0]));
+        assert_eq!(vertex_count(&geometry([offsets()])), 0);
+        let both = geometry([offsets(), points("aPosition", &SQUARE)]);
+        assert_eq!(vertex_count(&both), 4);
+        assert_eq!(vertex_count(&Geometry::default()), 0);
+    }
+
+    #[test]
+    fn broken_layouts_have_no_vertices() {
+        for (stride, offset, expected) in [
+            (0, 0, 4),
+            (16, 0, 2),
+            (16, 8, 2),
+            (16, 24, 1),
+            (8, 25, 0),
+            (1, 0, 25),
+            (u32::MAX, 0, 1),
+            (u32::MAX, u32::MAX, 0),
+        ] {
+            let attribute = Attribute {
+                stride,
+                offset,
+                ..points("aPosition", &SQUARE)
+            };
+            let shape = geometry([attribute]);
+            assert_eq!(vertex_count(&shape), expected, "{stride} {offset}");
+            geometry_bounds(&shape, "aPosition");
+        }
+    }
+
+    #[test]
+    fn bounds_follow_the_buffer() {
+        let corners = |size: f32| {
+            let corners = [-size, -size, size, -size, size, size, -size, size];
+            bytes(&corners)
+        };
+        let positions = points("aPosition", &[]);
+        let buffer = positions.buffer.clone();
+        let shape = geometry([positions]);
+        for size in [5.0, 10.0] {
+            buffer.replace(corners(size)).unwrap();
+            let expected = Bounds::new(-size, -size, size, size);
+            assert_eq!(geometry_bounds(&shape, "aPosition"), expected);
+        }
+    }
+
+    #[test]
+    fn bounds_of_one_attribute() {
+        let shape = geometry([points("aPosition", &[1.0, 2.0, 3.0, 2.0])]);
+        let expected = Bounds::new(1.0, 2.0, 3.0, 2.0);
+        assert_eq!(geometry_bounds(&shape, "aPosition"), expected);
+        let nothing = Bounds::new(0.0, 0.0, 0.0, 0.0);
+        assert_eq!(geometry_bounds(&shape, "aPositionMissing"), nothing);
+    }
+
+    #[test]
+    fn the_call_decides_before_the_geometry() {
+        let order: Vec<u8> = [0_u32, 1, 2, 0, 2, 3, 0, 1, 2, 0, 2, 3]
+            .iter()
+            .flat_map(|index| index.to_ne_bytes())
+            .collect();
+        let mut shape = geometry([points("aPosition", &SQUARE)]);
+        shape.indices = Some(Buffer::new(BufferUsage::Index, order));
+        assert_eq!(draw_range(&shape, 0, None), (0..12, 1));
+        shape.count = Some(6);
+        assert_eq!(draw_range(&shape, 0, None), (0..6, 1));
+        assert_eq!(draw_range(&shape, 3, None), (3..9, 1));
+        assert_eq!(draw_range(&shape, 0, Some(3)), (0..3, 1));
+        // The buffers have no more than this.
+        assert_eq!(draw_range(&shape, 6, Some(u32::MAX)), (6..12, 1));
+        assert_eq!(draw_range(&shape, 20, None), (12..12, 1));
+        shape.indices = None;
+        shape.count = None;
+        assert_eq!(draw_range(&shape, 0, None), (0..4, 1));
+        let offsets = per_instance(points("aOffset", &SQUARE[..4]));
+        shape.attributes.push(offsets);
+        shape.instance_count = Some(5);
+        assert_eq!(draw_range(&shape, 0, None), (0..4, 2));
+    }
+}

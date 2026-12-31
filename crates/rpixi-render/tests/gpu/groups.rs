@@ -331,7 +331,82 @@ async fn vertices_can_snap_to_pixels(backend: Backends) {
     }
 }
 
+/// Every cached group begins a texture with its own origin, which its children and siblings must not notice.
+///
+/// Ported from PixiJS v8.24.0 src/rendering/renderers/__tests__/GlobalUniformSystem.test.ts.
+async fn cached_groups_can_be_nested(backend: Backends) {
+    let mut stage = Stage::new(backend).await;
+    let nodes = [(); 5].map(|()| stage.builder.node());
+    let cached = |x, bounds: [f32; 2]| RenderGroup {
+        cache: Some(CacheOptions {
+            scale_mode: ScaleMode::Nearest,
+            ..CacheOptions::default()
+        }),
+        bounds: Bounds::new(bounds[0], 0.0, bounds[1], 1.0),
+        transform: at(x, 0.0),
+        ..RenderGroup::default()
+    };
+    let groups = &mut stage.builder.groups;
+    let outer = groups.insert(cached(2.0, [-1.0, 5.0]));
+    let inner = groups.insert(cached(1.0, [-1.0, 1.0]));
+    // Relative to the next cached group.
+    let plain = groups.insert(RenderGroup {
+        transform: at(3.0, 0.0),
+        ..RenderGroup::default()
+    });
+    let dot = |x, color| [colored(0, [x, 0.0, 1.0, 1.0], color)];
+    stage.write_group(inner, |writer| {
+        draw(writer, nodes[0], &dot(-1.0, GREEN_COLOR))?;
+        draw(writer, nodes[1], &dot(0.0, BLUE_COLOR))
+    });
+    stage.write_group(plain, |writer| draw(writer, nodes[2], &dot(0.0, [1.0; 4])));
+    stage.write_group(outer, |writer| {
+        draw(writer, nodes[3], &dot(-1.0, RED_COLOR))?;
+        writer.group(inner);
+        writer.group(plain);
+        writer.element(&colored(1, [4.0, 0.0, 1.0, 1.0], RED_COLOR))
+    });
+    stage.write(|writer| {
+        writer.begin_node(nodes[4]);
+        writer.group(outer);
+        writer.element(&dot(7.0, BLUE_COLOR)[0])
+    });
+    assert_eq!(rows(&stage.capture(8, 1).await), [".RGB.WRB"]);
+    let live = stage.renderer.stats().live_buffers;
+
+    // Alpha only counts for the group and what it contains.
+    stage.group(inner).alpha = 0.0;
+    stage.group(outer).cache.as_mut().unwrap().revision = Revision::next();
+    assert_eq!(rows(&stage.capture(8, 1).await), [".R...WRB"]);
+    stage.group(inner).alpha = 1.0;
+    stage.group(outer).cache.as_mut().unwrap().revision = Revision::next();
+    assert_eq!(rows(&stage.capture(8, 1).await), [".RGB.WRB"]);
+    assert_eq!(stage.renderer.stats().live_buffers, live);
+}
+
+async fn sections_can_protect_channels(backend: Backends) {
+    let mut stage = Stage::new(backend).await;
+    let node = stage.builder.node();
+    let white = |key, x| colored(key, [x, 0.0, 1.0, 1.0], [1.0; 4]);
+    let channels = |on: [bool; 4]| SectionKind::ColorMask { channels: on };
+    stage.write(|writer| {
+        draw(writer, node, &[white(0, 0.0)])?;
+        writer.begin_section(channels([true, false, false, true]))?;
+        writer.element(&white(1, 1.0))?;
+        // Only what both allow, which is alpha.
+        writer.begin_section(channels([false, true, true, true]))?;
+        writer.element(&white(2, 2.0))?;
+        writer.end_section()?;
+        writer.element(&white(3, 3.0))?;
+        writer.end_section()?;
+        writer.element(&white(4, 4.0))
+    });
+    assert_eq!(rows(&stage.capture(5, 1).await), ["WRKRW"]);
+}
+
 on_all_backends!(
+    cached_groups_can_be_nested,
+    sections_can_protect_channels,
     groups_have_their_own_transform_and_color,
     cached_groups_are_textures,
     isolated_sections_are_drawn_as_one,

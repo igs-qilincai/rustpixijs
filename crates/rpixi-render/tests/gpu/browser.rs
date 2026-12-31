@@ -6,7 +6,7 @@ use rpixi_core::interface::{
 };
 use rpixi_core::math::Matrix;
 use rpixi_render::gpu::Screen;
-use rpixi_render::wgpu::Backends;
+use rpixi_render::wgpu::{self, Backends};
 use rpixi_render::{RendererOptions, WgpuRenderer};
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
@@ -152,7 +152,76 @@ async fn a_canvas_can_be_used_again(backend: Backends) {
     }
 }
 
+/// Ported from PixiJS v8.24.0 src/rendering/renderers/shared/view/__tests__/ViewSystem.test.ts.
+async fn the_canvas_has_the_format_asked_for(backend: Backends) {
+    let mut stage = on_canvas(backend, &new_canvas(), |_| {}).await;
+    draw_screen(&mut stage, None, 0.0).unwrap();
+    let preferred = stage.renderer.screen_format().unwrap();
+    let formats = [
+        wgpu::TextureFormat::Rgba8Unorm,
+        wgpu::TextureFormat::Bgra8Unorm,
+    ];
+    assert!(formats.contains(&preferred));
+    let is_webgpu = stage.renderer.info().backend == Backend::WebGpu;
+    let mut possible = vec![preferred];
+    if is_webgpu {
+        possible.extend(formats);
+        possible.push(wgpu::TextureFormat::Rgba16Float);
+    }
+    for format in possible {
+        let canvas = new_canvas();
+        let mut stage = on_canvas(backend, &canvas, |options| options.format = Some(format)).await;
+        red_dot(&mut stage);
+        draw_screen(&mut stage, None, 1.0).unwrap();
+        assert_eq!(stage.renderer.screen_format(), Some(format));
+        assert_eq!(rows(&shown(&canvas)), [".R..", "...."], "{format:?}");
+    }
+    let refused = WgpuRenderer::new(RendererOptions {
+        screen: Some(Screen::Canvas(new_canvas())),
+        format: Some(wgpu::TextureFormat::Rgba32Float),
+        ..options(backend)
+    });
+    let error = refused.await.err().unwrap().to_string();
+    assert!(error.contains("Rgba32Float"), "{error}");
+}
+
+/// Two canvases for one device, which WebGL2 cannot do.
+#[wasm_bindgen_test]
+async fn canvases_can_share_a_device() {
+    let canvases = [new_canvas(), new_canvas()];
+    let mut first = on_canvas(Backends::BROWSER_WEBGPU, &canvases[0], |_| {}).await;
+    let mut second = Stage::with(RendererOptions {
+        screen: Some(Screen::Canvas(canvases[1].clone())),
+        width: 4.0,
+        height: 2.0,
+        share: Some(first.renderer.gpu()),
+        ..RendererOptions::default()
+    })
+    .await;
+    red_dot(&mut first);
+    red_dot(&mut second);
+    draw_screen(&mut first, None, 1.0).unwrap();
+    draw_screen(&mut second, None, 2.0).unwrap();
+    assert_eq!(rows(&shown(&canvases[0])), [".R..", "...."]);
+    assert_eq!(rows(&shown(&canvases[1])), ["..R.", "...."]);
+    first.renderer.destroy();
+    draw_screen(&mut second, None, 0.0).unwrap();
+    assert_eq!(rows(&shown(&canvases[1])), ["R...", "...."]);
+
+    let mut webgl = on_canvas(Backends::GL, &new_canvas(), |_| {}).await;
+    let refused = WgpuRenderer::new(RendererOptions {
+        screen: Some(Screen::Canvas(new_canvas())),
+        share: Some(webgl.renderer.gpu()),
+        ..RendererOptions::default()
+    });
+    let error = refused.await.err().unwrap().to_string();
+    assert!(error.contains("second canvas"), "{error}");
+    red_dot(&mut webgl);
+    draw_screen(&mut webgl, None, 0.0).unwrap();
+}
+
 on_all_backends!(
+    the_canvas_has_the_format_asked_for,
     the_canvas_shows_what_was_drawn,
     several_calls_can_share_an_image,
     a_canvas_can_be_used_again,

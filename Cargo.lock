@@ -2594,6 +2594,7 @@ dependencies = [
  "js-sys",
  "log",
  "naga",
+ "png",
  "rpixi-core",
  "thiserror 2.0.28",
  "wasm-bindgen",

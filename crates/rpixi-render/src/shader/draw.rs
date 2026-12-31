@@ -1,14 +1,17 @@
 //! Draws geometry with a shader of the application or of a pipe.
 
-use rpixi_core::interface::{BlendMode, Geometry, RenderError, Shader, ShaderResource, State};
+use rpixi_core::interface::{
+    BlendMode, Buffer, BufferUsage, Geometry, RenderError, Shader, ShaderResource, State,
+};
 use rpixi_core::math::Matrix;
 
-use super::bindings::{BindGroupKey, BindGroups, Buffers};
+use super::bindings::{BindGroupKey, BindGroups, Buffers, MAX_UNIFORM_SIZE};
 use super::geometry::{SlotSource, VertexSlots, draw_range};
 use super::program::{MAX_GROUPS, PipelineKey, Programs};
 use super::{Blend, GlobalUniforms, columns, premultiplied};
 use crate::batch::TargetFormat;
-use crate::registry::{CustomItem, GpuResources, PipeContext, TargetInfo};
+use crate::gpu::Gpu;
+use crate::registry::{CustomItem, GpuResources, Handle, PipeContext, TargetInfo};
 use crate::stats::RenderStats;
 
 /// What meshes have for themselves, laid out like the struct of the same name in PixiJS.
@@ -47,6 +50,15 @@ impl LocalUniforms {
 pub enum ShaderInput<'a> {
     /// The bytes of a uniform struct.
     Uniforms(&'a [u8]),
+    /// A part of a buffer that several shaders share.
+    Buffer {
+        buffer: &'a Buffer,
+        /// A multiple of `min_uniform_buffer_offset_alignment` in [`Gpu::limits`](crate::gpu::Gpu::limits), which is
+        /// at most 256.
+        offset: usize,
+        /// `None` for everything after `offset`.
+        size: Option<usize>,
+    },
     Texture(&'a wgpu::TextureView),
     Sampler(&'a wgpu::Sampler),
 }
@@ -135,19 +147,18 @@ pub struct Shaders {
 
 /// What is bound to a slot.
 enum Bound {
-    Buffer { buffer: wgpu::Buffer, size: u64 },
+    Buffer {
+        buffer: wgpu::Buffer,
+        offset: u64,
+        size: u64,
+    },
     Texture(wgpu::TextureView),
     Sampler(wgpu::Sampler),
 }
 
 impl Shaders {
     /// Uploads what was collected for the current call.
-    pub(crate) fn flush(
-        &mut self,
-        gpu: &crate::gpu::Gpu,
-        resources: &GpuResources,
-        stats: &mut RenderStats,
-    ) {
+    pub(crate) fn flush(&mut self, gpu: &Gpu, resources: &GpuResources, stats: &mut RenderStats) {
         self.buffers.flush(gpu, resources, stats);
     }
 
@@ -248,12 +259,41 @@ impl PipeContext<'_> {
                             .dynamic(self.gpu, self.resources, bytes)
                             .ok_or_else(|| format!("`{name}` is too large"))?;
                         offsets[index].push(place.offset);
-                        entries.push(place.buffer.number());
+                        // The offset is given to the pass instead.
+                        entries.extend([place.buffer.number(), 0, bytes.len() as u64]);
                         let buffer = self.resources.buffers.get(place.buffer);
                         Bound::Buffer {
                             buffer: buffer.cloned().ok_or("a buffer is gone")?,
+                            offset: 0,
                             size: bytes.len() as u64,
                         }
+                    }
+                    Some(ShaderInput::Buffer {
+                        buffer,
+                        offset,
+                        size,
+                    }) => {
+                        let limits = self.gpu.limits();
+                        let alignment = limits.min_uniform_buffer_offset_alignment as usize;
+                        if !offset.is_multiple_of(alignment) {
+                            return Err(format!(
+                                "`{name}` starts at {offset}, which is no multiple of {alignment}"
+                            ));
+                        }
+                        let (handle, length) = uniform_buffer(
+                            self.gpu,
+                            self.resources,
+                            self.stats,
+                            buffers,
+                            (name, buffer),
+                        )?;
+                        let rest = length.saturating_sub(offset);
+                        let size = size.unwrap_or(rest);
+                        if size > rest || size == 0 {
+                            return Err(format!("`{name}` is not inside of its buffer"));
+                        }
+                        fits(size)?;
+                        bound_buffer(self.resources, entries, handle, offset, size)?
                     }
                     Some(ShaderInput::Texture(view)) => {
                         is_lasting = false;
@@ -275,28 +315,23 @@ impl PipeContext<'_> {
                                     .uniforms(self.gpu, self.resources, self.stats, group)
                                     .ok_or_else(|| format!("`{name}` has an unknown type"))?;
                                 fits(size)?;
-                                entries.push(handle.number());
-                                let buffer = self.resources.buffers.get(handle);
-                                Bound::Buffer {
-                                    buffer: buffer.cloned().ok_or("a buffer is gone")?,
-                                    size: size.min(super::bindings::MAX_UNIFORM_SIZE) as u64,
-                                }
+                                bound_buffer(self.resources, entries, handle, 0, size)?
                             }
                             Some(ShaderResource::Buffer(source)) => {
-                                if source.usage() != rpixi_core::interface::BufferUsage::Uniform {
-                                    return Err(format!("`{name}` is no buffer for uniforms"));
-                                }
-                                let (handle, size) =
-                                    buffers.buffer(self.gpu, self.resources, self.stats, source);
+                                let (handle, size) = uniform_buffer(
+                                    self.gpu,
+                                    self.resources,
+                                    self.stats,
+                                    buffers,
+                                    (name, source),
+                                )?;
                                 fits(size)?;
-                                entries.push(handle.number());
-                                let buffer = self.resources.buffers.get(handle);
-                                Bound::Buffer {
-                                    buffer: buffer.cloned().ok_or("a buffer is gone")?,
-                                    size: size.clamp(4, super::bindings::MAX_UNIFORM_SIZE) as u64,
-                                }
+                                bound_buffer(self.resources, entries, handle, 0, size)?
                             }
                             Some(ShaderResource::Texture(id)) => {
+                                if !self.textures.contains(*id) {
+                                    return Err(format!("the texture `{name}` was destroyed"));
+                                }
                                 let state = self.store.prepare(
                                     self.gpu,
                                     self.resources,
@@ -333,13 +368,15 @@ impl PipeContext<'_> {
                     .map(|(binding, bound)| wgpu::BindGroupEntry {
                         binding: *binding,
                         resource: match bound {
-                            Bound::Buffer { buffer, size } => {
-                                wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                                    buffer,
-                                    offset: 0,
-                                    size: wgpu::BufferSize::new(*size),
-                                })
-                            }
+                            Bound::Buffer {
+                                buffer,
+                                offset,
+                                size,
+                            } => wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                                buffer,
+                                offset: *offset,
+                                size: wgpu::BufferSize::new(*size),
+                            }),
                             Bound::Texture(view) => wgpu::BindingResource::TextureView(view),
                             Bound::Sampler(sampler) => wgpu::BindingResource::Sampler(sampler),
                         },
@@ -442,6 +479,38 @@ impl PipeContext<'_> {
         }
         self.prepare_shader(&call, target)
     }
+}
+
+/// Uploads a buffer for uniforms. Returns its size too.
+fn uniform_buffer(
+    gpu: &Gpu,
+    resources: &mut GpuResources,
+    stats: &mut RenderStats,
+    buffers: &mut Buffers,
+    (name, buffer): (&str, &Buffer),
+) -> Result<(Handle<wgpu::Buffer>, usize), String> {
+    if buffer.usage() != BufferUsage::Uniform {
+        return Err(format!("`{name}` is no buffer for uniforms"));
+    }
+    Ok(buffers.buffer(gpu, resources, stats, buffer))
+}
+
+/// Always adds the same number of entries, so that no two bind groups of a layout have the same key.
+fn bound_buffer(
+    resources: &GpuResources,
+    entries: &mut Vec<u64>,
+    handle: Handle<wgpu::Buffer>,
+    offset: usize,
+    size: usize,
+) -> Result<Bound, String> {
+    let buffer = resources.buffers.get(handle);
+    let (offset, size) = (offset as u64, size.clamp(4, MAX_UNIFORM_SIZE) as u64);
+    entries.extend([handle.number(), offset, size]);
+    Ok(Bound::Buffer {
+        buffer: buffer.cloned().ok_or("a buffer is gone")?,
+        offset,
+        size,
+    })
 }
 
 /// wgpu would panic or reject the frame if a texture was bound as a sampler, for example.

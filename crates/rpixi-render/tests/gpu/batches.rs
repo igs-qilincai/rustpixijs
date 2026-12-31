@@ -1,7 +1,11 @@
 //! Elements, textures and how they are divided into draw calls.
 
-use rpixi_core::interface::{BlendMode, ElementDesc, NodeState, TextureId};
+use rpixi_core::interface::{
+    BatchMaterial, BatchPlacement, BlendMode, ElementDesc, ElementRef, MaterialId, NodeState,
+    TextureId, VertexFormat, VertexLayout,
+};
 use rpixi_core::math::Matrix;
+use rpixi_render::shader::batch_prelude;
 use rpixi_render::wgpu::Backends;
 
 use crate::harness::*;
@@ -82,7 +86,6 @@ async fn static_frames_upload_nothing(backend: Backends) {
     assert!(stats.uploaded_bytes <= 1024);
 }
 
-/// The instructions stay as they are, only the batches change.
 /// So many that sending every change on its own, or everything between them, would take longer.
 async fn scattered_changes_are_uploaded_alone(backend: Backends) {
     const SIDE: usize = 128;
@@ -119,6 +122,7 @@ async fn scattered_changes_are_uploaded_alone(backend: Backends) {
     assert!(stats.uploaded_bytes < 32 * 1024, "{}", stats.uploaded_bytes);
 }
 
+/// The instructions stay as they are, only the batches change.
 async fn textures_can_be_swapped(backend: Backends) {
     let mut stage = Stage::new(backend).await;
     let colors = [RED, GREEN, BLUE, WHITE];
@@ -203,7 +207,162 @@ async fn blend_modes_use_their_equations(backend: Backends) {
     assert_eq!(stage.renderer.stats().draw_calls, modes.len() as u32);
 }
 
+/// Ported from PixiJS v8.24.0 src/rendering/batcher/__tests__/Batcher.test.ts and checkCanUseTexture.test.ts.
+async fn batches_reuse_their_textures(backend: Backends) {
+    let mut stage = Stage::new(backend).await;
+    let node = stage.builder.node();
+    let library = &mut stage.builder.textures;
+    let colors = [RED, GREEN, BLUE, WHITE];
+    let textures: Vec<_> = (0..18)
+        .map(|index| texture(library, 1, &[colors[index % 4]]))
+        .collect();
+    let mut check = async |elements: &[ElementDesc<'_>], expected: &str, draws: u32| {
+        stage.write(|writer| draw(writer, node, elements));
+        let shown = stage.capture(expected.len() as u32, 1).await;
+        assert_eq!(rows(&shown), [expected]);
+        assert_eq!(stage.renderer.stats().draw_calls, draws);
+    };
+    // The 17th texture opens a batch, and the elements after it stay in it.
+    let mut many = textures[..17].to_vec();
+    many.extend([textures[16]; 3]);
+    check(&stripes(&many), "RGBWRGBWRGBWRGBWRRRR", 2).await;
+    many.extend([textures[17], textures[0]]);
+    check(&stripes(&many), "RGBWRGBWRGBWRGBWRRRRGR", 2).await;
+    // Another blend mode opens one too.
+    let mut same = stripes(&[textures[0]; 3]);
+    same[1].blend = BlendMode::Add;
+    same[2].blend = BlendMode::Add;
+    check(&same, "RRR", 2).await;
+    // No matter how often two textures alternate, one batch is enough.
+    let order: Vec<_> = (0..64).map(|index| textures[index % 2]).collect();
+    check(&stripes(&order), &"RG".repeat(32), 1).await;
+}
+
+/// More vertices than 16-bit indices can tell apart.
+async fn buffers_grow_with_their_content(backend: Backends) {
+    const SIDE: usize = 150;
+    let mut stage = Stage::new(backend).await;
+    let node = stage.builder.node();
+    let mut live = Vec::new();
+    // The last step is so small that the buffers of the one before have room for it.
+    for count in [1, 30, 34, 36, 20_000, 20_001] {
+        stage.write(|writer| {
+            writer.begin_node(node);
+            for index in 0..count {
+                let (x, y) = ((index % SIDE) as f32, (index / SIDE) as f32);
+                let color = if index + 1 == count {
+                    [1.0, 0.0, 0.0, 1.0]
+                } else {
+                    [1.0; 4]
+                };
+                writer.element(&colored(index as u64, [x, y, 1.0, 1.0], color))?;
+            }
+            Ok(())
+        });
+        let shown = rows(&stage.capture(SIDE as u32, SIDE as u32).await).concat();
+        let white = "W".repeat(count - 1);
+        let rest = ".".repeat(SIDE * SIDE - count);
+        assert!(shown == format!("{white}R{rest}"), "{count}");
+        let stats = stage.renderer.stats();
+        assert_eq!((stats.elements, stats.draw_calls), (count as u32, 1));
+        live.push(stats.live_buffers);
+    }
+    assert!(live.iter().all(|buffers| *buffers == live[0]), "{live:?}");
+}
+
+/// Shows two colors, one from the element and one from its extra data.
+struct Halves;
+
+impl BatchMaterial for Halves {
+    fn id(&self) -> MaterialId {
+        MaterialId("halves")
+    }
+
+    fn layout(&self) -> VertexLayout {
+        VertexLayout {
+            attributes: vec![
+                VertexFormat::Float32x2,
+                VertexFormat::Float32x2,
+                VertexFormat::Unorm8x4,
+            ],
+        }
+    }
+
+    fn extra_stride(&self) -> usize {
+        4
+    }
+
+    fn wgsl(&self, max_textures: usize) -> String {
+        batch_prelude(max_textures)
+            + "
+            struct Varying {
+                @builtin(position) position: vec4f,
+                @location(0) uv: vec2f,
+                @location(1) color: vec4f,
+            }
+            @vertex fn vs_main(
+                @location(0) position: vec2f,
+                @location(1) uv: vec2f,
+                @location(2) color: vec4f,
+            ) -> Varying {
+                return Varying(toClipSpace(position, false), uv, color);
+            }
+            @fragment fn fs_main(in: Varying) -> @location(0) vec4f {
+                let texel = sampleTexture(0u, in.uv, dpdx(in.uv), dpdy(in.uv));
+                return select(texel, in.color, in.uv.y > 0.5);
+            }"
+    }
+
+    fn pack(&self, element: &ElementRef<'_>, _: &BatchPlacement, out: &mut [u8]) {
+        let node = element.node.transform;
+        for (index, out) in out.chunks_mut(20).enumerate() {
+            let ([x, y], uv) = element.geometry.vertex(index).unwrap();
+            let place = [node.a * x + node.tx, node.d * y + node.ty];
+            out[..8].copy_from_slice(bytemuck::bytes_of(&place));
+            out[8..16].copy_from_slice(bytemuck::bytes_of(&uv));
+            out[16..].copy_from_slice(&element.extras[index * 4..][..4]);
+        }
+    }
+}
+
+async fn materials_have_their_own_vertices(backend: Backends) {
+    let mut stage = Stage::new(backend).await;
+    let id = Halves.id();
+    let blue = texture(&mut stage.builder.textures, 1, &[BLUE]);
+    let node = moved(stage.builder.node(), 1.0, 0.0);
+    let extras = [GREEN; 4];
+    let mut custom = ElementDesc {
+        material: id,
+        extras: extras.as_flattened(),
+        ..sprite(1, [1.0, 0.0, 1.0, 2.0], blue)
+    };
+    let around = [0.0, 2.0].map(|x| colored(x as u64, [x, 0.0, 1.0, 2.0], [1.0; 4]));
+    let show = |stage: &mut Stage, custom: &ElementDesc<'_>| {
+        let [before, after] = &around;
+        stage.write(|writer| {
+            draw(writer, node, &[*before, *custom])?;
+            writer.element(&ElementDesc {
+                key: rpixi_core::interface::ElementKey(9),
+                ..*after
+            })
+        });
+    };
+    // Nobody knows it yet, which is no reason to leave out the others.
+    show(&mut stage, &custom);
+    assert_eq!(rows(&stage.capture(4, 2).await), [".W.W", ".W.W"]);
+    assert!(stage.renderer.extensions().add_material(Halves).is_none());
+    assert_eq!(rows(&stage.capture(4, 2).await), [".WBW", ".WGW"]);
+    assert_eq!(stage.renderer.stats().draw_calls, 3);
+    // Not enough extra data.
+    custom.extras = &extras.as_flattened()[..12];
+    show(&mut stage, &custom);
+    assert_eq!(rows(&stage.capture(4, 2).await), [".W.W", ".W.W"]);
+}
+
 on_all_backends!(
+    batches_reuse_their_textures,
+    buffers_grow_with_their_content,
+    materials_have_their_own_vertices,
     scattered_changes_are_uploaded_alone,
     elements_show_textures_and_colors,
     static_frames_upload_nothing,

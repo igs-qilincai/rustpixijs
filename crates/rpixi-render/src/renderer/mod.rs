@@ -49,7 +49,13 @@ pub struct RendererOptions<'a> {
     /// Turn it off to draw into the screen several times per frame, and call [`WgpuRenderer::present`] at the end
     /// of each one.
     pub auto_present: bool,
+    /// Format of the screen. `None` takes the one with 8 bits per channel that the system prefers. Others can have more,
+    /// but not every window has them, and WebGL2 has none.
+    pub format: Option<wgpu::TextureFormat>,
     pub gpu: GpuOptions,
+    /// Uses the device of another renderer instead of opening one, see [`Gpu::share`]. `gpu` then only matters for
+    /// [`WgpuRenderer::reopen`], which opens a device of its own.
+    pub share: Option<&'a Gpu>,
     /// Frees textures that were not drawn for so long, if the library has their pixels. `None` keeps all.
     pub max_idle_ms: Option<f64>,
     pub clock: Rc<dyn Clock>,
@@ -67,7 +73,9 @@ impl Default for RendererOptions<'_> {
             depth: false,
             round_pixels: false,
             auto_present: true,
+            format: None,
             gpu: GpuOptions::default(),
+            share: None,
             max_idle_ms: Some(60_000.0),
             clock: Rc::new(SystemClock::default()),
         }
@@ -111,9 +119,12 @@ struct Settings {
     depth: bool,
     round_pixels: bool,
     auto_present: bool,
+    format: Option<wgpu::TextureFormat>,
     max_idle_ms: Option<f64>,
     gpu: GpuOptions,
 }
+
+type ResizeListener = Box<dyn FnMut(f32, f32, f32)>;
 
 /// Draws scenes with wgpu.
 pub struct WgpuRenderer {
@@ -125,6 +136,7 @@ pub struct WgpuRenderer {
     size: (u32, u32),
     /// Of the screen.
     resolution: f32,
+    resize_listeners: Vec<ResizeListener>,
     resources: GpuResources,
     extensions: Extensions,
     store: TextureStore,
@@ -146,6 +158,15 @@ enum Target {
     Screen,
 }
 
+/// 1 for resolutions that make no sense.
+fn valid(resolution: f32) -> f32 {
+    if resolution.is_finite() && resolution > 0.0 {
+        resolution
+    } else {
+        1.0
+    }
+}
+
 /// Whole pixels, 0 for sizes that make no sense.
 fn to_pixels(length: f32, resolution: f32) -> u32 {
     // Casting limits the range and turns NaN into 0.
@@ -155,14 +176,18 @@ fn to_pixels(length: f32, resolution: f32) -> u32 {
 impl WgpuRenderer {
     /// Opens a device and prepares the screen.
     pub async fn new(options: RendererOptions<'_>) -> Result<Self, GpuError> {
-        let (gpu, surface) = Gpu::open(&options.gpu, options.screen.as_ref()).await?;
+        let (gpu, surface) = match options.share {
+            Some(gpu) => gpu.share(options.screen.as_ref())?,
+            None => Gpu::open(&options.gpu, options.screen.as_ref()).await?,
+        };
+        let resolution = valid(options.resolution);
         let size = (
-            to_pixels(options.width, options.resolution),
-            to_pixels(options.height, options.resolution),
+            to_pixels(options.width, resolution),
+            to_pixels(options.height, resolution),
         );
         // Only WebGL2 creates a surface that nobody asked for.
         let surface = surface.filter(|_| options.screen.is_some());
-        let screen = surface.map(|surface| ScreenSurface::new(&gpu, surface, size));
+        let screen = surface.map(|surface| ScreenSurface::new(&gpu, surface, options.format, size));
         let mut resources = GpuResources::new(options.clock);
         let mut store = TextureStore::default();
         store.scratch.set_screen(&mut resources, size);
@@ -174,12 +199,14 @@ impl WgpuRenderer {
                 depth: options.depth,
                 round_pixels: options.round_pixels,
                 auto_present: options.auto_present,
+                format: options.format,
                 max_idle_ms: options.max_idle_ms,
                 gpu: options.gpu,
             },
             screen: screen.transpose()?,
             size,
-            resolution: options.resolution,
+            resolution,
+            resize_listeners: Vec::new(),
             resources,
             extensions: Extensions::default(),
             store,
@@ -204,7 +231,8 @@ impl WgpuRenderer {
         self.destroy();
         let (gpu, surface) = Gpu::open(&self.settings.gpu, screen.as_ref()).await?;
         let surface = surface.filter(|_| screen.is_some());
-        let surface = surface.map(|surface| ScreenSurface::new(&gpu, surface, self.size));
+        let surface = surface
+            .map(|surface| ScreenSurface::new(&gpu, surface, self.settings.format, self.size));
         self.screen = surface.transpose()?;
         self.info = gpu.info();
         self.gpu = gpu;
@@ -253,11 +281,7 @@ impl WgpuRenderer {
     ///
     /// Sets the size of a canvas in pixels, but not the one it has on the page.
     pub fn resize(&mut self, width: f32, height: f32, resolution: f32) {
-        self.resolution = if resolution.is_finite() && resolution > 0.0 {
-            resolution
-        } else {
-            1.0
-        };
+        self.resolution = valid(resolution);
         self.size = (
             to_pixels(width, self.resolution),
             to_pixels(height, self.resolution),
@@ -269,6 +293,21 @@ impl WgpuRenderer {
         self.store
             .scratch
             .set_screen(&mut self.resources, self.size);
+        let area = self.screen();
+        for listener in &mut self.resize_listeners {
+            listener(area.width, area.height, self.resolution);
+        }
+    }
+
+    /// Calls `listener` after every [`WgpuRenderer::resize`], with the width and height of the visible area in logical
+    /// units and the resolution. It stays until the renderer is dropped.
+    pub fn on_resize(&mut self, listener: impl FnMut(f32, f32, f32) + 'static) {
+        self.resize_listeners.push(Box::new(listener));
+    }
+
+    /// Format of the window or canvas. `None` if there is none, or if its size changed since something was drawn.
+    pub fn screen_format(&self) -> Option<wgpu::TextureFormat> {
+        self.screen.as_ref().and_then(ScreenSurface::format)
     }
 
     /// Shows what was drawn into the screen since the last call. Only needed if
@@ -309,14 +348,8 @@ impl WgpuRenderer {
         frame: &mut RenderFrame<'_>,
         options: &GenerateTextureOptions,
     ) -> Result<TextureId, RenderError> {
-        let GenerateTextureOptions {
-            region, resolution, ..
-        } = *options;
-        let resolution = if resolution.is_finite() && resolution > 0.0 {
-            resolution
-        } else {
-            1.0
-        };
+        let region = options.region;
+        let resolution = valid(options.resolution);
         // Cuts off the fraction of the size in pixels like PixiJS does.
         let pixels = |length: f32| (length.max(1.0 / resolution) * resolution + 1e-3) as u32;
         let (width, height) = (pixels(region.width), pixels(region.height));

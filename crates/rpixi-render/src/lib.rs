@@ -22,5 +22,6 @@ pub mod texture;
 #[cfg(target_arch = "wasm32")]
 mod web;
 
+pub use extract::{EncodeError, encode_png, png_data_url};
 pub use renderer::{GenerateTextureOptions, RendererOptions, WgpuRenderer};
 pub use wgpu;
