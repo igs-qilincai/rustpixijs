@@ -78,6 +78,19 @@ fn the_stage_is_drawn_after_the_callbacks() {
 }
 
 #[test]
+fn the_stage_is_told_the_same_time_as_the_callbacks() {
+    let mut stand = Stand::new();
+    let log = stand.app.with(|cx| {
+        cx.app.ticker.set_speed(2.0);
+        watch(cx.scene, cx.app.stage(), "stage")
+    });
+    stand.step(16.0);
+    // Only 100 ms of it count.
+    stand.step(250.0);
+    assert_eq!(log.take(), [("stage", 32.0, 1.0), ("stage", 200.0, 1.0)]);
+}
+
+#[test]
 fn a_callback_can_draw_into_a_texture() {
     let mut stand = Stand::new();
     let (stage, group, inner) = stand.app.with(|cx| {

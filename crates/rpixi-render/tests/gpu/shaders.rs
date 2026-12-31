@@ -136,6 +136,14 @@ async fn depth_and_culling_follow_the_state(backend: Backends) {
         let corner = [3.0, 0.0, 1.0, 1.0];
         let without_test = mesh(corner, 0.0, OPAQUE_GREEN, State::default());
         let after_it = mesh(corner, 0.9, [0.0, 0.0, 1.0, 1.0], deep);
+        // Neither does content with the test if it does not write.
+        let next = [2.0, 1.0, 1.0, 1.0];
+        let test_only = State {
+            depth_test: true,
+            ..State::DEFAULT_2D
+        };
+        let without_depth = mesh(next, 0.1, OPAQUE_RED, test_only);
+        let behind_it = mesh(next, 0.5, OPAQUE_GREEN, deep);
         // Seen from the front, the strip goes around like a clock... unless it is told otherwise.
         let culling = |clockwise_front_face| State {
             culling: true,
@@ -149,6 +157,8 @@ async fn depth_and_culling_follow_the_state(backend: Backends) {
             behind,
             without_test,
             after_it,
+            without_depth,
+            behind_it,
             mesh(one, 0.0, OPAQUE_RED, culling(false)),
             mesh(two, 0.0, OPAQUE_RED, culling(true)),
         ];
@@ -158,7 +168,7 @@ async fn depth_and_culling_follow_the_state(backend: Backends) {
             ..image(4, 2)
         };
         let shown = stage.capture_with(&options).await;
-        assert_eq!(rows(&shown), ["RRGB", "R..."], "{antialias}");
+        assert_eq!(rows(&shown), ["RRGB", "R.G."], "{antialias}");
     }
 }
 
@@ -205,11 +215,17 @@ async fn constants_can_be_replaced(backend: Backends) {
     ];
     show(&mut stage, Matrix::IDENTITY, meshes);
     assert_eq!(rows(&stage.capture(4, 1).await), ["RGWR"]);
-    for wrong in [("RED", 1.0), ("GREEN", f64::NAN)] {
+    for (name, value, expected) in [
+        ("RED", 1.0, ""),
+        ("GREEN", f64::NAN, "`GREEN` cannot be NaN"),
+        ("GREEN", f64::NEG_INFINITY, "`GREEN` cannot be -inf"),
+    ] {
+        let wrong = (name, value);
         show(&mut stage, Matrix::IDENTITY, vec![mesh(0.0, &[wrong])]);
         let mut frame = stage.builder.frame();
         let result = stage.renderer.capture(&mut frame, &image(1, 1)).await;
-        assert!(result.is_err(), "{wrong:?}");
+        let error = result.unwrap_err().to_string();
+        assert!(error.contains(expected), "{error}");
     }
 }
 
