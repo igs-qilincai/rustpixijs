@@ -158,10 +158,7 @@ impl Reader {
             ctx.resolution();
         }
         if let Some(texture) = reads.texture {
-            self.widths[phase] = ctx
-                .textures()
-                .size(texture)
-                .map_or(0.0, |size| size.x as f32);
+            self.widths[phase] = ctx.textures().size(texture).map_or(0.0, |size| size.x);
         }
         if reads.fonts {
             self.fonts[phase] = ctx.resources().get::<Fonts>().unwrap().0;

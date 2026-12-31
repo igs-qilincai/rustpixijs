@@ -348,12 +348,10 @@ impl Scene {
         }
         if std::mem::take(&mut space.fresh) {
             let is_loose = space.group.is_none();
-            if let Some(node) = self.nodes.get_mut(owner) {
-                if !is_loose {
-                    node.flags.insert(Flags::ENTERED | Flags::SHOWN);
-                    if node.has(Flags::VIEW) {
-                        self.queue_view(owner);
-                    }
+            if !is_loose && let Some(node) = self.nodes.get_mut(owner) {
+                node.flags.insert(Flags::ENTERED | Flags::SHOWN);
+                if node.has(Flags::VIEW) {
+                    self.queue_view(owner);
                 }
             }
             if is_loose {

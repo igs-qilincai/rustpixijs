@@ -624,15 +624,13 @@ impl Scene {
             node.flags.remove(FORGOTTEN);
             node.flags.insert(Flags::NEW);
             let inputs = std::mem::take(&mut node.inputs);
-            if was_in_use {
-                if let Some(view) = node.kind.view_mut() {
-                    view.removed(&mut RemoveContext::new(
-                        id,
-                        &mut self.textures,
-                        &self.resources,
-                        &self.queue,
-                    ));
-                }
+            if was_in_use && let Some(view) = node.kind.view_mut() {
+                view.removed(&mut RemoveContext::new(
+                    id,
+                    &mut self.textures,
+                    &self.resources,
+                    &self.queue,
+                ));
             }
             let (is_owner, is_masked, space) =
                 (node.has(Flags::OWNER), node.has(Flags::MASKED), node.space);
