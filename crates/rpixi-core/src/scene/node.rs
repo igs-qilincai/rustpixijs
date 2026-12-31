@@ -5,6 +5,7 @@ use bitflags::bitflags;
 use super::children::Children;
 use super::layer::Layered;
 use super::lifecycle::Listeners;
+use super::sprite_textures::SpriteTextureId;
 use crate::bounds::Bounds;
 use crate::interface::{
     BlendMode, Effects, EventMode, HitArea, NodeId, NodeKind, NodeSlot, OnRender, Placement,
@@ -174,9 +175,18 @@ pub(super) struct Parts {
 pub(super) enum Inputs {
     #[default]
     None,
-    /// `prepare` has only looked at one texture. This is what sprites do.
+    /// `prepare` has only looked at one texture.
     Texture(TextureId),
+    Sprite(SpriteInput),
     Many(Box<ManyInputs>),
+}
+
+/// What a sprite shows.
+#[derive(Clone, Copy)]
+pub(super) struct SpriteInput {
+    pub texture: SpriteTextureId,
+    /// Where it is among the sprites with this texture.
+    pub position: u32,
 }
 
 #[derive(Default)]

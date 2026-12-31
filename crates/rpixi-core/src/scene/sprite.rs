@@ -4,7 +4,7 @@
 use crate::bounds::Bounds;
 use crate::interface::{
     ChangeNotifier, ElementDesc, ElementKey, EmitContext, GeometryRef, PrepareContext,
-    RemoveContext, Structure, Texture, TextureFrame, TextureLibrary, UpdateContext,
+    RemoveContext, Structure, Texture, TextureFrame, TextureLayout, TextureLibrary, UpdateContext,
     ValidateContext, View,
 };
 use crate::math::Point;
@@ -90,14 +90,13 @@ impl Sprite {
 
     /// The size of the texture without what was trimmed from it.
     pub(super) fn unscaled_size(&self, textures: &TextureLibrary) -> Point {
-        let size = match &self.texture {
-            None => Some(EMPTY_TEXTURE),
-            Some(texture) => match textures.layout(texture) {
-                Some(layout) => Some(layout.orig),
-                None => remembered_size(texture),
-            },
+        let Some(texture) = &self.texture else {
+            return Point::new(EMPTY_TEXTURE.width, EMPTY_TEXTURE.height);
         };
-        size.map_or(Point::ZERO, |size| Point::new(size.width, size.height))
+        match remembered_size(texture) {
+            Some(size) => Point::new(size.width, size.height),
+            None => textures.size(texture.source()).unwrap_or(Point::ZERO),
+        }
     }
 
     pub(super) const fn want_width(&mut self, width: f32) {
@@ -154,6 +153,21 @@ impl Sprite {
         }
     }
 
+    /// Finds out where to draw what. `layout` is that of the texture, if there is one and its source is not gone.
+    pub(super) fn arrange(&mut self, layout: Option<&TextureLayout>) {
+        self.has_source = layout.is_some();
+        (self.area, self.quad) = if let Some(layout) = layout {
+            self.uvs = layout.uvs;
+            quad(&layout.orig, layout.trim, self.anchor)
+        } else if let Some(texture) = &self.texture {
+            let trim = texture.frame().trim;
+            remembered_size(texture)
+                .map_or_else(Default::default, |orig| quad(&orig, trim, self.anchor))
+        } else {
+            quad(&EMPTY_TEXTURE, None, self.anchor)
+        };
+    }
+
     fn observe(&mut self, texture: &Texture, ctx: &PrepareContext<'_>) {
         if let Some((observed, _)) = &self.observed
             && observed.same_as(texture)
@@ -201,22 +215,15 @@ fn quad(orig: &Rectangle, trim: Option<Rectangle>, anchor: Point) -> (Rectangle,
 }
 
 impl View for Sprite {
+    /// Only for sprites inside of other views. The scene does the same for its own ones, but observes textures that
+    /// several of them show only once.
     fn prepare(&mut self, ctx: &mut PrepareContext<'_>) {
-        self.has_source = false;
-        let Some(texture) = self.texture.clone() else {
-            (self.area, self.quad) = quad(&EMPTY_TEXTURE, None, self.anchor);
-            return;
-        };
-        self.observe(&texture, ctx);
-        if let Some(layout) = ctx.textures().layout(&texture) {
-            (self.area, self.quad) = quad(&layout.orig, layout.trim, self.anchor);
-            self.uvs = layout.uvs;
-            self.has_source = true;
-            return;
+        let mut layout = None;
+        if let Some(texture) = self.texture.clone() {
+            self.observe(&texture, ctx);
+            layout = ctx.textures().layout(&texture);
         }
-        let trim = texture.frame().trim;
-        (self.area, self.quad) = remembered_size(&texture)
-            .map_or_else(Default::default, |orig| quad(&orig, trim, self.anchor));
+        self.arrange(layout.as_ref());
     }
 
     fn bounds(&self) -> Bounds {

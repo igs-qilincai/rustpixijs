@@ -584,6 +584,7 @@ impl Scene {
             self.lists_outdated |= node.has(Flags::READER);
             node.flags.remove(FORGOTTEN);
             node.flags.insert(Flags::NEW);
+            let inputs = std::mem::take(&mut node.inputs);
             if was_in_use {
                 if let Some(view) = node.kind.view_mut() {
                     view.removed(&mut RemoveContext::new(
@@ -593,11 +594,10 @@ impl Scene {
                         &self.queue,
                     ));
                 }
-                let inputs = std::mem::take(&mut node.inputs);
-                self.dependencies.release(&inputs);
             }
             let (is_owner, is_masked, space) =
                 (node.has(Flags::OWNER), node.has(Flags::MASKED), node.space);
+            self.dependencies.release(&inputs, &mut self.nodes);
             if is_owner && let Some(space) = self.spaces.get_mut(space) {
                 space.fresh = true;
                 space.outdated = true;

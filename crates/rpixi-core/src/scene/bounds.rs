@@ -463,7 +463,18 @@ impl Scene {
     }
 
     /// The bounds of a node changed, and with them those of everything around it.
+    #[inline]
     pub(super) fn bounds_changed(&mut self, node: Option<NodeId>) {
+        // Nobody has asked for them since the last change in most cases.
+        if node
+            .and_then(|node| self.nodes.get(node))
+            .is_some_and(|node| node.has(Flags::MEASURED))
+        {
+            self.forget_bounds(node);
+        }
+    }
+
+    fn forget_bounds(&mut self, node: Option<NodeId>) {
         let mut waiting = Vec::new();
         let mut next = node;
         while let Some(id) = next.or_else(|| waiting.pop()) {

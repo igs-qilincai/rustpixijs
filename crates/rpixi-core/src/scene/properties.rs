@@ -1,6 +1,8 @@
 // The behavior of the methods follows PixiJS v8.24.0 src/scene/container/Container.ts, src/scene/sprite/Sprite.ts and
 // src/scene/container/container-mixins (MIT, see THIRD_PARTY_NOTICES.md).
 
+use std::any::Any;
+
 use slotmap::Key;
 
 use super::Scene;
@@ -35,9 +37,17 @@ impl Parts {
     }
 
     fn matrix(&self) -> Matrix {
+        // Most nodes are not turned.
+        let sin_cos = |angle: f64| {
+            if angle == 0.0 {
+                (angle, 1.0)
+            } else {
+                angle.sin_cos()
+            }
+        };
         let rotation = f64::from(self.rotation);
-        let (sin_y, cos_y) = (rotation + f64::from(self.skew.y)).sin_cos();
-        let (sin_x, cos_x) = (rotation - f64::from(self.skew.x)).sin_cos();
+        let (sin_y, cos_y) = sin_cos(rotation + f64::from(self.skew.y));
+        let (sin_x, cos_x) = sin_cos(rotation - f64::from(self.skew.x));
         let (scale_x, scale_y) = (f64::from(self.scale.x), f64::from(self.scale.y));
         let (a, b) = (cos_y * scale_x, sin_y * scale_x);
         let (c, d) = (-sin_x * scale_y, cos_x * scale_y);
@@ -71,6 +81,23 @@ impl Node {
             }
         } else {
             Parts::of(&self.local, Point::ZERO, Point::ZERO)
+        }
+    }
+
+    fn set_parts(&mut self, parts: Parts) {
+        let is_simple = parts.scale == ONE
+            && parts.rotation == 0.0
+            && [parts.pivot, parts.skew, parts.origin] == [Point::ZERO; 3];
+        if is_simple {
+            self.parts = None;
+            self.local = Matrix::new(1.0, 0.0, 0.0, 1.0, parts.position.x, parts.position.y);
+            return;
+        }
+        self.local = parts.matrix();
+        if let Some(old) = &mut self.parts {
+            **old = parts;
+        } else {
+            self.parts = Some(Box::new(parts));
         }
     }
 }
@@ -111,9 +138,13 @@ impl Scene {
 
     fn moved(&mut self, node: NodeId) {
         self.state_changed(node);
-        let parent = self.parent(node);
-        self.bounds_changed(parent);
-        self.mask_bounds_changed(node);
+        if let Some(entry) = self.nodes.get(node) {
+            let is_mask = entry.has(Flags::IS_MASK);
+            self.bounds_changed(entry.parent);
+            if is_mask {
+                self.mask_bounds_changed(node);
+            }
+        }
     }
 
     fn change_parts(
@@ -125,23 +156,10 @@ impl Scene {
         let old = entry.parts();
         let mut parts = old;
         change(&mut parts);
-        if parts == old {
-            return Ok(());
+        if parts != old {
+            entry.set_parts(parts);
+            self.moved(node);
         }
-        let is_simple = parts.scale == ONE
-            && parts.rotation == 0.0
-            && [parts.pivot, parts.skew, parts.origin] == [Point::ZERO; 3];
-        entry.parts = if is_simple {
-            None
-        } else {
-            Some(Box::new(parts))
-        };
-        entry.local = if is_simple {
-            Matrix::new(1.0, 0.0, 0.0, 1.0, parts.position.x, parts.position.y)
-        } else {
-            parts.matrix()
-        };
-        self.moved(node);
         Ok(())
     }
 
@@ -299,16 +317,22 @@ impl Scene {
     /// Gives sprites with another texture the size again that the application asked for. PixiJS does this as soon as
     /// they get the texture, so nobody must see or change a transform before this.
     pub(super) fn fit_sprites(&mut self) {
-        while let Some(node) = self.unfitted.pop() {
-            let scale = self.fitting_scale(node);
-            if let Some(NodeKind::Sprite(sprite)) =
-                self.nodes.get_mut(node).map(|node| &mut node.kind)
+        while let Some(id) = self.unfitted.pop() {
+            let Some(node) = self.nodes.get_mut(id) else {
+                continue;
+            };
+            let mut parts = node.parts();
+            let NodeKind::Sprite(sprite) = &mut node.kind else {
+                continue;
+            };
+            let scale = sprite.fitting_scale(parts.scale, &self.textures);
+            sprite.take_off_list();
+            if let Some(scale) = scale
+                && scale != parts.scale
             {
-                sprite.take_off_list();
-            }
-            if let Some(scale) = scale {
-                // The node exists.
-                _ = self.change_parts(node, |parts| parts.scale = scale);
+                parts.scale = scale;
+                node.set_parts(parts);
+                self.moved(id);
             }
         }
     }
@@ -759,23 +783,27 @@ impl Scene {
 impl Scene {
     /// The view of a node, if it has this type.
     pub fn view<T: crate::interface::View>(&self, node: NodeId) -> Option<&T> {
-        let view: &dyn std::any::Any = self.nodes.get(node)?.kind.view()?;
+        let view: &dyn Any = match &self.nodes.get(node)?.kind {
+            NodeKind::Sprite(sprite) => sprite,
+            kind => kind.view()?,
+        };
         view.downcast_ref()
     }
 
     /// The view of a node, if it has this type. It runs again in the next frame.
     pub fn view_mut<T: crate::interface::View>(&mut self, node: NodeId) -> Option<&mut T> {
-        let view: &dyn std::any::Any = self.nodes.get(node)?.kind.view()?;
-        if !view.is::<T>() {
-            return None;
-        }
+        self.view::<T>(node)?;
         self.view_changed(node);
-        if let NodeKind::Sprite(sprite) = &mut self.nodes.get_mut(node)?.kind
-            && sprite.put_on_list()
-        {
-            self.unfitted.push(node);
-        }
-        let view: &mut dyn std::any::Any = self.nodes.get_mut(node)?.kind.view_mut()?;
+        let view: &mut dyn Any = match &mut self.nodes.get_mut(node)?.kind {
+            // Not through `dyn View`, because animations do this for many sprites.
+            NodeKind::Sprite(sprite) => {
+                if sprite.put_on_list() {
+                    self.unfitted.push(node);
+                }
+                sprite
+            }
+            kind => kind.view_mut()?,
+        };
         view.downcast_mut()
     }
 

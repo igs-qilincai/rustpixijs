@@ -3,12 +3,12 @@ use std::collections::HashMap;
 use super::Scene;
 use super::emit::{Emitter, Place, apply};
 use super::node::{Callback, Flags, Inputs, ManyInputs, Node, State, Values};
-use super::space::Space;
+use super::space::{Space, Spaces};
 use crate::interface::{
     Counters, FrameError, FrameErrorKind, FrameInput, FrameReport, InstructionSet, NodeId,
-    NodeKind, OnRenderContext, Placement, Preload, PrepareContext, RenderFrame, RenderGroup,
-    RenderGroups, SceneError, Structure, UpdateContext, ValidateContext, View, ViewInputs,
-    ViewServices,
+    NodeKind, NodeSlot, OnRenderContext, Placement, Preload, PrepareContext, RenderFrame,
+    RenderGroup, RenderGroups, SceneError, Structure, UpdateContext, ValidateContext, View,
+    ViewInputs, ViewServices,
 };
 use crate::math::Matrix;
 
@@ -301,7 +301,7 @@ impl Scene {
         }
     }
 
-    fn report_late_changes(&self, report: &mut FrameReport) {
+    fn report_late_changes(&mut self, report: &mut FrameReport) {
         for name in self.dependencies.late_resources(&self.resources) {
             report.errors.push(FrameError {
                 node: None,
@@ -460,6 +460,14 @@ impl Scene {
         top: Option<NodeId>,
         report: &mut FrameReport,
     ) -> bool {
+        if let Some(node) = self.nodes.get(id)
+            && matches!(node.kind, NodeKind::Sprite(_))
+        {
+            if !node.has(Flags::PREPARED) {
+                self.prepare_sprite(id);
+            }
+            return false;
+        }
         if !self.needs_prepare(id, top) {
             return false;
         }
@@ -481,31 +489,22 @@ impl Scene {
             errors: &mut report.errors,
             resolution: self.resolution,
         };
-        let mut placements = Vec::new();
-        if let NodeKind::Sprite(sprite) = &mut node.kind {
-            // Sprites look at nothing around them, so this one can stay where it is.
-            let world_transform = || Matrix::IDENTITY;
-            let mut ctx = PrepareContext::new(id, services, &world_transform, &[], &|_| false);
-            sprite.prepare(&mut ctx);
-            ctx.finish(&mut read);
-        } else {
-            // The view is taken out, so that it can use the scene.
-            let mut kind = std::mem::replace(&mut node.kind, NodeKind::Container);
-            node.children.close_gaps();
-            let nodes = &self.nodes;
-            let world_transform = || Self::chain_of(nodes, id, top);
-            let children = nodes
-                .get(id)
-                .map_or(&[][..], |node| node.children.as_slice());
-            let is_child = |child| nodes.get(child).is_some_and(|node| node.parent == Some(id));
-            let mut ctx = PrepareContext::new(id, services, &world_transform, children, &is_child);
-            if let Some(view) = kind.view_mut() {
-                view.prepare(&mut ctx);
-            }
-            placements = ctx.finish(&mut read);
-            if let Some(node) = self.nodes.get_mut(id) {
-                node.kind = kind;
-            }
+        // The view is taken out, so that it can use the scene.
+        let mut kind = std::mem::replace(&mut node.kind, NodeKind::Container);
+        node.children.close_gaps();
+        let nodes = &self.nodes;
+        let world_transform = || Self::chain_of(nodes, id, top);
+        let children = nodes
+            .get(id)
+            .map_or(&[][..], |node| node.children.as_slice());
+        let is_child = |child| nodes.get(child).is_some_and(|node| node.parent == Some(id));
+        let mut ctx = PrepareContext::new(id, services, &world_transform, children, &is_child);
+        if let Some(view) = kind.view_mut() {
+            view.prepare(&mut ctx);
+        }
+        let placements = ctx.finish(&mut read);
+        if let Some(node) = self.nodes.get_mut(id) {
+            node.kind = kind;
         }
         for &texture in &read.textures[known_textures..] {
             self.dependencies
@@ -529,6 +528,35 @@ impl Scene {
             changed |= self.place(child, placement);
         }
         changed
+    }
+
+    /// Sprites look at nothing but their texture, and there are many of them. They have nothing to validate.
+    fn prepare_sprite(&mut self, id: NodeId) {
+        let Some(node) = self.nodes.get_mut(id) else {
+            return;
+        };
+        let NodeKind::Sprite(sprite) = &mut node.kind else {
+            return;
+        };
+        node.flags
+            .insert(Flags::PREPARED | Flags::IN_USE | Flags::VALIDATED);
+        node.flags.remove(Flags::WRITTEN);
+        let old = match node.inputs {
+            Inputs::Sprite(input) => Some(input.texture),
+            _ => None,
+        };
+        let new = sprite.texture().map(|texture| {
+            self.dependencies
+                .sprite_texture(texture, old, &self.textures)
+        });
+        sprite.arrange(new.and_then(|texture| self.dependencies.sprite_layout(texture)));
+        if new != old {
+            let new = new.map(|texture| self.dependencies.add_sprite(texture, id));
+            let new = new.map_or(Inputs::None, Inputs::Sprite);
+            let old = std::mem::replace(&mut node.inputs, new);
+            self.dependencies.release(&old, &mut self.nodes);
+        }
+        self.bounds_changed(Some(id));
     }
 
     fn add_reader(&mut self, id: NodeId) {
@@ -569,17 +597,19 @@ impl Scene {
 impl Scene {
     fn validate(&mut self, views: &[NodeId], root: NodeId, report: &mut FrameReport) {
         for &id in views {
-            let is_shown = self.nodes.get_mut(id).is_some_and(|node| {
-                node.flags.remove(Flags::QUEUED);
-                node.has(Flags::SHOWN)
-            });
-            if is_shown {
-                self.validate_shown(id, root, report);
-                // Its render group may have been hidden by a view that ran later. It is still waiting then.
-                let is_done = |node: &Node| node.has(Flags::PREPARED | Flags::VALIDATED);
-                if !self.nodes.get(id).is_some_and(is_done) {
-                    self.queue_view(id);
-                }
+            let is_done = |node: &Node| node.has(Flags::PREPARED | Flags::VALIDATED);
+            let Some(node) = self.nodes.get_mut(id) else {
+                continue;
+            };
+            node.flags.remove(Flags::QUEUED);
+            let is_sprite = matches!(node.kind, NodeKind::Sprite(_));
+            if !node.has(Flags::SHOWN) || is_sprite && is_done(node) {
+                continue;
+            }
+            self.validate_shown(id, root, report);
+            // Its render group may have been hidden by a view that ran later. It is still waiting then.
+            if !self.nodes.get(id).is_some_and(is_done) {
+                self.queue_view(id);
             }
         }
         for position in 0..self.readers.len() {
@@ -629,12 +659,11 @@ impl Scene {
         let Some(node) = self.nodes.get_mut(id) else {
             return;
         };
-        node.flags.insert(Flags::VALIDATED);
-        node.flags.remove(Flags::WRITTEN);
         if matches!(node.kind, NodeKind::Sprite(_)) {
-            // There is nothing to compute, and the structure is always the same.
             return;
         }
+        node.flags.insert(Flags::VALIDATED);
+        node.flags.remove(Flags::WRITTEN);
         let mut kind = std::mem::replace(&mut node.kind, NodeKind::Container);
         let mut read = match &mut node.inputs {
             Inputs::Many(inputs) => std::mem::take(&mut inputs.validate),
@@ -783,6 +812,7 @@ impl Scene {
 
     /// Lets the views write into the instructions that contain them already.
     fn update_views(&mut self, views: &[NodeId], report: &mut FrameReport) {
+        report.updated_views.reserve(views.len());
         for &id in views {
             self.update_view(id, report);
         }
@@ -800,26 +830,45 @@ impl Scene {
             return;
         }
         node.flags.insert(Flags::WRITTEN);
-        let own = node.slot.get().map(|slot| (node.space, slot));
-        let is_copied = node.has(Flags::COPIED);
-        if let Some((space, slot)) = own {
-            self.update_view_at(id, space, slot, report);
-        }
-        if is_copied && let Some(places) = self.copies.remove(&id) {
-            for place in &places {
-                self.update_view_at(id, place.space, place.slot, report);
+        let mut target = UpdateTarget {
+            id,
+            spaces: &mut self.spaces,
+            groups: &mut self.groups,
+            run: self.run,
+            report,
+        };
+        if let Some(slot) = node.slot.get() {
+            match &node.kind {
+                // There are many of them.
+                NodeKind::Sprite(sprite) => target.write(sprite, node.space, slot),
+                kind => {
+                    if let Some(view) = kind.view() {
+                        target.write(view, node.space, slot);
+                    }
+                }
             }
-            self.copies.insert(id, places);
+        }
+        if node.has(Flags::COPIED)
+            && let (Some(places), Some(view)) = (self.copies.get(&id), node.kind.view())
+        {
+            for place in places {
+                target.write(view, place.space, place.slot);
+            }
         }
     }
+}
 
-    fn update_view_at(
-        &mut self,
-        id: NodeId,
-        space: u32,
-        slot: crate::interface::NodeSlot,
-        report: &mut FrameReport,
-    ) {
+struct UpdateTarget<'a> {
+    id: NodeId,
+    spaces: &'a mut Spaces,
+    groups: &'a mut RenderGroups,
+    run: u64,
+    report: &'a mut FrameReport,
+}
+
+impl UpdateTarget<'_> {
+    /// Lets a view write into one of the places where it is drawn.
+    fn write(&mut self, view: &(impl View + ?Sized), space: u32, slot: NodeSlot) {
         let Some(space) = self.spaces.get_mut(space).filter(|space| !space.outdated) else {
             return;
         };
@@ -831,29 +880,25 @@ impl Scene {
         let Some(set) = group.map(|group| &mut group.instructions) else {
             return;
         };
-        let is_there = set
-            .nodes()
-            .get(slot.index())
-            .is_some_and(|state| state.node == id);
-        let Some(view) = self.nodes.get(id).and_then(|node| node.kind.view()) else {
-            return;
-        };
-        if !is_there {
+        let state = set.nodes().get(slot.index());
+        if state.is_none_or(|state| state.node != self.id) {
             return;
         }
         if std::mem::replace(&mut space.changes_since, self.run) != self.run {
             set.begin_frame();
         }
-        let mut ctx = UpdateContext::new(id, slot, set);
+        let mut ctx = UpdateContext::new(self.id, slot, set);
         view.update(&mut ctx);
         let failed = ctx.finish();
-        space.outdated |= !failed.is_empty();
-        let failed = failed.into_iter().map(|error| FrameError {
-            node: Some(id),
-            kind: error.into(),
-        });
-        report.errors.extend(failed);
-        report.updated_views.push(id);
+        if !failed.is_empty() {
+            space.outdated = true;
+            let failed = failed.into_iter().map(|error| FrameError {
+                node: Some(self.id),
+                kind: error.into(),
+            });
+            self.report.errors.extend(failed);
+        }
+        self.report.updated_views.push(self.id);
     }
 }
 
@@ -865,7 +910,7 @@ impl Inputs {
         read.resolution = false;
         read.world_transform = false;
         match self {
-            Self::None => {}
+            Self::None | Self::Sprite(_) => {}
             Self::Texture(id) => read.textures.push(*id),
             Self::Many(inputs) => std::mem::swap(read, &mut inputs.prepare),
         }

@@ -15,6 +15,7 @@ mod sections;
 mod sort;
 mod space;
 mod sprite;
+mod sprite_textures;
 mod tree;
 
 use std::collections::HashMap;

@@ -3,10 +3,11 @@ use std::collections::{HashMap, HashSet};
 
 use slotmap::SlotMap;
 
-use super::node::{Flags, Inputs, Node};
+use super::node::{Flags, Inputs, Node, SpriteInput};
+use super::sprite_textures::{SpriteTextureId, SpriteTextures};
 use crate::interface::{
-    NodeId, Pending, ResourceKey, ResourceVersion, Resources, Revision, TextureId, TextureLibrary,
-    ViewInputs,
+    NodeId, Pending, ResourceKey, ResourceVersion, Resources, Revision, Texture, TextureId,
+    TextureLayout, TextureLibrary, ViewInputs,
 };
 
 /// Nodes whose views have read something. Nodes that left stay on the list until it is cleaned up.
@@ -52,6 +53,18 @@ struct TextureUsers {
     /// As of the last look for changes.
     layout: Layout,
     users: Users,
+    /// Those of [`SpriteTextures`] with this source. All of them count.
+    for_sprites: Vec<SpriteTextureId>,
+}
+
+impl TextureUsers {
+    fn new(textures: &TextureLibrary, id: TextureId) -> Self {
+        Self {
+            layout: layout(textures, id),
+            users: Users::default(),
+            for_sprites: Vec::new(),
+        }
+    }
 }
 
 fn layout(textures: &TextureLibrary, id: TextureId) -> Layout {
@@ -63,6 +76,7 @@ fn layout(textures: &TextureLibrary, id: TextureId) -> Layout {
 pub(super) struct Dependencies {
     resources: Vec<ResourceUsers>,
     textures: HashMap<TextureId, TextureUsers>,
+    sprite_textures: SpriteTextures,
     layouts: Revision,
 }
 
@@ -71,6 +85,7 @@ impl Dependencies {
         Self {
             resources: Vec::new(),
             textures: HashMap::new(),
+            sprite_textures: SpriteTextures::default(),
             layouts: textures.layout_revision(),
         }
     }
@@ -107,10 +122,7 @@ impl Dependencies {
     ) {
         let entry = match self.textures.entry(id) {
             Entry::Occupied(entry) => entry.into_mut(),
-            Entry::Vacant(entry) => entry.insert(TextureUsers {
-                layout: layout(textures, id),
-                users: Users::default(),
-            }),
+            Entry::Vacant(entry) => entry.insert(TextureUsers::new(textures, id)),
         };
         entry.users.add(node, |node| {
             nodes
@@ -120,7 +132,7 @@ impl Dependencies {
     }
 
     /// The inputs of a view do not count any more.
-    pub fn release(&mut self, inputs: &Inputs) {
+    pub fn release(&mut self, inputs: &Inputs, nodes: &mut SlotMap<NodeId, Node>) {
         inputs.for_each(
             |key| {
                 let mut entries = self.resources.iter_mut();
@@ -131,12 +143,51 @@ impl Dependencies {
             |id| {
                 if let Some(entry) = self.textures.get_mut(&id) {
                     entry.users.count = entry.users.count.saturating_sub(1);
-                    if entry.users.count == 0 {
+                    if entry.users.count == 0 && entry.for_sprites.is_empty() {
                         self.textures.remove(&id);
                     }
                 }
             },
         );
+        if let Inputs::Sprite(input) = inputs {
+            self.sprite_textures.remove_sprite(*input, nodes);
+        }
+    }
+
+    /// Finds what a sprite needs to know about its texture. `current` is what it has at present.
+    pub fn sprite_texture(
+        &mut self,
+        texture: &Texture,
+        current: Option<SpriteTextureId>,
+        textures: &TextureLibrary,
+    ) -> SpriteTextureId {
+        let (id, is_new) = self.sprite_textures.find(texture, current, textures);
+        if textures.layout_revision() != self.layouts || self.sprite_textures.have_changes() {
+            // A view that ran before may have changed this texture.
+            self.sprite_textures.refresh(id, textures);
+        }
+        if is_new && textures.contains(texture.source()) {
+            let source = texture.source();
+            let users = self.textures.entry(source);
+            let users = users.or_insert_with(|| TextureUsers::new(textures, source));
+            let list = &mut users.for_sprites;
+            // Waiting until the list has doubled keeps the average cost constant.
+            if list.len() == list.capacity() {
+                list.retain(|id| self.sprite_textures.contains(*id));
+                list.reserve(list.len() + 1);
+            }
+            list.push(id);
+        }
+        id
+    }
+
+    /// Where a sprite with this texture draws what. `None` if the source is gone.
+    pub fn sprite_layout(&self, id: SpriteTextureId) -> Option<&TextureLayout> {
+        self.sprite_textures.layout(id)
+    }
+
+    pub fn add_sprite(&mut self, id: SpriteTextureId, node: NodeId) -> SpriteInput {
+        self.sprite_textures.add_sprite(id, node)
     }
 
     /// Finds the nodes whose views have read something that changed since the last time, and forgets textures that
@@ -157,6 +208,11 @@ impl Dependencies {
                     let read = node.map(|node| node.inputs.contain_resource(&entry.key));
                     mark(nodes, id, read, found);
                 }
+            }
+        }
+        for id in self.sprite_textures.take_changes() {
+            for &node in self.sprite_textures.refresh(id, textures) {
+                mark(nodes, node, Some([true, false]), found);
             }
         }
         let changed: Vec<TextureId> = match textures.pending_layouts(self.layouts) {
@@ -182,6 +238,11 @@ impl Dependencies {
                     node.inputs.forget_texture(id);
                 }
             }
+            for &id in &entry.for_sprites {
+                for &node in self.sprite_textures.refresh(id, textures) {
+                    mark(nodes, node, Some([true, false]), found);
+                }
+            }
             if is_gone {
                 self.textures.remove(&id);
             }
@@ -198,8 +259,11 @@ impl Dependencies {
         late.map(|entry| entry.key.name())
     }
 
-    /// Whether a view has looked at a texture that got another size since the last look, or is gone.
-    pub fn has_late_textures(&self, textures: &TextureLibrary) -> bool {
+    /// Whether a view has looked at a texture that got another size or frame since the last look, or is gone.
+    pub fn has_late_textures(&mut self, textures: &TextureLibrary) -> bool {
+        if self.sprite_textures.have_shown_changes(textures) {
+            return true;
+        }
         let is_late = |id: &TextureId| {
             let entry = self.textures.get(id);
             entry.is_some_and(|entry| entry.layout != layout(textures, *id))
@@ -214,6 +278,7 @@ impl Dependencies {
     /// Whether there is anything to collect.
     pub fn have_changes(&self, resources: &Resources, textures: &TextureLibrary) -> bool {
         textures.layout_revision() != self.layouts
+            || self.sprite_textures.have_changes()
             || self.late_resources(resources).next().is_some()
     }
 }
@@ -249,7 +314,7 @@ impl Inputs {
 
     fn contain_texture(&self, id: TextureId) -> [bool; 2] {
         match self {
-            Self::None => [false; 2],
+            Self::None | Self::Sprite(_) => [false; 2],
             Self::Texture(texture) => [*texture == id, false],
             Self::Many(inputs) => {
                 [&inputs.prepare, &inputs.validate].map(|inputs| inputs.textures.contains(&id))
@@ -270,7 +335,7 @@ impl Inputs {
 
     fn for_each(&self, mut resource: impl FnMut(&ResourceKey), mut texture: impl FnMut(TextureId)) {
         match self {
-            Self::None => {}
+            Self::None | Self::Sprite(_) => {}
             Self::Texture(id) => texture(*id),
             Self::Many(inputs) => {
                 for ViewInputs {

@@ -1,8 +1,12 @@
 // Ported from PixiJS v8.24.0 src/scene/sprite/__tests__/Sprite.test.ts and src/utils/__tests__/updateQuadBounds.test.ts
 // (MIT, see THIRD_PARTY_NOTICES.md).
 
+use rpixi_core::bounds::Bounds;
 use rpixi_core::color::Color;
-use rpixi_core::interface::{NodeId, SceneError, Texture, TextureFrame};
+use rpixi_core::interface::{
+    EmitContext, NodeId, NodeKind, PrepareContext, SceneError, Structure, Texture,
+    TextureDescriptor, TextureFrame, UpdateContext, ValidateContext, View,
+};
 use rpixi_core::math::{GroupD8, Matrix, Point};
 use rpixi_core::scene::Sprite;
 use rpixi_core::shapes::Rectangle;
@@ -355,6 +359,78 @@ fn a_sprite_contains_what_was_trimmed() {
     let node = trimmed(&mut world, frame, 100);
     for value in [108.0, 1.0] {
         assert_eq!(world.view_contains(node, Point::splat(value)), Ok(true));
+    }
+}
+
+/// Changes the texture of a sprite in the first step of a frame, as views do that draw into a texture.
+struct Editor {
+    texture: Texture,
+    size: u32,
+}
+
+impl View for Editor {
+    fn prepare(&mut self, ctx: &mut PrepareContext<'_>) {
+        let size = self.size;
+        let mut frame = self.texture.frame();
+        if let Some(part) = &mut frame.frame {
+            part.width = size as f32;
+            self.texture.set_frame(frame);
+        } else {
+            let source = self.texture.source();
+            ctx.textures().resize_target(source, size, 1).unwrap();
+        }
+    }
+
+    fn bounds(&self) -> Bounds {
+        Bounds::default()
+    }
+
+    fn validate(&mut self, _ctx: &mut ValidateContext<'_>) -> Structure {
+        Structure::Unchanged
+    }
+
+    fn emit(&self, _ctx: &mut EmitContext<'_>) {}
+
+    fn update(&self, _ctx: &mut UpdateContext<'_>) {}
+}
+
+/// Otherwise the texture would be drawn with the size of the last frame.
+#[test]
+fn a_sprite_sees_what_a_view_before_it_did_to_its_texture() {
+    let part = TextureFrame {
+        frame: Some(Rectangle::new(0.0, 0.0, 1.0, 1.0)),
+        ..TextureFrame::default()
+    };
+    for frame in [TextureFrame::default(), part] {
+        let mut world = World::new();
+        let descriptor = TextureDescriptor::new(8, 1);
+        let source = world.textures.create_target(descriptor).unwrap();
+        let texture = Texture::new(source, frame);
+        let root = world.container();
+        let editor = world.create(NodeKind::Custom(Box::new(Editor {
+            texture: texture.clone(),
+            size: 2,
+        })));
+        let sprites = [0; 2].map(|_| world.create(Sprite::new(texture.clone())));
+        world.add(root, [editor, sprites[0], sprites[1]]);
+        world.frame(root);
+        for size in 3..6 {
+            world.view_mut::<Editor>(editor).unwrap().size = size;
+            // The second one does not run before the next frame.
+            sprite(&mut world, sprites[0]);
+            assert!(world.frame(root).needs_frame);
+            let widths = |world: &mut World| {
+                let recording = world.record();
+                let widths = recording.elements().map(|element| {
+                    let [left, right] = [0, 1].map(|index| element.positions[index][0]);
+                    right - left
+                });
+                widths.collect::<Vec<_>>()
+            };
+            assert_eq!(widths(&mut world)[0], size as f32);
+            world.frame(root);
+            assert_eq!(widths(&mut world), [size as f32; 2]);
+        }
     }
 }
 

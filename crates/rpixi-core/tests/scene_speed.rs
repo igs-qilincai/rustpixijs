@@ -1,4 +1,4 @@
-//! How long the scene needs for 100,000 sprites. There is no verdict, so this only runs on request:
+//! How long the scene needs for many sprites. There is no verdict, so this only runs on request:
 //!
 //! `cargo test --release -p rpixi-core --test scene_speed -- --ignored --nocapture`
 //!
@@ -7,10 +7,11 @@
 //! `node tests/visual/run.mjs test --release -p rpixi-core --test scene_speed -- --include-ignored`
 
 use rpixi_core::interface::{
-    FrameInput, FrameReport, NodeId, NodeKind, Texture, TextureDescriptor,
+    FrameInput, FrameReport, NodeId, NodeKind, Texture, TextureDescriptor, TextureFrame,
 };
 use rpixi_core::math::Point;
 use rpixi_core::scene::{Scene, Sprite};
+use rpixi_core::shapes::Rectangle;
 
 const SPRITES: usize = 100_000;
 const FRAMES: usize = 60;
@@ -72,7 +73,7 @@ struct Stage {
 }
 
 impl Stage {
-    fn new() -> Self {
+    fn new(sprites: usize) -> Self {
         let mut scene = Scene::new();
         let pixels = vec![255; 4 * 16 * 16];
         let id = scene
@@ -87,11 +88,30 @@ impl Stage {
             texture: Texture::from(id),
             random: 1,
         };
-        for _ in 0..SPRITES {
+        for _ in 0..sprites {
             let sprite = stage.add_sprite();
             stage.sprites.push(sprite);
         }
         stage
+    }
+
+    fn texture(&mut self, width: u32, height: u32) -> Texture {
+        let pixels = vec![255; 4 * (width * height) as usize];
+        let descriptor = TextureDescriptor::new(width, height);
+        Texture::from(self.scene.textures.create(descriptor, pixels).unwrap())
+    }
+
+    /// Gives all sprites the next texture in every frame.
+    fn measure_textures(&mut self, name: &str, textures: &[Texture]) {
+        let mut frame = 0;
+        self.measure(name, |stage| {
+            frame += 1;
+            for &sprite in &stage.sprites {
+                let texture = textures[frame % textures.len()].clone();
+                let sprite = stage.scene.view_mut::<Sprite>(sprite);
+                sprite.unwrap().set_texture(texture);
+            }
+        });
     }
 
     /// Below 1.
@@ -150,7 +170,7 @@ fn median(mut times: Vec<f64>) -> f64 {
 #[ignore = "takes long and has no verdict"]
 fn speed_of_large_scenes() {
     let start = now();
-    let mut stage = Stage::new();
+    let mut stage = Stage::new(SPRITES);
     let created = now();
     stage.update(stage.root);
     let updated = now();
@@ -328,4 +348,51 @@ fn speed_of_large_scenes() {
     let start = now();
     stage.scene.destroy(stage.root).unwrap();
     print!("{:<44} {:>9.3}", "delete everything", now() - start);
+}
+
+/// Animations do this.
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[ignore = "takes long and has no verdict"]
+fn speed_of_other_textures() {
+    print!(
+        "{:<44} {:>9} {:>9} {:>9}",
+        "median, in ms", "change", "update", "both"
+    );
+    let mut stage = Stage::new(10_000);
+    let sources = [stage.texture(32, 24), stage.texture.clone()];
+    let parts = [0.0, 16.0].map(|x| {
+        let frame = TextureFrame {
+            frame: Some(Rectangle::new(x, 0.0, 16.0, 16.0)),
+            ..TextureFrame::default()
+        };
+        Texture::new(sources[0].source(), frame)
+    });
+    stage.measure_textures("10,000 sprites, other source", &sources);
+    stage.measure_textures("10,000 sprites, other part", &parts);
+    for &sprite in &stage.sprites {
+        stage.scene.set_width(sprite, 30.0).unwrap();
+        stage.scene.set_height(sprite, 40.0).unwrap();
+    }
+    stage.measure_textures("10,000 sprites that keep their size", &sources);
+    for _ in 0..1000 {
+        let group = stage.scene.create(NodeKind::Container);
+        stage.scene.set_render_group(group, true).unwrap();
+        stage.scene.add_child(stage.root, group).unwrap();
+        let sprite = stage.scene.create(Sprite::new(stage.texture.clone()));
+        stage.scene.add_child(group, sprite).unwrap();
+    }
+    stage.measure_textures("the same beside 1,000 render groups", &sources);
+
+    let mut stage = Stage::new(1000);
+    let many: Vec<_> = (0..500).map(|_| stage.texture(16, 16)).collect();
+    stage.measure_textures("1,000 sprites, 500 sources in turn", &many);
+    let mut stage = Stage::new(1000);
+    let source = stage.texture.source();
+    stage.measure("1,000 sprites, always new textures", |stage| {
+        for &sprite in &stage.sprites {
+            let sprite = stage.scene.view_mut::<Sprite>(sprite);
+            sprite.unwrap().set_texture(Texture::from(source));
+        }
+    });
 }
