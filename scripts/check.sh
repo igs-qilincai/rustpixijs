@@ -56,6 +56,8 @@ else
         --skip judge::tests::scenes_that_are_not_written_fail
     skip 'the other tests of rpixi-visual, and run.mjs check: reference/pixijs is missing (scripts/fetch-reference.sh)'
 fi
+# Some tests draw much more with optimizations.
+step cargo test --locked --release -p rpixi-core -p rpixi-text
 
 # Checked one crate at a time so that features enabled by one crate cannot hide a gap in another.
 wasm_check() {
