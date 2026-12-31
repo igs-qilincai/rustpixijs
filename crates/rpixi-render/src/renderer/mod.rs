@@ -448,7 +448,9 @@ impl WgpuRenderer {
             .gpu
             .device()
             .push_error_scope(wgpu::ErrorFilter::Validation);
+        self.released.free(&mut self.resources);
         let started = start(self);
+        self.stats.finish(&self.resources);
         let outcome = self.gpu.end_scope(scope);
         match started {
             Ok(readback) => {

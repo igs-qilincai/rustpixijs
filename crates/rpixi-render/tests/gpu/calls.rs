@@ -192,11 +192,25 @@ async fn captures_show_the_moment_of_the_call(backend: Backends) {
     assert_eq!(stage.renderer.stats().live_buffers, buffers);
 }
 
+/// Without any other call in between.
+async fn reading_again_and_again_keeps_one_buffer(backend: Backends) {
+    let mut stage = Stage::new(backend).await;
+    let descriptor = TextureDescriptor::new(1, 1);
+    let id = stage.builder.textures.create_target(descriptor).unwrap();
+    stage.render_to(id, Some([1.0; 4]), None).unwrap();
+    let buffers = stage.renderer.stats().live_buffers;
+    for _ in 0..5 {
+        assert_eq!(rows(&stage.read(id).await), ["W"]);
+        assert_eq!(stage.renderer.stats().live_buffers, buffers + 1);
+    }
+}
+
 on_all_backends!(
     calls_do_not_disturb_each_other,
     new_targets_are_transparent,
     samples_survive_between_calls,
     impossible_targets_are_errors,
     captures_have_straight_alpha,
+    reading_again_and_again_keeps_one_buffer,
     captures_show_the_moment_of_the_call,
 );
