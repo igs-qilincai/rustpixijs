@@ -1,6 +1,6 @@
 # rpixi：以 Rust 重寫 PixiJS 的實作計畫
 
-狀態：v16，已通過子代理複核（2026-12-31）
+狀態：v17 草案（支援 WOFF 與 WOFF2），待複核
 基準版本：PixiJS 8.24.0（tag `v8.24.0`，MIT）
 工具鏈：Rust 1.101.0，targets `aarch64-apple-darwin`、`wasm32-unknown-unknown`
 鎖定版本：wgpu 31.0.1、winit 0.30.13（不用 0.31 beta）、accesskit_winit 0.34.3、cosmic-text 0.19.0、earcut 0.4.13
@@ -82,7 +82,7 @@ examples/             桌面與 Web 共用範例
 5. **Shader**：只寫 WGSL，須在 WebGL2 限制內可用：每批最多 16 張貼圖、每張貼圖只搭配一個 sampler、無 storage buffer、無 compute。Chrome WebGPU 不會強制套用較低的 limits，所以是否符合只能由 Metal 或 WebGL2 的測試證明。
 6. **Batcher**：頂點格式必須可自訂。graphics-smooth 與 Spine 雙色染色都需要額外屬性。
 7. **向量圖形**：移植 Pixi 自己的路徑建構、線條與 fill 演算法，三角化用 `earcut` crate。不用 lyon。漸層貼圖自行產生，上游是用 Canvas 2D。
-8. **文字**：`cosmic-text` 只負責單行塑形與 bidi；斷行、字距、對齊、行高依 Pixi 規則自行實作。預設換行模式與 Pixi 相同，另提供適合中文的 Unicode 模式，中文範例使用後者。自建 glyph atlas，使用中的項目不移動或以版本號通知；繼承 alpha 小於 1 或非 normal 混色，且有描邊、陰影或字形重疊時，改用整塊合成的貼圖；漸層、pattern、模糊陰影與套用 filter 的文字也是。字型一律由資源載入，不內嵌進 WASM，執行時不支援 WOFF 與 WOFF2。字型家族名稱比對不分大小寫，與 CSS 相同（只限向量字型，BitmapFont 名稱照上游區分）。BitmapText 與完整文字以 Cargo feature 分開。測試使用固定字型檔。
+8. **文字**：`cosmic-text` 只負責單行塑形與 bidi；斷行、字距、對齊、行高依 Pixi 規則自行實作。預設換行模式與 Pixi 相同，另提供適合中文的 Unicode 模式，中文範例使用後者。自建 glyph atlas，使用中的項目不移動或以版本號通知；繼承 alpha 小於 1 或非 normal 混色，且有描邊、陰影或字形重疊時，改用整塊合成的貼圖；漸層、pattern、模糊陰影與套用 filter 的文字也是。字型一律由資源載入，不內嵌進 WASM。WOFF 與 WOFF2 由資源載入層先解碼成 TTF／OTF 再交給文字庫，使用純 Rust 的 `wuff`（MIT），以 Cargo feature `woff` 控制，預設開啟；WASM 增加的體積由 W2 (d) 實測並記錄。字型家族名稱比對不分大小寫，與 CSS 相同（只限向量字型，BitmapFont 名稱照上游區分）。BitmapText 與完整文字以 Cargo feature 分開。測試使用固定字型檔。
 9. **事件**：沿用捕獲／目標／冒泡語意。handler 以 id 登記，簽名為 `FnMut(&mut Context<'_>, &mut FederatedEvent)`，呼叫期間取出再放回；ticker callback 取得同樣的 context。context 提供 `&mut Scene`、畫面尺寸、ticker 啟停，以及：
    - 同步 render：對指定節點執行一次完整的 `Scene::update`（`delta_ms` 為 0，解析度取目標貼圖的），再呼叫 `Renderer::render`。與上游相同，該節點會成為 RenderGroup，子樹的 `onRender` 也會執行。報告中的錯誤、計數與 `needs_frame` 併入下一個畫面幀。畫面幀一律重新 `update` 主根後才繪製。
    - 非同步工作（擷取、資源載入）：由應用層持有並推進，完成時以新的 context 回呼，等待期間照常更新與繪製。
@@ -205,7 +205,7 @@ PixiJS 的 `SoftLightBlend` 在 WGSL 把 `select` 的兩個分支寫反，與 GL
 - `Math.random`：固定種子，demo 模組載入前重設；兩端呼叫順序相同。
 - 指標與鍵盤輸入由腳本送出。畫布 1280×720、DPR 1。
 - 網路請求一律由本機檔案回應，缺檔即失敗，執行時不連外網。`text_web-font_google` 所載入的 `webfont.js` 由外層以自寫的等效程式回應，只等待本機字型就緒。
-- 字型：兩端使用同一份檔案。demo 自帶字型用原檔；系統字型對應到可再散布的替代字型（Arial 用 Arimo，Courier New 用 Cousine，其餘列表）。PixiJS 端以同名 `@font-face` 提供，demo 開始前載入全部字重；`sans-serif` 等泛型名稱在設定 canvas `font` 時換名。Dotrice（WOFF）與 Crosterian（WOFF2）先轉成 TTF，兩端都用轉檔後的版本。報告註明字型與官網不同。
+- 字型：兩端使用同一份檔案。demo 自帶字型用原檔；系統字型對應到可再散布的替代字型（Arial 用 Arimo，Courier New 用 Cousine，其餘列表）。PixiJS 端以同名 `@font-face` 提供，demo 開始前載入全部字重；`sans-serif` 等泛型名稱在設定 canvas `font` 時換名。Dotrice（WOFF）與 Crosterian（WOFF2）兩端都直接載入原檔。報告註明字型與官網不同。
 
 決定性的驗收：PixiJS 同一組重跑兩次，所有截圖逐像素相同。
 
