@@ -5,6 +5,8 @@
 
 mod affine;
 mod build;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod compare;
 mod context;
 mod gradient;
 mod path;
