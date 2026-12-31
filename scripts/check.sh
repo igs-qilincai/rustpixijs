@@ -39,6 +39,8 @@ is_macos=false
 [[ $(uname) == Darwin ]] && is_macos=true
 has_reference=true
 $is_macos || [[ -d ${RPIXI_REFERENCE_DIR:-reference}/pixijs ]] || has_reference=false
+has_website=$has_reference
+$is_macos || [[ -d ${RPIXI_REFERENCE_DIR:-reference}/pixijs-site ]] || has_website=false
 
 step cargo fmt --check
 step single_version skrifa read-fonts font-types
@@ -50,12 +52,16 @@ step cargo test --locked -p rpixi --test assets --no-default-features \
 if $has_reference; then
     step cargo test --locked --workspace
     step node tests/visual/run.mjs check
-    step node tests/demos/run.mjs check
 else
     step cargo test --locked --workspace --exclude rpixi-visual
     step cargo test --locked -p rpixi-visual --lib --bins --test both --test m0 -- \
         --skip judge::tests::scenes_that_are_not_written_fail
-    skip 'the other tests of rpixi-visual, and run.mjs check of tests/visual and tests/demos: reference/pixijs is missing (scripts/fetch-reference.sh)'
+    skip 'the other tests of rpixi-visual, and run.mjs check: reference/pixijs is missing (scripts/fetch-reference.sh)'
+fi
+if $has_website; then
+    step node tests/demos/run.mjs check
+else
+    skip 'the list of demos: reference/pixijs-site is missing (scripts/fetch-reference.sh)'
 fi
 # Some tests draw much more with optimizations.
 step cargo test --locked --release -p rpixi-core -p rpixi-text

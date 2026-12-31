@@ -34,22 +34,26 @@ The demos of the PixiJS website, written with rpixi. `tests/demos` compares them
 
 ## Rules that are easy to miss
 
-- Use `demo.stage()` and `demo.screen()`, never those of `cx.app`. For the performance measurement, many copies of a demo
-  run in one application, and each has a stage of its own.
+- Use `demo.stage()` and `demo.screen()`, never those of `cx.app`. For the performance measurement, many copies of a
+  demo run in one application, and each has a stage of its own.
 - What the original passes to `Application.init` belongs into `Setup`. `size` is only for demos that do not fill the
   window.
-- Ask for random numbers with `demo.random()`, in the order of the original. JavaScript evaluates the arguments of a call
-  and the fields of an object from left to right.
-- Calculate in `f64` what adds up over time, and convert it when it goes to the scene. JavaScript has no `f32`, and the
-  difference grows. PixiJS keeps positions as they are, so do not read them back from the scene to go on with them.
+- Ask for random numbers with `demo.random()`, in the order of the original. JavaScript evaluates the arguments of a
+  call and the fields of an object from left to right.
+- Calculate in `f64` what adds up over time, and convert it when it goes to the scene. JavaScript has no `f32`, and
+  the difference grows. PixiJS keeps positions as they are, so do not read them back from the scene to go on with
+  them.
 - Time comes from the ticker or `cx.app.now_ms()`. A clock of the system would not stand still.
 - Load everything with `cx.app.assets` and the address of the original. Both programs answer it with the files below
   `reference`. Whatever is spawned with `demo.wait_for` or `cx.spawn` is done before the next step.
-- Return errors. They go to the log, and the demo has failed then. A callback of the ticker that fails is called again.
+- Return errors. They go to the log, and the demo has failed then. A callback of the ticker that fails is called
+  again.
 - GSAP updates before PixiJS draws and not together with the ticker of the application. Timelines get a callback with
   the priority that puts them where `gsap` in the list says, usually `UpdatePriority::HIGH`.
-- `demo.on_mouse_move` is `mousemove` on the canvas or window, in whole pixels as in Chrome. `demo.on_control` is what an
-  HTML control does.
+- The application draws the stage, at the end of its ticker. The player only notices that. `three_basic-integration`,
+  whose original calls `render` for the screen itself, has to leave it to the application, too.
+- `demo.on_mouse_move` is `mousemove` on the canvas or window, in whole pixels as in Chrome. `demo.on_control` is what
+  an HTML control does.
 
 ## What is missing
 
@@ -60,4 +64,4 @@ These parts of rpixi do not exist yet. Whoever adds one connects it here, in one
 | Nodes with text | `text_of` in `src/player/texts.rs`, which describes a node. Hiding and comparing follow from it |
 | Events of nodes | `apply` in `src/player/input.rs`: `Down`, `Up`, `Tap`, and also `Move` |
 | Videos | `Player::prepare`, which has to seek them after the input |
-| HTML of demos with `page = true` | `web/page.js`, which makes the page, and calls the listeners of `on_control` |
+| HTML of demos with `page = true` | `web/page.js`, which makes the page and shows what the input sets. `on_control` gets that already |
