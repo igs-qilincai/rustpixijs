@@ -4,9 +4,9 @@ use super::Stage;
 use super::views::{Part, Puppet};
 use crate::interface::testing::{FrameBuilder, RecordingRenderer, Step, Upload};
 use crate::interface::{
-    AlphaMode, CacheOptions, CaptureOptions, ElementDesc, ElementKey, GeometryRef, RenderError,
-    RenderGroups, RenderOptions, RenderTarget, Renderer, Texture, TextureDescriptor, TextureFrame,
-    TextureId, TextureLibrary, TextureRegion,
+    AlphaMode, BlendMode, CacheOptions, CaptureOptions, ElementDesc, ElementKey, GeometryRef,
+    RenderError, RenderGroups, RenderOptions, RenderTarget, Renderer, SectionKind, Texture,
+    TextureDescriptor, TextureFrame, TextureId, TextureLibrary, TextureRegion,
 };
 use crate::math::Matrix;
 use crate::shapes::Rectangle;
@@ -313,6 +313,63 @@ fn a_transform_for_drawing_replaces_that_of_the_root() {
     // Even if the root alone would show nothing.
     let nothing = Matrix::new(0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
     assert_eq!(draw(nothing, Some(to_x(-3.0))), replaced);
+}
+
+#[test]
+fn isolated_sections_only_replace_the_alpha_of_their_own_node() {
+    let mut builder = FrameBuilder::new();
+    let mut node = |alpha| crate::interface::NodeState {
+        alpha,
+        ..builder.node()
+    };
+    let (own, inner) = (node(0.5), node(0.25));
+    let rect = Rectangle::new(0.0, 0.0, 1.0, 1.0);
+    let geometry = GeometryRef::Quad {
+        rect,
+        uvs: [[0.0; 2]; 4],
+    };
+    let desc = |key| ElementDesc::new(ElementKey(key), geometry);
+    let errors = builder.write(builder.root(), |writer| {
+        writer.begin_node(own);
+        writer.element(&desc(0))?;
+        writer.begin_section(SectionKind::Isolated {
+            blend: BlendMode::Normal,
+        })?;
+        writer.element(&desc(1))?;
+        writer.begin_node(inner);
+        writer.element(&desc(2))?;
+        writer.end_node();
+        writer.end_section()?;
+        writer.element(&desc(3))
+    });
+    assert_eq!(errors, []);
+
+    // The alpha of a cached group applies to its texture instead.
+    for (cache, expected, composited) in [
+        (None, [0.25, 1.0, 0.125, 0.25], 0.25),
+        (Some(CacheOptions::default()), [0.5, 1.0, 0.25, 0.5], 0.5),
+    ] {
+        let root = builder.root();
+        let root = builder.groups.get_mut(root).unwrap();
+        root.alpha = 0.5;
+        root.cache = cache;
+        let mut renderer = RecordingRenderer::new();
+        let mut frame = builder.frame();
+        renderer
+            .render(&mut frame, &RenderOptions::default())
+            .unwrap();
+        let recording = renderer.recording();
+        let alphas: Vec<f32> = recording
+            .elements()
+            .map(|element| element.colors[0][3])
+            .collect();
+        assert_eq!(alphas, expected);
+        let ends = recording.steps.iter().filter_map(|step| match step {
+            Step::EndSection { alpha } => Some(*alpha),
+            _ => None,
+        });
+        assert_eq!(ends.collect::<Vec<_>>(), [composited]);
+    }
 }
 
 #[test]
