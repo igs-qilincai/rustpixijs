@@ -93,7 +93,12 @@ pub fn batch_prelude(max_textures: usize) -> String {
     let mut cases = String::new();
     for slot in 0..max_textures {
         let (texture, sampler) = (slot * 2, slot * 2 + 1);
-        let label = if slot + 1 == max_textures {
+        let label = if max_textures == 1 {
+            // The shader has to use the slot, or Apple GPUs shade pixels with samples on both sides of the diagonal
+            // of a quad only once.
+            cases.push_str("        case 1u: { return vec4f(0.0); }\n");
+            "default".to_owned()
+        } else if slot + 1 == max_textures {
             "default".to_owned()
         } else {
             format!("case {slot}u")

@@ -99,14 +99,11 @@ impl Caches {
 
         let pixels = |length: f32| ((length * resolution).ceil() as u32).clamp(1, max as u32);
         let content = (pixels(area.width), pixels(area.height));
-        // It ends with a whole pixel, which can lie beyond the bounds.
-        cache.image.area.width = content.0 as f32 / resolution;
-        cache.image.area.height = content.1 as f32 / resolution;
         // The same size as in PixiJS, because the empty rest has an effect on the last row and column of pixels.
         let size = store.scratch.optimal_size(gpu, content);
         cache.image.uv = [
-            content.0 as f32 / size.0 as f32,
-            content.1 as f32 / size.1 as f32,
+            area.width * resolution / size.0 as f32,
+            area.height * resolution / size.1 as f32,
         ];
         let old = old.filter(|texture| {
             let old = texture.view.texture();
@@ -141,7 +138,11 @@ impl Caches {
         cache.image.bind_group = Some(pipelines.bind_image(gpu, &texture.view, &sampler));
         let samples = sample_count(gpu, FORMAT, antialias);
         let mut target = Attachments::new(texture.view.clone(), size, samples, true);
-        target.set_viewport(Some([0, 0, content.0, content.1]));
+        // PixiJS rounds up the size of the texture, but draws only up to the nearest pixel.
+        let nearest = |length: f32, max: u32| ((length * resolution + 0.5) as u32).clamp(1, max);
+        let width = nearest(area.width, content.0);
+        let height = nearest(area.height, content.1);
+        target.set_viewport(Some([0, 0, width, height]));
         cache.texture = Some(texture);
         let image = cache.image.clone();
         self.0.insert(id, cache);

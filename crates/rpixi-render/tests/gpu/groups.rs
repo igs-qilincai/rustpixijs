@@ -173,7 +173,7 @@ async fn cached_groups_have_whole_pixels(backend: Backends) {
     );
     assert_eq!(rows(&stage.capture(3, 1).await), ["RG."]);
 
-    // One and a half pixels become two, which cover more than the bounds.
+    // One and a half pixels become two, but only the part inside of the bounds is shown.
     let elements = [
         colored(0, [0.0, 0.0, 2.0, 2.0], RED_COLOR),
         colored(1, [2.0, 0.0, 6.0, 2.0], GREEN_COLOR),
@@ -186,7 +186,7 @@ async fn cached_groups_have_whole_pixels(backend: Backends) {
         Some(0.5),
         &elements,
     );
-    let expected = ["RRGG.", "RRGG.", "BBWW.", "BBWW.", "....."];
+    let expected = ["RRG..", "RRG..", "BBW..", ".....", "....."];
     assert_eq!(rows(&stage.capture(5, 5).await), expected);
 
     // Details that only show with two pixels per unit.
@@ -308,6 +308,77 @@ async fn cached_groups_fade_like_in_pixi(backend: Backends) {
                 "{size}: {alpha_shown} at {x}, {y}"
             );
         }
+    }
+}
+
+/// The texture ends with a whole pixel, but nothing is shown outside of the bounds. Less than half of a pixel at the end
+/// stays empty, with antialiasing too.
+async fn cached_groups_end_with_their_bounds(backend: Backends) {
+    let mut stage = Stage::new(backend).await;
+    let node = stage.builder.node();
+    // 3.75 and 1.25 pixels. Each one is 3.2 on the target.
+    let cases = [
+        (3.0, false, "RRRRRRRRRRRR.."),
+        (1.0, false, "RRR..........."),
+        (1.0, true, "RRR..........."),
+    ];
+    for (size, antialias, expected) in cases {
+        let id = stage.builder.groups.insert(RenderGroup {
+            bounds: Bounds::new(0.0, 0.0, size, size),
+            transform: Matrix::new(4.0, 0.0, 0.0, 4.0, 0.0, 0.0),
+            cache: Some(CacheOptions {
+                resolution: Some(1.25),
+                antialias: Some(antialias),
+                scale_mode: ScaleMode::Nearest,
+                ..CacheOptions::default()
+            }),
+            ..RenderGroup::default()
+        });
+        let red = colored(0, [0.0, 0.0, size, size], RED_COLOR);
+        stage.write_group(id, |writer| draw(writer, node, &[red]));
+        stage.write(|writer| {
+            writer.group(id);
+            Ok(())
+        });
+        let shown = rows(&stage.capture(14, 14).await);
+        let filled = expected.matches('R').count();
+        for (y, row) in shown.iter().enumerate() {
+            let empty = "..............";
+            assert_eq!(row, if y < filled { expected } else { empty }, "row {y}");
+        }
+    }
+}
+
+/// The tint and the alpha of a cached group apply to its texture, and not once more to what is in it.
+async fn cached_groups_have_their_colors_once(backend: Backends) {
+    let mut stage = Stage::new(backend).await;
+    let node = stage.builder.node();
+    let bounds = Bounds::new(0.0, 0.0, 2.0, 1.0);
+    let inner = stage.builder.groups.insert(RenderGroup {
+        bounds: bounds.clone(),
+        ..RenderGroup::default()
+    });
+    let cached = stage.builder.groups.insert(RenderGroup {
+        bounds,
+        tint: [128, 255, 0],
+        alpha: 0.5,
+        cache: Some(CacheOptions::default()),
+        ..RenderGroup::default()
+    });
+    let white = |x| colored(0, [x, 0.0, 1.0, 1.0], [1.0; 4]);
+    stage.write_group(inner, |writer| draw(writer, node, &[white(1.0)]));
+    stage.write_group(cached, |writer| {
+        draw(writer, node, &[white(0.0)])?;
+        writer.group(inner);
+        Ok(())
+    });
+    stage.write(|writer| {
+        writer.group(cached);
+        Ok(())
+    });
+    let shown = stage.capture(2, 1).await;
+    for x in 0..2 {
+        assert_near(pixel(&shown, x, 0), [128, 255, 0, 128], 1);
     }
 }
 
@@ -478,6 +549,26 @@ async fn customs_in_isolated_sections_fade_with_them(backend: Backends) {
         set.set_section_bounds(index, Bounds::new(0.0, 0.0, 2.0, 1.0), Bounds::default());
         assert_eq!(rows(&stage.capture(3, 1).await), ["rr."]);
     }
+    // What else is in the section has its own alpha.
+    let child = NodeState {
+        alpha: 0.5,
+        ..stage.builder.node()
+    };
+    stage.root().alpha = 1.0;
+    stage.write(|writer| {
+        writer.begin_node(opaque);
+        let blend = BlendMode::Normal;
+        writer.begin_section(SectionKind::Isolated { blend })?;
+        writer.begin_node(child);
+        red_mesh(writer, 0.0)?;
+        writer.end_node();
+        writer.end_section()
+    });
+    let set = &mut stage.root().instructions;
+    let (index, _) = set.sections_with_index().next().unwrap();
+    set.set_section_bounds(index, Bounds::new(0.0, 0.0, 1.0, 1.0), Bounds::default());
+    assert_near(pixel(&stage.capture(1, 1).await, 0, 0), [255, 0, 0, 128], 1);
+
     // Outside of the section, both apply.
     stage.root().alpha = 0.5;
     stage.write(|writer| {
@@ -815,7 +906,9 @@ on_all_backends!(
     sections_can_protect_channels,
     groups_have_their_own_transform_and_color,
     cached_groups_are_textures,
+    cached_groups_end_with_their_bounds,
     cached_groups_fade_like_in_pixi,
+    cached_groups_have_their_colors_once,
     cached_groups_have_whole_pixels,
     cached_groups_are_blended_as_a_whole,
     textures_of_cached_groups_are_freed,

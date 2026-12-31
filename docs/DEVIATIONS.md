@@ -209,6 +209,25 @@ Every deviation is listed here and confirmed in review.
 - **Example:** a sprite with the alpha 0.5 and `isRenderGroup` looks like one without. Upstream draws it with 0.25.
 - **Ported test:** none covers this. The scenes with such views have neither tint nor alpha.
 
+## Tint and alpha within cached groups
+
+- **Upstream:** a render group inside of one with `cacheAsTexture` gets the tint and the alpha of the outer one twice:
+  from its own world color, and again when the texture is drawn (`_executeDirect` in
+  `src/scene/container/RenderGroupPipe.ts`).
+- **rpixi:** applies them once.
+- **Example:** a render group inside of a cached container with the alpha 0.5 is drawn with 0.5. Upstream draws it with
+  0.25, and the sprites beside it with 0.5.
+- **Ported test:** none covers this. The scenes with groups in cached ones have neither tint nor alpha there.
+
+## Rounding to pixels within cached groups
+
+- **Upstream:** `roundPixels` rounds to parts of the whole texture, which is larger than what is cached in it
+  (`uResolution` in `src/rendering/renderers/shared/renderTarget/GlobalUniformSystem.ts`). The steps are not pixels then.
+- **rpixi:** rounds to pixels of the texture.
+- **Example:** a cached group of 5 pixels is in a texture of 8. A sprite at x = 1 with `roundPixels` stays there. Upstream
+  draws it at 1.25.
+- **Ported test:** none covers this. No scene uses both.
+
 ## Masks without a parent
 
 - **Upstream:** the own transform of a mask that has no parent does not count, because nobody updates it.

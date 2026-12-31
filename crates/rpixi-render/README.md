@@ -30,8 +30,8 @@ Largest difference per channel, on a scale of 0 to 255:
 | Chrome WebGL2 on SwiftShader and Metal | up to 255 in 78 pixels at sprite edges, otherwise at most 2 |
 
 A few pixels can differ from PixiJS where an edge, or the border between two texels, goes exactly through the center of a
-pixel. The texture coordinates and positions are rounded in another order there. In 480 random scenes with groups, many of
-them cached, that happened in 4: up to 27 pixels, all inside of cached groups with a resolution or scale of their own.
+pixel. The texture coordinates and positions are rounded in another order there. On Metal and WebGPU, that happened in 1 of
+610 random scenes with sprites and meshes, and in none of 740 with groups, many of them cached.
 
 ## Speed
 

@@ -1,8 +1,9 @@
 //! Elements, textures and how they are divided into draw calls.
 
 use rpixi_core::interface::{
-    AlphaMode, BatchMaterial, BatchPlacement, BlendMode, ElementDesc, ElementRef, GeometryRef,
-    MaterialId, NodeState, TextureDescriptor, TextureId, Topology, VertexFormat, VertexLayout,
+    AlphaMode, BatchMaterial, BatchPlacement, BlendMode, CaptureOptions, ElementDesc, ElementKey,
+    ElementRef, GeometryRef, MaterialId, NodeState, SamplerStyle, ScaleMode, TextureDescriptor,
+    TextureId, Topology, VertexFormat, VertexLayout, WrapMode,
 };
 use rpixi_core::math::Matrix;
 use rpixi_render::shader::batch_prelude;
@@ -250,6 +251,48 @@ async fn topologies_have_their_own_batches(backend: Backends) {
     }
 }
 
+/// The number of textures in a batch decides which shader draws it, and must not show. Apple GPUs shade a pixel only once
+/// that the diagonal of a quad divides, unless the shader uses a flat value.
+async fn diagonals_look_the_same_in_every_batch(backend: Backends) {
+    let mut stage = Stage::new(backend).await;
+    let library = &mut stage.builder.textures;
+    let descriptor = TextureDescriptor {
+        style: SamplerStyle::new(WrapMode::Repeat, ScaleMode::Nearest),
+        ..TextureDescriptor::new(2, 1)
+    };
+    let pixels = [RED, GREEN].as_flattened().to_vec();
+    let image = library.create(descriptor, pixels).unwrap();
+    let others = [(); 2].map(|()| texture(library, 1, &[WHITE]));
+    // Both triangles are red at the diagonal, but each one is green where it would continue on the other side.
+    let bent = ElementDesc {
+        texture: Some(image),
+        ..ElementDesc::new(
+            ElementKey(0),
+            GeometryRef::Mesh {
+                positions: &[[1.0, 0.0], [15.0, 3.0], [13.0, 16.0], [2.0, 12.0]],
+                uvs: &[[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]],
+                indices: &[0, 1, 2, 0, 2, 3],
+            },
+        )
+    };
+    let node = stage.builder.node();
+    let mut shown = Vec::new();
+    for count in 0..=others.len() {
+        let outside = (1..).zip(&others[..count]);
+        let outside = outside.map(|(key, id)| sprite(key, [-9.0, 0.0, 1.0, 1.0], *id));
+        let elements: Vec<_> = std::iter::once(bent).chain(outside).collect();
+        stage.write(|writer| draw(writer, node, &elements));
+        let options = CaptureOptions {
+            antialias: true,
+            ..crate::harness::image(16, 16)
+        };
+        shown.push(stage.capture_with(&options).await.pixels);
+        assert_eq!(stage.renderer.stats().draw_calls, 1);
+    }
+    assert!(shown[1] == shown[0], "with two textures");
+    assert!(shown[2] == shown[0], "with three textures");
+}
+
 async fn blend_modes_use_their_equations(backend: Backends) {
     let mut stage = Stage::new(backend).await;
     let modes = [
@@ -450,5 +493,6 @@ on_all_backends!(
     static_frames_upload_nothing,
     textures_can_be_swapped,
     destroyed_textures_are_left_out,
+    diagonals_look_the_same_in_every_batch,
     blend_modes_use_their_equations,
 );
