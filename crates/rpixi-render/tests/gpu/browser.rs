@@ -137,6 +137,28 @@ async fn several_calls_can_share_an_image(backend: Backends) {
     }
 }
 
+/// Only the canvas itself is shown in full.
+async fn other_calls_do_not_crop_the_canvas(backend: Backends) {
+    for antialias in [false, true] {
+        let canvas = new_canvas();
+        let mut stage = on_canvas(backend, &canvas, |options| {
+            options.antialias = antialias;
+            options.auto_present = false;
+        })
+        .await;
+        red_dot(&mut stage);
+        let library = &mut stage.builder.textures;
+        let small = library.create_target(TextureDescriptor::new(2, 1)).unwrap();
+        for _ in 0..2 {
+            draw_screen(&mut stage, Some([0.0, 0.0, 1.0, 1.0]), 0.0).unwrap();
+            stage.render_to(small, Some([0.0; 4]), None).unwrap();
+            stage.renderer.present();
+            assert_eq!(rows(&shown(&canvas)), ["RBBB", "BBBB"]);
+            assert_eq!(rows(&stage.read(small).await), ["R."]);
+        }
+    }
+}
+
 /// A canvas in which another renderer already drew.
 async fn a_canvas_can_be_used_again(backend: Backends) {
     let canvas = new_canvas();
@@ -225,6 +247,7 @@ on_all_backends!(
     the_canvas_has_the_format_asked_for,
     the_canvas_shows_what_was_drawn,
     several_calls_can_share_an_image,
+    other_calls_do_not_crop_the_canvas,
     a_canvas_can_be_used_again,
 );
 

@@ -154,6 +154,30 @@ impl ScreenSurface {
         self.attachments = Some(attachments);
     }
 
+    /// Has to be called before [`ScreenSurface::present`] if the last pass drew something else. With WebGL2, wgpu copies
+    /// the image into the canvas with the scissor of that pass, and only an empty pass resets it.
+    pub fn uncrop(&self, gpu: &Gpu) {
+        let Some(image) = self.current.as_ref().filter(|_| gpu.is_webgl2()) else {
+            return;
+        };
+        let view = image.texture.create_view(&Default::default());
+        let mut encoder = gpu.device().create_command_encoder(&Default::default());
+        encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("uncrop"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+        gpu.queue().submit([encoder.finish()]);
+    }
+
     /// Shows what was drawn since the last call.
     pub fn present(&mut self, gpu: &Gpu) {
         if let Some(texture) = self.current.take() {

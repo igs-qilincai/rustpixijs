@@ -317,6 +317,7 @@ impl WgpuRenderer {
     /// [`RendererOptions::auto_present`] is off. In a browser, it has to be called in the same task as drawing.
     pub fn present(&mut self) {
         if let Some(screen) = &mut self.screen {
+            screen.uncrop(&self.gpu);
             screen.present(&self.gpu);
         }
     }
