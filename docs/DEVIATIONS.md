@@ -540,8 +540,9 @@ masks in each other, each used twice, took longer than that and needed 3 GB unti
   - A path has at most about 8,388,608 points, and a drawing about 33,554,432 vertices. Smooth drawings have at most
     about 20,132,659 vertices, or 12,582,912 with a texture. What comes later is left out, with a message in the log.
   - Dividing all polygons of a drawing can take at most 4,294,967,296 steps along their edges. The polygon that reaches
-    this and all later ones are left out, with a message in the log. In the worst case, that takes about 40 seconds, or
-    50 in a browser. Rectangles, circles and other round shapes do not need these steps.
+    this and all later ones are left out, with a message in the log. With up to 300,000 points in a polygon, that takes
+    about 40 seconds at most, or 50 in a browser. With millions of points in no order, every step takes longer, and all
+    of them up to ten minutes. Rectangles, circles and other round shapes do not need these steps.
   - None of 58 large drawings that were compared reaches this limit, although PixiJS takes up to 50 seconds for one of
     them. The largest have 1,000,000 points without crossings, 200,000 points with 2,000 holes, or 98,000 points on a
     line that crosses itself at every scale. A polygon with 300,000 random points is left out.

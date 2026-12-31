@@ -823,6 +823,68 @@ fn smooth_lines_have_several_vertices_at_every_point() {
     assert!(is_like(&pixel_line, [4.0, 0.5]));
 }
 
+/// The numbers of PixiJS, which are 0 to 0.999 from one side to the other, plus 1 because the width scales
+#[test]
+fn the_alignment_of_smooth_lines_depends_on_their_direction() {
+    let clockwise = [0.0, 0.0, 10.0, 0.0, 10.0, 10.0, 0.0, 10.0];
+    let others = [0.0, 0.0, 0.0, 10.0, 10.0, 10.0, 10.0, 0.0];
+    let numbers = |points: [f32; 8], alignment| {
+        let part = smooth(|context| {
+            context.poly(points, true).stroke(StrokeStyle {
+                alignment,
+                ..StrokeStyle::new(4.0, "red")
+            });
+        });
+        let number = part.extras[0][9];
+        assert!(part.extras.iter().all(|extras| extras[9] == number));
+        number
+    };
+    for (alignment, expected) in [(0.0, 1.999), (0.25, 1.75), (1.0, 1.0)] {
+        assert_near(&[[numbers(clockwise, alignment)]], &[[expected]]);
+    }
+    for (alignment, expected) in [(0.0, 1.0), (0.25, 1.25), (1.0, 1.999)] {
+        assert_near(&[[numbers(others, alignment)]], &[[expected]]);
+    }
+}
+
+#[test]
+fn fillet_rectangles_can_be_drawn() {
+    let part = part(|context| {
+        context.fillet_rect(0.0, 0.0, 20.0, 10.0, 2.0).fill("red");
+    });
+    assert_eq!(part.positions.len(), 32);
+}
+
+/// The memory of the drawing before the last one is used again.
+#[test]
+fn nothing_is_left_of_other_drawings() {
+    let mut library = TextureLibrary::default();
+    let star = |context: &GraphicsContext| {
+        context.star(0.0, 0.0, 5, 10.0, 5.0, 0.0).fill("red");
+    };
+    for is_smooth in [false, true] {
+        let mut numbers = |context: &GraphicsContext| -> Vec<_> {
+            let parts = parts_in(context, is_smooth, &mut library).into_iter();
+            parts
+                .map(|part| (part.positions, part.indices, part.extras))
+                .collect()
+        };
+        let new = GraphicsContext::new();
+        star(&new);
+        let expected = numbers(&new);
+
+        let context = GraphicsContext::new();
+        for size in [30.0, 20.0] {
+            // The hole starts at a point that the star also has.
+            context.clear().poly([0.0, 0.0, size, 0.0, 0.0, size], true);
+            context.fill("red").circle(5.0, 5.0, 3.0).cut();
+            assert_ne!(numbers(&context), expected);
+        }
+        star(context.clear());
+        assert_eq!(numbers(&context), expected);
+    }
+}
+
 // Ported from PixiJS v8.24.0 src/scene/graphics/shared/__tests__/GraphicsContextSystem.test.ts (MIT, see
 // THIRD_PARTY_NOTICES.md).
 

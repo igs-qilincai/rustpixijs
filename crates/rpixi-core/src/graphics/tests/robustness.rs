@@ -391,6 +391,26 @@ fn polygons_that_would_take_too_long_are_left_out() {
     );
 }
 
+/// The steps of other drawings do not count.
+#[test]
+fn geometry_from_a_path_does_not_depend_on_drawings_before() {
+    let mut path = GraphicsPath::new();
+    path.poly([0.0, 0.0, 9.0, 0.0, 9.0, 9.0, 8.0, 1.0], true);
+    let expected = build_geometry_from_path(&path, None);
+    assert_eq!(expected.indices.len(), 6);
+    with_limits(
+        |limits| limits.divide_steps = 1 << 10,
+        || {
+            let context = GraphicsContext::new();
+            context.star(0.0, 0.0, 50, 100.0, 50.0, 0.0).fill("red");
+            geometry_of(&context);
+            for _ in 0..100 {
+                assert_eq!(build_geometry_from_path(&path, None), expected);
+            }
+        },
+    );
+}
+
 #[test]
 fn polygons_that_never_end_upstream_are_left_out() {
     let mut library = TextureLibrary::default();
@@ -442,6 +462,29 @@ fn drawings_have_a_limited_number_of_vertices() {
             assert!((1 << 16..(1 << 16) + 20_000).contains(&count));
         },
     );
+}
+
+/// Otherwise, a drawing that changes would reach the limit after a while.
+#[test]
+fn vertices_of_other_drawings_do_not_count() {
+    let context = GraphicsContext::new();
+    let mut library = TextureLibrary::default();
+    let lower = |limits: &mut Limits| {
+        limits.vertices = 1000;
+        limits.extras = 10_000;
+    };
+    with_limits(lower, || {
+        for is_smooth in [false, true] {
+            let mut count = || {
+                context.clear().star(0.0, 0.0, 9, 10.0, 5.0, 0.0);
+                context.fill("red");
+                let geometry = context.geometry(is_smooth, &mut library, &mut Counters::default());
+                counts(&geometry)
+            };
+            let first = count();
+            assert!((0..100).all(|_| count() == first));
+        }
+    });
 }
 
 #[test]

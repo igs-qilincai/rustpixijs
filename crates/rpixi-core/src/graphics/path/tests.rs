@@ -313,6 +313,25 @@ fn fillet_rectangles_have_corners_that_go_outside_or_inside() {
 }
 
 #[test]
+fn fillet_rectangles_have_four_equal_corners() {
+    for fillet in [2.0, -2.0] {
+        let points = outline(|path| {
+            path.fillet_rect(0.0, 0.0, 20.0, 10.0, fillet);
+        });
+        let has = |[x, y]: [f64; 2]| {
+            let mut points = points.iter();
+            points.any(|point| (point[0] - x).abs().max((point[1] - y).abs()) < 0.002)
+        };
+        for [x, y] in &points {
+            assert!(
+                has([20.0 - x, *y]) && has([*x, 10.0 - y]),
+                "{fillet}: {points:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn rounded_polygons_never_round_a_whole_side() {
     let points = outline(|path| {
         path.round_poly(0.0, 0.0, 1.0, 4, 100.0, 0.0);

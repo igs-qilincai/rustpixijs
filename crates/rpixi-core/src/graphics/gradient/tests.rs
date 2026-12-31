@@ -86,6 +86,45 @@ fn radial_gradients_have_the_first_color_in_the_center_and_the_last_in_the_corne
 }
 
 #[test]
+fn gradients_can_be_anywhere() {
+    let options = || GradientOptions {
+        space: TextureSpace::Global,
+        ..GradientOptions::default()
+    };
+    let assert_corners = |gradient: &Gradient, end: [f32; 2], expected: [[f32; 2]; 2]| {
+        let matrix = gradient_matrix(gradient);
+        for (point, [x, y]) in [Point::ZERO, end.into()].into_iter().zip(expected) {
+            let point = matrix.apply(point);
+            assert!((point.x - x).abs() < 1.0e-3 && (point.y - y).abs() < 1.0e-3);
+        }
+    };
+    // A line that goes up is mirrored instead.
+    let up = linear([10.0, 50.0], [40.0, 10.0], options());
+    assert_corners(&up, [256.0, 0.0], [[10.0, 10.0], [40.0, 50.0]]);
+
+    let kind = GradientKind::Radial {
+        center: Point::new(25.0, 80.0),
+        inner_radius: 0.0,
+        outer_center: Point::new(30.0, 70.0),
+        outer_radius: 20.0,
+        scale: 1.0,
+        rotation: 0.0,
+    };
+    let circle = Gradient::new(kind, vec![RED, BLUE], options());
+    assert_corners(&circle, [256.0; 2], [[10.0, 50.0], [50.0, 90.0]]);
+    // The first color is where the center of the inner circle is.
+    let pixels = pixels(&circle);
+    let reddest = (0..256 * 256)
+        .max_by_key(|index| pixels[index * 4])
+        .unwrap();
+    let [x, y] = [reddest % 256, reddest / 256];
+    assert!(
+        (94..=97).contains(&x) && (190..=193).contains(&y),
+        "{x} {y}"
+    );
+}
+
+#[test]
 fn unusual_gradients_have_pixels() {
     for stops in [
         vec![],

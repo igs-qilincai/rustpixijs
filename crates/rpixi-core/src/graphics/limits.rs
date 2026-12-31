@@ -9,7 +9,8 @@ pub(super) struct Limits {
     pub points: usize,
     /// For finding out which polygons of a path are holes, one for each pair of points
     pub hole_steps: u64,
-    /// For dividing all polygons of a drawing into triangles, which can take about half a minute
+    /// For dividing all polygons of a drawing into triangles, which can take about 40 seconds, or minutes if a polygon
+    /// has millions of points in no order
     pub divide_steps: u64,
     /// Of a drawing
     pub vertices: usize,
