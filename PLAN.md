@@ -1,6 +1,6 @@
 # rpixi：以 Rust 重寫 PixiJS 的實作計畫
 
-狀態：v17 草案（支援 WOFF 與 WOFF2），待複核
+狀態：v17，已通過子代理複核（2026-12-31）
 基準版本：PixiJS 8.24.0（tag `v8.24.0`，MIT）
 工具鏈：Rust 1.101.0，targets `aarch64-apple-darwin`、`wasm32-unknown-unknown`
 鎖定版本：wgpu 31.0.1、winit 0.30.13（不用 0.31 beta）、accesskit_winit 0.34.3、cosmic-text 0.19.0、earcut 0.4.13
@@ -141,7 +141,7 @@ examples/             桌面與 Web 共用範例
 | Text、SplitText | M4 | 以上游 text 與 text-split 的 140 個場景為功能清單，每項功能至少一張自建基準圖；未涵蓋者逐一列出理由 |
 | 事件與 hit test（56） | M5 | 桌面由 winit 事件轉換層注入，Web 由 Chrome 自動化送出真實指標事件。比對事件型別、target、currentTarget、階段、全域座標（誤差 ≤ 1 px）、button、buttons、detail；連續的 move 先合併；時間戳與 pointerId 不比對 |
 | ticker（30） | M5 | 可注入時鐘；測試不依賴實際時間 |
-| 資源與 spritesheet（149） | M5 | 桌面讀檔、Web 用 fetch，各測成功、來源不存在（桌面為檔案不存在，Web 為 404）與損壞檔；失敗回傳錯誤而不 panic |
+| 資源與 spritesheet（149） | M5 | 桌面讀檔、Web 用 fetch，各測成功、來源不存在（桌面為檔案不存在，Web 為 404）與損壞檔；失敗回傳錯誤而不 panic。WOFF 與 WOFF2 依檔頭辨識，不看副檔名；每個檔案只解碼一次，再依各字重登記。`wuff` 0.2.10 對 WOFF 1 沒有輸出上限，所以呼叫前先檢查表格目錄：每張表的壓縮長度不大於原始長度，且範圍不超出檔案；全部原始長度（各補齊到 4 位元組）加檔頭與目錄不超過 128 MiB，與 `wuff` 對 WOFF2 的上限相同。不符即回報錯誤。測試含：原始長度造假、多張表指向同一段資料、截斷、隨機損壞、WOFF2 字型集合，桌面與 Chrome 都跑。測試直接呼叫解碼函式，不經背景執行緒，因為它會把 panic 轉成錯誤而掩蓋問題 |
 | 壓縮貼圖（46） | M5 | 先列出支援表（容器 × 像素格式 × 後端）。有對應 GPU feature 的組合與基準圖比對，其餘測試回傳明確錯誤。KTX2 與 Basis 須自備測試檔 |
 | Application 與 resize（15） | M5 | 桌面視窗與 Web 容器改變大小、resolution 為 1 與 2 時，畫布實際像素、投影與指標座標都正確 |
 | 裝置或 context 遺失 | M5 | 回報遺失事件，並能以 CPU 端保留的來源資料重建 renderer 後畫出相同畫面。wgpu 不會回報 WebGL2 context 遺失，由 rpixi 自行偵測；遺失後擷取須回傳錯誤，不得無限等待 |
@@ -302,6 +302,7 @@ Spine 相關介面依 `rpixi-spine/EVALUATION.md` 的需求凍結。
 W2-D 的完成條件：
 - 清單與功能缺口齊全，每個 demo 的每一格都有預定狀態。
 - PixiJS 端所有 `run` 的格子通過決定性驗收，執行期間沒有 WebGPU 驗證錯誤，且畫面不是空白；並排檢視頁可用。
+- 移除 WOFF 轉檔：伺服器以原檔與正確的 MIME 回應 `.woff`、`.woff2`，刪除 `run.mjs fonts` 與轉檔比對測試，並更新 README 與 `demos.toml` 的說明。`toTrueType` 只保留給字元涵蓋檢查。W2 (d) 另可修改 `rpixi-text/EVALUATION.md` 的 WOFF2 段落與 `tests/upstream-tests.toml` 的 Loader 備註，兩處都還寫著不支援。
 - 記錄每一步中 GSAP 更新與 PixiJS 繪製的先後，供 rpixi 端照同樣順序執行。
 - `examples/demos` 為單一 crate，每個 demo 的空模組都已登記，之後各線不改登記檔。
 
