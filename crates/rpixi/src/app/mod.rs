@@ -48,6 +48,8 @@ pub struct AppOptions<'a> {
     pub background: Color,
     /// Otherwise nothing is drawn until [`Ticker::start`] is called.
     pub auto_start: bool,
+    /// For another platform or parsers of one's own. They serve one application at a time.
+    pub assets: Assets,
 }
 
 impl Default for AppOptions<'_> {
@@ -55,10 +57,15 @@ impl Default for AppOptions<'_> {
     fn default() -> Self {
         Self {
             renderer: RendererOptions::default(),
-            background: Color::new(0x00_0000).unwrap_or_default(),
+            background: default_background(),
             auto_start: true,
+            assets: Assets::new(),
         }
     }
+}
+
+fn default_background() -> Color {
+    Color::new(0x00_0000).unwrap_or_default()
 }
 
 /// A frame that was completed.
@@ -90,7 +97,7 @@ impl App {
             ..options.renderer
         })
         .await?;
-        let mut app = Self::with_renderer(renderer, clock);
+        let mut app = Self::with_parts(renderer, clock, options.assets);
         app.services.background = options.background;
         if options.auto_start {
             app.services.ticker.start();
@@ -100,10 +107,13 @@ impl App {
 
     /// Uses a renderer that exists already. Drawing with it must not show the screen by itself. The ticker is stopped.
     pub fn with_renderer(renderer: impl AppRenderer, clock: Rc<dyn Clock>) -> Self {
+        Self::with_parts(renderer, clock, Assets::new())
+    }
+
+    fn with_parts(renderer: impl AppRenderer, clock: Rc<dyn Clock>, assets: Assets) -> Self {
         let mut scene = Scene::new();
         let stage = scene.create(NodeKind::Container);
         let tasks = Tasks::default();
-        let assets = Assets::new();
         let work = Arc::clone(tasks.work());
         assets.on_ready(move || work.notify());
         let mut app = Self {
@@ -112,7 +122,7 @@ impl App {
                 ticker: Ticker::new(Rc::clone(&clock)),
                 assets,
                 pool: TexturePool::default(),
-                background: AppOptions::default().background,
+                background: default_background(),
                 #[cfg(feature = "text")]
                 fonts: rpixi_text::font::FontLibrary::new(),
                 stage,
@@ -127,7 +137,9 @@ impl App {
         app
     }
 
-    const fn context(&mut self) -> Context<'_> {
+    /// Lends the context without a callback. What is drawn into the screen is only shown by the next [`App::with`] or
+    /// [`App::frame`].
+    pub const fn context(&mut self) -> Context<'_> {
         Context {
             scene: &mut self.scene,
             app: &mut self.services,

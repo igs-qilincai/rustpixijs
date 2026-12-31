@@ -291,9 +291,11 @@ present             once, if anything was drawn into the screen
 - **Drawing at once:** `Context::render` takes any node and target. It updates the scene with that node as the root, the
   resolution of the target and a `delta_ms` of 0, and then draws. The node becomes a render group and `onRender` runs
   below it, as in PixiJS. Errors, counters and `needs_frame` of the update are in the report of the next frame.
-  A frame always updates the stage again before it is drawn. `generate_texture` and `capture` work alike.
+  A frame always updates the stage again before it is drawn. `generate_texture` and `capture` work alike. Whoever draws
+  without frames gets the report from `Services::take_report`.
 - **Hidden nodes:** `Context::render` does nothing then, as in PixiJS. `generate_texture` and `capture` return
-  `RenderError::Hidden`, because there is no result.
+  `RenderError::Hidden` for now, because there is no result. W3 (d) settles that together with `extract`: an empty
+  picture is planned, as in PixiJS.
 - **Work that takes longer:** `Context::spawn` takes a future, such as a capture or assets, and calls a function with the
   result and a new context. The future has no access to the scene, and frames go on in the meantime.
   `Services::cancel` ends the wait.
@@ -308,6 +310,8 @@ present             once, if anything was drawn into the screen
 - **The screen:** `Context::resize` changes it and tells the texture pool. Then the stage has to be drawn, which the next
   frame does if the ticker runs, and `Context::render_stage` at once.
 - **Fonts** are only lent by `Context::with_fonts`, because they may move into the resources of the scene.
+- **Assets** with a platform or parsers of one's own come with `AppOptions::assets`.
+- **Tests and tools** that drive an application step by step can use `App::context` instead of `App::with`.
 - **Without a GPU:** `App::with_renderer` takes `testing::TestRenderer`, which records what is drawn.
 
 W3 (d) adds input, `resizeTo`, recovery from lost devices and the rest of `Application`. So far, `run` and `WebApp` end

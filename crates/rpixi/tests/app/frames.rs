@@ -134,6 +134,13 @@ fn errors_of_drawing_in_between_come_with_the_next_frame() {
         );
     }
     assert_eq!(texts(&stand.step(16.0).report.errors), Vec::<String>::new());
+
+    // Whoever draws without frames can ask for it.
+    let mut cx = stand.app.context();
+    cx.render(gone, &RenderOptions::default()).unwrap();
+    assert_eq!(cx.app.take_report().errors.len(), 1);
+    assert_eq!(cx.app.take_report().errors.len(), 0);
+    assert_eq!(stand.step(16.0).report.errors.len(), 0);
 }
 
 #[test]

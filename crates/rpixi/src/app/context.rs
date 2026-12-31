@@ -98,6 +98,12 @@ impl Services {
         }
     }
 
+    /// What went wrong with nodes, and what else happened, in everything that was drawn since the last frame. The next
+    /// frame does not have it any more. For whoever draws without frames.
+    pub fn take_report(&mut self) -> FrameReport {
+        std::mem::take(&mut self.report)
+    }
+
     /// Stops waiting for what [`Context::spawn`] has started. Returns whether it was still going on.
     pub fn cancel(&mut self, task: TaskId) -> bool {
         self.tasks.cancel(task)
