@@ -27,7 +27,7 @@ pub use spritesheet::{
     SpritesheetData, SpritesheetMeta, SpritesheetScale,
 };
 pub(super) use svg::LoadSvg;
-pub use svg::{SvgBackend, SvgPicture, svg_size};
+pub use svg::SvgBackend;
 pub(super) use texture::LoadTexture;
 pub use texture::TextureOptions;
 

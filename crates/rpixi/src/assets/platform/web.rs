@@ -5,13 +5,14 @@ use js_sys::{Array, ArrayBuffer, Function, Object, Promise, Reflect, Uint8Array}
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{
-    Blob, BlobPropertyBag, ImageBitmap, ImageBitmapOptions, OffscreenCanvas,
-    OffscreenCanvasRenderingContext2d, PremultiplyAlpha, Response, WebGl2RenderingContext as Gl,
+    Blob, BlobPropertyBag, CanvasRenderingContext2d, HtmlCanvasElement, HtmlImageElement,
+    ImageBitmap, ImageBitmapOptions, OffscreenCanvas, OffscreenCanvasRenderingContext2d,
+    PremultiplyAlpha, Response, WebGl2RenderingContext as Gl,
 };
 
 use super::{AssetLimits, Bytes, DecodeOptions, Platform};
 use crate::assets::image::{self, ImageData};
-use crate::assets::{AssetError, ImageFormat, LocalFuture};
+use crate::assets::{AssetError, ImageFormat, LocalFuture, SvgOptions, svg};
 
 // Not from `web_sys::window()`, so that this also works in workers.
 #[wasm_bindgen]
@@ -93,6 +94,30 @@ impl Platform for WebPlatform {
         })
     }
 
+    /// As in `loadSVG.ts` of PixiJS, except that it uploads the canvas and rpixi its pixels.
+    fn draw_svg(
+        &self,
+        source: String,
+        options: SvgOptions,
+    ) -> LocalFuture<Result<ImageData, AssetError>> {
+        Box::pin(async move {
+            let invalid = |error: JsValue| AssetError::invalid("SVG file", message(&error));
+            let image = HtmlImageElement::new().map_err(invalid)?;
+            let content = String::from(js_sys::encode_uri_component(&source));
+            drop(source);
+            image.set_src(&format!("data:image/svg+xml;charset=utf-8,{content}"));
+            image.set_cross_origin(Some("anonymous"));
+            JsFuture::from(image.decode()).await.map_err(invalid)?;
+            let canvas = options.canvas((image.width().into(), image.height().into()))?;
+            let pixels = draw_image(&image, &canvas).map_err(invalid)?;
+            Ok(ImageData {
+                width: canvas.width,
+                height: canvas.height,
+                pixels,
+            })
+        })
+    }
+
     fn supports(&self, format: ImageFormat) -> LocalFuture<bool> {
         // Two by two gray pixels, converted from our own PNG with `sips -s format avif` of macOS.
         const AVIF: &[u8] = include_bytes!("tiny.avif");
@@ -124,6 +149,32 @@ impl Platform for WebPlatform {
             .or_else(|| read("location", "href"))
             .unwrap_or_default()
     }
+}
+
+/// The context has the default settings, unlike [`Canvas`]: with `willReadFrequently` Chrome draws on the
+/// CPU, where edges look different.
+fn draw_image(image: &HtmlImageElement, size: &svg::Canvas) -> Result<Vec<u8>, JsValue> {
+    let document = web_sys::window().and_then(|window| window.document());
+    let canvas = document.ok_or("there is no document")?;
+    let canvas: HtmlCanvasElement = canvas.create_element("canvas")?.unchecked_into();
+    canvas.set_width(size.width);
+    canvas.set_height(size.height);
+    let context: CanvasRenderingContext2d = canvas
+        .get_context("2d")?
+        .ok_or("there is no 2D context")?
+        .unchecked_into();
+    context.set_image_smoothing_enabled(true);
+    // Missing in web-sys
+    Reflect::set(&context, &"imageSmoothingQuality".into(), &"high".into())?;
+    context.draw_image_with_html_image_element_and_dw_and_dh(
+        image,
+        0.0,
+        0.0,
+        size.drawn_width,
+        size.drawn_height,
+    )?;
+    let data = context.get_image_data(0.0, 0.0, size.width.into(), size.height.into())?;
+    Ok(data.data().0)
 }
 
 fn message(error: &JsValue) -> String {

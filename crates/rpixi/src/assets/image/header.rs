@@ -15,6 +15,30 @@ pub(super) fn size(bytes: &[u8], format: ImageFormat) -> Option<(u32, u32)> {
     }
 }
 
+/// Size of the first picture in a GIF file, which has more to say than the one of the whole.
+#[cfg(all(feature = "svg", not(target_arch = "wasm32")))]
+pub fn gif_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    let color_table = |flags: u8| match flags & 0x80 {
+        0 => 0,
+        _ => 6 << (flags & 7),
+    };
+    let mut at = 13 + color_table(*bytes.get(10)?);
+    loop {
+        match *bytes.get(at)? {
+            b',' => return Some((u16_le(bytes, at + 5)?, u16_le(bytes, at + 7)?)),
+            // An extension: its kind, and blocks up to an empty one
+            b'!' => {
+                at += 2;
+                while let Some(length @ 1..) = bytes.get(at) {
+                    at += 1 + usize::from(*length);
+                }
+                at += 1;
+            }
+            _ => return None,
+        }
+    }
+}
+
 fn array<const N: usize>(bytes: &[u8], at: usize) -> Option<[u8; N]> {
     bytes.get(at..at.checked_add(N)?)?.try_into().ok()
 }

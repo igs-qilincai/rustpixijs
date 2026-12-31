@@ -20,6 +20,8 @@ mod png;
 mod webp;
 
 use super::{AssetError, AssetLimits};
+#[cfg(all(feature = "svg", not(target_arch = "wasm32")))]
+pub(super) use header::gif_size;
 
 /// Formats that can be recognized by their content.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

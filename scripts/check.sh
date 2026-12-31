@@ -19,13 +19,16 @@ skip() {
     skipped+=("$1")
 }
 
-# cosmic-text needs an older skrifa than swash would pick, and only Cargo.lock keeps them on the same one.
+# In rpixi-text, cosmic-text needs an older skrifa than swash would pick, and only Cargo.lock keeps them on the
+# same one. resvg has another one of its own.
 single_version() {
-    local name count
+    local name count tree
+    tree=$(cargo tree --locked -p rpixi-text --all-features -e normal --target all --prefix none |
+        cut -d' ' -f1,2 | sort -u)
     for name in "$@"; do
-        count=$(grep -c "^name = \"$name\"$" Cargo.lock || true)
+        count=$(grep -c "^$name v" <<<"$tree" || true)
         if [[ $count != 1 ]]; then
-            echo "Cargo.lock has $count versions of $name instead of one." >&2
+            echo "rpixi-text uses $count versions of $name instead of one." >&2
             echo "Go back with: cargo update -p $name@<newer> --precise <older>" >&2
             return 1
         fi
@@ -43,7 +46,7 @@ step cargo clippy --locked --workspace --all-targets -- -D warnings
 # What a build without some features does only shows in its own tests.
 step cargo test --locked -p rpixi --lib --no-default-features --features webgpu,webgl,woff
 step cargo test --locked -p rpixi --test assets --no-default-features \
-    --features webgpu,webgl,text,png,jpeg,webp -- fonts
+    --features webgpu,webgl,text,png,jpeg,webp,svg -- fonts
 if $has_reference; then
     step cargo test --locked --workspace
     step node tests/visual/run.mjs check

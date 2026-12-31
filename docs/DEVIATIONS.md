@@ -273,7 +273,7 @@ What follows from Rust, from the desktop or from the scope of rpixi. The tests a
 - **`AssetLimits`** refuse files and images that are too large, before there is memory for them.
 - **The desktop reads files only.** Web addresses need `NativePlatform::mount`.
 - **The desktop has no AVIF decoder.** Format detection chooses another file, if there is one.
-- **SVG** needs a backend, see `Assets::set_svg_backend`.
+- **SVG files as shapes,** with `parseAsGraphicsContext`, need `Assets::set_svg_backend`. For textures see below.
 - **WOFF and WOFF2** are decompressed by the crate `wuff` and not by the browser, so they need the feature `woff`.
   Known limit: a malicious WOFF2 file is refused, but until then it can take more than a thousand times its size in
   memory, at most about 1.8 GB. On the web that memory stays in use. An open change of `wuff` (number 29) limits it.
@@ -305,3 +305,25 @@ On the web, Chrome decodes images. The desktop gives the same colors, up to roun
 
 If WebGL is lost while images with premultiplied alpha are decoded on the web, they lose precision, because they are read
 with a 2D canvas then.
+
+## SVG files on the desktop
+
+On the web, the browser draws SVG files for textures. The desktop does it with the crate `resvg`, which needs the
+feature `svg`. Textures have the same size and look the same, except for these:
+
+- **Edges and thin lines** are smoothed in another way. In a detailed drawing, blocks of 8 x 8 pixels differ by up to 15
+  of 255. Chrome with and without the GPU differs as much.
+- **Text** has the same layout, with the fonts of the system, but Chrome on macOS draws it bolder. If a file names no
+  font, it is the one that Chrome uses in English.
+- **CSS:** only simple selectors work. The color `rebeccapurple` and a `background` of the whole file do not.
+- **Embedded images:** color profiles and orientation are ignored, SVG files are not cut off at their edges, and nothing
+  stands for images that cannot be read.
+- **`foreignObject`** is not drawn.
+- **Some files are errors,** while browsers draw at least a part: those that refer to themselves, that are nested very
+  deeply, or that have shapes much larger than the picture. `AssetLimits` also count for embedded images, for patterns
+  and for what filters change.
+- **Files without the namespace of SVG** are drawn. For browsers they are errors.
+
+Known limits: a small malicious file can take much time and memory. Masks in masks were seen to take 68 seconds, and
+markers in markers 6.5 GB. Drawing has a thread of its own and is an error after 10 seconds, but that thread cannot be
+stopped before it is done, and its memory cannot be limited.

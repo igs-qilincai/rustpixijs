@@ -44,6 +44,7 @@ pub mod path;
 mod platform;
 mod resolver;
 mod state;
+mod svg;
 mod task;
 mod types;
 mod url;
@@ -61,8 +62,7 @@ pub use parsers::{BitmapFont, BitmapFontChar};
 pub use parsers::{FontAsset, font_family_name};
 pub use parsers::{
     Frame, FrameAnchor, FrameBorders, FrameRect, FrameSize, FrameTrim, Spritesheet,
-    SpritesheetData, SpritesheetMeta, SpritesheetScale, SvgBackend, SvgPicture, TextureOptions,
-    svg_size,
+    SpritesheetData, SpritesheetMeta, SpritesheetScale, SvgBackend, TextureOptions,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use platform::NativePlatform;
@@ -71,6 +71,7 @@ pub use platform::WebPlatform;
 pub use platform::{AssetLimits, Bytes, DecodeOptions, Platform};
 pub use resolver::{BundleIdentifier, PreferOrder, ResolveParser, Resolver};
 pub use state::AssetStores;
+pub use svg::SvgOptions;
 pub use task::LocalFuture;
 pub use types::{
     AssetData, AssetSrc, AssetsBundle, AssetsManifest, ResolvedAsset, ResolvedSrc, UnresolvedAsset,
@@ -557,7 +558,8 @@ impl Assets {
         self.shared().limits.set(limits);
     }
 
-    /// Enables SVG files.
+    /// Enables SVG files as shapes, see [`AssetsPreferences::parse_as_graphics_context`]. Drawing them into
+    /// textures needs nothing.
     pub fn set_svg_backend(&self, backend: impl SvgBackend + 'static) {
         *self.shared().svg.borrow_mut() = Some(Rc::new(backend));
     }

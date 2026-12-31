@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use rpixi::assets::{
     AssetError, AssetLimits, AssetStores, Assets, AssetsOptions, Bytes, DecodeOptions, FromAsset,
-    ImageData, ImageFormat, Loading, LocalFuture, Platform, UnresolvedAsset,
+    ImageData, ImageFormat, Loading, LocalFuture, Platform, SvgOptions, UnresolvedAsset,
 };
 use rpixi_core::interface::{Texture, TextureDescriptor, TextureLibrary};
 #[cfg(feature = "text")]
@@ -132,6 +132,14 @@ impl Platform for SitePlatform {
     ) -> LocalFuture<Result<ImageData, AssetError>> {
         self.site.0.decoded.borrow_mut().push(options);
         self.real.decode_image(bytes, options)
+    }
+
+    fn draw_svg(
+        &self,
+        source: String,
+        options: SvgOptions,
+    ) -> LocalFuture<Result<ImageData, AssetError>> {
+        self.real.draw_svg(source, options)
     }
 
     fn decompress_font(&self, bytes: Bytes) -> LocalFuture<Result<Bytes, AssetError>> {

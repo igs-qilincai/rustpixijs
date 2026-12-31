@@ -7,8 +7,14 @@ use std::time::Duration;
 use super::pool::Pool;
 use super::{AssetLimits, Bytes, DecodeOptions, Platform};
 use crate::assets::image::{self, ImageData};
+#[cfg(feature = "svg")]
+use crate::assets::svg;
 use crate::assets::url::{percent_decode, shorten};
-use crate::assets::{AssetError, ImageFormat, LocalFuture, path, woff};
+use crate::assets::{AssetError, ImageFormat, LocalFuture, SvgOptions, path, woff};
+
+/// Small files can take hours to draw, for instance with masks in masks.
+#[cfg(feature = "svg")]
+const SVG_TIME: Duration = Duration::from_secs(10);
 
 /// Reads files from disk and decodes them on other threads.
 #[derive(Default)]
@@ -167,6 +173,26 @@ impl Platform for NativePlatform {
         options: DecodeOptions,
     ) -> LocalFuture<Result<ImageData, AssetError>> {
         Box::pin(self.pool.run(move || image::decode(&bytes, options.limits)))
+    }
+
+    #[cfg(feature = "svg")]
+    fn draw_svg(
+        &self,
+        source: String,
+        options: SvgOptions,
+    ) -> LocalFuture<Result<ImageData, AssetError>> {
+        Box::pin(
+            self.pool
+                .run_apart(SVG_TIME, move || svg::draw(&source, &options)),
+        )
+    }
+
+    #[cfg(not(feature = "svg"))]
+    fn draw_svg(&self, _: String, _: SvgOptions) -> LocalFuture<Result<ImageData, AssetError>> {
+        let message = "this build cannot draw SVG files, it needs the feature `svg`";
+        Box::pin(std::future::ready(Err(AssetError::Unsupported(
+            message.to_owned(),
+        ))))
     }
 
     fn decompress_font(&self, bytes: Bytes) -> LocalFuture<Result<Bytes, AssetError>> {

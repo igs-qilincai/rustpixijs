@@ -53,7 +53,7 @@ milestone = "M5"
 handling = "partial"
 platform = "both"
 cases = 30
-note = "Private reads are rephrased: _sourceOrigin becomes the resolved path of the loaded texture, promiseCache becomes 'a later load issues no new fetch', and the console.warn spy becomes 'concurrent loads of one asset fetch once and return the same handle'. 'should set load options when passed directly' passes upstream only because reset() keeps the options of the previous case, so port it as 'options passed to load() apply to that call'. The PNG data URL really holds JPEG bytes, so the decoder must sniff the content."
+note = "Private reads are rephrased: _sourceOrigin becomes the resolved path of the loaded texture, promiseCache becomes 'a later load issues no new fetch', and the console.warn spy becomes 'concurrent loads of one asset fetch once and return the same handle'. 'should set load options when passed directly' passes upstream only because reset() keeps the options of the previous case, so port it as 'options passed to load() apply to that call'. The PNG data URL really holds JPEG bytes, so the decoder must sniff the content. The case for SVG data URLs also checks the pixels."
 
 [[test.drop]]
 cases = ["Assets > should support preferences settings"]
@@ -93,7 +93,7 @@ milestone = "M5"
 handling = "port"
 platform = "both"
 cases = 2
-note = "Checks the resolution and the rounded-up pixel size of a rasterized SVG texture, so the loader needs an SVG rasterizer besides the GraphicsContext SVG path; the <text> element in the input does not affect the assertions. Not ported in full yet: both cases run with a stand-in that returns an empty image of the requested size, so they have to be run again with the real renderer for SVG files (PLAN 3, M5)."
+note = "Checks the resolution and the rounded-up pixel size of a rasterized SVG texture, for which the web uses the browser and the desktop resvg. rpixi also checks the pixels at the edge. The <text> element in the input does not affect the assertions."
 
 [[test]]
 path = "src/assets/__tests__/loadSource.test.ts"
@@ -138,7 +138,7 @@ milestone = "M5"
 handling = "port"
 platform = "both"
 cases = 18
-note = "document.fonts becomes the rpixi font registry (family, style and weight after load, absent after unload) and the WOFF2 fixture is one of our own. The two warning cases are kept as a logged or returned diagnostic plus the fallback load that still succeeds. preferCreateImageBitmap selects a browser decode path and is left out, which reduces that case to 'a missing file returns an error'. The retry case needs an injectable delay."
+note = "document.fonts becomes the rpixi font registry (family, style and weight after load, absent after unload) and the WOFF2 fixture is one of our own. The two warning cases are kept as a logged or returned diagnostic plus the fallback load that still succeeds. preferCreateImageBitmap selects a browser decode path and is left out, which reduces that case to 'a missing file returns an error'. The retry case needs an injectable delay. The SVG case is not ported in full yet: a stand-in gets the text of the file, so the bounds of 512 x 512 have to be checked with the parser of Graphics (W2c)."
 
 [[test]]
 path = "src/assets/loader/__tests__/WorkerManager.test.ts"
@@ -3376,7 +3376,7 @@ milestone = "M5"
 handling = "port"
 platform = "both"
 cases = 12
-note = "Cache keys built from cachePrefix and the frame name are the public lookup names, so they stay. The non-JSON case returns an error instead of null. Multipack frames have the sizes of the upstream case, but in files of our own. The SVG case is not ported in full yet: a stand-in returns an empty image of the requested size, so it has to be run again with the real renderer for SVG files (PLAN 3, M5). After unload, check that the textures are released."
+note = "Cache keys built from cachePrefix and the frame name are the public lookup names, so they stay. The non-JSON case returns an error instead of null. Multipack frames have the sizes of the upstream case, but in files of our own. The SVG case uses a file of our own with the size of the upstream one. After unload, check that the textures are released."
 
 [[test]]
 path = "src/ticker/__tests__/Ticker.test.ts"

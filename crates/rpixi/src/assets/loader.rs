@@ -13,7 +13,7 @@ use super::task::{Completer, Promise, all, yield_now};
 use super::url::{decode_data_url, has_extension, is_font, shorten};
 use super::{
     Asset, AssetError, AssetLimits, AssetStores, Bytes, DecodeOptions, LocalFuture, ResolvedAsset,
-    path, woff,
+    SvgOptions, path, woff,
 };
 
 /// Reads one kind of asset.
@@ -520,6 +520,15 @@ impl LoadContext {
             limits: self.limits(),
         };
         self.shared.platform.decode_image(bytes, options)
+    }
+
+    /// Draws an SVG file into an image, on another thread if possible.
+    pub fn draw_svg(
+        &self,
+        source: String,
+        options: SvgOptions,
+    ) -> LocalFuture<Result<ImageData, AssetError>> {
+        self.shared.platform.draw_svg(source, options)
     }
 
     /// Decompresses WOFF and WOFF2 files, on another thread if possible. Other files stay as they are.

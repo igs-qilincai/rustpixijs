@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use rpixi_core::interface::TextureError;
 
@@ -26,6 +27,8 @@ pub enum AssetError {
     /// The content is damaged or not what it should be.
     #[error("invalid {kind}: {message}")]
     Invalid { kind: &'static str, message: String },
+    #[error("this takes longer than {} seconds", .0.as_secs())]
+    Timeout(Duration),
     /// Refused because of [`AssetLimits`](super::AssetLimits), before memory was allocated.
     #[error("{what} is larger than the limit of {limit}")]
     TooLarge { what: String, limit: u64 },

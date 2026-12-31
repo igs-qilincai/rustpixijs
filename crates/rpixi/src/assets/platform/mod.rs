@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::image::ImageData;
-use super::{AssetError, ImageFormat, LocalFuture, woff};
+use super::{AssetError, ImageFormat, LocalFuture, SvgOptions, woff};
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
@@ -145,6 +145,20 @@ pub trait Platform {
         bytes: Bytes,
         options: DecodeOptions,
     ) -> LocalFuture<Result<ImageData, AssetError>>;
+
+    /// Draws an SVG file like a browser, with `viewBox` and the transforms of groups. Returns sRGB with
+    /// straight alpha, rounded to the nearest so that multiplying by alpha gives the drawn colors again.
+    fn draw_svg(
+        &self,
+        source: String,
+        options: SvgOptions,
+    ) -> LocalFuture<Result<ImageData, AssetError>> {
+        let _ = (source, options);
+        let message = "this platform cannot draw SVG files";
+        Box::pin(std::future::ready(Err(AssetError::Unsupported(
+            message.to_owned(),
+        ))))
+    }
 
     /// Returns the TTF or OTF file inside of a WOFF or WOFF2 file.
     fn decompress_font(&self, bytes: Bytes) -> LocalFuture<Result<Bytes, AssetError>> {

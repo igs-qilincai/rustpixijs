@@ -14,8 +14,18 @@ use crate::assets::task::lock;
 /// A thread without work ends after this time.
 const IDLE_TIME: Duration = Duration::from_secs(5);
 const MAX_THREADS: usize = 8;
+/// Only used as far as needed. See `svg::draw`.
+const APART_STACK: usize = 256 << 20;
 
 type Job = Box<dyn FnOnce() + Send>;
+
+/// Work that may never end.
+struct Apart {
+    job: Job,
+    time: Duration,
+    /// What happens after this time instead.
+    timeout: Job,
+}
 
 #[derive(Default)]
 struct State {
@@ -23,6 +33,9 @@ struct State {
     timers: Vec<(Instant, Job)>,
     threads: usize,
     idle: usize,
+    apart: VecDeque<Apart>,
+    /// Threads for these, without those that nobody waits for any more.
+    apart_threads: usize,
     is_closed: bool,
 }
 
@@ -43,32 +56,98 @@ impl Pool {
         job: impl FnOnce() -> Result<T, AssetError> + Send + 'static,
     ) -> Pending<T> {
         let (slot, pending) = Pending::new();
-        self.add(|state| {
-            state.jobs.push_back(Box::new(move || {
-                let result = catch_unwind(AssertUnwindSafe(job));
-                let crash = |_| Err(AssetError::Io("a decoder has crashed".to_owned()));
-                slot.set(result.unwrap_or_else(crash));
-            }));
+        self.0.add(|state| {
+            state
+                .jobs
+                .push_back(Box::new(move || slot.set(attempt(job))))
         });
+        pending
+    }
+
+    /// The same in a thread of its own, for work that may never end. Nothing can stop it then, but after
+    /// `time` the result is an error, and the next one can start.
+    #[cfg(feature = "svg")]
+    pub fn run_apart<T: Send + 'static>(
+        &self,
+        time: Duration,
+        job: impl FnOnce() -> Result<T, AssetError> + Send + 'static,
+    ) -> Pending<T> {
+        let (slot, pending) = Pending::new();
+        let slot = Arc::new(Mutex::new(Some(slot)));
+        let shared = self.0.clone();
+        let finish = move |result| {
+            // Only the first one counts.
+            let slot = lock(&slot).take();
+            if let Some(slot) = slot {
+                shared.add(|state| state.apart_threads -= 1);
+                slot.set(result);
+            }
+        };
+        let give_up = finish.clone();
+        let work = Apart {
+            job: Box::new(move || finish(attempt(job))),
+            time,
+            timeout: Box::new(move || give_up(Err(AssetError::Timeout(time)))),
+        };
+        self.0.add(|state| state.apart.push_back(work));
         pending
     }
 
     pub fn sleep(&self, duration: Duration) -> Pending<()> {
         let (slot, pending) = Pending::new();
-        self.add(|state| {
+        self.0.add(|state| {
             let now = Instant::now();
             let end = now.checked_add(duration).unwrap_or(now);
             state.timers.push((end, Box::new(move || slot.set(Ok(())))));
         });
         pending
     }
+}
 
-    fn add(&self, change: impl FnOnce(&mut State)) {
+/// Runs a function and turns a panic into an error.
+fn attempt<T>(job: impl FnOnce() -> Result<T, AssetError>) -> Result<T, AssetError> {
+    catch_unwind(AssertUnwindSafe(job))
+        .unwrap_or_else(|_| Err(AssetError::Io("a decoder has crashed".to_owned())))
+}
+
+impl Drop for Pool {
+    fn drop(&mut self) {
         let mut state = lock(&self.0.state);
+        state.is_closed = true;
+        let work = (
+            std::mem::take(&mut state.jobs),
+            std::mem::take(&mut state.timers),
+            std::mem::take(&mut state.apart),
+        );
+        drop(state);
+        drop(work);
+        self.0.changed.notify_all();
+    }
+}
+
+impl Shared {
+    fn add(self: &Arc<Self>, change: impl FnOnce(&mut State)) {
+        let mut state = lock(&self.state);
         change(&mut state);
+        if state.is_closed {
+            return;
+        }
         let limit = thread::available_parallelism().map_or(1, |count| count.get().min(MAX_THREADS));
+        while state.apart_threads < limit
+            && let Some(work) = state.apart.pop_front()
+        {
+            let builder = thread::Builder::new()
+                .name("rpixi-apart".to_owned())
+                .stack_size(APART_STACK);
+            // If there is no thread, dropping the work reports an error.
+            if builder.spawn(work.job).is_ok() {
+                state.apart_threads += 1;
+                let end = Instant::now() + work.time;
+                state.timers.push((end, work.timeout));
+            }
+        }
         if state.idle < state.jobs.len().max(1) && state.threads < limit {
-            let shared = self.0.clone();
+            let shared = self.clone();
             let builder = thread::Builder::new().name("rpixi-assets".to_owned());
             if builder.spawn(move || shared.work()).is_ok() {
                 state.threads += 1;
@@ -79,25 +158,9 @@ impl Pool {
             }
         }
         drop(state);
-        self.0.changed.notify_one();
+        self.changed.notify_one();
     }
-}
 
-impl Drop for Pool {
-    fn drop(&mut self) {
-        let mut state = lock(&self.0.state);
-        state.is_closed = true;
-        let work = (
-            std::mem::take(&mut state.jobs),
-            std::mem::take(&mut state.timers),
-        );
-        drop(state);
-        drop(work);
-        self.0.changed.notify_all();
-    }
-}
-
-impl Shared {
     fn work(&self) {
         let mut state = lock(&self.state);
         let mut idle_since = Instant::now();
@@ -224,6 +287,49 @@ mod tests {
         let crashed = pool.run(|| -> Result<(), AssetError> { std::panic::panic_any(()) });
         assert!(matches!(wait(crashed), Err(AssetError::Io(_))));
         assert_eq!(wait(pool.run(|| Ok(1))).unwrap(), 1);
+    }
+
+    #[cfg(feature = "svg")]
+    #[test]
+    fn nobody_waits_for_ever_for_work_apart() {
+        let pool = Pool::default();
+        let (sender, receiver) = mpsc::channel::<()>();
+        let receiver = Arc::new(Mutex::new(receiver));
+        let time = Duration::from_millis(50);
+        // More of them than there are threads never end.
+        let stuck: Vec<_> = (0..MAX_THREADS + 1)
+            .map(|_| {
+                let receiver = receiver.clone();
+                pool.run_apart(time, move || {
+                    lock(&receiver).recv().ok();
+                    Ok(())
+                })
+            })
+            .collect();
+        let next = pool.run_apart(Duration::from_secs(60), || Ok(7));
+        // The other threads are free.
+        assert_eq!(wait(pool.run(|| Ok(1))).unwrap(), 1);
+        for pending in stuck {
+            assert!(matches!(wait(pending), Err(AssetError::Timeout(limit)) if limit == time));
+        }
+        assert_eq!(wait(next).unwrap(), 7);
+        // What ends too late changes nothing.
+        drop(sender);
+        assert_eq!(wait(pool.run_apart(time * 100, || Ok(8))).unwrap(), 8);
+        thread::sleep(time);
+        assert_eq!(lock(&pool.0.state).apart_threads, 0);
+    }
+
+    #[cfg(feature = "svg")]
+    #[test]
+    fn a_crash_apart_is_an_error() {
+        let pool = Pool::default();
+        for _ in 0..MAX_THREADS + 1 {
+            let crashed = pool.run_apart(Duration::from_secs(60), || -> Result<(), AssetError> {
+                std::panic::panic_any(())
+            });
+            assert!(matches!(wait(crashed), Err(AssetError::Io(_))));
+        }
     }
 
     #[test]
