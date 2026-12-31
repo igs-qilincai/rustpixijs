@@ -1,5 +1,10 @@
-# Files that prepush-check.sh cannot vouch for: images, archives, anything else that is not text, and files
-# over 1 MB. One per line, confirmed by a reviewer who has looked at the content:
+# Files that prepush-check.sh cannot vouch for: images, archives, anything else that is not text, text with
+# embedded data (data URIs, long base64), and files over 1 MB. One per line, confirmed by a reviewer who
+# has looked at the content:
 #   <blob id> <file>: <reason>
+#   <blob id> <file> [email, denylist 3]: <reason, which also covers the waived rules>
 # An entry covers that exact content and must stay, because the file remains in the history.
 # Get the id with: git hash-object <file>
+#
+# The second form waives rules for this content, for example for the designer's mailbox in a font.
+# "denylist 3" is line 3 of info/denylist.txt, so only append to that file. No other rule can be waived.

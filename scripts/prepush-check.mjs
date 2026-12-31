@@ -19,7 +19,8 @@ const r = String.raw;
 
 // ---- Text rules ----
 
-const ALLOWED_EMAIL = /^(?:noreply@(?:anthropic|github)\.com|[^@]+@users\.noreply\.github\.com)$/i;
+// "git@github.com" is how SSH addresses of repositories start.
+const ALLOWED_EMAIL = /^(?:(?:noreply@(?:anthropic|github)|git@github)\.com|[^@]+@users\.noreply\.github\.com)$/i;
 // Resolution suffixes such as "@2x.png" look like a domain.
 const RETINA = /^\d+(?:\.\d+)?x(?:\.(?:png|jpe?g|webp|avif|gif|svg|json|fnt|ktx2?|basis|dds|astc|bc\d))+$/i;
 const COPYRIGHT = /copyright|\(c\)|©/i;
@@ -96,6 +97,29 @@ function decode(bytes) {
 }
 
 const isText = (bytes) => isUtf8(bytes) && !/[\0-\x08\x0b\x0e-\x1f\x7f]|^%PDF-/.test(bytes.toString());
+
+const DATA_URI = /\bdata:(?:[\w.+-]+\\?\/[\w.+-]+)?(?:;[^\s,;"'<>]+)*,(?:<|[\w+/=%.~!*-]{12})/i;
+// One long string, or several that are quoted or on lines of their own.
+const ENCODED = /[\w+/-]{40,}(?:(?=[,+\s]{0,59}["'\n\\])["'`,+\\\s]{1,60}[\w+/-]{40,})*/g;
+
+/** Finds the first binary content written as text: a data URI, long base64 or long hexadecimal. */
+function findEmbeddedData(text) {
+    const uri = text.search(DATA_URI);
+    if (uri >= 0) return uri;
+    for (const { index, 0: match } of text.matchAll(ENCODED)) {
+        if (/^[0-9a-f]+$/i.test(match)) {
+            // Up to 128 digits it may be a checksum, without letters it is a number.
+            if (match.length > 128 && /[a-f]/i.test(match) && /\d/.test(match)) return index;
+            continue;
+        }
+        const data = match.replace(/["'`,+\\\s]/g, '');
+        const mixed = /[a-z]/.test(data) && /[A-Z]/.test(data) && /\d/.test(data);
+        // Web addresses and identifiers consist of much shorter words than base64.
+        const words = data.split(/[/_-]+/).length;
+        if (data.length >= 100 && mixed && data.length / words > 20) return index;
+    }
+    return -1;
+}
 
 /** Whether author and committer both use the given mailbox. Anything unusual counts as a no. */
 function hasIdentity(commit, mailbox) {
@@ -240,17 +264,27 @@ function* readObjects(ids) {
     }
 }
 
+/** Maps the id of every listed blob to its file name, the rules waived for it and its line in the list. */
 function readAllowList(commit) {
-    const allowed = new Set();
+    const allowed = new Map();
     if (gitText('ls-tree', '--full-tree', commit, '--', ALLOW_FILE) === '') return allowed;
     git(['cat-file', 'blob', `${commit}:${ALLOW_FILE}`])
         .toString()
         .split('\n')
         .forEach((line, index) => {
             if (/^\s*(?:#|$)/.test(line)) return;
-            const entry = /^([0-9a-f]{40,64})\s+\S.*:\s+\S/.exec(line);
-            if (!entry) throw new Error(`${ALLOW_FILE}:${index + 1}: expected "<blob id> <file>: <reason>"`);
-            allowed.add(entry[1]);
+            const fail = (problem) => {
+                throw new Error(`${ALLOW_FILE}:${index + 1}: ${problem}`);
+            };
+            const entry = /^([0-9a-f]{40,64})\s+(.+?)(?:\s+\[([^\]]*)\])?:\s+\S/.exec(line);
+            if (!entry) fail('expected "<blob id> <file>: <reason>" or "<blob id> <file> [<rules>]: <reason>"');
+            const [, id, file, rules] = entry;
+            if (allowed.has(id)) fail('this content is already listed');
+            const waived = (rules?.split(',') ?? []).map((rule) => rule.trim());
+            if (!waived.every((rule) => /^(?:email|denylist [1-9]\d*)$/.test(rule))) {
+                fail('only "email" and "denylist <line number>" can be waived');
+            }
+            allowed.set(id, { file, waived, line: index + 1 });
         });
     return allowed;
 }
@@ -324,7 +358,7 @@ function main([ref = 'refs/heads/main'], workDir) {
     const mask = ownMask(mailbox);
     const { blobs, paths, commits } = listBlobs(commit);
 
-    const findings = [];
+    let findings = [];
     const report = (rule, doc, line) => findings.push({ rule, doc, line });
     const docs = [];
     const docDir = join(workDir, 'docs');
@@ -333,7 +367,7 @@ function main([ref = 'refs/heads/main'], workDir) {
     const scan = (doc, content, isNotice = false) => {
         const text = mask(content.normalize('NFC'));
         writeFileSync(join(docDir, String(docs.push(doc) - 1)), `${text}\n`);
-        for (const index of emails(text, isNotice)) report('email address', doc, lineNumber(text, index));
+        for (const index of emails(text, isNotice)) report('email', doc, lineNumber(text, index));
         for (const { index } of text.matchAll(LOCAL_PATH)) report('local path', doc, lineNumber(text, index));
         for (const key of KEYS) {
             for (const { index } of text.matchAll(key)) report('key or token', doc, lineNumber(text, index));
@@ -357,7 +391,7 @@ function main([ref = 'refs/heads/main'], workDir) {
         scan(doc, text);
         // Trailers may name mailboxes on hosts that do not look like one, such as a machine name.
         for (const [, address] of text.matchAll(/<([^<>\s]*@[^<>\s]*)>/g)) {
-            if (!ALLOWED_EMAIL.test(address)) report('email address', doc);
+            if (!ALLOWED_EMAIL.test(address)) report('email', doc);
         }
     }
 
@@ -373,13 +407,18 @@ function main([ref = 'refs/heads/main'], workDir) {
             report('image that cannot be read', blob);
         }
         const text = decode(image?.rest ?? bytes);
+        blob.isText = isText(bytes);
         scan(blob, text, blobPaths.length > 0 && blobPaths.every((path) => NOTICE_FILE.test(path)));
         if (isSpineExport(bytes, text, blobPaths)) report('Spine export', blob);
         // What cannot be searched, or not completely, needs a person to vouch for it.
         if (!allowed.has(id)) {
             if (image?.unread) report(`image with unchecked metadata, not in ${ALLOW_FILE}`, blob);
             else if (image) report(`image, not in ${ALLOW_FILE}`, blob);
-            else if (!isText(bytes)) report(`not a text file, not in ${ALLOW_FILE}`, blob);
+            else if (!blob.isText) report(`not a text file, not in ${ALLOW_FILE}`, blob);
+            else {
+                const at = findEmbeddedData(text);
+                if (at >= 0) report(`embedded data, not in ${ALLOW_FILE}`, blob, lineNumber(text, at));
+            }
             if (bytes.length > LARGE_FILE) report(`file over 1 MB, not in ${ALLOW_FILE}`, blob);
         }
     }
@@ -389,25 +428,38 @@ function main([ref = 'refs/heads/main'], workDir) {
         if (hits === null) throw new Error('grep failed');
         for (const hit of hits) {
             const [, doc, line] = /^.*?\/docs\/(\d+):(\d+):/.exec(hit);
-            report(`denylist entry ${entry}`, docs[doc], Number(line));
+            report(`denylist ${entry}`, docs[doc], Number(line));
         }
+    }
+
+    // Waivers cover the content of their own blob only. One that has no effect is an error, because the
+    // numbers in it may have shifted.
+    const isWaived = ({ rule, doc }) => doc.kind === 'blob' && allowed.get(doc.id)?.waived.includes(rule);
+    const used = new Set(findings.filter(isWaived).map(({ rule, doc }) => `${doc.id} ${rule}`));
+    findings = findings.filter((finding) => !isWaived(finding));
+    for (const [id, { file, waived, line }] of allowed) {
+        const doc = { kind: 'entry' };
+        if (!blobs.get(id)?.paths.has(file)) report('file name that this content never had', doc, line);
+        if (!waived.every((rule) => used.has(`${id} ${rule}`))) report('waived rule that is not broken', doc, line);
     }
 
     // A path that breaks a rule is not printed either.
     const withheld = new Set(findings.filter(({ doc }) => doc === names).map(({ line }) => paths[line - 1]));
     const describe = (doc, line) => {
+        if (doc.kind === 'entry') return `${ALLOW_FILE}:${line}`;
         if (doc.kind === 'commit') return `commit ${doc.id.slice(0, 10)}`;
         if (doc.kind === 'path') {
             const id = [...blobs.values()].find((blob) => blob.paths.has(paths[line - 1]))?.id;
             return `file name of ${id ? `blob ${id.slice(0, 10)}` : 'a submodule'}`;
         }
         const [path = '(no path)'] = doc.paths;
-        const place = withheld.has(path) ? '(name withheld)' : path + (line ? `:${line}` : '');
+        const place = withheld.has(path) ? '(name withheld)' : path + (line && doc.isText ? `:${line}` : '');
         return `${place} (blob ${doc.id.slice(0, 10)}, added in ${doc.commit})`;
     };
 
     const total = `${commits.length} commits, ${blobs.size} files and ${paths.length} paths`;
     console.log(`Checked ${total} of ${commit.slice(0, 10)}, root ${roots[0].slice(0, 10)}.`);
+    if (used.size > 0) console.log(`Rules waived in ${ALLOW_FILE}: ${used.size}.`);
 
     const failures = new Set(findings.map(({ rule, doc, line }) => `  ${rule}: ${describe(doc, line)}`));
     if (failures.size === 0) {
