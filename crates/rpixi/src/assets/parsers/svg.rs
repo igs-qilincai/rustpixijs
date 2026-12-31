@@ -2,20 +2,14 @@
 
 use std::rc::Rc;
 
+use rpixi_core::graphics::GraphicsContext;
+
 use super::texture::unload_textures;
 use crate::assets::url::{has_extension, is_data_url_of, resolution_of_url};
 use crate::assets::{
     Asset, AssetError, LoadContext, LoaderParser, LocalFuture, ResolvedAsset, SvgOptions,
     TextureOptions,
 };
-
-/// Reads SVG files as shapes. rpixi has nothing for this yet; see
-/// [`Assets::set_svg_backend`](super::super::Assets::set_svg_backend).
-pub trait SvgBackend {
-    /// Reads the shapes for a graphics context, for assets with `parseAsGraphicsContext`. As in PixiJS,
-    /// `viewBox` and transforms are ignored.
-    fn parse(&self, source: &str) -> Result<Asset, AssetError>;
-}
 
 pub(in crate::assets) struct LoadSvg;
 
@@ -43,20 +37,20 @@ impl LoaderParser for LoadSvg {
         ctx: &LoadContext,
     ) -> LocalFuture<Result<Asset, AssetError>> {
         let (ctx, asset, url) = (ctx.clone(), asset.clone(), url.to_owned());
+        let default = ctx.shared.preferences.get().parse_as_graphics_context;
+        let own = asset.data.flag("parseAsGraphicsContext");
+        let is_context = own.unwrap_or(default);
         Box::pin(async move {
-            let data = &asset.data;
-            let parse_shapes = data.flag("parseAsGraphicsContext");
-            if parse_shapes.unwrap_or(ctx.shared.preferences.get().parse_as_graphics_context) {
-                let backend = ctx.shared.svg.borrow().clone();
-                let Some(backend) = backend else {
-                    return Err(AssetError::Unsupported(
-                        "SVG files as shapes need Assets::set_svg_backend".to_owned(),
-                    ));
-                };
-                return backend.parse(&ctx.fetch_text(&url).await?);
+            let source = ctx.fetch_text(&url).await?;
+            if is_context {
+                let context = GraphicsContext::new();
+                context
+                    .svg(&source)
+                    .map_err(|error| AssetError::invalid("SVG file", error))?;
+                return Ok(Asset::GraphicsContext(context));
             }
 
-            let source = ctx.fetch_text(&url).await?;
+            let data = &asset.data;
             let mut options = TextureOptions::from_data(data);
             let own_resolution = data.number("resolution");
             let resolution = own_resolution
@@ -83,6 +77,10 @@ impl LoaderParser for LoadSvg {
         _: &Rc<ResolvedAsset>,
         ctx: &LoadContext,
     ) -> LocalFuture<Result<(), AssetError>> {
+        if let Asset::GraphicsContext(context) = &asset {
+            // Others can still hold it, and show nothing then.
+            context.clear();
+        }
         unload_textures(asset, ctx)
     }
 }

@@ -9,7 +9,6 @@ use rpixi_text::font::FontLibrary;
 use super::background::Background;
 use super::detections::FormatDetection;
 use super::loader::{Entry, Waits};
-use super::parsers::SvgBackend;
 use super::task::{Executor, Promise};
 use super::url::shorten;
 use super::{
@@ -62,7 +61,6 @@ pub(super) struct Shared {
     pub detections: RefCell<Vec<Rc<dyn FormatDetection>>>,
     pub load_options: RefCell<LoadOptions>,
     pub preferences: Cell<AssetsPreferences>,
-    pub svg: RefCell<Option<Rc<dyn SvgBackend>>>,
     pub limits: Cell<AssetLimits>,
     /// Files that are loaded or being loaded, by absolute URL.
     pub entries: RefCell<HashMap<String, Rc<Entry>>>,
@@ -95,7 +93,6 @@ impl Shared {
             detections: RefCell::default(),
             load_options: RefCell::default(),
             preferences: Cell::default(),
-            svg: RefCell::default(),
             limits: Cell::default(),
             entries: RefCell::default(),
             waits: RefCell::default(),

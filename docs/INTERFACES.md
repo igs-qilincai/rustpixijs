@@ -257,6 +257,9 @@ the mistakes that only show up on a GPU.
 Line (a) is done. Besides the contracts, its `Scene` has render layers, sorting, hit testing and notifications for the
 application. Of culling, it has the `culled` flag of each node, but nothing sets it yet.
 
+Lines (c) and (d) are done as well. Assets return an SVG file as a `Texture` or, with `parseAsGraphicsContext`, as a
+`GraphicsContext` of line (c).
+
 ### Properties of the scene
 
 1. **One test changes scenes at random** and compares every frame with a new scene that has the same content:

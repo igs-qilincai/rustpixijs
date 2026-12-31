@@ -1,13 +1,12 @@
-// The first two are ported from PixiJS v8.24.0 src/assets/__tests__/loadSVG.test.ts, others from Loader.test.ts and
-// spritesheetAsset.test.ts (MIT, see THIRD_PARTY_NOTICES.md).
+// SVG files as textures. The first two are ported from PixiJS v8.24.0 src/assets/__tests__/loadSVG.test.ts, another
+// one from spritesheetAsset.test.ts (MIT, see THIRD_PARTY_NOTICES.md).
 
 use std::rc::Rc;
 
 #[cfg(not(target_arch = "wasm32"))]
 use pollster::test as async_test;
 use rpixi::assets::{
-    Asset, AssetData, AssetError, AssetLimits, Assets, AssetsOptions, AssetsPreferences, Custom,
-    ImageData, Spritesheet, SvgBackend, SvgOptions, UnresolvedAsset,
+    AssetData, AssetError, AssetLimits, Assets, ImageData, Spritesheet, SvgOptions, UnresolvedAsset,
 };
 use rpixi_core::interface::{Texture, TextureRegion};
 #[cfg(target_arch = "wasm32")]
@@ -556,53 +555,6 @@ async fn text_without_a_size_has_16_pixels() {
     let expected = draw_text(r#"font-size="16""#).await;
     assert!(expected != draw_text(r#"font-size="15""#).await);
     assert!(draw_text("").await == expected);
-}
-
-struct Backend;
-
-struct Shapes(String);
-
-impl SvgBackend for Backend {
-    fn parse(&self, source: &str) -> Result<Asset, AssetError> {
-        Ok(Asset::custom(Shapes(source.to_owned())))
-    }
-}
-
-#[async_test]
-async fn svg_can_be_read_as_shapes() {
-    let mut world = World::ready().await;
-    world.site.add("logo.svg", svg("").into_bytes());
-    let data = AssetData::new().with("parseAsGraphicsContext", true);
-    let asset = UnresolvedAsset::new("logo.svg").with_data(data);
-    let result = world.try_load::<Custom<Shapes>>(asset.clone()).await;
-    assert!(matches!(
-        result.err().unwrap().cause(),
-        AssetError::Unsupported(_)
-    ));
-
-    world.assets.set_svg_backend(Backend);
-    let shapes: Custom<Shapes> = world.load(asset).await;
-    assert_eq!(shapes.0.0, svg(""));
-
-    world.assets.set_preferences(AssetsPreferences {
-        parse_as_graphics_context: true,
-    });
-    world.load::<Custom<Shapes>>("logo.svg?again").await;
-}
-
-#[async_test]
-async fn preferences_can_be_set_at_the_start() {
-    let mut world = World::with(AssetsOptions {
-        preferences: Some(AssetsPreferences {
-            parse_as_graphics_context: true,
-        }),
-        ..Default::default()
-    })
-    .await;
-    world.assets.set_svg_backend(Backend);
-    world
-        .load::<Custom<Shapes>>("data:image/svg+xml,%3Csvg/%3E")
-        .await;
 }
 
 #[async_test]

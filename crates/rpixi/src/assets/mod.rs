@@ -1,4 +1,5 @@
-//! Loads textures, spritesheets, fonts and data, and keeps them under the names that the application gives them.
+//! Loads textures, spritesheets, shapes, fonts and data, and keeps them under the names that the application gives
+//! them.
 //!
 //! [`Assets`] works like `Assets` of PixiJS, with one difference: nothing here owns the texture library.
 //! Files are read and decoded by tasks that borrow nothing, and
@@ -62,7 +63,7 @@ pub use parsers::{BitmapFont, BitmapFontChar};
 pub use parsers::{FontAsset, font_family_name};
 pub use parsers::{
     Frame, FrameAnchor, FrameBorders, FrameRect, FrameSize, FrameTrim, Spritesheet,
-    SpritesheetData, SpritesheetMeta, SpritesheetScale, SvgBackend, TextureOptions,
+    SpritesheetData, SpritesheetMeta, SpritesheetScale, TextureOptions,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use platform::NativePlatform;
@@ -116,7 +117,11 @@ pub struct TexturePreference {
 /// Settings of the loaders.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AssetsPreferences {
-    /// Reads SVG files as shapes for graphics instead of drawing them into textures.
+    /// Reads SVG files as shapes, for a [`GraphicsContext`](rpixi_core::graphics::GraphicsContext), instead of
+    /// drawing them into textures. `parseAsGraphicsContext` in the data of an asset comes before this.
+    ///
+    /// Shapes stay sharp in any size, but much of SVG is ignored, such as transforms and the view box. See
+    /// [`SvgDocument::draw`](rpixi_core::graphics::SvgDocument::draw).
     pub parse_as_graphics_context: bool,
 }
 
@@ -556,12 +561,6 @@ impl Assets {
 
     pub fn set_limits(&self, limits: AssetLimits) {
         self.shared().limits.set(limits);
-    }
-
-    /// Enables SVG files as shapes, see [`AssetsPreferences::parse_as_graphics_context`]. Drawing them into
-    /// textures needs nothing.
-    pub fn set_svg_backend(&self, backend: impl SvgBackend + 'static) {
-        *self.shared().svg.borrow_mut() = Some(Rc::new(backend));
     }
 
     /// Adds a kind of files, such as compressed textures or skeletons.

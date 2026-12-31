@@ -3,6 +3,7 @@ use std::fmt;
 use std::rc::Rc;
 
 use indexmap::IndexMap;
+use rpixi_core::graphics::GraphicsContext;
 use rpixi_core::interface::{Texture, TextureId};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -20,6 +21,8 @@ pub enum Asset {
     Texture(Texture),
     /// Several textures from one file.
     Textures(Rc<[Texture]>),
+    /// The shapes of an SVG file.
+    GraphicsContext(GraphicsContext),
     Spritesheet(Rc<Spritesheet>),
     #[cfg(feature = "bitmap-text")]
     BitmapFont(Rc<BitmapFont>),
@@ -41,6 +44,7 @@ impl Asset {
         match self {
             Self::Texture(_) => "texture",
             Self::Textures(_) => "list of textures",
+            Self::GraphicsContext(_) => "graphics context",
             Self::Spritesheet(_) => "spritesheet",
             #[cfg(feature = "bitmap-text")]
             Self::BitmapFont(_) => "bitmap font",
@@ -58,6 +62,7 @@ impl Asset {
         match (self, other) {
             (Self::Texture(a), Self::Texture(b)) => a.same_as(b),
             (Self::Textures(a), Self::Textures(b)) => Rc::ptr_eq(a, b),
+            (Self::GraphicsContext(a), Self::GraphicsContext(b)) => a.same_as(b),
             (Self::Spritesheet(a), Self::Spritesheet(b)) => Rc::ptr_eq(a, b),
             #[cfg(feature = "bitmap-text")]
             (Self::BitmapFont(a), Self::BitmapFont(b)) => Rc::ptr_eq(a, b),
@@ -171,6 +176,7 @@ macro_rules! from_asset {
 from_asset! {
     Texture(Texture) = "texture",
     Textures(Rc<[Texture]>) = "list of textures",
+    GraphicsContext(GraphicsContext) = "graphics context",
     Spritesheet(Rc<Spritesheet>) = "spritesheet",
     #[cfg(feature = "bitmap-text")]
     BitmapFont(Rc<BitmapFont>) = "bitmap font",

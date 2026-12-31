@@ -16,6 +16,7 @@ mod loader;
 mod path;
 mod platform;
 mod resolver;
+mod shapes;
 mod speed;
 mod spritesheets;
 mod support;

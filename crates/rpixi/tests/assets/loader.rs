@@ -1,5 +1,5 @@
 // Ported from PixiJS v8.24.0 src/assets/loader/__tests__/Loader.test.ts (MIT, see THIRD_PARTY_NOTICES.md), with
-// more cases for loading at the same time. Fonts and SVG files are in fonts.rs and svg.rs.
+// more cases for loading at the same time. Fonts and SVG files are in fonts.rs and shapes.rs.
 
 use std::cell::Cell;
 use std::rc::Rc;

@@ -392,7 +392,6 @@ What follows from Rust, from the desktop or from the scope of rpixi. The tests a
 - **`AssetLimits`** refuse files and images that are too large, before there is memory for them.
 - **The desktop reads files only.** Web addresses need `NativePlatform::mount`.
 - **The desktop has no AVIF decoder.** Format detection chooses another file, if there is one.
-- **SVG files as shapes,** with `parseAsGraphicsContext`, need `Assets::set_svg_backend`. For textures see below.
 - **WOFF and WOFF2** are decompressed by the crate `wuff` and not by the browser, so they need the feature `woff`.
   Known limit: a malicious WOFF2 file is refused, but until then it can take more than a thousand times its size in
   memory, at most about 1.8 GB. On the web that memory stays in use. An open change of `wuff` (number 29) limits it.
@@ -400,7 +399,10 @@ What follows from Rust, from the desktop or from the scope of rpixi. The tests a
 
 ## Assets with fewer surprises
 
-- **`Assets::reset`** cancels what is loading and frees all textures and fonts. Upstream only forgets them.
+- **`Assets::reset`** cancels what is loading, frees all textures and fonts and empties all graphics contexts. Upstream
+  only forgets them.
+- **Graphics contexts of SVG files** are empty after they were unloaded, so whoever still shows one shows nothing. Upstream
+  destroys them, and the next frame that shows one fails with `Cannot read properties of null`.
 - **Spritesheets whose parts name each other** can be loaded at the same time. Upstream waits for ever.
 - **Animations** leave out frames that the spritesheet does not have, with a warning. Upstream has `undefined` there.
 - **Destroyed textures** are noticed in the next update or call. Upstream learns of them at once.
