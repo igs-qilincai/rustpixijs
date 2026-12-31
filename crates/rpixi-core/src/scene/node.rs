@@ -7,6 +7,7 @@ use super::layer::Layered;
 use super::lifecycle::Listeners;
 use super::masks::MaskUse;
 use super::sprite_textures::SpriteTextureId;
+use super::tree::Height;
 use crate::bounds::Bounds;
 use crate::interface::{
     BlendMode, Effects, EventMode, HitArea, NodeId, NodeKind, NodeSlot, OnRender, Placement,
@@ -260,6 +261,8 @@ pub(super) struct Extras {
     pub effects: Effects,
     /// The nodes that use this one as their mask.
     pub masked: Vec<NodeId>,
+    /// Where it is among the users of its own mask.
+    pub mask_position: u32,
     /// What its mask did in the last frame.
     pub mask_use: MaskUse,
     pub placement: Placement,
@@ -271,6 +274,8 @@ pub(super) struct Extras {
     pub event_mode: EventMode,
     pub hit_area: Option<HitArea>,
     pub ignores_children: bool,
+    /// Whether it is among the nodes with filters that follow others.
+    pub is_following: bool,
     pub layer: Option<Layered>,
     pub local_bounds: Bounds,
 }
@@ -288,8 +293,8 @@ pub(super) struct Node {
     pub slot: Cell<Option<NodeSlot>>,
     /// Distance to the owner of the space.
     pub depth: u32,
-    /// At least the number of levels below it, through children and masks.
-    pub height: u32,
+    /// What is below it, through children, masks and layers, or more.
+    pub height: Height,
     pub paint: Paint,
     /// From its own coordinates to those around it, without the placement by a view.
     pub local: Matrix,
@@ -314,7 +319,7 @@ impl Node {
             index: Cell::new(0),
             slot: Cell::new(None),
             depth: 0,
-            height: 0,
+            height: Height::default(),
             paint: Paint::default(),
             local: Matrix::IDENTITY,
             state: State::default(),

@@ -17,6 +17,8 @@ mod sort;
 mod space;
 mod sprite;
 mod sprite_textures;
+#[cfg(test)]
+mod tests;
 mod tree;
 
 use std::collections::HashMap;
@@ -26,7 +28,7 @@ use slotmap::SlotMap;
 pub use self::layer::{LayerOrder, RenderLayer};
 pub use self::lifecycle::{NodeEvent, NodeEventHandler, NodeEventKind, NodeListenerId};
 pub use self::sprite::Sprite;
-pub use self::tree::MAX_DEPTH;
+pub use self::tree::{MAX_DEPTH, MAX_NESTED};
 
 use self::dependencies::Dependencies;
 use self::emit::Place;

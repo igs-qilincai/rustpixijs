@@ -8,7 +8,7 @@ use super::Scene;
 use super::masks::MaskUse;
 use super::node::{Flags, Node};
 use crate::bounds::Bounds;
-use crate::interface::{Mask, MaskMethod, NodeId, SceneError, View};
+use crate::interface::{Mask, MaskMethod, NodeId, NodeKind, SceneError, View};
 use crate::math::{Matrix, Point};
 use crate::shapes::Rectangle;
 
@@ -331,9 +331,7 @@ impl Scene {
         with_layers: bool,
     ) -> Result<Bounds, SceneError> {
         let entry = self.node(node)?;
-        let mut bounds = Bounds::default();
-        let layers = with_layers.then_some(entry.layer());
-        self.add_fast_bounds(node, node, layers, &mut bounds);
+        let mut bounds = self.fast_bounds(node, with_layers.then_some(entry.layer()));
         if !bounds.is_valid() {
             return Ok(Bounds::default());
         }
@@ -341,58 +339,72 @@ impl Scene {
         Ok(bounds)
     }
 
-    /// `layers` is `None` if they do not count, otherwise the one in which `id` is. Bounds are relative to the space
-    /// that contains the node, or to that of `top` for that node itself.
-    fn add_fast_bounds(
-        &self,
-        id: NodeId,
-        top: NodeId,
-        layers: Option<Option<NodeId>>,
-        bounds: &mut Bounds,
-    ) {
-        let Some(node) = self.nodes.get(id) else {
-            return;
-        };
-        if let crate::interface::NodeKind::RenderLayer(render_layer) = &node.kind {
-            if layers.is_some() {
-                for &child in render_layer.children() {
-                    self.add_fast_bounds(child, top, Some(Some(id)), bounds);
-                }
+    /// The fast bounds of a node, relative to the space that contains it. `layers` is `None` if they do not count,
+    /// otherwise the one in which the node is.
+    fn fast_bounds(&self, top: NodeId, layers: Option<Option<NodeId>>) -> Bounds {
+        let mut bounds = Bounds::default();
+        // Those of the nodes around that are separate, which are in their own coordinates.
+        let mut open = Vec::new();
+        // Without recursion, because containers can be nested very deeply.
+        let mut steps = vec![(top, layers, false)];
+        while let Some((id, layers, is_end)) = steps.pop() {
+            let Some(node) = self.nodes.get(id) else {
+                continue;
+            };
+            if is_end {
+                let own = std::mem::replace(&mut bounds, open.pop().unwrap_or_default());
+                self.add_separate_bounds(id, node, id == top, own, &mut bounds);
+                continue;
             }
-            return;
-        }
-        if let Some(layer) = layers
-            && node.layer().is_some()
-            && node.layer() != layer
-        {
-            return;
-        }
-        let is_known = node.has(Flags::ENTERED | Flags::SHOWN) || node.has(Flags::OWNER);
-        if !is_known || !node.is_displayed() || node.has(Flags::IS_MASK) {
-            return;
-        }
-        let space = self.spaces.get(node.space);
-        let group = space.filter(|space| space.owner == id && space.group.is_some());
-        let mask = self.mask(id);
-        let mut own = Bounds::default();
-        let is_separate = group.is_some() || node.has(Flags::EFFECTS);
-        let area = node.extras.as_ref().and_then(|extras| extras.bounds_area);
-        let target = if is_separate { &mut own } else { &mut *bounds };
-        if let Some(area) = area {
-            target.add_rect(&area, Some(&node.state.transform));
-        } else {
+            if let NodeKind::RenderLayer(layer) = &node.kind {
+                if layers.is_some() {
+                    let children = layer.children().iter();
+                    steps.extend(children.map(|child| (*child, Some(Some(id)), false)));
+                }
+                continue;
+            }
+            if let Some(layer) = layers
+                && node.layer().is_some()
+                && node.layer() != layer
+            {
+                continue;
+            }
+            let is_known = node.has(Flags::ENTERED | Flags::SHOWN) || node.has(Flags::OWNER);
+            if !is_known || !node.is_displayed() || node.has(Flags::IS_MASK) {
+                continue;
+            }
+            if node.flags.intersects(Flags::EFFECTS | Flags::OWNER) {
+                open.push(std::mem::take(&mut bounds));
+                steps.push((id, layers, true));
+            }
+            let area = node.extras.as_ref().and_then(|extras| extras.bounds_area);
+            if let Some(area) = area {
+                bounds.add_rect(&area, Some(&node.state.transform));
+                continue;
+            }
             if let Some(view) = node.kind.view() {
                 let view = view.bounds();
                 if !view.is_empty() {
-                    target.add_bounds(&view, Some(&node.state.transform));
+                    bounds.add_bounds(&view, Some(&node.state.transform));
                 }
             }
-            for &child in node.children.entries() {
-                self.add_fast_bounds(child, top, layers, target);
-            }
+            let children = node.children.entries().iter();
+            steps.extend(children.map(|child| (*child, layers, false)));
         }
+        bounds
+    }
+
+    /// Adds the bounds of a node that has effects or a render group to those around it.
+    fn add_separate_bounds(
+        &self,
+        id: NodeId,
+        node: &Node,
+        is_top: bool,
+        mut own: Bounds,
+        bounds: &mut Bounds,
+    ) {
         if node.has(Flags::EFFECTS)
-            && let Some(mask) = mask
+            && let Some(mask) = self.mask(id)
             && !(mask.inverse && self.mask_method(&mask) == MaskMethod::Alpha)
         {
             let world = self.chain(node.space).0;
@@ -405,12 +417,11 @@ impl Scene {
             inverse.invert();
             own.apply_matrix(&inverse);
         }
-        if is_separate && own.is_valid() {
+        if own.is_valid() {
             // The caller adds the transform of the node it asked for.
-            let transform = match group {
-                Some(space) if id != top => space.outer.transform,
-                _ => Matrix::IDENTITY,
-            };
+            let space = self.spaces.get(node.space).filter(|_| !is_top);
+            let group = space.filter(|space| space.owner == id && space.group.is_some());
+            let transform = group.map_or(Matrix::IDENTITY, |space| space.outer.transform);
             bounds.add_bounds(&own, Some(&transform));
         }
     }

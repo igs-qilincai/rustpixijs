@@ -4,11 +4,11 @@ use std::time::{Duration, Instant};
 
 use rpixi_core::bounds::Bounds;
 use rpixi_core::interface::{
-    EmitContext, Mask, NodeId, Placement, PrepareContext, SceneError, Structure, UpdateContext,
-    ValidateContext, View,
+    CacheOptions, EmitContext, Mask, NodeId, Placement, PrepareContext, SceneError, Structure,
+    UpdateContext, ValidateContext, View,
 };
 use rpixi_core::math::Point;
-use rpixi_core::scene::{MAX_DEPTH, RenderLayer};
+use rpixi_core::scene::{MAX_DEPTH, MAX_NESTED, RenderLayer, Sprite};
 
 use crate::support::{Block, World};
 
@@ -180,21 +180,34 @@ fn the_deepest_scenes_fit_into_a_small_stack() {
         world.set_mask(outer, Some(Mask::new(inner))).unwrap();
         world.set_render_group(inner, true).unwrap();
     };
+    let layer: Nest = |world, outer, inner| {
+        let layer = world.create(RenderLayer::new());
+        world.add(outer, [inner, layer]);
+        world.attach_to_layer(layer, inner).unwrap();
+    };
+    let sprite = |world: &mut World| world.create(Sprite::default());
     let view = |world: &mut World| world.create_view(Frame::default());
-    let cases: [(&str, Create, Nest); 6] = [
-        ("containers", World::container, child),
-        ("views", view, child),
-        ("groups", World::container, group),
-        ("groups of views", view, group),
-        ("masks", World::square, mask),
-        ("groups in masks", World::square, mask_with_group),
+    let cases: [(&str, u32, Create, Nest); 8] = [
+        ("containers", MAX_DEPTH, World::container, child),
+        ("sprites", MAX_DEPTH, sprite, child),
+        ("layers", MAX_DEPTH / 4, World::container, layer),
+        ("views", MAX_NESTED, view, child),
+        ("groups", MAX_NESTED, World::container, group),
+        ("groups of views", MAX_NESTED, view, group),
+        ("masks", MAX_NESTED, World::square, mask),
+        (
+            "groups in masks",
+            MAX_NESTED,
+            World::square,
+            mask_with_group,
+        ),
     ];
-    for (name, create, nest) in cases {
+    for (name, count, create, nest) in cases {
         println!("{name}");
         let run = move || {
             let mut world = World::new();
             let mut nodes = vec![world.square()];
-            for _ in 0..MAX_DEPTH {
+            for _ in 0..count {
                 let outer = create(&mut world);
                 nest(&mut world, outer, nodes[nodes.len() - 1]);
                 nodes.push(outer);
@@ -270,4 +283,45 @@ fn children_masks_and_layers_cannot_be_nested_without_end() {
     world.add(other, [half[0]]);
     world.destroy(nodes[0]).unwrap();
     world.destroy(nodes[1]).unwrap();
+}
+
+#[test]
+fn views_groups_and_masks_can_be_nested_less_deeply() {
+    let mut world = World::new();
+    let mut views = vec![world.create_view(Frame::default())];
+    for _ in 0..MAX_NESTED {
+        let outer = world.create_view(Frame::default());
+        let between = world.container();
+        world.add(outer, [between]);
+        world.add(between, [views[views.len() - 1]]);
+        views.push(outer);
+    }
+    let top = views[views.len() - 1];
+    let root = world.container();
+    let too_deep = Err(SceneError::TooDeep(top));
+    assert_eq!(world.add_child(root, top), too_deep);
+    assert_eq!(world.set_mask(root, Some(Mask::new(top))), too_deep);
+    let layer = world.create(RenderLayer::new());
+    assert_eq!(world.attach_to_layer(layer, top), too_deep);
+
+    // Views count once, even if they are groups.
+    world.set_render_group(views[3], true).unwrap();
+    let between = world.parent(views[3]).unwrap();
+    let too_deep = Err(SceneError::TooDeep(between));
+    assert_eq!(world.set_render_group(between, true), too_deep);
+    let cache = Some(CacheOptions::default());
+    assert_eq!(world.set_cache(between, cache), too_deep);
+    assert!(world.render_group(between).is_none());
+    world.set_render_group(top, true).unwrap();
+    world.frame(top);
+
+    // One view less makes room for a group.
+    let (last, holder) = (views[0], world.parent(views[0]).unwrap());
+    world.detach(last).unwrap();
+    world.set_render_group(between, true).unwrap();
+    let too_deep = Err(SceneError::TooDeep(last));
+    assert_eq!(world.add_child(holder, last), too_deep);
+    world.set_render_group(between, false).unwrap();
+    world.add(holder, [last]);
+    world.frame(top);
 }

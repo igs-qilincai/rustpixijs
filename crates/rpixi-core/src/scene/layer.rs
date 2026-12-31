@@ -23,6 +23,8 @@ pub struct RenderLayer {
     children: Children,
     is_sortable: bool,
     order: Option<LayerOrder>,
+    /// Whether it is among the layers that the scene looks at.
+    is_listed: bool,
 }
 
 impl RenderLayer {
@@ -60,6 +62,12 @@ impl RenderLayer {
     pub(super) const fn set_sortable(&mut self, sortable: bool) {
         self.is_sortable = sortable;
     }
+
+    /// Whether it has to stay among the layers that the scene looks at.
+    pub(super) fn stays_listed(&mut self) -> bool {
+        self.is_listed = !self.children.is_empty();
+        self.is_listed
+    }
 }
 
 /// The nodes in the layer belong to that layer only, so the new one is empty.
@@ -69,6 +77,7 @@ impl Clone for RenderLayer {
             children: Children::default(),
             is_sortable: self.is_sortable,
             order: self.order.clone(),
+            is_listed: false,
         }
     }
 }
@@ -114,8 +123,11 @@ impl Scene {
         self.detach_from_layer(node)?;
 
         let mut index = Cell::new(0);
-        if let NodeKind::RenderLayer(layer) = &mut self.node_mut(layer)?.kind {
-            index = Cell::new(layer.children.push(node));
+        if let NodeKind::RenderLayer(entry) = &mut self.node_mut(layer)?.kind {
+            index = Cell::new(entry.children.push(node));
+            if !std::mem::replace(&mut entry.is_listed, true) {
+                self.layers.push(layer);
+            }
         }
         let entry = self.node_mut(node)?;
         entry.flags.insert(Flags::LAYERED);
@@ -125,9 +137,6 @@ impl Scene {
             index,
         });
         self.layered_nodes.push(node);
-        if !self.layers.contains(&layer) {
-            self.layers.push(layer);
-        }
         self.layer_changed(layer, node);
         Ok(())
     }

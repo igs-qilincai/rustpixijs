@@ -515,13 +515,14 @@ impl Scene {
             if self.is_part_of(node, mask.node) {
                 return Err(SceneError::Cycle(mask.node));
             }
-            self.reserve_depth(node, mask.node)?;
+            self.reserve_mask_depth(node, mask.node)?;
         }
         let old = self.mask(node);
         if old == mask {
             return Ok(());
         }
-        if old.map(|mask| mask.node) != mask.map(|mask| mask.node) {
+        let is_new = old.map(|mask| mask.node) != mask.map(|mask| mask.node);
+        if is_new {
             self.release_mask(node);
         }
         let Some(entry) = self.nodes.get_mut(node) else {
@@ -535,19 +536,20 @@ impl Scene {
                 self.masked_nodes.push(node);
             }
             let mask_id = mask.node;
-            if let Some(mask) = self.nodes.get_mut(mask_id) {
+            if is_new && let Some(mask) = self.nodes.get_mut(mask_id) {
                 let masked = &mut mask.extras_mut().masked;
-                let is_new = !masked.contains(&node);
-                if is_new {
-                    masked.push(node);
-                }
-                if is_new && !mask.has(Flags::IS_MASK) {
+                let position = masked.len() as u32;
+                masked.push(node);
+                if !mask.has(Flags::IS_MASK) {
                     mask.flags.insert(Flags::IS_MASK);
                     // It is not drawn at its own place or in its layer any more, and does not count for bounds.
                     let parent = mask.parent;
                     self.appearance_changed(mask_id);
                     self.bounds_changed(parent);
                     self.create_loose_space(mask_id);
+                }
+                if let Some(user) = self.nodes.get_mut(node) {
+                    user.extras_mut().mask_position = position;
                 }
             }
         }
@@ -586,23 +588,28 @@ impl Scene {
             return;
         };
         entry.flags.remove(Flags::MASKED);
-        let Some(mask) = entry
-            .extras
-            .as_mut()
-            .and_then(|extras| extras.effects.mask.take())
-        else {
+        let Some(extras) = &mut entry.extras else {
+            return;
+        };
+        let position = extras.mask_position;
+        let Some(Mask { node: mask, .. }) = extras.effects.mask.take() else {
             return;
         };
         update_effect_flags(entry);
-        let mask = mask.node;
         let Some(entry) = self.nodes.get_mut(mask) else {
             return;
         };
         let masked = &mut entry.extras_mut().masked;
-        if let Some(position) = masked.iter().position(|other| *other == user) {
-            masked.swap_remove(position);
+        if masked.get(position as usize) == Some(&user) {
+            masked.swap_remove(position as usize);
         }
-        if !entry.masked().is_empty() {
+        if let Some(&moved) = masked.get(position as usize) {
+            if let Some(moved) = self.nodes.get_mut(moved) {
+                moved.extras_mut().mask_position = position;
+            }
+            return;
+        }
+        if !masked.is_empty() {
             return;
         }
         entry.flags.remove(Flags::IS_MASK);
@@ -632,7 +639,7 @@ impl Scene {
             ..effects
         };
         update_effect_flags(entry);
-        if follows && !self.following.contains(&node) {
+        if follows && !std::mem::replace(&mut entry.extras_mut().is_following, true) {
             self.following.push(node);
         }
         self.remeasure(node);
@@ -846,11 +853,19 @@ impl Scene {
             }
         }
         self.following.retain(|id| {
-            let effects = nodes.get(*id).and_then(|node| node.effects());
-            let filters = effects.and_then(|effects| effects.filters.as_deref());
-            let mut filters = filters.unwrap_or_default().iter();
-            filters.any(|filter| filter.follow.is_some())
+            let node = nodes.get_mut(*id);
+            let Some(extras) = node.and_then(|node| node.extras.as_mut()) else {
+                return false;
+            };
+            let mut filters = extras.effects.filters.iter().flat_map(|filters| &**filters);
+            extras.is_following = filters.any(|filter| filter.follow.is_some());
+            extras.is_following
         });
+        self.layers
+            .retain(|id| match nodes.get_mut(*id).map(|node| &mut node.kind) {
+                Some(NodeKind::RenderLayer(layer)) => layer.stays_listed(),
+                _ => false,
+            });
         debug_assert!(!self.callbacks.iter().any(|id| id.is_null()));
     }
 }

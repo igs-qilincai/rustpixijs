@@ -101,13 +101,20 @@ impl Space {
         }
     }
 
-    pub fn mark(&mut self, node: NodeId, depth: u32) {
+    #[cfg(test)]
+    pub fn notes(&self) -> usize {
+        let dirty: usize = self.dirty.iter().map(Vec::len).sum();
+        dirty + self.moved.len() + self.stale.len() + self.inner.len() + self.copies.len()
+    }
+
+    /// The list for nodes at a depth whose state has to be computed again.
+    fn dirty_at(&mut self, depth: u32) -> &mut Vec<NodeId> {
         let depth = depth as usize;
         if self.dirty.len() <= depth {
             self.dirty.resize_with(depth + 1, Vec::new);
         }
-        self.dirty[depth].push(node);
         self.is_dirty = true;
+        &mut self.dirty[depth]
     }
 }
 
@@ -232,6 +239,12 @@ impl Scene {
         if self.group_id(current).is_some() == enabled {
             return Ok(());
         }
+        if enabled {
+            self.reserve_group_depth(node)?;
+        } else {
+            self.heights_exact = false;
+        }
+        let current = self.node(node)?;
         if current.has(Flags::OWNER) {
             let space = current.space;
             self.node_mut(node)?.flags.remove(Flags::OWNER);
@@ -261,7 +274,7 @@ impl Scene {
         self.group_id(self.nodes.get(node)?)
     }
 
-    fn group_id(&self, node: &Node) -> Option<RenderGroupId> {
+    pub(super) fn group_id(&self, node: &Node) -> Option<RenderGroupId> {
         if !node.has(Flags::OWNER) {
             return None;
         }
@@ -280,10 +293,36 @@ impl Scene {
             entry.flags.insert(Flags::DIRTY);
             entry.change_space(space);
             entry.depth = depth;
-            if let Some(space) = self.spaces.get_mut(space) {
-                space.mark(node, depth);
-            }
+            self.mark(node, space, depth);
         }
+    }
+
+    /// The node is dirty.
+    fn mark(&mut self, node: NodeId, index: u32, depth: u32) {
+        let Some(space) = self.spaces.get_mut(index) else {
+            return;
+        };
+        let list = space.dirty_at(depth);
+        if list.len() == list.capacity() {
+            // A hidden space does not look at its list, however many nodes come and go. The flag is taken away in
+            // the meantime to find those that are there twice.
+            list.retain(|id| match self.nodes.get_mut(*id) {
+                Some(node) if node.space == index && node.depth == depth => {
+                    let was_dirty = node.has(Flags::DIRTY);
+                    node.flags.remove(Flags::DIRTY);
+                    was_dirty
+                }
+                _ => false,
+            });
+            for id in &*list {
+                if let Some(node) = self.nodes.get_mut(*id) {
+                    node.flags.insert(Flags::DIRTY);
+                }
+            }
+            // Often enough for the memory, seldom enough for the time.
+            list.reserve(list.len().max(16));
+        }
+        list.push(node);
     }
 
     /// Transform, alpha, tint, blend mode or visibility of the node changed.
@@ -294,9 +333,8 @@ impl Scene {
         };
         if entry.has(Flags::ENTERED) && !entry.flags.intersects(Flags::DIRTY | Flags::OWNER) {
             entry.flags.insert(Flags::DIRTY);
-            if let Some(space) = self.spaces.get_mut(entry.space) {
-                space.mark(node, entry.depth);
-            }
+            let (space, depth) = (entry.space, entry.depth);
+            self.mark(node, space, depth);
         }
     }
 

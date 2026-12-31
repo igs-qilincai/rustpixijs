@@ -1,7 +1,7 @@
 // The behavior of the methods follows PixiJS v8.24.0 src/scene/container/Container.ts and
 // src/scene/container/container-mixins/childrenHelperMixin.ts (MIT, see THIRD_PARTY_NOTICES.md).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use slotmap::{SecondaryMap, SlotMap};
@@ -12,11 +12,48 @@ use super::{ChildError, Scene};
 use crate::interface::{NodeId, NodeKind, Placement, RemoveContext, SceneError, View};
 use crate::math::Matrix;
 
-/// How many levels there can be below a node, counting children, masks and layers.
+/// How many levels there can be below a node, counting children, masks and what is drawn in layers.
+pub const MAX_DEPTH: u32 = 8192;
+
+/// How many of the levels below a node can be views other than sprites, render groups or masks.
 ///
 /// Most of the scene does without recursion, but views that insert children and renderers with nested render groups
 /// use the stack for every level. This is what fits into the 1 MB of a browser without optimizations.
-pub const MAX_DEPTH: u32 = 256;
+pub const MAX_NESTED: u32 = 256;
+
+/// How much there is below a node.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Height {
+    levels: u16,
+    /// Those that count for [`MAX_NESTED`].
+    nested: u16,
+}
+
+impl Height {
+    const MAX: Self = Self {
+        levels: MAX_DEPTH as u16,
+        nested: MAX_NESTED as u16,
+    };
+
+    /// The height of a node with a part of this height.
+    fn above(self, is_nested: bool) -> Self {
+        Self {
+            levels: self.levels + 1,
+            nested: self.nested + u16::from(is_nested),
+        }
+    }
+
+    fn max(self, other: Self) -> Self {
+        Self {
+            levels: self.levels.max(other.levels),
+            nested: self.nested.max(other.nested),
+        }
+    }
+
+    const fn is_within(self, other: Self) -> bool {
+        self.levels <= other.levels && self.nested <= other.nested
+    }
+}
 
 impl Scene {
     pub fn new() -> Self {
@@ -212,7 +249,7 @@ impl Scene {
             entry.children.list().insert(index, child);
             index as u32
         };
-        // Sprites and graphics do not place their children.
+        // Sprites do not place their children.
         self.nests_views |= matches!(entry.kind, NodeKind::Custom(_));
         let (space, depth) = (entry.space, entry.depth + 1);
         let is_entered = entry.has(Flags::ENTERED);
@@ -642,7 +679,11 @@ impl Scene {
         if part == whole {
             return true;
         }
-        if self.nodes.get(whole).is_none_or(|node| node.height == 0) {
+        if self
+            .nodes
+            .get(whole)
+            .is_none_or(|node| node.height.levels == 0)
+        {
             return false;
         }
         let mut seen = HashSet::new();
@@ -666,48 +707,100 @@ impl Scene {
         false
     }
 
-    /// Makes sure that `lower` can become a part of `upper`.
-    pub(super) fn reserve_depth(&mut self, upper: NodeId, lower: NodeId) -> Result<(), SceneError> {
-        let height = |scene: &Self| scene.nodes.get(lower).map_or(0, |node| node.height);
-        if self.raise(upper, height(self) + 1) {
-            return Ok(());
-        }
-        if !self.heights_exact {
-            self.measure_heights();
-            if self.raise(upper, height(self) + 1) {
-                return Ok(());
-            }
-        }
-        Err(SceneError::TooDeep(lower))
+    /// Whether drawing a node needs the stack once more.
+    fn is_nested(&self, node: &Node) -> bool {
+        matches!(node.kind, NodeKind::Custom(_)) || self.group_id(node).is_some()
     }
 
-    /// Gives a node at least this height, and everything it is a part of a greater one. Changes nothing if that
-    /// would be too much.
-    fn raise(&mut self, node: NodeId, height: u32) -> bool {
-        let mut raised = HashSet::new();
+    /// Makes sure that `lower` can become a child of `upper` or be drawn in that layer.
+    pub(super) fn reserve_depth(&mut self, upper: NodeId, lower: NodeId) -> Result<(), SceneError> {
+        self.reserve(&[upper], lower, false)
+    }
+
+    /// Makes sure that `mask` can become the mask of `user`.
+    pub(super) fn reserve_mask_depth(
+        &mut self,
+        user: NodeId,
+        mask: NodeId,
+    ) -> Result<(), SceneError> {
+        self.reserve(&[user], mask, true)
+    }
+
+    /// Makes sure that a node can have a render group.
+    pub(super) fn reserve_group_depth(&mut self, node: NodeId) -> Result<(), SceneError> {
+        let entry = self.node(node)?;
+        if self.is_nested(entry) {
+            return Ok(());
+        }
+        // Masks count in any case.
+        let uppers: Vec<_> = entry.parent.into_iter().chain(entry.layer()).collect();
+        self.reserve(&uppers, node, true)
+    }
+
+    fn reserve(
+        &mut self,
+        uppers: &[NodeId],
+        lower: NodeId,
+        is_nested: bool,
+    ) -> Result<(), SceneError> {
+        for &upper in uppers {
+            if self.raise(upper, lower, is_nested) {
+                continue;
+            }
+            if !self.heights_exact {
+                self.measure_heights();
+                if self.raise(upper, lower, is_nested) {
+                    continue;
+                }
+            }
+            // The others may be higher now than necessary.
+            self.heights_exact = false;
+            return Err(SceneError::TooDeep(lower));
+        }
+        Ok(())
+    }
+
+    /// Makes a node high enough for `lower` to become a part of it, and everything it is a part of as well. Changes
+    /// nothing if that would be too much.
+    fn raise(&mut self, node: NodeId, lower: NodeId, is_nested: bool) -> bool {
+        let Some(part) = self.nodes.get(lower) else {
+            return true;
+        };
+        let height = part.height.above(is_nested || self.is_nested(part));
+        let mut raised = HashMap::new();
         for is_final in [false, true] {
             let mut waiting = Vec::new();
             let mut next = Some((node, height));
             while let Some((id, height)) = next.take().or_else(|| waiting.pop()) {
-                let Some(node) = self.nodes.get_mut(id).filter(|node| node.height < height) else {
+                let Some(node) = self.nodes.get(id) else {
                     continue;
                 };
-                if height > MAX_DEPTH {
+                if height.is_within(node.height) {
+                    continue;
+                }
+                if !height.is_within(Height::MAX) {
                     return false;
                 }
-                if is_final {
-                    node.height = height;
-                }
-                let node = &*node;
+                let mut height = height.max(node.height);
+                let is_nested = self.is_nested(node);
                 if node.flags.intersects(Flags::IS_MASK | Flags::LAYERED) {
                     // The first pass changes nothing, so it has to remember where it was.
-                    if !is_final && !raised.insert((id, height)) {
-                        continue;
+                    if !is_final {
+                        let known = raised.entry(id).or_insert(node.height);
+                        if height.is_within(*known) {
+                            continue;
+                        }
+                        height = height.max(*known);
+                        *known = height;
                     }
-                    let uppers = node.masked().iter().copied().chain(node.layer());
-                    waiting.extend(uppers.map(|upper| (upper, height + 1)));
+                    let users = node.masked().iter();
+                    waiting.extend(users.map(|user| (*user, height.above(true))));
+                    waiting.extend(node.layer().map(|layer| (layer, height.above(is_nested))));
                 }
-                next = node.parent.map(|parent| (parent, height + 1));
+                next = node.parent.map(|parent| (parent, height.above(is_nested)));
+                if is_final && let Some(node) = self.nodes.get_mut(id) {
+                    node.height = height;
+                }
             }
         }
         true
@@ -718,7 +811,7 @@ impl Scene {
         let mut parts = SecondaryMap::new();
         let mut ready = Vec::new();
         for (id, node) in &mut self.nodes {
-            node.height = 0;
+            node.height = Height::default();
             let count = node.children.len()
                 + usize::from(node.has(Flags::MASKED))
                 + match &node.kind {
@@ -736,11 +829,12 @@ impl Scene {
             let Some(node) = self.nodes.get(id) else {
                 continue;
             };
-            uppers.extend(node.parent);
-            uppers.extend(node.masked());
-            uppers.extend(node.layer());
-            let height = node.height + 1;
-            for upper in uppers.drain(..) {
+            let height = node.height.above(self.is_nested(node));
+            uppers.extend(node.parent.map(|parent| (parent, height)));
+            uppers.extend(node.layer().map(|layer| (layer, height)));
+            let as_mask = node.height.above(true);
+            uppers.extend(node.masked().iter().map(|user| (*user, as_mask)));
+            for (upper, height) in uppers.drain(..) {
                 if let Some(node) = self.nodes.get_mut(upper) {
                     node.height = node.height.max(height);
                 }
