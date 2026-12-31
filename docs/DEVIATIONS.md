@@ -329,7 +329,7 @@ feature `svg` and supports less than browsers do. These differences are known:
   such as `animate` and `set` do nothing.
 - **Embedded images:** color profiles and orientation are ignored, SVG files are not cut off at their edges, and nothing
   stands for images that cannot be read. SVG files without a size, or with other proportions than the `image` element,
-  are scaled in another way.
+  are scaled in another way. Images that are drawn at less than half of their size have rougher edges.
 - **The last column and row of pixels:** if the size of the picture times the resolution has a fraction, what reaches
   beyond the picture covers them completely on the desktop, and only by that fraction in Chrome.
 - **The size of the file** is another one if its `width` or `height` is written in a rare way: with `calc()`, with units
@@ -337,7 +337,8 @@ feature `svg` and supports less than browsers do. These differences are known:
   document type with a `>` in a comment.
 - **Some files are errors,** while browsers draw at least a part: those that refer to themselves, that are nested very
   deeply, or that have shapes much larger than the picture. `AssetLimits` also count for embedded images, for patterns
-  and for what filters change.
+  and for what filters change. Files with `<!ENTITY>` are errors if that makes them larger than 1 MB and more than five
+  times as large as they are. Chrome only has a limit for entities in each other, but a lower one.
 - **Files without the namespace of SVG** are drawn. For browsers they are errors.
 
 Known limits: a small malicious file can take much time and memory. Drawing has a thread of its own and is an error after

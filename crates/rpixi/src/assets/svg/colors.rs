@@ -256,17 +256,20 @@ fn declarations(css: &str) -> impl Iterator<Item = Declaration> {
                 }
                 continue;
             }
-            let Some((name, value)) = part.split_once(':') else {
+            let is_after_name = |c: char| c.is_whitespace() || matches!(c, ':' | '/');
+            let name_end = start + part.find(is_after_name).unwrap_or(part.len());
+            let colon = skip_spaces(css, name_end);
+            // What starts a comment there can be a part of a text here.
+            if colon > end || !css[colon..].starts_with(':') {
                 continue;
-            };
-            let value_start = skip_spaces(css, start + name.len() + 1).min(end);
+            }
+            let value = &css[colon + 1..end];
             let value = match value.rsplit_once('!') {
                 Some((value, word)) if word.trim() == "important" => value,
                 _ => value,
             };
-            let value_end = start + name.len() + 1 + value.trim_end().len();
-            let is_after_name = |c: char| c.is_whitespace() || c == '/';
-            let name_end = start + name.find(is_after_name).unwrap_or(name.len());
+            let value_start = skip_spaces(css, colon + 1).min(end);
+            let value_end = colon + 1 + value.trim_end().len();
             return Some(Declaration {
                 name: start..name_end,
                 value: value_start..value_end.max(value_start),
@@ -491,6 +494,7 @@ mod tests {
             "<svg><style>@font-face { color: nothing } a, b { fill: red }</style></svg>",
             "<svg id='var(--a)' class='var(' href='data:,var(--a)'/>",
             "<svg><style/><style>}}{;:</style><g style=':;}(\"'/></svg>",
+            "<svg style='\"/*\";*/:nothing'/>",
         ] {
             assert_eq!(rewritten(source), None, "{source}");
         }
@@ -511,6 +515,22 @@ mod tests {
             (
                 "<svg style='--a: &quot;;&quot;; b: var(--a) var( --c , &lt;)'/>",
                 "<svg style='x:0; b: &quot;;&quot; &lt;'/>",
+            ),
+            (
+                "<svg style='--a: &quot;&amp;lt;&quot;; b: var(--a)'/>",
+                "<svg style='x:0; b: &quot;&amp;lt;&quot;'/>",
+            ),
+            (
+                "<svg stroke='initial'  fill='unset'  lighting-color='unset'/>",
+                "<svg stroke='none'  fill='inherit'  lighting-color='white'/>",
+            ),
+            (
+                "<svg fill='url(#a) color(srgb 1 0 0)'  stroke='url(#a) initial'/>",
+                "<svg fill='url(#a) #ff0000ff'  stroke='url(#a) none'/>",
+            ),
+            (
+                "<svg style='/*;*/fill/*:*/:/*;*/INITIAL/*;*/;/*fill:a*/x:y'/>",
+                "<svg style='/*;*/fill/*:*/:/*;*/black;/*fill:a*/x:y'/>",
             ),
             (
                 "<svg><style>a{fill:a}<!-- --><![CDATA[b>c{fill:INITIAL}]]></style></svg>",

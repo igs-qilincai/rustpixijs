@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use resvg::tiny_skia::{Pixmap, Transform};
@@ -54,6 +55,39 @@ pub fn draw(source: &str, options: &SvgOptions) -> Result<ImageData, AssetError>
     })
 }
 
+/// Whether entities make a small document so large that there may not be enough memory for it. Chrome refuses
+/// documents with such entities in each other.
+fn is_expanded_too_far(source: &str) -> bool {
+    let entities: Vec<(&str, &str)> = source
+        .split("<!ENTITY")
+        .skip(1)
+        .filter_map(|rest| {
+            let (name, rest) = rest.trim_start().split_once(char::is_whitespace)?;
+            let rest = rest.trim_start();
+            let quote = rest.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+            Some((name, rest[1..].split(quote).next()?))
+        })
+        .collect();
+    let mut sizes = HashMap::<&str, usize>::new();
+    let expanded = |text: &str, sizes: &HashMap<&str, usize>| {
+        let names = text
+            .split('&')
+            .skip(1)
+            .filter_map(|rest| rest.split_once(';'));
+        let sizes = names.filter_map(|(name, _)| sizes.get(name));
+        sizes.fold(0, |sum: usize, size| sum.saturating_add(*size))
+    };
+    // The parser refuses more than ten in each other.
+    for _ in 0..10 {
+        for (name, value) in &entities {
+            let size = expanded(value, &sizes).saturating_add(value.len());
+            let known = sizes.entry(name).or_default();
+            *known = size.max(*known);
+        }
+    }
+    expanded(source, &sizes) > (source.len() * 5).max(1_000_000)
+}
+
 fn read(source: &str, options: &Options, resolvers: &Resolvers) -> Result<Tree, AssetError> {
     let invalid = |message: &dyn ToString| AssetError::invalid("SVG file", message.to_string());
     let parse = |source| {
@@ -63,6 +97,9 @@ fn read(source: &str, options: &Options, resolvers: &Resolvers) -> Result<Tree, 
         };
         Document::parse_with_options(source, options)
     };
+    if is_expanded_too_far(source) {
+        return Err(invalid(&"its entities make it too large"));
+    }
     let mut xml = parse(source).map_err(|error| invalid(&error))?;
     let rewritten = colors::rewrite(&xml);
     // Changes in entities can go wrong.

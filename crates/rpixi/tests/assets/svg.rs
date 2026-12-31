@@ -258,6 +258,17 @@ async fn sizes_are_those_of_chrome() {
             r#"preserveAspectRatio="none" viewBox="0 0 100 50" width="30""#,
             (300, 150),
         ),
+        (
+            r#"preserveAspectRatio=" none slice" viewBox="0 0 50 50""#,
+            (300, 150),
+        ),
+        (r#"preserveAspectRatio="none" width="30""#, (300, 150)),
+        (r#"preserveAspectRatio="none" height="30""#, (300, 150)),
+        (
+            r#"preserveAspectRatio="none" width="30" height="20""#,
+            (30, 20),
+        ),
+        (r#"preserveAspectRatio="xMinYMin" width="30""#, (30, 150)),
     ] {
         let source = format!(
             "<?xml version='1.0'?><!DOCTYPE svg><!-- <svg width='1'> -->{}",
@@ -281,6 +292,16 @@ async fn sizes_without_a_view_box_stretch_the_picture() {
         (r#"width="50%" height="80""#, (19, 9), (20, 9)),
         (r#"width="100" height="25%""#, (9, 39), (9, 40)),
         (r#"width="1.5" height="100""#, (1, 9), (1, 10)),
+        (
+            r#"width="50%" height="80" preserveAspectRatio="xMinYMin""#,
+            (19, 9),
+            (20, 9),
+        ),
+        (
+            r#"width="150" preserveAspectRatio="none""#,
+            (19, 9),
+            (20, 9),
+        ),
         (r#"viewBox="0 0 30 10""#, (99, 99), (100, 99)),
     ] {
         let source = with_content(attributes, content);
@@ -383,7 +404,11 @@ async fn relative_sizes_do_not_stretch_the_picture() {
 #[async_test]
 async fn colors_are_those_of_chrome() {
     const STYLE: &str = "<style>:root { --a: var(--b); --b: #f80; --c: nothing }
-        .a { fill: var(--a) } .b { fill: rgb(1 2 3 / 50%); fill: nothing }</style>";
+        .a { fill: var(--a) } .b { fill: rgb(1 2 3 / 50%); fill: nothing }
+        /* .c { ; */ .c /* } */ { /* ; */ fill /* : */ : /* a */ rebeccapurple /* b */; /**/ }</style>
+        <filter id='light' x='0' y='0' width='1' height='1' color-interpolation-filters='sRGB'>
+        <feDiffuseLighting surfaceScale='0' lighting-color='nothing'><feDistantLight elevation='90'/>
+        </feDiffuseLighting></filter>";
     for (attributes, expected) in [
         (r#"fill="nothing""#, [0, 170, 0, 255]),
         (r#"style="fill:nothing""#, [0, 170, 0, 255]),
@@ -394,6 +419,16 @@ async fn colors_are_those_of_chrome() {
         (r#"fill="red" style="fill:var(--c)""#, [0, 170, 0, 255]),
         (r#"class="a""#, [255, 136, 0, 255]),
         (r#"class="b""#, [1, 2, 3, 128]),
+        (r#"class="c""#, [102, 51, 153, 255]),
+        (r#"filter="url(#light)""#, [255, 255, 255, 255]),
+        (
+            r#"fill="none" stroke="nothing" stroke-width="20""#,
+            [170, 0, 0, 255],
+        ),
+        (r#"fill="none" stroke="initial" stroke-width="20""#, [0; 4]),
+        (r#"fill="url(#none)""#, [0; 4]),
+        (r#"fill="url(#none) red""#, [255, 0, 0, 255]),
+        (r#"fill="url(#none) nothing""#, [0, 170, 0, 255]),
         (r#"fill="rebeccapurple""#, [102, 51, 153, 255]),
         (r#"fill="rgb(255 0 0 / 50%)""#, [255, 0, 0, 128]),
         (r#"fill="rgb(10% 200 30)""#, [26, 200, 30, 255]),
@@ -409,8 +444,9 @@ async fn colors_are_those_of_chrome() {
             [231, 127, 62, 255],
         ),
     ] {
-        let content =
-            format!(r##"{STYLE}<g fill="#0a0"><path d="M0 0H8V8H0z" {attributes}/></g>"##);
+        let content = format!(
+            r##"{STYLE}<g fill="#0a0" stroke="#a00" stroke-width="0"><path d="M0 0H8V8H0z" {attributes}/></g>"##
+        );
         let source = with_content(r#"width="8" height="8""#, &content);
         let image = draw(&source, at_resolution(1.0)).await.unwrap();
         let actual = pixel(&image, (4, 4));
@@ -507,6 +543,19 @@ async fn fonts_are_found_by_their_names() {
     };
     let missing = draw_text(r#"font-family="Arial""#, "Hag\u{f0000}").await;
     assert!(start(&missing) == start(&regular));
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows", target_arch = "wasm32"))]
+#[async_test]
+async fn text_without_a_size_has_16_pixels() {
+    let draw_text = async |attributes: &str| {
+        let text = format!(r#"<text y="30" {attributes}>Hag</text>"#);
+        let source = with_content(r#"width="90" height="40""#, &text);
+        draw(&source, at_resolution(1.0)).await.unwrap().pixels
+    };
+    let expected = draw_text(r#"font-size="16""#).await;
+    assert!(expected != draw_text(r#"font-size="15""#).await);
+    assert!(draw_text("").await == expected);
 }
 
 struct Backend;
@@ -823,6 +872,35 @@ mod desktop {
         assert!(draw(&source, at_resolution(1.0)).await.is_err());
     }
 
+    /// The parser would allow all of them and need more memory than there is.
+    #[pollster::test]
+    async fn entities_that_grow_too_much_are_errors() {
+        const SQUARE: &str = r#"<path d="M0 0H40V40H0z"/>"#;
+        // An entity in an entity, and how often each one is used
+        for (length, inner, outer, is_allowed) in [
+            (100, 100, 90, true),
+            (100, 100, 110, false),
+            (10_000, 1, 90, true),
+            (10_000, 1, 110, false),
+            // More than a megabyte, but not much more than the file has itself
+            (300_000, 1, 4, true),
+            (300_000, 1, 6, false),
+        ] {
+            let source = format!(
+                r#"<!DOCTYPE svg [<!ENTITY a "{}"><!ENTITY b '{}'>]>"#,
+                " ".repeat(length),
+                "&a;".repeat(inner)
+            ) + &picture(&(SQUARE.to_owned() + &"&b;".repeat(outer)));
+            match draw(&source, at_resolution(1.0)).await {
+                Ok(image) => assert!(is_allowed && !is_empty(&image), "{length}"),
+                Err(error) => {
+                    assert!(!is_allowed, "{length}: {error}");
+                    assert!(error.to_string().contains("entities"), "{error}");
+                }
+            }
+        }
+    }
+
     /// They are drawn into an image first, which would need more memory than there is.
     #[pollster::test]
     async fn too_large_patterns_are_errors() {
@@ -942,6 +1020,29 @@ mod desktop {
         ] {
             let image = draw_picture(&shape).await.unwrap();
             assert_eq!(pixel(&image, (20, 20))[3], 255, "{shape}");
+        }
+    }
+
+    /// Chrome uses others if the system has another language.
+    #[cfg(target_os = "macos")]
+    #[pollster::test]
+    async fn generic_fonts_are_those_of_chrome_in_english() {
+        let draw_text = async |family: &str| {
+            let text = format!(r#"<text y="20" font-size="20" {family}>Ha</text>"#);
+            draw_picture(&text).await.unwrap().pixels
+        };
+        for (generic, name) in [
+            ("serif", "Times"),
+            ("sans-serif", "Helvetica"),
+            ("cursive", "Apple Chancery"),
+            ("fantasy", "Papyrus"),
+            ("monospace", "Menlo"),
+        ] {
+            let generic = draw_text(&format!(r#"font-family="{generic}""#)).await;
+            let named = draw_text(&format!(r#"font-family="{name}""#)).await;
+            let default = draw_text("").await;
+            assert!(generic == named, "{name}");
+            assert_eq!(generic == default, name == "Times", "{name}");
         }
     }
 

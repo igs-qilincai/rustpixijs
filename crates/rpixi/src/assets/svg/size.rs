@@ -33,14 +33,14 @@ impl<'a> Layout<'a> {
         );
         let is_stretched = root
             .get("preserveAspectRatio")
-            .is_some_and(|value| value.trim() == "none");
+            .is_some_and(|value| value.split_whitespace().next() == Some("none"));
         let view_box = root.get("viewBox").and_then(view_box_size);
         let ratio = view_box
             .map(|(width, height)| (width / height) as f32)
             .filter(|ratio| ratio.is_finite() && *ratio > 0.0);
         let (width, height) = match (fixed.0, fixed.1, ratio) {
             (Some(width), Some(height), _) => (width, height),
-            (_, _, Some(_)) if is_stretched => DEFAULT,
+            _ if is_stretched => DEFAULT,
             (Some(width), None, Some(ratio)) => (width, width / ratio),
             (None, Some(height), Some(ratio)) => (height * ratio, height),
             (None, None, Some(ratio)) if ratio > DEFAULT.0 / DEFAULT.1 => {
