@@ -16,7 +16,7 @@ Nothing in `reference` may be committed, and neither may pictures of the demos: 
 
 ```sh
 node tests/demos/run.mjs check                          # does the list match upstream?
-node tests/demos/run.mjs pixi                           # draw everything with PixiJS, twice (10 minutes)
+node tests/demos/run.mjs pixi                           # draw everything with PixiJS, twice (12 minutes)
 node tests/demos/run.mjs pixi --demo events_click --cell p_gl
 node tests/demos/run.mjs pixi --copies 4                # do the demos also run enlarged?
 node tests/demos/run.mjs patches                        # why do pictures of WebGPU need patches and corrections?

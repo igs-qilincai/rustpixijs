@@ -257,6 +257,8 @@ export function impostors(shot) {
     const filled = new Uint8ClampedArray(pixels.length);
     for (let i = 0; i < filled.length; i++) filled[i] = background[i % 4];
     const found = [['an empty picture', { ...shot, pixels: filled, plain: plain && filled }]];
+    // Pictures of a whole page end here. Their texts are not known.
+    if (!plain) return found;
     const areas = texts.map(({ bounds }) => [...pixelsOf(bounds, { width, height })]);
     if (texts.some(({ bounds }) => inkOf(shot, bounds).amount > 0)) {
         found.push(['the picture without its texts', { ...shot, pixels: plain }]);

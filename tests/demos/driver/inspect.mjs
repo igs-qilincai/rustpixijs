@@ -82,6 +82,7 @@ function inspectShots(demo, shots, alternatives = []) {
 /**
  * Checks the range that R-GL is compared with, since a large difference between the backends could hide mistakes.
  *
+ * @param onWebGl - the shots of a run without errors, as `onWebGpu`
  * @returns `problems`, and in `notes` where the backends themselves differ by more than rpixi may
  */
 export function inspectPair(demo, onWebGl, onWebGpu) {

@@ -156,6 +156,8 @@ test('pictures with known mistakes do not pass', () => {
         'a picture without what is behind the texts',
     ]);
     for (const [what, picture] of wrong) assert.notEqual(failuresOf(shot, picture), '', what);
+    const page = { ...draw([BOX]), plain: undefined };
+    assert.deepEqual(impostors(page).map(([what]) => what), ['an empty picture']);
 });
 
 test('a canvas may only be empty without its texts if that of PixiJS is', () => {

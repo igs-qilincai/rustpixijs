@@ -116,7 +116,8 @@ async function finishDemo(manifest, cells, { copies, counts }) {
         });
     }
     const [gpu, gl] = ['p_gpu', 'p_gl'].map((name) => cells.find(({ cell }) => cell === name));
-    if (copies === 1 && gpu && gl) {
+    const isComplete = (cell) => cell?.results[0].errors.length === 0;
+    if (copies === 1 && isComplete(gpu) && isComplete(gl)) {
         const pair = inspectPair(demo, gl.results[0].shots, gpu.results[0].shots);
         gl.problems.push(...pair.problems);
         gl.notes = pair.notes;
