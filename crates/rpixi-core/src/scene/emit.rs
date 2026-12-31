@@ -148,8 +148,6 @@ struct Position {
     relation: u32,
     /// The space of the nodes.
     space: u32,
-    /// The layer that is being drawn.
-    layer: Option<NodeId>,
     /// How many masks are around it.
     masks: u32,
     /// Whether the nodes can also be somewhere else in the same instructions.
@@ -228,7 +226,6 @@ impl<'a> Emitter<'a> {
             let position = Position {
                 relation: 0,
                 space: node.space,
-                layer: None,
                 masks: 0,
                 is_copy: false,
             };
@@ -280,7 +277,7 @@ impl<'a> Emitter<'a> {
             while let Some(&child) = children.get(next) {
                 next += 1;
                 if is_layer {
-                    self.write_layered(writer, id, child, position);
+                    self.write_layered(writer, child, position);
                 } else if let Some(node) = scene.nodes.get(child) {
                     node.index.set(next as u32 - 1);
                     let is_inserted = self.open.last().is_some_and(|open| {
@@ -313,27 +310,18 @@ impl<'a> Emitter<'a> {
         writer: &mut InstructionWriter,
         id: NodeId,
         node: &Node,
-        mut position: Position,
+        position: Position,
     ) {
         if node
             .flags
             .intersects(Flags::IS_MASK | Flags::LAYERED | Flags::OWNER)
         {
-            // Masks are only drawn for the nodes that use them.
-            if node.has(Flags::IS_MASK) {
-                return;
-            }
-            if node.has(Flags::LAYERED) {
-                if node.layer() != position.layer {
-                    return;
-                }
-                // As in PixiJS, it is drawn again if something above it is in the same layer.
-                position.is_copy = true;
-            }
-            if node.has(Flags::OWNER) {
+            // Masks are only drawn for the nodes that use them, and nodes in a layer only there, even if something
+            // above them is in the same layer.
+            if !node.flags.intersects(Flags::IS_MASK | Flags::LAYERED) {
                 self.write_group(writer, id, node, position);
-                return;
             }
+            return;
         }
         if node.has(Flags::ENTERED | Flags::SHOWN) || self.states.is_some() {
             self.begin(writer, id, node, position);
@@ -370,8 +358,6 @@ impl<'a> Emitter<'a> {
         let position = Position {
             relation,
             space: node.space,
-            // The instructions of a render group know nothing about the layers around it.
-            layer: None,
             is_copy: true,
             ..position
         };
@@ -379,24 +365,12 @@ impl<'a> Emitter<'a> {
     }
 
     /// Writes a node that is attached to a layer.
-    fn write_layered(
-        &mut self,
-        writer: &mut InstructionWriter,
-        layer: NodeId,
-        id: NodeId,
-        position: Position,
-    ) {
-        let Some(node) = self.scene.nodes.get(id) else {
-            return;
-        };
-        if node.has(Flags::IS_MASK) {
-            return;
+    fn write_layered(&mut self, writer: &mut InstructionWriter, id: NodeId, position: Position) {
+        if let Some(node) = self.scene.nodes.get(id)
+            && !node.has(Flags::IS_MASK)
+        {
+            self.write_elsewhere(writer, id, node, position);
         }
-        let position = Position {
-            layer: Some(layer),
-            ..position
-        };
-        self.write_elsewhere(writer, id, node, position);
     }
 
     fn write_mask(
@@ -420,7 +394,6 @@ impl<'a> Emitter<'a> {
             return;
         }
         let position = Position {
-            layer: None,
             masks: position.masks + 1,
             is_copy: true,
             ..position

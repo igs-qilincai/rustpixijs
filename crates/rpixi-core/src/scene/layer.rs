@@ -20,6 +20,8 @@ pub type LayerOrder = Rc<dyn Fn(&Scene, NodeId, NodeId) -> Ordering>;
 /// Those nodes still get transform, tint, alpha and visibility from their parents, but not their masks and filters.
 /// They need a parent to be drawn, and removing them from it also takes them out of the layer.
 ///
+/// Each of them is drawn once, even if something above it is in the same layer.
+///
 /// As in PixiJS, only the place of the layer in the scene counts. Its nodes are drawn even if the layer itself is hidden,
 /// but not if something around it is, and it cannot be a render group or be cached.
 #[derive(Default)]

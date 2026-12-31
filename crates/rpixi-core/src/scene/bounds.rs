@@ -342,31 +342,57 @@ impl Scene {
     /// The fast bounds of a node, relative to the space that contains it. `layers` is `None` if they do not count,
     /// otherwise the one in which the node is.
     fn fast_bounds(&self, top: NodeId, layers: Option<Option<NodeId>>) -> Bounds {
+        enum Step {
+            Begin,
+            /// Everything below a node with effects or a render group was added.
+            EndSeparate,
+            /// Everything in a layer or below a node in a layer was added.
+            EndLayered,
+        }
         let mut bounds = Bounds::default();
-        // Those of the nodes around that are separate, which are in their own coordinates.
+        // Those of the nodes around that are collected for themselves, which can be in other coordinates.
         let mut open = Vec::new();
+        // As in PixiJS, a node counts in its layer and also below others in the same layer. Every such level can double
+        // what has to be looked at, so nothing is measured twice.
+        let mut known: HashMap<NodeId, Bounds> = HashMap::new();
         // Without recursion, because containers can be nested very deeply.
-        let mut steps = vec![(top, layers, false)];
-        while let Some((id, layers, is_end)) = steps.pop() {
+        let mut steps = vec![(top, layers, Step::Begin)];
+        while let Some((id, layers, step)) = steps.pop() {
             let Some(node) = self.nodes.get(id) else {
                 continue;
             };
-            if is_end {
-                let own = std::mem::replace(&mut bounds, open.pop().unwrap_or_default());
-                self.add_separate_bounds(id, node, id == top, own, &mut bounds);
-                continue;
+            match step {
+                Step::Begin => {}
+                Step::EndSeparate => {
+                    let own = std::mem::replace(&mut bounds, open.pop().unwrap_or_default());
+                    self.add_separate_bounds(id, node, id == top, own, &mut bounds);
+                    continue;
+                }
+                Step::EndLayered => {
+                    let own = std::mem::replace(&mut bounds, open.pop().unwrap_or_default());
+                    bounds.add_bounds(&own, Some(&Matrix::IDENTITY));
+                    known.insert(id, own);
+                    continue;
+                }
+            }
+            if let Some(layer) = layers {
+                if node.layer().is_some() && node.layer() != layer && !node.is_layer() {
+                    continue;
+                }
+                if node.is_layer() || node.has(Flags::LAYERED) && !node.children.is_empty() {
+                    if let Some(own) = known.get(&id) {
+                        bounds.add_bounds(own, Some(&Matrix::IDENTITY));
+                        continue;
+                    }
+                    open.push(std::mem::take(&mut bounds));
+                    steps.push((id, layers, Step::EndLayered));
+                }
             }
             if let NodeKind::RenderLayer(layer) = &node.kind {
                 if layers.is_some() {
                     let children = layer.children().iter();
-                    steps.extend(children.map(|child| (*child, Some(Some(id)), false)));
+                    steps.extend(children.map(|child| (*child, Some(Some(id)), Step::Begin)));
                 }
-                continue;
-            }
-            if let Some(layer) = layers
-                && node.layer().is_some()
-                && node.layer() != layer
-            {
                 continue;
             }
             let is_known = node.has(Flags::ENTERED | Flags::SHOWN) || node.has(Flags::OWNER);
@@ -375,7 +401,7 @@ impl Scene {
             }
             if node.flags.intersects(Flags::EFFECTS | Flags::OWNER) {
                 open.push(std::mem::take(&mut bounds));
-                steps.push((id, layers, true));
+                steps.push((id, layers, Step::EndSeparate));
             }
             let area = node.extras.as_ref().and_then(|extras| extras.bounds_area);
             if let Some(area) = area {
@@ -389,7 +415,7 @@ impl Scene {
                 }
             }
             let children = node.children.entries().iter();
-            steps.extend(children.map(|child| (*child, layers, false)));
+            steps.extend(children.map(|child| (*child, layers, Step::Begin)));
         }
         bounds
     }

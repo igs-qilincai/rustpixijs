@@ -578,16 +578,6 @@ fn portals(world: &mut World, seed: u64, has_groups: bool) -> (NodeId, Vec<NodeI
         let [layer, node] = [(); 2].map(|()| random.pick(&nodes[1..]));
         _ = world.attach_to_layer(layer, node);
     }
-    for &node in &nodes {
-        // As in PixiJS, it is drawn twice if something above it is in the same layer, but not through a render group.
-        let mut above = world.parent(node);
-        while let Some(other) = above {
-            if world.layer_of(node).is_some() && world.layer_of(other) == world.layer_of(node) {
-                world.detach_from_layer(node).unwrap();
-            }
-            above = world.parent(other);
-        }
-    }
     for _ in 0..2 {
         let options = CacheOptions::default();
         world

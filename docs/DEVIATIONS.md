@@ -188,9 +188,11 @@ Every deviation is listed here and confirmed in review.
 
 ## Tint and alpha from a former parent
 
-- **Upstream:** if a render group ends, or a node leaves its parent and is the root of a frame, what was drawn there
-  keeps the tint and the alpha that it had before, until something sets them again (`updateColorBlendVisibility` in
-  `src/scene/container/utils/updateRenderGroupTransforms.ts` only looks at nodes that are marked).
+- **Upstream:** if a render group ends, what was drawn in it keeps the tint and the alpha that it had there, until
+  something sets them again (`updateColorBlendVisibility` in
+  `src/scene/container/utils/updateRenderGroupTransforms.ts` only looks at nodes that are marked). So does a node that
+  leaves its parent and is the root of a frame, but only if it is a view, such as a sprite. What is below a container is
+  right.
 - **rpixi:** every frame has the present values.
 - **Example:** a container with the alpha 0.5 is a render group and contains a sprite. After `disableRenderGroup()`,
   the sprite still has the alpha 0.5. Upstream draws it with 1.
@@ -208,11 +210,26 @@ Every deviation is listed here and confirmed in review.
 
 - **Upstream:** a layer that is used as a mask or is attached to another layer also draws its nodes at its own place.
   The mask or the other layer draws them even if something around the layer is hidden (`collectRenderables` in
-  `src/scene/layers/RenderLayer.ts` checks neither).
+  `src/scene/layers/RenderLayer.ts` checks neither). Of what is in the same batch twice, such as a sprite, only the
+  second can be seen, because `src/rendering/batcher/shared/Batcher.ts` remembers one place for each element. Render
+  groups, meshes and large graphics are not batched, and masks, filters and everything that is not batched end a batch.
 - **rpixi:** draws them only in the mask or in the other layer, and not if something around the layer is hidden, as for
   any other node.
-- **Example:** a sprite with the alpha 0.5 in a layer that is attached to another one looks as it does without layers.
-  Upstream draws it twice.
+- **Example:** a render group with the alpha 0.5 in a layer that is attached to another one looks as it does without
+  layers. Upstream draws it twice, which hides 75 % of what is behind it.
+- **Ported test:** none covers this, and no scene and no example of PixiJS uses layers in this way. The tests in
+  `crates/rpixi-core/tests/scene/layers.rs` do.
+
+## Nodes in the same layer as something above them
+
+- **Upstream:** a layer draws such a node once for itself and once with the node above it (`collectRenderables` in
+  `src/scene/container/container-mixins/collectRenderablesMixin.ts`). Of what is in the same batch twice, only the second
+  can be seen, as in the section before. If the node contains another layer, that one is drawn twice as well, so that
+  every level doubles the work.
+- **rpixi:** draws each node once, at its own position in the layer.
+- **Example:** a render group with the alpha 0.5 is in the layer of its parent, attached after it, and looks as it does
+  without layers. Upstream draws it twice, which hides 75 % of what is behind it. If a child was attached before its
+  parent, the parent covers the child. Upstream also draws the child on top of the parent, whether it is batched or not.
 - **Ported test:** none covers this, and no scene and no example of PixiJS uses layers in this way. The tests in
   `crates/rpixi-core/tests/scene/layers.rs` do.
 

@@ -396,15 +396,126 @@ fn a_hidden_layer_draws_its_nodes() {
 #[test]
 fn a_layer_in_a_layer_draws_its_nodes_once() {
     let mut world = World::new();
-    let root = world.container();
+    let [root, holder] = world.containers();
     let [node, other] = world.squares();
     let [inner, outer] = [(); 2].map(|()| world.create(RenderLayer::new()));
-    world.add(root, [node, inner, other, outer]);
+    world.add(root, [node, holder, other, outer]);
+    world.add(holder, [inner]);
     world.attach_to_layer(inner, node).unwrap();
     world.attach_to_layer(outer, inner).unwrap();
     world.set_visible(inner, false).unwrap();
     world.frame(root);
     assert_eq!(drawn(&world, root), [other, node]);
+    // For these bounds, it is at both places, as in PixiJS.
+    for around in [holder, outer] {
+        let bounds = world.fast_global_bounds(around, true).unwrap();
+        assert!(!bounds.is_empty());
+    }
+}
+
+/// PixiJS draws the child a second time with its parent.
+#[test]
+fn a_child_in_the_layer_of_its_parent_is_drawn_once() {
+    for is_first in [false, true] {
+        for has_group in [false, true] {
+            let mut world = World::new();
+            let [root, between] = world.containers();
+            let [parent, child, other] = world.squares();
+            let layer = world.create(RenderLayer::new());
+            world.add(root, [parent, layer, other]);
+            world.add(parent, [between]);
+            world.add(between, [child]);
+            world.set_render_group(child, has_group).unwrap();
+            let mut expected = [parent, child];
+            if is_first {
+                expected.reverse();
+            }
+            for node in expected {
+                world.attach_to_layer(layer, node).unwrap();
+            }
+            world.frame(root);
+            let order = |world: &mut World| -> Vec<_> {
+                let order = world.record().order();
+                order.into_iter().map(|(node, _)| node).collect()
+            };
+            assert_eq!(order(&mut world), [expected[0], expected[1], other]);
+
+            world.detach_from_layer(child).unwrap();
+            world.frame(root);
+            assert_eq!(order(&mut world), [parent, child, other]);
+        }
+    }
+}
+
+/// Layers in layers, with a square and its parent in each of them. Returns the root and the squares.
+fn nested(world: &mut World, levels: usize) -> (NodeId, Vec<NodeId>) {
+    let root = world.container();
+    let mut around = root;
+    let squares = (0..levels).map(|_| {
+        let parent = world.container();
+        let square = world.square();
+        let layer = world.create(RenderLayer::new());
+        world.add(around, [parent, layer]);
+        world.add(parent, [square]);
+        world.move_to(square, 1.0, 0.0);
+        for node in [parent, square] {
+            world.attach_to_layer(layer, node).unwrap();
+        }
+        around = square;
+        square
+    });
+    let squares = squares.collect();
+    (root, squares)
+}
+
+/// In PixiJS, every level doubles what is drawn and measured.
+#[test]
+fn layers_in_layers_do_not_multiply_their_nodes() {
+    let mut world = World::new();
+    let (root, squares) = nested(&mut world, 18);
+    world.frame(root);
+    assert_eq!(world.count_nodes(root), squares.len());
+    assert_eq!(drawn(&world, root), squares);
+
+    // This would take forever.
+    let mut world = World::new();
+    let (root, squares) = nested(&mut world, 64);
+    world.frame(root);
+    assert_eq!(drawn(&world, root), squares);
+    for node in [root, squares[0]] {
+        let bounds = world.fast_global_bounds(node, true).unwrap();
+        assert_eq!(bounds, world.global_bounds(node).unwrap());
+        assert!(bounds.width() > 64.0);
+    }
+}
+
+/// As in PixiJS, both places of the child count, and the one in the layer is relative to the render group.
+#[test]
+fn fast_bounds_count_a_child_with_its_parent_and_in_their_layer() {
+    let mut world = World::new();
+    let root = world.container();
+    let parent = world.container();
+    let group = world.group();
+    let holder = world.container();
+    let square = world.square();
+    let layer = world.create(RenderLayer::new());
+    world.add(root, [parent, layer]);
+    world.add(parent, [group]);
+    world.add(group, [holder]);
+    world.add(holder, [square]);
+    world.move_to(group, 100.0, 0.0);
+    let bounds = |world: &World, node| {
+        let bounds = world.fast_global_bounds(node, true).unwrap();
+        (bounds.min_x, bounds.max_x)
+    };
+    world.attach_to_layer(layer, holder).unwrap();
+    world.frame(root);
+    let (start, end) = bounds(&world, layer);
+    world.attach_to_layer(layer, parent).unwrap();
+    world.frame(root);
+    for node in [root, layer] {
+        assert_eq!(bounds(&world, node), (start, end + 100.0));
+    }
 }
 
 /// Its nodes are only drawn as a part of the mask.
