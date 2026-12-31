@@ -3,6 +3,9 @@
 //! wgpu neither reports the loss of a context nor survives being opened on a lost one: glow 0.18.0 then panics, and in a
 //! browser the `Promise` around it never settles. A canvas also keeps its context for good, so a renderer that was
 //! destroyed must not take the context away from its successor.
+//!
+//! Versions of wgpu with <https://github.com/gfx-rs/wgpu/pull/11230> return an error instead of the panic. The rest is
+//! still needed then: noticing a loss, restoring the context and knowing its owner.
 
 use std::sync::Arc;
 
