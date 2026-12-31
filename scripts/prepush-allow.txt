@@ -1,0 +1,2 @@
+# Files over 1 MB that may be published, one per line: <blob id> <file and reason>
+# The entry covers that exact content. Get the id with: git rev-parse <ref>:<path>

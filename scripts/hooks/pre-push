@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Allows only fast-forward pushes of main, and only when its whole history passes prepush-check.sh.
+# git passes the remote's name and URL as arguments and one line per ref on stdin.
+set -euo pipefail
+export GIT_NO_REPLACE_OBJECTS=1
+check="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/prepush-check.sh"
+
+reject() {
+    echo "pre-push: $1" >&2
+    exit 1
+}
+
+while read -r local_ref local_id remote_ref remote_id; do
+    [[ $remote_ref == refs/heads/main ]] || reject "only main may be pushed"
+    [[ $local_id =~ [1-9a-f] ]] || reject "main must not be deleted"
+    [[ $local_ref == refs/heads/main ]] || reject "main may only be updated from the local main branch"
+    published=
+    if [[ $remote_id =~ [1-9a-f] ]]; then
+        git merge-base --is-ancestor "$remote_id" "$local_id" || reject "not a fast-forward of the remote main"
+        published=$remote_id
+    fi
+    PREPUSH_REMOTE_URL=$2 "$check" "$local_id" ${published:+"$published"} </dev/null || reject "push refused"
+done
