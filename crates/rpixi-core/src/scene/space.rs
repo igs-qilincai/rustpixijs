@@ -360,6 +360,10 @@ impl Scene {
         }
         if std::mem::take(&mut space.fresh) {
             let is_loose = space.group.is_none();
+            if space.inlined {
+                // Changes were not passed on in the meantime.
+                self.appearance_of_portal_changed(owner);
+            }
             if !is_loose && let Some(node) = self.nodes.get_mut(owner) {
                 node.flags.insert(Flags::ENTERED | Flags::SHOWN);
                 if node.has(Flags::VIEW) {

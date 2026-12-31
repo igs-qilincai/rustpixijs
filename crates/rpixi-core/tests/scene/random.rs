@@ -212,7 +212,7 @@ impl Run {
         let other = random.pick(nodes);
         let count = world.children(node).len();
         let place = random.below(count + 1);
-        let action = random.below(35);
+        let action = random.below(36);
         let result = match action {
             0..3 => return self.create(),
             3 => {
@@ -343,6 +343,41 @@ impl Run {
                     .set_interactive_children(node, !random.one_in(4))
                     .unwrap();
                 String::new()
+            }
+            35 => {
+                // Something around a mask or a node in a layer gets another place, and what it draws changes at once.
+                let masks = nodes
+                    .iter()
+                    .filter_map(|node| Some(world.mask(*node)?.node));
+                let layered = nodes.iter().filter(|node| world.layer_of(**node).is_some());
+                let portals: Vec<_> = masks.chain(layered.copied()).collect();
+                let Some(portal) = (!portals.is_empty()).then(|| random.pick(&portals)) else {
+                    return;
+                };
+                let Some(moved) = world.parent(portal) else {
+                    return;
+                };
+                let Some(parent) = world.parent(moved) else {
+                    return;
+                };
+                world.detach(moved).unwrap();
+                let parent = random.pick(&[parent, parent, other]);
+                let result = world.add_child(parent, moved);
+                let mut below = vec![portal];
+                let mut next = 0;
+                while let Some(&node) = below.get(next) {
+                    below.extend(world.children(node));
+                    next += 1;
+                }
+                let at = random.pick(&below);
+                let (is_visible, is_group) = (world.visible(at), world.render_group(at).is_some());
+                match random.below(4) {
+                    0 if at != portal => world.detach(at).unwrap(),
+                    1 => world.set_visible(at, !is_visible).unwrap(),
+                    2 => _ = world.set_render_group(at, !is_group),
+                    _ => _ = world.add_child(at, node),
+                }
+                format!("{moved:?} in {parent:?}: {result:?}, then {at:?}")
             }
             _ => return,
         };

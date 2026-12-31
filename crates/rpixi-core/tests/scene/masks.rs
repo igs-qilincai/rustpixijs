@@ -825,3 +825,120 @@ fn a_mask_changes_while_it_gets_another_parent() {
         }
     }
 }
+
+/// The same for masks and nodes in layers that are render groups and drawn in several places.
+#[test]
+fn a_shared_mask_changes_while_it_gets_another_parent() {
+    for has_group in [false, true] {
+        let mut world = World::new();
+        let [root, around, holder, mask, group, inner, outer] = world.containers();
+        let texture = world.texture(8, 8);
+        let [old, new, first, second] =
+            [(); 4].map(|()| world.create(Sprite::new(texture.clone())));
+        world.set_render_group(group, true).unwrap();
+        world
+            .set_cache(inner, Some(CacheOptions::default()))
+            .unwrap();
+        world.set_render_group(mask, has_group).unwrap();
+        world.move_to(inner, 50.0, 0.0);
+        world.add(root, [around, outer]);
+        world.add(outer, [group, inner]);
+        world.add(around, [holder]);
+        world.add(holder, [mask]);
+        world.add(mask, [old]);
+        world.add(group, [first]);
+        world.add(inner, [second]);
+        for user in [first, second] {
+            world
+                .set_mask(
+                    user,
+                    Some(Mask {
+                        method: Some(MaskMethod::Stencil),
+                        ..Mask::new(mask)
+                    }),
+                )
+                .unwrap();
+        }
+        world.frame(root);
+        let count = |world: &mut World, node| {
+            world
+                .record()
+                .elements()
+                .filter(|element| element.node == node)
+                .count()
+        };
+        assert_eq!(count(&mut world, old), 2, "group: {has_group}");
+
+        world.detach(holder).unwrap();
+        world.add(around, [holder]);
+        world.detach(old).unwrap();
+        world.add(mask, [new]);
+        world.frame(root);
+        assert_eq!(
+            [old, new].map(|node| count(&mut world, node)),
+            [0, 2],
+            "group: {has_group}"
+        );
+    }
+}
+
+/// A mask without a parent is where its user is, but a part of it can have a user somewhere else.
+#[test]
+fn masks_within_masks_are_where_their_users_are() {
+    for case in 0..8 {
+        let [is_split, tree_is_group, shape_is_group] = [1, 2, 4].map(|bit| case & bit != 0);
+        let mut world = World::new();
+        let [root, near, far, tree, part] = world.containers();
+        let [first, second, inner, shape] = world.squares();
+        world.add(root, [near, far]);
+        world.add(near, [first]);
+        world.add(far, [second]);
+        world.add(tree, [part]);
+        world.add(part, [inner]);
+        if is_split {
+            world.set_mask(first, Some(Mask::new(tree))).unwrap();
+            world.set_mask(second, Some(Mask::new(part))).unwrap();
+        } else {
+            world.set_mask(second, Some(Mask::new(tree))).unwrap();
+        }
+        world.set_mask(inner, Some(Mask::new(shape))).unwrap();
+        for (node, is_group) in [
+            (near, true),
+            (far, true),
+            (tree, tree_is_group),
+            (shape, shape_is_group),
+        ] {
+            world.set_render_group(node, is_group).unwrap();
+        }
+        for x in [50.0, 70.0] {
+            world.move_to(far, x, 0.0);
+            world.frame(root);
+            let recording = world.record();
+            for node in [second, inner, shape] {
+                let element = recording.elements().find(|element| element.node == node);
+                assert_eq!(element.unwrap().positions[0][0], x, "case {case}");
+            }
+        }
+    }
+}
+
+/// Nothing else changes for the render group that uses the mask.
+#[test]
+fn a_mask_is_at_its_place_after_something_around_it_became_a_render_group() {
+    let mut world = World::new();
+    let [root, holder, group] = world.containers();
+    let [user, mask] = world.squares();
+    world.set_render_group(group, true).unwrap();
+    world.add(root, [holder, group]);
+    world.add(holder, [mask]);
+    world.add(group, [user]);
+    world.move_to(holder, 30.0, 0.0);
+    world.set_mask(user, Some(Mask::new(mask))).unwrap();
+    for is_group in [false, true, false] {
+        world.set_render_group(holder, is_group).unwrap();
+        world.frame(root);
+        let recording = world.record();
+        let element = recording.elements().find(|element| element.node == mask);
+        assert_eq!(element.unwrap().positions[0][0], 30.0, "group: {is_group}");
+    }
+}

@@ -196,6 +196,9 @@ impl Scene {
 
     /// Where a mask or a node in a layer is drawn.
     fn portal_place(&self, portal: NodeId, places: &mut Places) -> Drawn {
+        if let Some(place) = places.portals.get(&portal) {
+            return *place;
+        }
         // Without recursion, because layers can be nested very deeply.
         let mut waiting = vec![portal];
         while let Some(&id) = waiting.last() {
@@ -242,12 +245,17 @@ impl Scene {
         let (mut inner, mut next) = (user, around);
         while self.chain(inner).1 != top {
             let Some(outer) = next else {
-                let around = if self.has_group(user) {
-                    Some(user)
-                } else {
-                    around
+                if !self.has_group(user) {
+                    return content;
+                }
+                // Only a part of the tree of the user may be drawn here, and the rest somewhere else.
+                return match self.find_place(user, places).1 {
+                    Drawn::Once { around: other, .. } if other == around => Drawn::Once {
+                        surface,
+                        around: Some(user),
+                    },
+                    _ => Drawn::Often,
                 };
-                return Drawn::Once { surface, around };
             };
             inner = outer;
             next = match self.find_place(outer, places).1 {
