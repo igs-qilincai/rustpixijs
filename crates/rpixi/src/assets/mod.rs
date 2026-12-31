@@ -523,8 +523,15 @@ impl Assets {
         pollster::block_on(self.complete(stores, future))
     }
 
-    /// Runs a function whenever [`Assets::update`] has something to do, for applications that do not draw
-    /// all the time. It may run on any thread.
+    /// The same as [`Assets::on_ready`] for the application, so that nobody can take its place.
+    pub(crate) fn wake_app(&self, callback: impl Fn() + Send + Sync + 'static) {
+        let queue = &self.shared().tasks.queue;
+        queue.set_app(std::sync::Arc::new(callback));
+    }
+
+    /// Runs a function whenever [`Assets::update`] has something to do, for programs that call it themselves but do not
+    /// draw all the time. It may run on any thread, and replaces the one before. An [`App`](crate::app::App) does not
+    /// need it.
     pub fn on_ready(&self, callback: impl Fn() + Send + Sync + 'static) {
         self.shared()
             .tasks

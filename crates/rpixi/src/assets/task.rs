@@ -143,6 +143,8 @@ struct Listeners {
     pump: Option<Waker>,
     /// Whoever waits in [`Assets::complete`](super::Assets::complete).
     driver: Option<Waker>,
+    /// The [`App`](crate::app::App) that the assets belong to.
+    app: Option<Callback>,
     callback: Option<Callback>,
 }
 
@@ -165,18 +167,17 @@ impl Queue {
         if self.has_work.swap(true, Ordering::AcqRel) {
             return;
         }
-        let (pump, driver, callback) = {
+        let (wakers, callbacks) = {
             let listeners = lock(&self.listeners);
             (
-                listeners.pump.clone(),
-                listeners.driver.clone(),
-                listeners.callback.clone(),
+                [listeners.pump.clone(), listeners.driver.clone()],
+                [listeners.app.clone(), listeners.callback.clone()],
             )
         };
-        for waker in [pump, driver].into_iter().flatten() {
+        for waker in wakers.into_iter().flatten() {
             waker.wake();
         }
-        if let Some(callback) = callback {
+        for callback in callbacks.into_iter().flatten() {
             callback();
         }
     }
@@ -192,6 +193,10 @@ impl Queue {
 
     pub fn set_driver(&self, waker: Option<&Waker>) {
         lock(&self.listeners).driver = waker.cloned();
+    }
+
+    pub fn set_app(&self, callback: Callback) {
+        lock(&self.listeners).app = Some(callback);
     }
 
     pub fn set_callback(&self, callback: Callback) {

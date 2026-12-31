@@ -117,7 +117,7 @@ impl App {
         let stage = scene.create(NodeKind::Container);
         let tasks = Tasks::default();
         let work = Arc::clone(tasks.work());
-        assets.on_ready(move || work.notify());
+        assets.wake_app(move || work.notify());
         let mut app = Self {
             scene,
             services: Services {

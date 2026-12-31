@@ -214,6 +214,23 @@ async fn assets_arrive_without_frames() {
     assert_eq!(stand.frames.get(), 1);
 }
 
+#[async_test]
+async fn the_callback_of_assets_is_not_that_of_the_application() {
+    let mut stand = Stand::new();
+    let log = Log::default();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    stand.app.with(|cx| {
+        cx.app.assets.on_ready(move || sender.send(()).unwrap());
+        let texture = cx.app.assets.load::<Texture>(IMAGE);
+        let log = log.clone();
+        cx.spawn(texture, move |_, texture| log.add(texture.is_ok()));
+    });
+    // Would wait for ever if nothing woke the application.
+    stand.app.settled().await;
+    assert_eq!(log.take(), [true]);
+    assert!(receiver.try_recv().is_ok());
+}
+
 #[cfg(feature = "text")]
 #[async_test]
 async fn fonts_have_a_place() {
