@@ -43,3 +43,5 @@ d3b4fa420f09aebee056cf8d56695b504fc3e32d crates/rpixi/tests/fixtures/swatch.webp
 
 4a42ad3798da50579b73e541e67d7af67fb6e770 crates/rpixi/examples/window.rs: data URI with an SVG of our own, an orange square
 be283256bba4cb2863c82c79bc1ce1db96a389f8 crates/rpixi/tests/app/tasks.rs: data URI with an SVG of our own, empty
+
+c2c1fd17915935baacbe072fab658a1769875adb tests/visual/scenes/m1/baselines/m1-round-pixels.png: drawn by rpixi from colors in our own scene
