@@ -8,7 +8,8 @@ newest version at that time. There is no official Rust runtime.
 
 **`rpixi-spine` uses `spine2d` =0.7.1.**
 
-- It is the only one that stayed within 0.05 units of the official C++ runtime in every scenario that could be played.
+- It is the only one that matches the official C++ runtime. Of 1,091 scenarios, 1 is off by 0.055 units, just over the
+  limit of 0.05. The others stay within it and agree on colors, texture coordinates and everything structural.
 - It is the only one that both survived 135,000 corrupted inputs without a panic, hang or crash and covers every feature
   on the list.
 - It reports the slot of every mesh and supports y-down output, including physics.
@@ -16,7 +17,8 @@ newest version at that time. There is no official Rust runtime.
 Known problems, none of which rules it out:
 
 - Its JSON loader rejects animations with a `drawOrderFolder` timeline, which both official loaders accept. No official
-  example uses one. Whether its `.skel` loader handles them was not measured.
+  example uses one. Its `.skel` loader handles them, see [Loading](#loading).
+- For `.skel` files from before Spine 4.0 it reports invalid UTF-8 instead of the version. `rpixi-spine` recognizes them.
 - It accepts any version that starts with `4.3`, such as `4.30.0`. `rpixi-spine` checks the version itself.
 - Its license statement does not match what its code looks like, see [below](#licenses-and-origin).
 - It is one year old and is mostly the work of one person.
@@ -37,18 +39,20 @@ The reference is the official TypeScript runtime, `@esotericsoftware/spine-core`
 - Every animation on its own, plus mixing, queues with delays and empty animations, additive layers, single and combined
   skins, y-down output, gravity, wind and a moving skeleton.
 
-A scenario fails when a position is off by more than 0.05 units, a color by more than 1/255, a texture coordinate by more
-than a tenth of a texel, or when anything structural differs: active bones, draw order, attachments, drawn slots, texture
-page, blend mode or events.
+A scenario counts as a wrong pose or mesh when the position of a bone, vertex or bounding box is off by more than
+0.05 units, or when anything structural differs: active bones, draw order, attachments, drawn slots, texture page, blend
+mode or whether there is a dark color. Counted separately are scenarios with a slot color off by more than 1/255, with a
+texture coordinate off by more than a tenth of a texel, and with other events.
 
 The TypeScript runtime computes in f64 and the candidates in f32, so the official C++ runtime, spine-cpp of the same
-commit, replayed all scenarios as a second reference. It covers bones, draw order, sequence frames and slot colors. The two
-official runtimes agree on positions and colors in all scenarios, but pick different sequence frames in 26 frames of
-`diamond-pro`.
+commit, replayed all scenarios as a second reference. It covers everything except attachment names and events. The two
+official runtimes themselves differ in 5 scenarios: by up to 246 units in 2 of `diamond-pro`, and by up to 0.056 units in 3
+of `raptor-pro`. They also pick different sequence frames in 26 frames of `diamond-pro`, which gives 5 scenarios other
+texture coordinates.
 
 Time advances by 65/4096 s per step. With 1/64 s or 1/60 s, steps land exactly on keys and physics steps, where f64 and f32
-round to different sides: the two official runtimes then differ in 95 and 177 scenarios. The comparison with spine-cpp is
-unaffected and was repeated with both.
+round to different sides: the two official runtimes then differ in 98 and 204 scenarios. The comparison with spine-cpp
+hardly changes and was repeated with both.
 
 Two differences are not counted as errors. Quads may start at another corner, and clipped meshes may be split into other
 triangles; those are compared by area and centroid.
@@ -66,7 +70,8 @@ also played. Each case ran in a child process with a limit of 10 s and 1 GiB.
 |---|---|---|---|
 | `.skel`, 43 examples | all load | all load | all load |
 | `.json`, 43 examples and 5 hand-written | 47 of 48, fails on `drawOrderFolder` | all load | all load |
-| 3.8, 4.2 and 4.4 as `.skel` | error naming the version | error naming the version | error naming the version |
+| 4.0, 4.1, 4.2 and 4.4 as `.skel` | error naming the version | error naming the version | error naming the version |
+| 3.7 and 3.8 as `.skel` | **error about invalid UTF-8** | **error about invalid UTF-8** | error with the version amid unreadable text |
 | 3.8, 4.2 and 4.4 as `.json`, and a real 3.7 export | error naming the version | error naming the version | **accepted** |
 | version 4.30.0 | accepted | accepted | `.skel` error, `.json` accepted |
 | empty version | error | `.skel` error, `.json` accepted | accepted |
@@ -74,19 +79,30 @@ also played. Each case ran in a child process with a limit of 10 s and 1 GiB.
 | other corruption of skeletons, 94,500 cases | no panic, hang or crash | **1,939 panics, 1 hang, 69 aborts** | no panic, hang or crash |
 | corrupted atlas, 13,500 cases | no panic, hang or crash | no panic, hang or crash | no panic, hang or crash |
 
-The versions in this table, except for the 3.7 export, were made by changing the version string of a 4.3 file. The panics
-of spine_runtime come from 40 places, mostly unchecked indices in its loaders and in the vertex computation.
+No real `.skel` of another version was available. Those in the table are 4.3 files with another version string, and for 3.7
+and 3.8 also with the older header, in which the hash is a string instead of 8 bytes. The `.json` files other than the
+3.7 export only have their version string changed.
+
+`rpixi-spine` names the version in all of these cases and asks for a new export. It was also given 1.4 million damaged
+`.skel` files, a third of them with an old header, without a panic.
+
+`drawOrderFolder` as `.skel` was checked separately, not by the scripts here: the hand-written skeleton, encoded by spine2d,
+had the same draw order in spine2d and spine-core in all 200 frames, and the same as the `.json` in spine-core.
+
+The panics of spine_runtime come from 40 places, mostly unchecked indices in its loaders and in the vertex computation.
 
 ### Correctness
 
 | | spine2d 0.7.1 | spine_runtime 0.2.4 | chine 0.2.0 |
 |---|---|---|---|
 | scenarios that could be played | 1,091 | 1,093 | 828 |
-| **against spine-cpp:** wrong poses | **0** | 10 | 209 |
+| **against spine-cpp:** wrong poses or meshes | **1** | 27 | 426 |
 | wrong slot colors | **0** | 16 | 22 |
+| wrong texture coordinates | 0 | 0 | 477 |
 | bone position error: mean, 99.9th percentile, max | 1.0e-5, 3.1e-4, 0.041 | 1.1e-3, 2.0e-2, 7.3 | 4.0, 500, 1350 |
+| vertex position error: mean, 99.9th percentile, max | 1.6e-5, 3.7e-4, 0.055 | 1.3e-3, 8.2e-2, 7.4 | 5.2, 494, 7.9e4 |
 | slot color error: max | 6.6e-7 | 0.89 | 0.88 |
-| wrong poses with steps of 1/64 s and 1/60 s | 0 and 0 | 11 and 11 | 209 and 209 |
+| wrong poses or meshes with steps of 1/64 s and 1/60 s | 0 and 1 | 30 and 29 | 426 and 428 |
 | **against spine-core:** wrong poses or meshes | 4 | 29 | 426 |
 | wrong slot colors | 0 | 16 | 22 |
 | wrong texture coordinates | 5 | 5 | 477 |
@@ -96,12 +112,15 @@ of spine_runtime come from 40 places, mostly unchecked indices in its loaders an
 | clipped area and centroid error: max | 4.6e-4 | 0.23 | 2200 |
 | texture coordinate error: 99.9th percentile, max | 6.0e-8, 0.49 | 6.0e-8, 0.49 | 0.59, 0.97 |
 
+The one scenario in which spine2d misses spine-cpp is an additive layer of `raptor-pro`, by 0.055 units. spine-cpp is just
+as far from spine-core there, while spine2d stays within the limit, which points to rounding and not to a mistake.
+
 spine2d against spine-core, one by one:
 
 - Two scenarios of `diamond-pro` account for the errors of 246 and 173 units. A bone is mixed across exactly 180 degrees
   there, and f32 and f64 rotate it in opposite directions. spine-cpp turns it the same way as spine2d.
-- `raptor-pro` is off by 0.069 and 0.062 units, just over the limit. Its bones match spine-cpp. Vertices were not compared
-  with spine-cpp.
+- `raptor-pro` is off by 0.069 and 0.062 units, just over the limit. In both scenarios spine2d matches spine-cpp, which is
+  itself off by 0.056 and 0.054 units.
 - The five scenarios with other texture coordinates are the sequence frames of `diamond-pro` on which the official runtimes
   disagree. spine2d picks the same frames as spine-cpp.
 
@@ -111,7 +130,7 @@ animations are added or mixed. The causes of its wrong poses and those of chine 
 ### Features
 
 Measured with the scenarios above. A feature works if its scenarios pass, apart from the exceptions listed above. The
-numbers for mixing, layers and queues are wrong poses against spine-cpp.
+numbers for mixing, layers and queues are wrong poses or meshes against spine-cpp.
 
 | | spine2d 0.7.1 | spine_runtime 0.2.4 | chine 0.2.0 |
 |---|---|---|---|
@@ -120,8 +139,8 @@ numbers for mixing, layers and queues are wrong poses against spine-cpp.
 | combined skins | works | works | missing |
 | sequences | works | works | drawn, not always correct |
 | IK, transform, path, physics and slider constraints | works | works | loads, poses not always correct |
-| mixing animations | works | 3 of 125 wrong | 123 of 125 wrong |
-| additive layers | works | 5 of 125 wrong | missing |
+| mixing animations | works | 11 of 125 wrong | 125 of 125 wrong |
+| additive layers | works, 1 of 125 just over the limit | 11 of 125 wrong | missing |
 | queue with delay, empty animation | works | 1 of 125 wrong | missing |
 | keyed events | works | works | 5 scenarios wrong |
 | start, interrupt, end, complete and dispose events | works | works | missing |
@@ -166,8 +185,8 @@ slots, which made a difference in 103 of the 4,499 frames.
 | `unsafe` | forbidden | denied | only in its tests |
 
 The module sizes include the evaluation's own glue code and were measured after `wasm-opt -O3`. The times are single runs on
-an Apple M4 Pro and varied by a factor of two or more with the load of the machine. They only show that no candidate is
-out of line.
+an Apple M4 Pro that was under heavy load from other work, and varied by a factor of two or more. They are no benchmark and
+only show that no candidate is out of line.
 
 ## Licenses and origin
 
@@ -207,7 +226,9 @@ requires a Spine Editor license.
 | animation events | `Spine::drain_events`, `SpineEvent` |
 | error for another version | `SpineError::UnsupportedVersion` |
 
-`hit_test` only knows bounding box attachments. The official Pixi integration falls back to the bounds when there are none.
+Two things differ from the official Pixi integration. Its hit test only looks at the bounds, a rectangle, while `hit_test`
+looks at the polygons of the bounding box attachments. And its bounds are those of the bounding box attachments if any are
+active, while `bounds` always encloses what is drawn.
 
 ## What the `View` trait has to provide
 
@@ -222,11 +243,17 @@ animation of the examples was played at 60 frames per second through the adapter
 
 With clipping, one animation can rebuild most of the time: 90 of 159 frames in `coin-pro`.
 
-1. **`validate` needs `&mut self`** or a cache with interior mutability. Clipping changes vertex and index counts, so finding
-   out whether the structure changed already computes all meshes. `emit` and `update` must be able to reuse them.
-2. **`update` may find that a rebuild is needed.** `SpinePipe.updateRenderable` can run without a preceding validation,
-   validates again and then sets `structureDidChange`. Either `validate` is guaranteed to run before `update` in every frame,
-   or `update` can report that it needs a rebuild.
+To decide first: **whether views must be `Send`**. `Spine` is `Send` and `Sync`, so it can live with either answer, but the
+bound applies to every view an application writes, and on the web those may hold JavaScript objects, which are not `Send`.
+Adding the bound later breaks such views.
+
+Needed for the first version:
+
+1. **`validate` needs `&mut self`.** Clipping changes vertex and index counts, so finding out whether the structure changed
+   already computes all meshes. `emit` and `update` must be able to reuse them.
+2. **Every changed view is validated before it is updated**, in every frame, as a rule callers can rely on.
+   `SpinePipe.updateRenderable` can run without it, validates again and may then ask for a rebuild in the middle of an
+   update. With the rule, `update` never has to report anything.
 3. **One view emits many elements**, each with its own texture, blend mode, color and geometry, and `update` has to address
    each of them again. A key chosen by the view, here the slot index, is enough.
 4. **`update` changes positions, texture coordinates and colors**, and the texture if the current batch already has it or has
@@ -239,19 +266,25 @@ With clipping, one animation can rebuild most of the time: 90 of 159 frames in `
    elements should accept slices rather than own their data.
 8. **A child subtree between two elements.** `emit` names a child node, which is then collected at that place and not again
    with the other children. Slot objects need this.
-9. **The view places such children.** Every frame it sets their transform from the bone, their alpha from the slot and whether
-   they are visible, before world transforms are computed.
-10. **A mask around such a child.** Clipping attachments also clip slot objects. `emit` needs to push and pop a mask given as a
+9. **`bounds` and `contains_point` take `&mut self`.** Computing them needs working memory. The alternative, values cached in
+   every `update`, costs time in every frame even if nobody asks. The view also has to be able to mark its bounds as changed,
+   because animation changes them without any change to the node.
+10. **Access to the concrete type.** Applications call `play` and `drain_events` on the view in the scene, so a `Custom` node
+    needs a typed accessor that also marks the view as changed.
+11. **`onRender` passes the time since the last frame**, because that is where a skeleton is advanced when the application does
+    not do it itself.
+12. **Textures know whether their file is premultiplied**, given per atlas page, so that uploading does not premultiply twice.
+    Pages also ask for separate filters for shrinking and enlarging, mipmaps and repetition per axis.
+
+Can be added later without changing the above:
+
+13. **The view places the children from point 8.** Every frame it sets their transform from the bone, their alpha from the slot
+    and whether they are visible, before world transforms are computed. Until then the application can do so in `onRender`.
+14. **A mask around such a child.** Clipping attachments also clip slot objects. `emit` needs to push and pop a mask given as a
     polygon.
-11. **`bounds` and `contains_point` with `&self` need values cached in `update`.** Computing them needs working memory, that is
-    `&mut self`. The view also has to be able to mark its bounds as changed, because animation changes them without any change
-    to the node.
-12. **Access to the concrete type.** Applications call `play` and `drain_events` on the view in the scene, so a `Custom` node
-    needs a typed accessor that also marks the view as changed. `Spine` is `Send` and `Sync`.
-13. **The node's world transform**, readable before the pose is computed. Physics can follow the movement of the display
+15. **The node's world transform**, readable before the pose is computed. Physics can follow the movement of the display
     object.
-14. **Textures know whether their file is premultiplied**, given per atlas page, so that uploading does not premultiply twice.
-15. **A notification when the node is destroyed** or leaves the scene, to release data kept per view.
+16. **A notification when the node is destroyed** or leaves the scene, to release data kept per view.
 
 ## Running it again
 
