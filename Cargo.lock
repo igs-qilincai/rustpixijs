@@ -2593,10 +2593,13 @@ dependencies = [
  "bytemuck",
  "js-sys",
  "log",
+ "naga",
  "rpixi-core",
  "thiserror 2.0.28",
  "wasm-bindgen",
  "wasm-bindgen-futures",
+ "wasm-bindgen-test",
+ "web-sys",
  "wgpu",
 ]
 

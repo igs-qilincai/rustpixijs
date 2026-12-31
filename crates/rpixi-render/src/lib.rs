@@ -1,16 +1,26 @@
 //! wgpu renderer of rpixi for desktop, WebGPU and WebGL2.
+//!
+//! [`WgpuRenderer`] implements the [`Renderer`](rpixi_core::interface::Renderer) of `rpixi-core`. Meshes, filters and
+//! other special drawing are added through its [`Extensions`](registry::Extensions).
 
 pub mod batch;
-pub mod extract;
-pub mod filter;
+mod buffer;
+mod extract;
+mod filter;
 pub mod gpu;
 pub mod graphics;
+mod hash;
 pub mod mask;
 pub mod registry;
-pub mod render_group;
+mod render_group;
+mod renderer;
 pub mod shader;
 pub mod stats;
+mod target;
 pub mod text;
 pub mod texture;
+#[cfg(target_arch = "wasm32")]
+mod web;
 
+pub use renderer::{GenerateTextureOptions, RendererOptions, WgpuRenderer};
 pub use wgpu;

@@ -1,71 +1,166 @@
-//! WGSL shaders and their resource bindings.
+//! Shaders, and how data gets to them.
+
+mod bindings;
+mod blend;
+mod draw;
+mod geometry;
+mod program;
+mod uniforms;
+mod wgsl;
 
 use std::fmt::Write;
 
-/// WGSL of the batch shader, which picks one of `textures` texture and sampler pairs per vertex.
+pub use blend::Blend;
+pub use draw::{
+    LOCAL_UNIFORMS_WGSL, LocalUniforms, PreparedShader, ShaderCall, ShaderInput, Shaders,
+};
+pub use geometry::{geometry_bounds, vertex_count};
+use rpixi_core::math::Matrix;
+
+/// What all shaders can read in `@group(0) @binding(0)`, laid out like the struct of the same name in PixiJS.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct GlobalUniforms {
+    projection: [[f32; 4]; 3],
+    world_transform: [[f32; 4]; 3],
+    world_color_alpha: [f32; 4],
+    resolution: [f32; 2],
+    padding: [f32; 2],
+}
+
+/// The declaration of [`GlobalUniforms`] in WGSL, bound as `globalUniforms`.
+pub const GLOBAL_UNIFORMS_WGSL: &str = "\
+struct GlobalUniforms {
+    uProjectionMatrix: mat3x3f,
+    uWorldTransformMatrix: mat3x3f,
+    uWorldColorAlpha: vec4f,
+    uResolution: vec2f,
+}
+@group(0) @binding(0) var<uniform> globalUniforms: GlobalUniforms;
+";
+
+const fn columns(matrix: &Matrix) -> [[f32; 4]; 3] {
+    [
+        [matrix.a, matrix.b, 0.0, 0.0],
+        [matrix.c, matrix.d, 0.0, 0.0],
+        [matrix.tx, matrix.ty, 1.0, 0.0],
+    ]
+}
+
+/// Red, green and blue multiplied by alpha, and alpha.
+pub fn premultiplied(tint: [u8; 3], alpha: f32) -> [f32; 4] {
+    let [red, green, blue] = tint.map(|channel| f32::from(channel) / 255.0 * alpha);
+    [red, green, blue, alpha]
+}
+
+impl GlobalUniforms {
+    /// `world_transform` leads from the coordinates of the vertices to those in which `projection` starts. The size
+    /// of the target is in pixels.
+    pub fn new(
+        projection: &Matrix,
+        world_transform: &Matrix,
+        tint: [u8; 3],
+        alpha: f32,
+        (width, height): (u32, u32),
+    ) -> Self {
+        Self {
+            projection: columns(projection),
+            world_transform: columns(world_transform),
+            world_color_alpha: premultiplied(tint, alpha),
+            resolution: [width as f32, height as f32],
+            padding: [0.0; 2],
+        }
+    }
+}
+
+/// WGSL that the shader of a [`BatchMaterial`](rpixi_core::interface::BatchMaterial) starts with. It declares
+/// [`GLOBAL_UNIFORMS_WGSL`], the textures of the batch and these functions:
 ///
-/// The gradients are taken before the switch because WebGPU rejects implicit derivatives in
-/// non-uniform control flow.
-pub(crate) fn batch_shader(textures: usize) -> String {
-    let mut bindings = String::new();
+/// - `sampleTexture(slot: u32, uv: vec2f, dx: vec2f, dy: vec2f) -> vec4f` reads the texture with the number that
+///   [`BatchPlacement::texture_slot`](rpixi_core::interface::BatchPlacement) has. The derivatives of `uv` have to be
+///   taken before any branch.
+/// - `toClipSpace(position: vec2f, roundPixels: bool) -> vec4f` applies the transform of the render group and the
+///   projection.
+///
+/// Colors are multiplied by `globalUniforms.uWorldColorAlpha`, the tint and alpha of the render group. The result has to
+/// be premultiplied.
+pub fn batch_prelude(max_textures: usize) -> String {
+    let mut wgsl = String::from(GLOBAL_UNIFORMS_WGSL);
     let mut cases = String::new();
-    for i in 0..textures {
-        let (texture, sampler) = (i * 2, i * 2 + 1);
-        let label = if i + 1 == textures {
+    for slot in 0..max_textures {
+        let (texture, sampler) = (slot * 2, slot * 2 + 1);
+        let label = if slot + 1 == max_textures {
             "default".to_owned()
         } else {
-            format!("case {i}u")
+            format!("case {slot}u")
         };
         // Writing to a string cannot fail.
         _ = writeln!(
-            bindings,
-            "@group(1) @binding({texture}) var texture{i}: texture_2d<f32>;\n\
-             @group(1) @binding({sampler}) var sampler{i}: sampler;"
+            wgsl,
+            "@group(1) @binding({texture}) var textureSource{slot}: texture_2d<f32>;\n\
+             @group(1) @binding({sampler}) var textureSampler{slot}: sampler;"
         );
         _ = writeln!(
             cases,
-            "        {label}: {{ color = textureSampleGrad(texture{i}, sampler{i}, in.uv, dx, dy); }}"
+            "        {label}: {{ return textureSampleGrad(textureSource{slot}, textureSampler{slot}, uv, dx, dy); }}"
         );
     }
-    format!(
-        "\
-struct Projection {{
-    scale: vec2f,
-    offset: vec2f,
+    _ = write!(
+        wgsl,
+        "
+fn sampleTexture(slot: u32, uv: vec2f, dx: vec2f, dy: vec2f) -> vec4f {{
+    switch slot {{
+{cases}    }}
 }}
-@group(0) @binding(0) var<uniform> projection: Projection;
-{bindings}
-struct VertexOutput {{
+
+fn toClipSpace(position: vec2f, roundPixels: bool) -> vec4f {{
+    let world = globalUniforms.uWorldTransformMatrix * vec3f(position, 1.0);
+    var clip = (globalUniforms.uProjectionMatrix * world).xy;
+    if roundPixels {{
+        let size = globalUniforms.uResolution;
+        clip = floor((clip * 0.5 + 0.5) * size + 0.5) / size * 2.0 - 1.0;
+    }}
+    return vec4f(clip, 0.0, 1.0);
+}}
+"
+    );
+    wgsl
+}
+
+/// The shader of [`MaterialId::DEFAULT`](rpixi_core::interface::MaterialId::DEFAULT).
+pub(crate) fn default_batch_shader(max_textures: usize) -> String {
+    let mut wgsl = batch_prelude(max_textures);
+    wgsl.push_str(
+        "
+struct Varying {
     @builtin(position) position: vec4f,
     @location(0) uv: vec2f,
     @location(1) color: vec4f,
-    @location(2) @interpolate(flat) texture_index: u32,
-}}
+    @location(2) @interpolate(flat) slot: u32,
+}
 
 @vertex
 fn vs_main(
     @location(0) position: vec2f,
     @location(1) uv: vec2f,
     @location(2) color: vec4f,
-    @location(3) flags_and_texture: vec2u,
-) -> VertexOutput {{
-    var out: VertexOutput;
-    out.position = vec4f(position * projection.scale + projection.offset, 0.0, 1.0);
+    @location(3) roundAndSlot: vec2u,
+) -> Varying {
+    var out: Varying;
+    out.position = toClipSpace(position, roundAndSlot.x != 0u);
     out.uv = uv;
-    out.color = vec4f(color.rgb * color.a, color.a);
-    out.texture_index = flags_and_texture.y;
+    out.color = vec4f(color.rgb * color.a, color.a) * globalUniforms.uWorldColorAlpha;
+    out.slot = roundAndSlot.y;
     return out;
-}}
+}
 
 @fragment
-fn fs_main(in: VertexOutput) -> @location(0) vec4f {{
+fn fs_main(in: Varying) -> @location(0) vec4f {
     let dx = dpdx(in.uv);
     let dy = dpdy(in.uv);
-    var color: vec4f;
-    switch in.texture_index {{
-{cases}    }}
-    return color * in.color;
-}}
-"
-    )
+    return sampleTexture(in.slot, in.uv, dx, dy) * in.color;
+}
+",
+    );
+    wgsl
 }

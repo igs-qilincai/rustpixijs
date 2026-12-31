@@ -15,6 +15,10 @@ pub struct RenderStats {
     pub texture_uploads: u32,
     /// Writes to buffers.
     pub buffer_uploads: u32,
+    /// Bytes of all these writes.
+    pub uploaded_bytes: u64,
+    /// Render passes, without those that only copy textures.
+    pub passes: u32,
     pub triangulations: u32,
     pub glyph_rasterizations: u32,
     pub live_textures: u32,

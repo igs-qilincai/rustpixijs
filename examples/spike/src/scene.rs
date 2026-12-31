@@ -2,14 +2,16 @@
 
 use std::f32::consts::PI;
 
-use rpixi_core::color::Color;
+use rpixi_core::interface::testing::FrameBuilder;
+use rpixi_core::interface::{
+    CapturedImage, ElementDesc, ElementKey, GeometryRef, NodeState, SamplerStyle,
+    ScaleMode::{self, Linear, Nearest},
+    TextureDescriptor, WrapMode,
+};
 use rpixi_core::math::{Matrix, Point};
 use rpixi_core::shapes::Rectangle;
-use rpixi_render::batch::{DrawStats, Sprite};
-use rpixi_render::extract::Pixels;
-use rpixi_render::gpu::Gpu;
-use rpixi_render::texture::{Texture, TextureError};
-use rpixi_render::wgpu::FilterMode::{self, Linear, Nearest};
+
+use crate::run::Error;
 
 pub const NAMES: [&str; 4] = ["sprites", "half-pixel", "textures-16", "textures-17"];
 
@@ -17,11 +19,11 @@ pub struct Image {
     width: u32,
     height: u32,
     data: Vec<u8>,
-    filter: FilterMode,
+    filter: ScaleMode,
 }
 
 impl Image {
-    fn new(size: u32, filter: FilterMode, pixel: impl Fn(u32, u32) -> [u8; 4]) -> Self {
+    fn new(size: u32, filter: ScaleMode, pixel: impl Fn(u32, u32) -> [u8; 4]) -> Self {
         Self {
             width: size,
             height: size,
@@ -37,10 +39,11 @@ impl Image {
 pub struct Scene {
     pub width: u32,
     pub height: u32,
-    pub clear: Color,
+    /// Straight red, green, blue and alpha.
+    pub clear: [f32; 4],
     pub images: Vec<Image>,
     pub sprites: Vec<Sprite>,
-    pub draw_calls: usize,
+    pub draw_calls: u32,
 }
 
 impl Scene {
@@ -54,42 +57,81 @@ impl Scene {
         }
     }
 
-    pub fn upload(&self, gpu: &Gpu) -> Result<Vec<Texture>, TextureError> {
-        self.images
-            .iter()
-            .map(|image| {
-                Texture::from_rgba8(gpu, image.width, image.height, &image.data, image.filter)
-            })
-            .collect()
+    /// Everything in a single render group.
+    pub fn frame(&self) -> Result<FrameBuilder, Error> {
+        let mut frame = FrameBuilder::new();
+        let mut textures = Vec::new();
+        for image in &self.images {
+            let descriptor = TextureDescriptor {
+                style: SamplerStyle::new(WrapMode::ClampToEdge, image.filter),
+                ..TextureDescriptor::new(image.width, image.height)
+            };
+            textures.push(frame.textures.create(descriptor, image.data.clone())?);
+        }
+        let nodes: Vec<_> = self.sprites.iter().map(|_| frame.node()).collect();
+        let root = frame.root();
+        let problems = frame.write(root, |writer| {
+            for (sprite, node) in self.sprites.iter().zip(nodes) {
+                writer.begin_node(NodeState {
+                    transform: sprite.transform,
+                    tint: sprite.tint,
+                    alpha: sprite.alpha,
+                    ..node
+                });
+                let [x, y, right, bottom] = sprite.uvs;
+                let geometry = GeometryRef::Quad {
+                    rect: Rectangle::new(0.0, 0.0, sprite.size, sprite.size),
+                    uvs: [[x, y], [right, y], [right, bottom], [x, bottom]],
+                };
+                writer.element(&ElementDesc {
+                    texture: textures.get(sprite.texture).copied(),
+                    ..ElementDesc::new(ElementKey(0), geometry)
+                })?;
+            }
+            Ok(())
+        });
+        if problems.is_empty() {
+            Ok(frame)
+        } else {
+            Err(format!("{problems:?}").into())
+        }
     }
 
     /// Compares a rendering with what can be computed without a GPU, and lists the differences.
-    pub fn verify(&self, stats: DrawStats, pixels: &Pixels) -> Vec<String> {
+    pub fn verify(&self, draw_calls: u32, picture: &CapturedImage) -> Vec<String> {
         let mut problems = Vec::new();
-        if stats.draw_calls != self.draw_calls {
+        if draw_calls != self.draw_calls {
             problems.push(format!(
-                "{} draw calls instead of {}",
-                stats.draw_calls, self.draw_calls
+                "{draw_calls} draw calls instead of {}",
+                self.draw_calls
             ));
         }
         let opaque = |pixel: &&[u8; 4]| pixel[3] == 255;
-        if pixels.data.as_chunks::<4>().0.iter().filter(opaque).count() < 1000 {
+        if picture
+            .pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(opaque)
+            .count()
+            < 1000
+        {
             problems.push("the picture is almost empty".to_owned());
         }
         if self.images.len() >= 16 {
-            self.verify_grid(pixels, &mut problems);
+            self.verify_grid(picture, &mut problems);
         }
         problems
     }
 
     /// Checks each cell where nearest and linear filtering differ, which proves that every texture is
     /// read through its own sampler.
-    fn verify_grid(&self, pixels: &Pixels, problems: &mut Vec<String>) {
+    fn verify_grid(&self, picture: &CapturedImage, problems: &mut Vec<String>) {
         for (index, image) in self.images.iter().enumerate() {
             let (cell_x, cell_y) = grid_cell(index);
             let (x, y) = (cell_x + 12, cell_y + 8);
-            let offset = (y * pixels.width + x) as usize * 4;
-            let actual = &pixels.data[offset..offset + 4];
+            let offset = (y * picture.width + x) as usize * 4;
+            let actual = &picture.pixels[offset..offset + 4];
             // The center of pixel 12 is at 12.5 / 32 * 2 texels, 0.28125 past the center of texel 0.
             let weight = if image.filter == Linear { 0.28125 } else { 0.0 };
             let expected = |channel: usize| {
@@ -104,6 +146,16 @@ impl Scene {
             }
         }
     }
+}
+
+pub struct Sprite {
+    texture: usize,
+    /// Left, top, right and bottom, from 0 to 1.
+    uvs: [f32; 4],
+    size: f32,
+    transform: Matrix,
+    tint: [u8; 3],
+    alpha: f32,
 }
 
 struct Placement {
@@ -144,24 +196,13 @@ impl Placement {
         );
         Sprite {
             texture: self.texture,
-            frame: Rectangle::new(0.0, 0.0, 1.0, 1.0),
-            size: Point::new(self.size, self.size),
+            uvs: [0.0, 0.0, 1.0, 1.0],
+            size: self.size,
             transform,
-            tint: rgb(self.tint),
+            tint: self.tint,
             alpha: self.alpha,
         }
     }
-}
-
-fn rgb(channels: [u8; 3]) -> Color {
-    // Three bytes are always a valid color.
-    Color::new(channels).unwrap_or_default()
-}
-
-fn transparent() -> Color {
-    let mut color = rgb([0; 3]);
-    color.set_alpha(0.0);
-    color
 }
 
 /// Rotation, scale, flip, tint, alpha, blending and atlas frames, half on a transparent background.
@@ -261,12 +302,12 @@ fn sprites() -> Scene {
         ..Default::default()
     }
     .centered();
-    framed.frame = Rectangle::new(0.25, 0.5, 0.5, 0.25);
+    framed.uvs = [0.25, 0.5, 0.75, 0.75];
     sprites.push(framed);
     Scene {
         width: 256,
         height: 256,
-        clear: transparent(),
+        clear: [0.0; 4],
         images,
         sprites,
         draw_calls: 1,
@@ -296,7 +337,7 @@ fn half_pixel() -> Scene {
     Scene {
         width: 72,
         height: 56,
-        clear: rgb([0, 0, 64]),
+        clear: [0.0, 0.0, 64.0 / 255.0, 1.0],
         images: vec![Image::new(4, Nearest, |_, _| [255; 4])],
         sprites,
         draw_calls: 1,
@@ -343,9 +384,9 @@ fn texture_grid(count: usize) -> Scene {
     Scene {
         width: 160,
         height: 128,
-        clear: transparent(),
+        clear: [0.0; 4],
         images,
         sprites,
-        draw_calls: count.div_ceil(16),
+        draw_calls: count.div_ceil(16) as u32,
     }
 }

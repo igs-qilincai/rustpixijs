@@ -1,0 +1,222 @@
+//! Who uses the WebGL2 context of a canvas.
+//!
+//! wgpu neither reports the loss of a context nor survives being opened on a lost one: glow 0.18.0 then panics, and in a
+//! browser the `Promise` around it never settles. A canvas also keeps its context for good, so a renderer that was
+//! destroyed must not take the context away from its successor.
+
+use std::sync::Arc;
+
+use js_sys::{Object, Reflect, WeakMap};
+use wasm_bindgen::closure::Closure;
+use wasm_bindgen::{JsCast, JsValue};
+use web_sys::{Event, EventTarget, WebGl2RenderingContext, WebglLoseContext};
+
+use super::{Condition, Screen};
+use crate::web::sleep;
+
+pub(super) const LOST: &str = "the WebGL2 context was lost";
+
+/// How long to wait for the browser to restore a context, in steps of [`RESTORE_STEP_MS`].
+const RESTORE_STEPS: u32 = 200;
+const RESTORE_STEP_MS: i32 = 5;
+
+thread_local! {
+    /// The [`Record`] of every canvas that was ever used.
+    static RECORDS: WeakMap = WeakMap::new();
+}
+
+/// What is remembered about a canvas, in an object that goes away together with it.
+#[derive(Clone)]
+struct Record(Object);
+
+impl Record {
+    const OWNER: &str = "owner";
+    /// The extension that can restore the context, if the last owner gave it up. A lost context no longer returns it.
+    const RELEASED: &str = "released";
+
+    fn of(canvas: &Object) -> Self {
+        RECORDS.with(|records| {
+            if let Ok(record) = records.get(canvas).dyn_into::<Object>() {
+                return Self(record);
+            }
+            let record = Object::new();
+            records.set(canvas, &record);
+            Self(record)
+        })
+    }
+
+    fn get(&self, key: &str) -> JsValue {
+        Reflect::get(&self.0, &key.into()).unwrap_or(JsValue::UNDEFINED)
+    }
+
+    fn set(&self, key: &str, value: &JsValue) {
+        _ = Reflect::set(&self.0, &key.into(), value);
+    }
+
+    fn owner(&self) -> Option<Object> {
+        self.get(Self::OWNER).dyn_into().ok()
+    }
+}
+
+/// The right to use the context of a canvas, until it is dropped, released or lost.
+pub(super) struct Claim {
+    context: WebGl2RenderingContext,
+    canvas: EventTarget,
+    record: Record,
+    /// Identifies this claim.
+    token: Object,
+}
+
+impl Claim {
+    /// `None` if the canvas is not known.
+    pub async fn new(screen: &Screen<'_>) -> Result<Option<Self>, String> {
+        // The same attributes as in wgpu, because the first call decides.
+        let attributes = Object::new();
+        _ = Reflect::set(&attributes, &"antialias".into(), &JsValue::FALSE);
+        let (canvas, context): (EventTarget, _) = match screen {
+            Screen::Canvas(canvas) => (
+                canvas.clone().into(),
+                canvas.get_context_with_context_options("webgl2", &attributes),
+            ),
+            Screen::OffscreenCanvas(canvas) => (
+                canvas.clone().into(),
+                canvas.get_context_with_context_options("webgl2", &attributes),
+            ),
+            Screen::Surface(_) => return Ok(None),
+        };
+        let context = context.map_err(|error| format!("getContext failed: {error:?}"))?;
+        let context: WebGl2RenderingContext =
+            context
+                .and_then(|context| context.dyn_into().ok())
+                .ok_or("WebGL2 is not available, or the canvas has a context of another type")?;
+
+        let claim = Self {
+            context,
+            record: Record::of(&canvas),
+            canvas,
+            token: Object::new(),
+        };
+        // The event that takes the context away from its owner may still be on its way.
+        let is_restorable = !claim.record.get(Record::RELEASED).is_undefined();
+        if claim.context.is_context_lost() && !is_restorable {
+            return Err(format!("{LOST} and is not restored yet"));
+        }
+        if claim.record.owner().is_some() {
+            return Err("another renderer uses the canvas".to_owned());
+        }
+        claim.record.set(Record::OWNER, &claim.token);
+        if claim.context.is_context_lost() {
+            claim.restore().await?;
+        }
+        claim.record.set(Record::RELEASED, &JsValue::UNDEFINED);
+        Ok(Some(claim))
+    }
+
+    /// Restores a context that an earlier owner gave up.
+    async fn restore(&self) -> Result<(), String> {
+        let extension: WebglLoseContext = self.record.get(Record::RELEASED).unchecked_into();
+        for _ in 0..RESTORE_STEPS {
+            // The browser ignores the request until it has delivered the event of the loss.
+            extension.restore_context();
+            sleep(RESTORE_STEP_MS).await;
+            if !self.context.is_context_lost() {
+                return Ok(());
+            }
+        }
+        Err(format!("{LOST} and could not be restored"))
+    }
+
+    fn is_owner(&self) -> bool {
+        self.record.owner().is_some_and(|owner| owner == self.token)
+    }
+
+    fn give_up(&self) {
+        if self.is_owner() {
+            self.record.set(Record::OWNER, &JsValue::UNDEFINED);
+        }
+    }
+
+    /// Reports the loss of the context to `condition`.
+    ///
+    /// The event arrives late, but unlike [`Context::is_lost`] it also reveals a context that was restored in the
+    /// meantime.
+    pub fn watch(self, condition: &Arc<Condition>) -> Context {
+        let condition = Arc::clone(condition);
+        let (record, token) = (self.record.clone(), self.token.clone());
+        let listener = Closure::<dyn Fn(Event)>::new(move |event: Event| {
+            // Otherwise the browser never restores it.
+            event.prevent_default();
+            condition.lose(|| LOST.to_owned());
+            if record.owner().is_some_and(|owner| owner == token) {
+                record.set(Record::OWNER, &JsValue::UNDEFINED);
+            }
+        });
+        let function = listener.as_ref().unchecked_ref();
+        if let Err(error) = self
+            .canvas
+            .add_event_listener_with_callback(LOST_EVENT, function)
+        {
+            log::warn!("cannot listen for the loss of the WebGL2 context: {error:?}");
+        }
+        Context {
+            claim: self,
+            listener,
+        }
+    }
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        self.give_up();
+    }
+}
+
+const LOST_EVENT: &str = "webglcontextlost";
+
+/// The context of a device.
+pub(super) struct Context {
+    claim: Claim,
+    listener: Closure<dyn Fn(Event)>,
+}
+
+impl Context {
+    pub fn is_lost(&self) -> bool {
+        self.claim.context.is_context_lost()
+    }
+
+    /// Gives the context back to the browser, which only has a few of them, and stops listening.
+    pub fn release(&self) {
+        let Claim {
+            context,
+            canvas,
+            record,
+            ..
+        } = &self.claim;
+        _ = canvas.remove_event_listener_with_callback(
+            LOST_EVENT,
+            self.listener.as_ref().unchecked_ref(),
+        );
+        if !self.claim.is_owner() {
+            return;
+        }
+        // Only a loss whose event was handled can be undone, and the event is still to come: whoever got it is no
+        // longer the owner.
+        let allow_restoring = Closure::once_into_js(|event: Event| event.prevent_default());
+        let options = web_sys::AddEventListenerOptions::new();
+        options.set_once(true);
+        _ = canvas.add_event_listener_with_callback_and_add_event_listener_options(
+            LOST_EVENT,
+            allow_restoring.unchecked_ref(),
+            &options,
+        );
+        // There is no extension if the browser took the context away, and then only the browser can restore it.
+        let extension = context.get_extension("WEBGL_lose_context").ok().flatten();
+        if let Some(extension) = extension {
+            record.set(Record::RELEASED, &extension);
+            extension
+                .unchecked_into::<WebglLoseContext>()
+                .lose_context();
+        }
+        self.claim.give_up();
+    }
+}

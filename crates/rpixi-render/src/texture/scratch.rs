@@ -1,0 +1,140 @@
+//! Textures for intermediate results that are used again.
+
+use std::collections::HashMap;
+
+use rpixi_core::interface::RenderError;
+
+use crate::gpu::Gpu;
+use crate::registry::{GpuResources, ScratchTexture};
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Key {
+    width: u32,
+    height: u32,
+    format: wgpu::TextureFormat,
+    samples: u32,
+}
+
+impl Key {
+    fn of(texture: &wgpu::Texture) -> Self {
+        Self {
+            width: texture.width(),
+            height: texture.height(),
+            format: texture.format(),
+            samples: texture.sample_count(),
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct ScratchPool {
+    free: HashMap<Key, Vec<ScratchTexture>>,
+    /// Handed out in this frame.
+    used: Vec<ScratchTexture>,
+}
+
+impl ScratchPool {
+    /// A texture of at least this size. Sizes are rounded up, so that contents whose size changes a little do not
+    /// need another texture every time.
+    pub fn rounded(
+        &mut self,
+        gpu: &Gpu,
+        resources: &mut GpuResources,
+        width: u32,
+        height: u32,
+        format: wgpu::TextureFormat,
+    ) -> Result<ScratchTexture, RenderError> {
+        let max = gpu.max_texture_size();
+        if !(1..=max).contains(&width) || !(1..=max).contains(&height) {
+            return Err(RenderError::Size { width, height });
+        }
+        let round = |size: u32| size.next_power_of_two().min(max);
+        let (width, height) = (round(width), round(height));
+        Ok(self.exact(gpu, resources, width, height, format, 1))
+    }
+
+    /// The size has to be possible.
+    pub fn exact(
+        &mut self,
+        gpu: &Gpu,
+        resources: &mut GpuResources,
+        width: u32,
+        height: u32,
+        format: wgpu::TextureFormat,
+        samples: u32,
+    ) -> ScratchTexture {
+        let key = Key {
+            width,
+            height,
+            format,
+            samples,
+        };
+        while let Some(texture) = self.free.get_mut(&key).and_then(Vec::pop) {
+            if resources.textures.touch(texture.handle).is_some() {
+                self.used.push(texture.clone());
+                return texture;
+            }
+        }
+        let mut usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
+        if samples == 1 && !format.has_depth_aspect() {
+            usage |= wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::COPY_DST;
+        }
+        let descriptor = wgpu::TextureDescriptor {
+            label: Some("scratch"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: samples,
+            dimension: wgpu::TextureDimension::D2,
+            texture_binding_view_dimension: None,
+            format,
+            usage,
+            view_formats: &[],
+        };
+        let texture = resources.create_scratch(gpu, &descriptor);
+        self.used.push(texture.clone());
+        texture
+    }
+
+    /// Makes a texture available again before the end of the frame.
+    pub fn recycle(&mut self, texture: &ScratchTexture) {
+        let position = self
+            .used
+            .iter()
+            .position(|used| used.handle == texture.handle);
+        if let Some(position) = position {
+            let texture = self.used.swap_remove(position);
+            self.put_back(texture);
+        }
+    }
+
+    fn put_back(&mut self, texture: ScratchTexture) {
+        let key = Key::of(texture.view.texture());
+        self.free.entry(key).or_default().push(texture);
+    }
+
+    pub fn end_frame(&mut self) {
+        while let Some(texture) = self.used.pop() {
+            self.put_back(texture);
+        }
+    }
+
+    /// Frees what was not used for longer than `max_idle_ms`.
+    pub fn release_idle(&mut self, resources: &mut GpuResources, max_idle_ms: f64) {
+        for textures in self.free.values_mut() {
+            textures.retain(|texture| {
+                let idle = resources.textures.is_idle(texture.handle, max_idle_ms);
+                if idle {
+                    resources.release_texture(texture.handle);
+                }
+                !idle
+            });
+        }
+        self.free.retain(|_, textures| !textures.is_empty());
+    }
+}

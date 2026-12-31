@@ -16,7 +16,9 @@ use rpixi_core::math::{Matrix, Point};
 use rpixi_core::shapes::Rectangle;
 
 use crate::gpu::Gpu;
+use crate::shader::Shaders;
 use crate::stats::RenderStats;
+use crate::texture::TextureStore;
 
 /// Tells the time since any fixed moment.
 pub trait Clock {
@@ -105,6 +107,13 @@ impl<T> std::fmt::Debug for Handle<T> {
     }
 }
 
+impl<T> Handle<T> {
+    /// Differs between all handles of a table.
+    pub(crate) const fn number(self) -> u64 {
+        (self.index as u64) << 32 | self.generation as u64
+    }
+}
+
 struct Entry<T> {
     value: T,
     last_used_ms: f64,
@@ -115,19 +124,46 @@ struct Slot<T> {
     entry: Option<Entry<T>>,
 }
 
+/// The time at which the current frame began. Uses are counted by frames, so that not every one asks the system.
+#[derive(Clone)]
+pub struct FrameTime {
+    clock: Rc<dyn Clock>,
+    now_ms: Rc<Cell<f64>>,
+}
+
+impl FrameTime {
+    pub fn new(clock: Rc<dyn Clock>) -> Self {
+        let now_ms = Rc::new(Cell::new(clock.now_ms()));
+        Self { clock, now_ms }
+    }
+
+    /// Begins a frame.
+    pub fn advance(&self) {
+        self.now_ms.set(self.clock.now_ms());
+    }
+
+    pub fn now_ms(&self) -> f64 {
+        self.now_ms.get()
+    }
+
+    pub const fn clock(&self) -> &Rc<dyn Clock> {
+        &self.clock
+    }
+}
+
 /// Resources of one kind with the time of their last use.
 pub struct ResourceTable<T> {
     slots: Vec<Slot<T>>,
     free: Vec<u32>,
-    clock: Rc<dyn Clock>,
+    time: FrameTime,
 }
 
 impl<T> ResourceTable<T> {
-    pub fn new(clock: Rc<dyn Clock>) -> Self {
+    pub const fn new(time: FrameTime) -> Self {
         Self {
             slots: Vec::new(),
             free: Vec::new(),
-            clock,
+            time,
         }
     }
 
@@ -135,7 +171,7 @@ impl<T> ResourceTable<T> {
     pub fn insert(&mut self, value: T) -> Handle<T> {
         let entry = Some(Entry {
             value,
-            last_used_ms: self.clock.now_ms(),
+            last_used_ms: self.time.now_ms(),
         });
         let index = match self.free.pop() {
             Some(index) => {
@@ -171,7 +207,7 @@ impl<T> ResourceTable<T> {
 
     /// Marks a resource as used now. Whoever draws with it has to call this in every frame.
     pub fn touch(&mut self, handle: Handle<T>) -> Option<&T> {
-        let now = self.clock.now_ms();
+        let now = self.time.now_ms();
         let slot = self.slots.get_mut(handle.index as usize)?;
         let entry = slot.entry.as_mut()?;
         if slot.generation != handle.generation {
@@ -193,9 +229,15 @@ impl<T> ResourceTable<T> {
         slot.entry.take().map(|entry| entry.value)
     }
 
+    /// Whether the resource was not used for longer than `max_idle_ms`, or does not exist.
+    pub fn is_idle(&self, handle: Handle<T>, max_idle_ms: f64) -> bool {
+        let limit = self.time.now_ms() - max_idle_ms;
+        self.last_used_ms(handle).is_none_or(|used| used < limit)
+    }
+
     /// Resources that were not used for longer than `max_idle_ms`.
     pub fn idle(&self, max_idle_ms: f64) -> impl Iterator<Item = Handle<T>> {
-        let limit = self.clock.now_ms() - max_idle_ms;
+        let limit = self.time.now_ms() - max_idle_ms;
         (0..).zip(&self.slots).filter_map(move |(index, slot)| {
             let entry = slot.entry.as_ref()?;
             (entry.last_used_ms < limit).then_some(Handle {
@@ -204,6 +246,16 @@ impl<T> ResourceTable<T> {
                 kind: PhantomData,
             })
         })
+    }
+
+    /// Removes everything. Handles stay invalid.
+    pub fn clear(&mut self) {
+        for (index, slot) in (0..).zip(&mut self.slots) {
+            if slot.entry.take().is_some() {
+                slot.generation = slot.generation.wrapping_add(1);
+                self.free.push(index);
+            }
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -219,6 +271,7 @@ impl<T> ResourceTable<T> {
 pub struct GpuResources {
     pub buffers: ResourceTable<wgpu::Buffer>,
     pub textures: ResourceTable<wgpu::Texture>,
+    time: FrameTime,
 }
 
 impl Default for GpuResources {
@@ -229,10 +282,16 @@ impl Default for GpuResources {
 
 impl GpuResources {
     pub fn new(clock: Rc<dyn Clock>) -> Self {
+        let time = FrameTime::new(clock);
         Self {
-            buffers: ResourceTable::new(clock.clone()),
-            textures: ResourceTable::new(clock),
+            buffers: ResourceTable::new(time.clone()),
+            textures: ResourceTable::new(time.clone()),
+            time,
         }
+    }
+
+    pub const fn time(&self) -> &FrameTime {
+        &self.time
     }
 
     pub fn create_buffer(
@@ -240,7 +299,7 @@ impl GpuResources {
         gpu: &Gpu,
         descriptor: &wgpu::BufferDescriptor<'_>,
     ) -> Handle<wgpu::Buffer> {
-        self.buffers.insert(gpu.device.create_buffer(descriptor))
+        self.buffers.insert(gpu.device().create_buffer(descriptor))
     }
 
     pub fn create_texture(
@@ -248,7 +307,35 @@ impl GpuResources {
         gpu: &Gpu,
         descriptor: &wgpu::TextureDescriptor<'_>,
     ) -> Handle<wgpu::Texture> {
-        self.textures.insert(gpu.device.create_texture(descriptor))
+        self.textures
+            .insert(gpu.device().create_texture(descriptor))
+    }
+
+    pub(crate) fn create_scratch(
+        &mut self,
+        gpu: &Gpu,
+        descriptor: &wgpu::TextureDescriptor<'_>,
+    ) -> ScratchTexture {
+        let texture = gpu.device().create_texture(descriptor);
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let handle = self.textures.insert(texture);
+        ScratchTexture { handle, view }
+    }
+
+    /// Frees everything at once.
+    pub fn clear(&mut self) {
+        for slot in &mut self.buffers.slots {
+            if let Some(entry) = &slot.entry {
+                entry.value.destroy();
+            }
+        }
+        for slot in &mut self.textures.slots {
+            if let Some(entry) = &slot.entry {
+                entry.value.destroy();
+            }
+        }
+        self.buffers.clear();
+        self.textures.clear();
     }
 
     /// Frees the memory at once. Commands that use the buffer have to be submitted before.
@@ -274,36 +361,10 @@ pub struct TextureBinding {
 }
 
 /// A texture for intermediate results. Its content is undefined at first.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct ScratchTexture {
     pub handle: Handle<wgpu::Texture>,
     pub view: wgpu::TextureView,
-}
-
-/// The part of the renderer that owns its textures. Registered code reaches it through [`PipeContext`].
-pub trait TextureProvider {
-    /// See [`PipeContext::texture`].
-    fn texture(
-        &mut self,
-        gpu: &Gpu,
-        resources: &mut GpuResources,
-        library: &TextureLibrary,
-        stats: &mut RenderStats,
-        id: TextureId,
-    ) -> Result<Option<TextureBinding>, RenderError>;
-
-    /// See [`PipeContext::scratch`].
-    fn scratch(
-        &mut self,
-        gpu: &Gpu,
-        resources: &mut GpuResources,
-        width: u32,
-        height: u32,
-        format: wgpu::TextureFormat,
-    ) -> Result<ScratchTexture, RenderError>;
-
-    /// See [`PipeContext::recycle`].
-    fn recycle(&mut self, texture: ScratchTexture);
 }
 
 /// What registered code can use.
@@ -312,15 +373,20 @@ pub struct PipeContext<'a> {
     pub resources: &'a mut GpuResources,
     pub textures: &'a TextureLibrary,
     pub stats: &'a mut RenderStats,
-    pub provider: &'a mut dyn TextureProvider,
+    /// The textures of the library on the GPU.
+    pub store: &'a mut TextureStore,
+    /// Compiled programs and what is bound to them.
+    pub shaders: &'a mut Shaders,
 }
 
 impl PipeContext<'_> {
     /// A texture of the library, with its present content. Counts as a use of the texture, so it has to be called
-    /// in every frame. `None` if the texture does not exist, then whatever needs it is left out.
+    /// in every frame. `None` if the texture does not exist or cannot be used, then whatever needs it is left out.
+    ///
+    /// The texture that is being drawn into counts as one that cannot be used.
     pub fn texture(&mut self, id: TextureId) -> Result<Option<TextureBinding>, RenderError> {
-        self.provider
-            .texture(self.gpu, self.resources, self.textures, self.stats, id)
+        self.store
+            .binding(self.gpu, self.resources, self.textures, self.stats, id)
     }
 
     /// A texture without multisampling that can be drawn into and sampled. It can be larger than requested, and
@@ -331,14 +397,15 @@ impl PipeContext<'_> {
         height: u32,
         format: wgpu::TextureFormat,
     ) -> Result<ScratchTexture, RenderError> {
-        self.provider
-            .scratch(self.gpu, self.resources, width, height, format)
+        self.store
+            .scratch
+            .rounded(self.gpu, self.resources, width, height, format)
     }
 
     /// Lets others use a scratch texture within the same frame, after what was recorded so far. Calling it is
     /// optional.
     pub fn recycle(&mut self, texture: ScratchTexture) {
-        self.provider.recycle(texture);
+        self.store.scratch.recycle(&texture);
     }
 }
 
@@ -374,6 +441,8 @@ pub struct TargetInfo {
     pub sample_count: u32,
     /// The stencil value that visible pixels have inside of the current masks.
     pub stencil_reference: u32,
+    /// The color channels that may change.
+    pub write_mask: wgpu::ColorWrites,
 }
 
 impl TargetInfo {
@@ -386,8 +455,30 @@ impl TargetInfo {
 }
 
 /// Draws the custom instructions with its id, such as meshes and particles.
+///
+/// Every call of the renderer is submitted on its own. Data that `prepare` writes into a buffer replaces what an
+/// earlier instruction of the same call wrote to the same place, so each instruction needs its own place. After
+/// `begin`, all places can be used again.
 pub trait CustomPipe {
-    /// Uploads what the instruction needs. Runs for every instruction before the pass that draws it begins.
+    /// Whether the instruction needs a target with a depth attachment.
+    fn uses_depth(&self, custom: &Custom) -> bool {
+        _ = custom;
+        false
+    }
+
+    /// A call of the renderer begins that draws at least one instruction of the pipe.
+    fn begin(&mut self, ctx: &mut PipeContext<'_>) -> Result<(), RenderError> {
+        _ = ctx;
+        Ok(())
+    }
+
+    /// All instructions are prepared. The place to upload what they have in common.
+    fn flush(&mut self, ctx: &mut PipeContext<'_>) -> Result<(), RenderError> {
+        _ = ctx;
+        Ok(())
+    }
+
+    /// Uploads what the instruction needs. Runs for every instruction before the first pass begins.
     fn prepare(
         &mut self,
         ctx: &mut PipeContext<'_>,
@@ -405,7 +496,7 @@ pub trait CustomPipe {
         target: &TargetInfo,
     ) -> Result<(), RenderError>;
 
-    /// The renderer is destroyed, or its device was lost. Handles of resources are invalid from now on.
+    /// The renderer is destroyed. Handles of resources are invalid from now on.
     fn reset(&mut self);
 }
 
@@ -487,14 +578,31 @@ pub trait FilterPipe {
     fn reset(&mut self);
 }
 
+impl FilterPass<'_> {
+    /// The part of the input that is used, in texture coordinates: x, y, width and height.
+    pub fn input_uvs(&self) -> [f32; 4] {
+        let size = self.input.texture().size();
+        let [x, y, width, height] = self.input_area.map(|value| value as f32);
+        let (total_width, total_height) = (size.width as f32, size.height as f32);
+        [
+            x / total_width,
+            y / total_height,
+            width / total_width,
+            height / total_height,
+        ]
+    }
+}
+
 /// Code that was added to a renderer. Registering an id again returns what it replaces.
 ///
 /// Instructions and elements with an id that is not registered are left out and logged.
 #[derive(Default)]
 pub struct Extensions {
-    pipes: HashMap<PipeId, Box<dyn CustomPipe>>,
-    filters: HashMap<PipeId, Box<dyn FilterPipe>>,
+    pub(crate) pipes: HashMap<PipeId, Box<dyn CustomPipe>>,
+    pub(crate) filters: HashMap<PipeId, Box<dyn FilterPipe>>,
     materials: HashMap<MaterialId, Rc<dyn BatchMaterial>>,
+    /// Counts the materials that were added.
+    materials_revision: u32,
 }
 
 impl Extensions {
@@ -526,7 +634,12 @@ impl Extensions {
         &mut self,
         material: impl BatchMaterial + 'static,
     ) -> Option<Rc<dyn BatchMaterial>> {
+        self.materials_revision += 1;
         self.materials.insert(material.id(), Rc::new(material))
+    }
+
+    pub(crate) const fn materials_revision(&self) -> u32 {
+        self.materials_revision
     }
 
     pub fn material(&self, id: MaterialId) -> Option<&Rc<dyn BatchMaterial>> {
@@ -546,16 +659,7 @@ impl Extensions {
 
 #[cfg(test)]
 mod tests {
-    use std::task::{Context, Poll, Waker};
-
-    use rpixi_core::interface::testing::FrameBuilder;
-    use rpixi_core::interface::{
-        BlendMode, ElementKey, FilterProgram, TextureContent, TextureDescriptor,
-    };
-
     use super::*;
-    use crate::extract::{create_target, read_texture};
-    use crate::gpu::GpuOptions;
 
     #[test]
     fn projections_include_offset_and_resolution() {
@@ -565,527 +669,30 @@ mod tests {
         assert_eq!(at(110.0, 70.0), Point::new(1.0, -1.0));
     }
 
-    const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
-    const STENCIL: wgpu::TextureFormat = wgpu::TextureFormat::Depth24PlusStencil8;
-    const ID: PipeId = PipeId("test");
-
-    /// Uploads in every frame and never uses scratch textures again.
-    struct Provider;
-
-    impl TextureProvider for Provider {
-        fn texture(
-            &mut self,
-            gpu: &Gpu,
-            resources: &mut GpuResources,
-            library: &TextureLibrary,
-            stats: &mut RenderStats,
-            id: TextureId,
-        ) -> Result<Option<TextureBinding>, RenderError> {
-            let Some(source) = library.get(id) else {
-                return Ok(None);
-            };
-            let TextureContent::Pixels(levels) = source.content() else {
-                return Ok(None);
-            };
-            let (width, height) = source.descriptor().level_size(0);
-            let texture = self.scratch(gpu, resources, width, height, FORMAT)?;
-            let layout = wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(width * 4),
-                rows_per_image: None,
-            };
-            let to = texture.view.texture();
-            let size = wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            };
-            gpu.queue
-                .write_texture(to.as_image_copy(), &levels[0], layout, size);
-            stats.texture_uploads += 1;
-            Ok(Some(TextureBinding {
-                view: texture.view,
-                sampler: gpu.device.create_sampler(&Default::default()),
-            }))
-        }
-
-        fn scratch(
-            &mut self,
-            gpu: &Gpu,
-            resources: &mut GpuResources,
-            width: u32,
-            height: u32,
-            format: wgpu::TextureFormat,
-        ) -> Result<ScratchTexture, RenderError> {
-            let handle = resources.create_texture(gpu, &attachment(width, height, format));
-            let texture = resources.textures.get(handle).unwrap();
-            Ok(ScratchTexture {
-                handle,
-                view: texture.create_view(&Default::default()),
-            })
-        }
-
-        fn recycle(&mut self, _: ScratchTexture) {}
-    }
-
-    fn attachment(
-        width: u32,
-        height: u32,
-        format: wgpu::TextureFormat,
-    ) -> wgpu::TextureDescriptor<'static> {
-        let mut usage =
-            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
-        if format == FORMAT {
-            usage |= wgpu::TextureUsages::COPY_DST;
-        }
-        wgpu::TextureDescriptor {
-            label: None,
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            texture_binding_view_dimension: None,
-            format,
-            usage,
-            view_formats: &[],
-        }
-    }
-
-    const SHADER: &str = "
-struct Quad { axes: vec4f, offset: vec4f, area: vec4f, uv: vec4f, color: vec4f }
-@group(0) @binding(0) var<uniform> quad: Quad;
-@group(0) @binding(1) var texture_sampler: sampler;
-@group(0) @binding(2) var image: texture_2d<f32>;
-@group(0) @binding(3) var backdrop: texture_2d<f32>;
-
-struct Varying { @builtin(position) position: vec4f, @location(0) uv: vec2f }
-
-@vertex
-fn vertex(@builtin(vertex_index) index: u32) -> Varying {
-    let corner = vec2f(f32(index & 1u), f32(index >> 1u));
-    let point = quad.area.xy + corner * quad.area.zw;
-    let position = mat2x2f(quad.axes.xy, quad.axes.zw) * point + quad.offset.xy;
-    return Varying(vec4f(position, 0.0, 1.0), quad.uv.xy + corner * quad.uv.zw);
-}
-
-@fragment
-fn single(in: Varying) -> @location(0) vec4f {
-    return textureSample(image, texture_sampler, in.uv) * quad.color;
-}
-
-@fragment
-fn mixed(in: Varying) -> @location(0) vec4f {
-    let behind = textureSample(backdrop, texture_sampler, in.uv);
-    return vec4f(textureSample(image, texture_sampler, in.uv).rgb + behind.rgb * 0.5, 1.0);
-}
-";
-
-    type Prepared = (wgpu::RenderPipeline, wgpu::BindGroup);
-
-    /// A quad that shows `uv` of the images at `area`.
-    fn quad(
-        ctx: &mut PipeContext<'_>,
-        target: Option<&TargetInfo>,
-        fragment: &str,
-        (matrix, area, uv, color): (Matrix, [f32; 4], [f32; 4], [f32; 4]),
-        images: &[&wgpu::TextureView],
-    ) -> Prepared {
-        let Matrix { a, b, c, d, tx, ty } = matrix;
-        let uniforms = [[a, b, c, d], [tx, ty, 0.0, 0.0], area, uv, color];
-        let bytes = bytemuck::bytes_of(&uniforms);
-        let buffer = wgpu::BufferDescriptor {
-            label: None,
-            size: bytes.len() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        };
-        let buffer = ctx.resources.create_buffer(ctx.gpu, &buffer);
-        let buffer = ctx.resources.buffers.get(buffer).unwrap();
-        ctx.gpu.queue.write_buffer(buffer, 0, bytes);
-
-        let device = &ctx.gpu.device;
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: None,
-            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
-        });
-        let stencil = wgpu::StencilFaceState {
-            compare: wgpu::CompareFunction::Equal,
-            ..Default::default()
-        };
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: None,
-            layout: None,
-            vertex: wgpu::VertexState {
-                module: &module,
-                entry_point: Some("vertex"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleStrip,
-                ..Default::default()
-            },
-            depth_stencil: target
-                .and_then(|target| target.depth_stencil)
-                .map(|format| wgpu::DepthStencilState {
-                    format,
-                    depth_write_enabled: Some(false),
-                    depth_compare: Some(wgpu::CompareFunction::Always),
-                    stencil: wgpu::StencilState {
-                        front: stencil,
-                        back: stencil,
-                        read_mask: 0xff,
-                        write_mask: 0,
-                    },
-                    bias: Default::default(),
-                }),
-            multisample: Default::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &module,
-                entry_point: Some(fragment),
-                compilation_options: Default::default(),
-                targets: &[Some(target.map_or(FORMAT, |target| target.format).into())],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
-        let sampler = device.create_sampler(&Default::default());
-        let mut entries = vec![
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: buffer.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: wgpu::BindingResource::Sampler(&sampler),
-            },
-        ];
-        entries.extend(
-            (2..)
-                .zip(images)
-                .map(|(binding, view)| wgpu::BindGroupEntry {
-                    binding,
-                    resource: wgpu::BindingResource::TextureView(view),
-                }),
-        );
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: None,
-            layout: &pipeline.get_bind_group_layout(0),
-            entries: &entries,
-        });
-        (pipeline, group)
-    }
-
-    fn draw_quad(ctx: &mut PipeContext<'_>, pass: &mut wgpu::RenderPass<'_>, quad: &Prepared) {
-        pass.set_pipeline(&quad.0);
-        pass.set_bind_group(0, &quad.1, &[]);
-        pass.draw(0..4, 0..1);
-        ctx.stats.draw_calls += 1;
-    }
-
-    /// Shows a texture on a square of one unit.
-    #[derive(Default)]
-    struct Square(Option<Prepared>);
-
-    impl CustomPipe for Square {
-        fn prepare(
-            &mut self,
-            ctx: &mut PipeContext<'_>,
-            item: &CustomItem<'_>,
-            target: &TargetInfo,
-        ) -> Result<(), RenderError> {
-            let id = item.custom.payload.get::<TextureId>().unwrap();
-            let mut matrix = target.projection;
-            matrix.append(&item.transform);
-            let [red, green, blue] = item.tint.map(|tint| f32::from(tint) / 255.0 * item.alpha);
-            let color = [red, green, blue, item.alpha];
-            let whole = [0.0, 0.0, 1.0, 1.0];
-            let texture = ctx.texture(*id)?;
-            self.0 = texture.map(|texture| {
-                let data = (matrix, whole, whole, color);
-                quad(ctx, Some(target), "single", data, &[&texture.view])
-            });
-            Ok(())
-        }
-
-        fn draw(
-            &mut self,
-            ctx: &mut PipeContext<'_>,
-            pass: &mut wgpu::RenderPass<'_>,
-            _: &CustomItem<'_>,
-            _: &TargetInfo,
-        ) -> Result<(), RenderError> {
-            if let Some(quad) = &self.0 {
-                draw_quad(ctx, pass, quad);
-            }
-            Ok(())
-        }
-
-        fn reset(&mut self) {
-            self.0 = None;
-        }
-    }
-
-    /// Copies the input, then adds half of the backdrop to the copy.
-    struct AddBackdrop;
-
-    impl FilterPipe for AddBackdrop {
-        fn apply(
-            &mut self,
-            ctx: &mut PipeContext<'_>,
-            encoder: &mut wgpu::CommandEncoder,
-            pass: &FilterPass<'_>,
-        ) -> Result<(), RenderError> {
-            let (input, backdrop) = (pass.input, pass.backdrop.unwrap());
-            let [x, y, width, height] = pass.input_area.map(|value| value as f32);
-            let size = input.texture().size();
-            let uv = |x: f32, y: f32| [x / size.width as f32, y / size.height as f32];
-            let ([u, v], [du, dv]) = (uv(x, y), uv(width, height));
-
-            let copy = ctx.scratch(size.width, size.height, FORMAT)?;
-            let flip = Matrix::new(2.0, 0.0, 0.0, -2.0, -1.0, 1.0);
-            let whole = [0.0, 0.0, 1.0, 1.0];
-            let first = quad(
-                ctx,
-                None,
-                "single",
-                (flip, whole, whole, [1.0; 4]),
-                &[input],
-            );
-            draw_quad(
-                ctx,
-                &mut clear(encoder, &copy.view, None, wgpu::Color::BLACK),
-                &first,
-            );
-
-            let Rectangle {
-                x,
-                y,
-                width,
-                height,
-            } = pass.area;
-            let data = (
-                pass.target.projection,
-                [x, y, width, height],
-                [u, v, du, dv],
-                [1.0; 4],
-            );
-            let last = quad(
-                ctx,
-                Some(&pass.target),
-                "mixed",
-                data,
-                &[&copy.view, backdrop],
-            );
-            draw_quad(ctx, &mut pass.begin(encoder), &last);
-            ctx.recycle(copy);
-            Ok(())
-        }
-
-        fn reset(&mut self) {}
-    }
-
-    /// Begins a pass that sets the stencil to 1.
-    fn clear<'e>(
-        encoder: &'e mut wgpu::CommandEncoder,
-        view: &wgpu::TextureView,
-        depth_stencil: Option<&wgpu::TextureView>,
-        color: wgpu::Color,
-    ) -> wgpu::RenderPass<'e> {
-        let store = wgpu::StoreOp::Store;
-        encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: None,
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(color),
-                    store,
-                },
-            })],
-            depth_stencil_attachment: depth_stencil.map(|view| {
-                wgpu::RenderPassDepthStencilAttachment {
-                    view,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(1.0),
-                        store,
-                    }),
-                    stencil_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(1),
-                        store,
-                    }),
-                }
-            }),
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
-        })
-    }
-
-    fn block_on<T>(future: impl Future<Output = T>) -> T {
-        let mut future = std::pin::pin!(future);
-        let mut context = Context::from_waker(Waker::noop());
-        loop {
-            if let Poll::Ready(value) = future.as_mut().poll(&mut context) {
-                return value;
-            }
-        }
-    }
-
-    /// Plays the part of the renderer for a square inside of a filter inside of a mask, at two pixels per unit.
-    #[test]
-    #[cfg_attr(not(target_os = "macos"), ignore = "needs a GPU")]
-    fn pipes_and_filters_get_all_they_need() {
-        let (gpu, _) = block_on(Gpu::open(&GpuOptions::default(), None)).unwrap();
-        let mut resources = GpuResources::default();
-        let mut stats = RenderStats::default();
-        let mut builder = FrameBuilder::new();
-        let descriptor = TextureDescriptor::new(1, 1);
-        let red = builder.textures.create(descriptor, vec![255, 0, 0, 255]);
-        let node = builder.node();
-        let payload = Payload::new(red.unwrap());
-        let errors = builder.write(builder.root(), |writer| {
-            writer.begin_node(node);
-            writer.custom(ElementKey(0), ID, BlendMode::Normal, payload)
-        });
-        assert_eq!(errors, []);
-        let set = &builder.groups.get(builder.root()).unwrap().instructions;
-        let mut ctx = PipeContext {
-            gpu: &gpu,
-            resources: &mut resources,
-            textures: &builder.textures,
-            stats: &mut stats,
-            provider: &mut Provider,
-        };
-        let mut extensions = Extensions::default();
-        assert!(extensions.add_pipe(ID, Square::default()).is_none());
-        assert!(extensions.add_filter(ID, AddBackdrop).is_none());
-
-        // The filter covers the pixels 2 to 5 in both directions.
-        let area = Rectangle::new(1.0, 0.0, 2.0, 2.0);
-        let target = create_target(&gpu, 8, 4).unwrap();
-        let output = target.create_view(&Default::default());
-        let stencil = ctx.scratch(8, 4, STENCIL).unwrap();
-        let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        drop(clear(
-            &mut encoder,
-            &output,
-            Some(&stencil.view),
-            wgpu::Color::GREEN,
-        ));
-
-        let input = ctx.scratch(8, 8, FORMAT).unwrap();
-        let info = TargetInfo {
-            width: 8,
-            height: 8,
-            resolution: 2.0,
-            projection: TargetInfo::projection_at(Point::new(area.x, area.y), 8, 8, 2.0),
-            format: FORMAT,
-            depth_stencil: None,
-            sample_count: 1,
-            stencil_reference: 0,
-        };
-        let item = CustomItem {
-            custom: &set.customs()[0],
-            node: &set.nodes()[0],
-            transform: Matrix::new(1.0, 0.0, 0.0, 1.0, 2.0, 1.0),
-            tint: [255; 3],
-            alpha: 1.0,
-        };
-        let pipe = extensions.pipe(ID).unwrap();
-        pipe.prepare(&mut ctx, &item, &info).unwrap();
-        let mut pass = clear(&mut encoder, &input.view, None, wgpu::Color::TRANSPARENT);
-        pipe.draw(&mut ctx, &mut pass, &item, &info).unwrap();
-        drop(pass);
-
-        let backdrop = ctx.scratch(8, 8, FORMAT).unwrap();
-        encoder.copy_texture_to_texture(
-            wgpu::TexelCopyTextureInfo {
-                origin: wgpu::Origin3d { x: 2, y: 0, z: 0 },
-                ..target.as_image_copy()
-            },
-            backdrop.view.texture().as_image_copy(),
-            wgpu::Extent3d {
-                width: 4,
-                height: 4,
-                depth_or_array_layers: 1,
-            },
-        );
-        let parameters = Payload::new(());
-        let filter = Filter::new(FilterProgram::Pipe {
-            pipe: ID,
-            parameters: parameters.clone(),
-        });
-        let pass = FilterPass {
-            filter: &filter,
-            parameters: &parameters,
-            input: &input.view,
-            input_area: [0, 0, 4, 4],
-            area,
-            frame_size: Point::new(4.0, 2.0),
-            followed: None,
-            backdrop: Some(&backdrop.view),
-            output: &output,
-            target: TargetInfo {
-                height: 4,
-                projection: TargetInfo::projection_at(Point::default(), 8, 4, 2.0),
-                depth_stencil: Some(STENCIL),
-                stencil_reference: 1,
-                ..info
-            },
-            depth_stencil: Some(&stencil.view),
-            scissor: Some([0, 1, 8, 3]),
-            clear: false,
-        };
-        let filter = extensions.filter(ID).unwrap();
-        filter.apply(&mut ctx, &mut encoder, &pass).unwrap();
-        gpu.queue.submit([encoder.finish()]);
-
-        let pixels = block_on(read_texture(&gpu, &target)).unwrap();
-        assert_eq!(gpu.take_errors(), [""; 0]);
-        let rows: Vec<String> = pixels
-            .data
-            .chunks(32)
-            .map(|row| {
-                let pixels = row.as_chunks::<4>().0.iter();
-                let name = |pixel: &[u8; 4]| match pixel {
-                    [0, 255, 0, 255] => '.',
-                    [0, 127 | 128, 0, 255] => 'f',
-                    [255, 127 | 128, 0, 255] => 'S',
-                    _ => '?',
-                };
-                pixels.map(name).collect()
-            })
-            .collect();
-        assert_eq!(rows, ["........", "..ffff..", "..ffSS..", "..ffSS.."]);
-        assert_eq!((stats.draw_calls, stats.texture_uploads), (3, 1));
-    }
-
     #[test]
     fn resources_know_when_they_were_used() {
         let clock = ManualClock::default();
-        let mut table = ResourceTable::new(Rc::new(clock.clone()));
+        let time = FrameTime::new(Rc::new(clock.clone()));
+        let mut table = ResourceTable::new(time.clone());
         let (a, b) = (table.insert("a"), table.insert("b"));
         clock.advance(100.0);
+        time.advance();
         assert_eq!(table.touch(a), Some(&"a"));
         assert_eq!(table.get(b), Some(&"b"));
         assert_eq!(table.last_used_ms(a), Some(100.0));
         assert_eq!(table.last_used_ms(b), Some(0.0));
 
         clock.advance(10.0);
+        time.advance();
         assert!(table.idle(50.0).eq([b]));
         assert!(table.idle(110.0).eq([]));
         assert!(table.idle(5.0).eq([a, b]));
+        assert!(table.is_idle(b, 50.0) && !table.is_idle(a, 50.0));
     }
 
     #[test]
     fn released_handles_stay_invalid() {
-        let mut table = ResourceTable::new(Rc::new(ManualClock::default()));
+        let mut table = ResourceTable::new(FrameTime::new(Rc::new(ManualClock::default())));
         let old = table.insert(1);
         assert_eq!(table.remove(old), Some(1));
         assert_eq!(table.remove(old), None);
@@ -1097,6 +704,10 @@ fn mixed(in: Varying) -> @location(0) vec4f {
         assert_eq!(table.touch(old), None);
         assert_eq!(table.get(old), None);
         assert_eq!((table.get(new), table.len()), (Some(&2), 1));
+
+        table.clear();
+        assert_eq!((table.get(new), table.len()), (None, 0));
+        assert_ne!(table.insert(3), new);
     }
 
     #[test]

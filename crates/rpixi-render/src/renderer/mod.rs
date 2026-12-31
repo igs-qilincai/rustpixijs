@@ -1,0 +1,728 @@
+//! The renderer that applications use.
+
+mod record;
+mod screen;
+
+use std::collections::HashSet;
+use std::rc::Rc;
+use std::time::Duration;
+
+use rpixi_core::interface::{
+    CaptureOptions, CapturedImage, LocalFuture, PipeId, RenderError, RenderFrame, RenderGroupId,
+    RenderOptions, RenderTarget, Renderer, RendererInfo, SamplerStyle, TextureDescriptor,
+    TextureId, TextureLibrary, TextureRegion,
+};
+use rpixi_core::math::Matrix;
+use rpixi_core::shapes::Rectangle;
+
+use screen::ScreenSurface;
+
+use crate::batch::Batcher;
+use crate::extract::{Readback, Released, check_format};
+use crate::gpu::{Gpu, GpuError, GpuOptions, Screen};
+use crate::registry::{Clock, Extensions, GpuResources, SystemClock};
+use crate::render_group::{Caches, Plan};
+use crate::shader::Shaders;
+use crate::stats::RenderStats;
+use crate::target::{Attachments, sample_count};
+use crate::texture::TextureStore;
+
+/// What a renderer is created with.
+pub struct RendererOptions<'a> {
+    /// The window or canvas. Without one, only textures and images can be drawn.
+    pub screen: Option<Screen<'a>>,
+    /// Size of the screen in logical units.
+    pub width: f32,
+    /// Size of the screen in logical units.
+    pub height: f32,
+    /// Pixels per logical unit of the screen.
+    pub resolution: f32,
+    /// Draws the screen with multisampling. Textures and images say it for themselves.
+    pub antialias: bool,
+    /// Gives every target a depth buffer. Without it, only targets with something that needs one get it.
+    pub depth: bool,
+    /// Lets all vertices of batched elements snap to whole pixels.
+    pub round_pixels: bool,
+    /// Shows the screen after every call that draws into it. The next call then starts with an empty image.
+    ///
+    /// Turn it off to draw into the screen several times per frame, and call [`WgpuRenderer::present`] at the end
+    /// of each one.
+    pub auto_present: bool,
+    pub gpu: GpuOptions,
+    /// Frees textures that were not drawn for so long, if the library has their pixels. `None` keeps all.
+    pub max_idle_ms: Option<f64>,
+    pub clock: Rc<dyn Clock>,
+}
+
+impl Default for RendererOptions<'_> {
+    /// Like PixiJS, 800 by 600 units.
+    fn default() -> Self {
+        Self {
+            screen: None,
+            width: 800.0,
+            height: 600.0,
+            resolution: 1.0,
+            antialias: false,
+            depth: false,
+            round_pixels: false,
+            auto_present: true,
+            gpu: GpuOptions::default(),
+            max_idle_ms: Some(60_000.0),
+            clock: Rc::new(SystemClock::default()),
+        }
+    }
+}
+
+/// How to make a texture of a part of the scene.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GenerateTextureOptions {
+    /// What to show, in the coordinates of the root. Applications usually pass the local bounds of the root.
+    pub region: Rectangle,
+    /// Pixels per logical unit.
+    pub resolution: f32,
+    /// `None` takes the setting of the renderer.
+    pub antialias: Option<bool>,
+    /// Straight red, green, blue and alpha.
+    pub clear: [f32; 4],
+    pub style: SamplerStyle,
+    pub generate_mipmaps: bool,
+}
+
+impl GenerateTextureOptions {
+    pub fn new(region: Rectangle) -> Self {
+        Self {
+            region,
+            resolution: 1.0,
+            antialias: None,
+            clear: [0.0; 4],
+            style: SamplerStyle::default(),
+            generate_mipmaps: false,
+        }
+    }
+}
+
+/// How often to look for textures that are no longer used.
+const IDLE_CHECK_MS: f64 = 30_000.0;
+
+/// What does not change after the renderer was created.
+struct Settings {
+    antialias: bool,
+    depth: bool,
+    round_pixels: bool,
+    auto_present: bool,
+    max_idle_ms: Option<f64>,
+    gpu: GpuOptions,
+}
+
+/// Draws scenes with wgpu.
+pub struct WgpuRenderer {
+    gpu: Gpu,
+    info: RendererInfo,
+    settings: Settings,
+    screen: Option<ScreenSurface>,
+    /// Of the screen, in pixels.
+    size: (u32, u32),
+    /// Of the screen.
+    resolution: f32,
+    resources: GpuResources,
+    extensions: Extensions,
+    store: TextureStore,
+    shaders: Shaders,
+    batcher: Batcher,
+    caches: Caches,
+    plan: Plan,
+    stats: RenderStats,
+    released: Released,
+    last_idle_check_ms: f64,
+    /// Pipes that were asked for but do not exist, each of which is only logged once.
+    unknown_pipes: HashSet<PipeId>,
+}
+
+/// Where a call draws.
+enum Target {
+    Texture((TextureId, u32, u32)),
+    Screen,
+}
+
+/// Whole pixels, 0 for sizes that make no sense.
+fn to_pixels(length: f32, resolution: f32) -> u32 {
+    // Casting limits the range and turns NaN into 0.
+    (length * resolution).round() as u32
+}
+
+impl WgpuRenderer {
+    /// Opens a device and prepares the screen.
+    pub async fn new(options: RendererOptions<'_>) -> Result<Self, GpuError> {
+        let (gpu, surface) = Gpu::open(&options.gpu, options.screen.as_ref()).await?;
+        let size = (
+            to_pixels(options.width, options.resolution),
+            to_pixels(options.height, options.resolution),
+        );
+        // Only WebGL2 creates a surface that nobody asked for.
+        let surface = surface.filter(|_| options.screen.is_some());
+        let screen = surface.map(|surface| ScreenSurface::new(&gpu, surface, size));
+        Ok(Self {
+            info: gpu.info(),
+            gpu,
+            settings: Settings {
+                antialias: options.antialias,
+                depth: options.depth,
+                round_pixels: options.round_pixels,
+                auto_present: options.auto_present,
+                max_idle_ms: options.max_idle_ms,
+                gpu: options.gpu,
+            },
+            screen: screen.transpose()?,
+            size,
+            resolution: options.resolution,
+            resources: GpuResources::new(options.clock),
+            extensions: Extensions::default(),
+            store: TextureStore::default(),
+            shaders: Shaders::default(),
+            batcher: Batcher::default(),
+            caches: Caches::default(),
+            plan: Plan::default(),
+            stats: RenderStats::default(),
+            released: Released::default(),
+            last_idle_check_ms: 0.0,
+            unknown_pipes: HashSet::new(),
+        })
+    }
+
+    /// Starts over with a new device after the old one was lost or destroyed. Size, settings and extensions stay.
+    /// Everything is uploaded again when it is next drawn. The content of textures that only existed on the GPU is gone.
+    ///
+    /// With WebGL2, the canvas can be used again after its event `webglcontextrestored`, before that this fails. If it
+    /// fails, the renderer stays unusable and this can be called again.
+    pub async fn reopen(&mut self, screen: Option<Screen<'_>>) -> Result<(), GpuError> {
+        self.destroy();
+        let (gpu, surface) = Gpu::open(&self.settings.gpu, screen.as_ref()).await?;
+        let surface = surface.filter(|_| screen.is_some());
+        let surface = surface.map(|surface| ScreenSurface::new(&gpu, surface, self.size));
+        self.screen = surface.transpose()?;
+        self.info = gpu.info();
+        self.gpu = gpu;
+        Ok(())
+    }
+
+    /// The device, for creating resources to share with the renderer.
+    pub const fn gpu(&self) -> &Gpu {
+        &self.gpu
+    }
+
+    /// What the last call did.
+    pub const fn stats(&self) -> &RenderStats {
+        &self.stats
+    }
+
+    /// Pipes, filters and materials. They can be added at any time.
+    pub const fn extensions(&mut self) -> &mut Extensions {
+        &mut self.extensions
+    }
+
+    /// The visible area in logical units.
+    pub fn screen(&self) -> Rectangle {
+        let (width, height) = self.size;
+        Rectangle::new(
+            0.0,
+            0.0,
+            width as f32 / self.resolution,
+            height as f32 / self.resolution,
+        )
+    }
+
+    /// Width and height of the screen in pixels.
+    pub const fn size(&self) -> (u32, u32) {
+        self.size
+    }
+
+    /// Pixels per logical unit of the screen. Pass it on as
+    /// [`FrameInput::resolution`](rpixi_core::interface::FrameInput::resolution).
+    pub const fn resolution(&self) -> f32 {
+        self.resolution
+    }
+
+    /// Changes the size of the screen, given in logical units, and its resolution. The size is rounded to whole pixels.
+    /// Nothing is shown while one side has none.
+    ///
+    /// Sets the size of a canvas in pixels, but not the one it has on the page.
+    pub fn resize(&mut self, width: f32, height: f32, resolution: f32) {
+        self.resolution = if resolution.is_finite() && resolution > 0.0 {
+            resolution
+        } else {
+            1.0
+        };
+        self.size = (
+            to_pixels(width, self.resolution),
+            to_pixels(height, self.resolution),
+        );
+        let (width, height) = self.size;
+        if let Some(screen) = &mut self.screen {
+            screen.resize(&mut self.resources, &mut self.store.scratch, width, height);
+        }
+    }
+
+    /// Shows what was drawn into the screen since the last call. Only needed if
+    /// [`RendererOptions::auto_present`] is off. In a browser, it has to be called in the same task as drawing.
+    pub fn present(&mut self) {
+        if let Some(screen) = &mut self.screen {
+            screen.present(&self.gpu);
+        }
+    }
+
+    /// Shows `texture`, which other code draws, wherever the library has `id`.
+    ///
+    /// The id comes from [`TextureLibrary::create_target`], whose descriptor has the size of the texture and says how
+    /// to sample it. The texture belongs to the device of [`WgpuRenderer::gpu`] and needs the usage
+    /// `TEXTURE_BINDING`. Bind another one after the device was lost.
+    pub fn bind_texture(&mut self, id: TextureId, texture: wgpu::Texture) {
+        self.store.bind_external(&mut self.resources, id, texture);
+    }
+
+    /// Ends what [`WgpuRenderer::bind_texture`] did and returns the texture.
+    pub fn unbind_texture(&mut self, id: TextureId) -> Option<wgpu::Texture> {
+        self.store.unbind_external(&mut self.resources, id)
+    }
+
+    /// The copy of a texture on the GPU, for code that uses it without this renderer. It is replaced when the texture
+    /// gets another size, and freed when it was not drawn for a while.
+    pub fn texture(&mut self, library: &TextureLibrary, id: TextureId) -> Option<wgpu::Texture> {
+        self.gpu.check().ok()?;
+        self.store
+            .prepare(&self.gpu, &mut self.resources, library, &mut self.stats, id)?;
+        self.gpu.queue().submit(self.store.take_commands());
+        self.store.texture(id).cloned()
+    }
+
+    /// Draws a part of the scene into a new texture. Without a size in either direction, it still gets one pixel.
+    pub fn generate_texture(
+        &mut self,
+        frame: &mut RenderFrame<'_>,
+        options: &GenerateTextureOptions,
+    ) -> Result<TextureId, RenderError> {
+        let GenerateTextureOptions {
+            region, resolution, ..
+        } = *options;
+        let resolution = if resolution.is_finite() && resolution > 0.0 {
+            resolution
+        } else {
+            1.0
+        };
+        // Cuts off the fraction of the size in pixels like PixiJS does.
+        let pixels = |length: f32| (length.max(1.0 / resolution) * resolution + 1e-3) as u32;
+        let (width, height) = (pixels(region.width), pixels(region.height));
+        let max = self.gpu.max_texture_size();
+        let error = RenderError::Size { width, height };
+        if !(1..=max).contains(&width) || !(1..=max).contains(&height) {
+            return Err(error);
+        }
+        let mip_level_count = if options.generate_mipmaps {
+            width.max(height).ilog2() + 1
+        } else {
+            1
+        };
+        let descriptor = TextureDescriptor {
+            resolution,
+            style: options.style,
+            mip_level_count,
+            generate_mipmaps: options.generate_mipmaps,
+            antialias: options.antialias.unwrap_or(self.settings.antialias),
+            ..TextureDescriptor::new(width, height)
+        };
+        let id = frame
+            .textures
+            .create_target(descriptor)
+            .map_err(|_| error)?;
+        let options = RenderOptions {
+            target: RenderTarget::Texture {
+                id,
+                mip_level: 0,
+                layer: 0,
+            },
+            clear: Some(options.clear),
+            transform: Some(Matrix::new(1.0, 0.0, 0.0, 1.0, -region.x, -region.y)),
+        };
+        let mut frame = RenderFrame {
+            resolution,
+            textures: &mut *frame.textures,
+            ..*frame
+        };
+        let result = self.render(&mut frame, &options);
+        if result.is_err() {
+            frame.textures.destroy(id);
+        }
+        result.map(|()| id)
+    }
+
+    /// Reads a texture of the library back. The colors are divided by alpha, unless the texture has
+    /// [`AlphaMode::Straight`](rpixi_core::interface::AlphaMode::Straight). `region` is a part of it, `None` means the
+    /// whole first mipmap level.
+    ///
+    /// Only possible for 8-bit colors with alpha. The future behaves like that of [`Renderer::capture`].
+    pub fn read_texture(
+        &mut self,
+        library: &TextureLibrary,
+        id: TextureId,
+        region: Option<TextureRegion>,
+        timeout: Duration,
+    ) -> LocalFuture<'static, Result<CapturedImage, RenderError>> {
+        match self.start_reading(library, id, region) {
+            Ok(readback) => Box::pin(readback.start(timeout, Rc::clone(self.clock()))),
+            Err(error) => Box::pin(std::future::ready(Err(error))),
+        }
+    }
+
+    /// Reads back what was drawn into the screen since it was last presented. Only possible while
+    /// [`RendererOptions::auto_present`] is off, and with windows whose images can be copied: not with WebGL2 and some
+    /// desktop drivers.
+    ///
+    /// Meant for checking what a window shows. [`Renderer::capture`] is better for everything else.
+    pub fn read_screen(
+        &mut self,
+        timeout: Duration,
+    ) -> LocalFuture<'static, Result<CapturedImage, RenderError>> {
+        match self.start_reading_screen() {
+            Ok(readback) => Box::pin(readback.start(timeout, Rc::clone(self.clock()))),
+            Err(error) => Box::pin(std::future::ready(Err(error))),
+        }
+    }
+
+    fn start_reading_screen(&mut self) -> Result<Readback, RenderError> {
+        self.gpu.check()?;
+        let screen = self.screen.as_ref().ok_or(RenderError::NoScreen)?;
+        let nothing = || RenderError::Gpu("nothing was drawn into the screen".to_owned());
+        let texture = screen.current().ok_or_else(nothing)?;
+        check_format(texture.format())?;
+        if !texture.usage().contains(wgpu::TextureUsages::COPY_SRC) {
+            let reason = "the images of this window cannot be read";
+            return Err(RenderError::Gpu(reason.to_owned()));
+        }
+        let mut encoder = self
+            .gpu
+            .device()
+            .create_command_encoder(&Default::default());
+        let readback = Readback::new(
+            &self.gpu,
+            &mut self.resources,
+            &self.released,
+            &mut encoder,
+            texture.as_image_copy(),
+            (texture.width(), texture.height()),
+            true,
+        )?;
+        self.gpu.queue().submit([encoder.finish()]);
+        self.gpu.check_errors()?;
+        Ok(readback)
+    }
+
+    fn clock(&self) -> &Rc<dyn Clock> {
+        self.resources.time().clock()
+    }
+
+    fn start_reading(
+        &mut self,
+        library: &TextureLibrary,
+        id: TextureId,
+        region: Option<TextureRegion>,
+    ) -> Result<Readback, RenderError> {
+        self.gpu.check()?;
+        let unknown = || RenderError::Gpu(format!("{id:?} cannot be read"));
+        let source = library.get(id).ok_or_else(unknown)?;
+        let descriptor = source.descriptor();
+        self.store
+            .prepare(&self.gpu, &mut self.resources, library, &mut self.stats, id)
+            .ok_or_else(unknown)?;
+        let texture = self.store.texture(id).ok_or_else(unknown)?;
+        check_format(texture.format())?;
+        let region = region.unwrap_or(TextureRegion {
+            width: texture.width(),
+            height: texture.height(),
+            ..TextureRegion::default()
+        });
+        let TextureRegion {
+            mip_level,
+            layer,
+            x,
+            y,
+            width,
+            height,
+        } = region;
+        let shrink = |size: u32| size.checked_shr(mip_level).unwrap_or(0).max(1);
+        let ends = |start: u32, length: u32, size| {
+            length > 0 && start.checked_add(length).is_some_and(|end| end <= size)
+        };
+        let is_inside = mip_level < texture.mip_level_count()
+            && layer < descriptor.shape.layers(mip_level)
+            && ends(x, width, shrink(texture.width()))
+            && ends(y, height, shrink(texture.height()))
+            && texture.usage().contains(wgpu::TextureUsages::COPY_SRC);
+        if !is_inside {
+            return Err(RenderError::Size { width, height });
+        }
+        let straight = descriptor.alpha_mode == rpixi_core::interface::AlphaMode::Straight;
+        let mut encoder = self
+            .gpu
+            .device()
+            .create_command_encoder(&Default::default());
+        let readback = Readback::new(
+            &self.gpu,
+            &mut self.resources,
+            &self.released,
+            &mut encoder,
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level,
+                origin: wgpu::Origin3d { x, y, z: layer },
+                aspect: wgpu::TextureAspect::All,
+            },
+            (width, height),
+            !straight,
+        )?;
+        let commands = self.store.take_commands();
+        self.gpu.queue().submit(commands.chain([encoder.finish()]));
+        self.gpu.check_errors()?;
+        Ok(readback)
+    }
+
+    /// Frees what was not used for a while.
+    fn release_idle(&mut self, library: &TextureLibrary) {
+        let now = self.resources.time().now_ms();
+        if now - self.last_idle_check_ms < IDLE_CHECK_MS {
+            return;
+        }
+        self.last_idle_check_ms = now;
+        self.batcher.pipelines.release_bind_groups();
+        let max = self.settings.max_idle_ms;
+        self.shaders.release_idle(&mut self.resources, max);
+        if let Some(max) = max {
+            self.store.release_idle(&mut self.resources, library, max);
+        }
+    }
+}
+
+impl Renderer for WgpuRenderer {
+    fn info(&self) -> &RendererInfo {
+        &self.info
+    }
+
+    fn lost(&self) -> Option<String> {
+        self.gpu.lost_reason().filter(|_| !self.gpu.is_destroyed())
+    }
+
+    fn render(
+        &mut self,
+        frame: &mut RenderFrame<'_>,
+        options: &RenderOptions,
+    ) -> Result<(), RenderError> {
+        self.begin(frame)?;
+        let (place, attachments) = match options.target {
+            RenderTarget::Screen => {
+                let screen = self.screen.as_mut().ok_or(RenderError::NoScreen)?;
+                let once = self.settings.auto_present;
+                let attachments = screen.acquire(&self.gpu, self.settings.antialias, once)?;
+                let Some(attachments) = attachments else {
+                    return self.gpu.check_errors();
+                };
+                (Target::Screen, attachments)
+            }
+            RenderTarget::Texture {
+                id,
+                mip_level,
+                layer,
+            } => {
+                let place = (id, mip_level, layer);
+                let attachments = self.store.take_target(
+                    &self.gpu,
+                    &mut self.resources,
+                    frame.textures,
+                    &mut self.stats,
+                    place,
+                )?;
+                (Target::Texture(place), attachments)
+            }
+            _ => return Err(RenderError::NoScreen),
+        };
+        let clear = options.clear.map(clear_color);
+        let result = self.draw(frame, attachments, clear, options.transform, |_, _, _| {
+            Ok(())
+        });
+        if let Some(attachments) = self.plan.take_target() {
+            match place {
+                Target::Texture(place) => {
+                    self.store
+                        .return_target(&mut self.resources, place, attachments);
+                }
+                Target::Screen => {
+                    if let Some(screen) = &mut self.screen {
+                        if self.settings.auto_present {
+                            screen.present(&self.gpu);
+                        } else {
+                            screen.give_back(attachments);
+                        }
+                    }
+                }
+            }
+        }
+        self.end(frame);
+        result?;
+        self.gpu.check_errors()
+    }
+
+    fn upload(&mut self, frame: &mut RenderFrame<'_>) -> Result<(), RenderError> {
+        self.begin(frame)?;
+        let result = self.upload_groups(frame);
+        self.gpu.queue().submit(self.store.take_commands());
+        self.end(frame);
+        result?;
+        self.gpu.check_errors()
+    }
+
+    fn capture(
+        &mut self,
+        frame: &mut RenderFrame<'_>,
+        options: &CaptureOptions,
+    ) -> LocalFuture<'static, Result<CapturedImage, RenderError>> {
+        match self.start_capture(frame, options) {
+            Ok(readback) => Box::pin(readback.start(options.timeout, Rc::clone(self.clock()))),
+            Err(error) => Box::pin(std::future::ready(Err(error))),
+        }
+    }
+
+    fn destroy(&mut self) {
+        self.extensions.reset();
+        self.screen = None;
+        self.plan.clear();
+        self.batcher.clear();
+        self.caches.clear();
+        self.store.clear();
+        self.shaders.clear();
+        self.resources.clear();
+        self.gpu.destroy();
+    }
+}
+
+impl WgpuRenderer {
+    fn start_capture(
+        &mut self,
+        frame: &mut RenderFrame<'_>,
+        options: &CaptureOptions,
+    ) -> Result<Readback, RenderError> {
+        self.begin(frame)?;
+        let CaptureOptions { width, height, .. } = *options;
+        let max = self.gpu.max_texture_size();
+        if !(1..=max).contains(&width) || !(1..=max).contains(&height) {
+            return Err(RenderError::Size { width, height });
+        }
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let texture = self.resources.create_scratch(
+            &self.gpu,
+            &wgpu::TextureDescriptor {
+                label: Some("capture"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                texture_binding_view_dimension: None,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            },
+        );
+        let samples = sample_count(&self.gpu, format, options.antialias);
+        let attachments = Attachments::new(texture.view.clone(), (width, height), samples, true);
+        let clear = Some(clear_color(options.clear));
+        let mut readback = None;
+        let result = self.draw(
+            frame,
+            attachments,
+            clear,
+            options.transform,
+            |gpu, resources, (encoder, released)| {
+                let source = texture.view.texture().as_image_copy();
+                let size = (width, height);
+                let started = Readback::new(gpu, resources, released, encoder, source, size, true);
+                readback = Some(started?);
+                Ok(())
+            },
+        );
+        drop(self.plan.take_target());
+        self.resources.release_texture(texture.handle);
+        self.end(frame);
+        result?;
+        self.gpu.check_errors()?;
+        readback.ok_or_else(|| RenderError::Gpu("nothing was drawn".to_owned()))
+    }
+
+    /// Begins a call.
+    fn begin(&mut self, frame: &RenderFrame<'_>) -> Result<(), RenderError> {
+        self.gpu.check()?;
+        self.resources.time().advance();
+        self.stats = RenderStats::begin(frame.counters);
+        self.released.free(&mut self.resources);
+        self.store
+            .release_unloaded(&mut self.resources, frame.textures);
+        self.batcher
+            .retain_groups(&mut self.resources, frame.groups);
+        self.caches.retain_groups(&mut self.resources, frame.groups);
+        Ok(())
+    }
+
+    /// Ends a call after its commands were submitted.
+    fn end(&mut self, frame: &RenderFrame<'_>) {
+        self.store.scratch.end_frame();
+        self.release_idle(frame.textures);
+        self.stats.finish(&self.resources);
+    }
+
+    /// Uploads all textures of a frame, and lets the pipes prepare its custom instructions.
+    fn upload_groups(&mut self, frame: &mut RenderFrame<'_>) -> Result<(), RenderError> {
+        let mut seen: HashSet<RenderGroupId> = HashSet::new();
+        let mut waiting = vec![frame.root];
+        let mut textures = HashSet::new();
+        while let Some(id) = waiting.pop() {
+            let Some(group) = frame.groups.get(id).filter(|_| seen.insert(id)) else {
+                continue;
+            };
+            let set = &group.instructions;
+            let elements = (0..set.element_count() as u32).filter_map(|index| set.element(index));
+            for texture in elements.filter_map(|element| element.texture) {
+                if textures.insert(texture) {
+                    self.store.prepare(
+                        &self.gpu,
+                        &mut self.resources,
+                        frame.textures,
+                        &mut self.stats,
+                        texture,
+                    );
+                }
+            }
+            for instruction in set.instructions() {
+                if let rpixi_core::interface::Instruction::Group(child) = instruction {
+                    waiting.push(*child);
+                }
+            }
+        }
+        self.prepare_unseen(frame, &seen)
+    }
+}
+
+/// Targets hold premultiplied colors, and the interface has straight ones.
+fn clear_color([red, green, blue, alpha]: [f32; 4]) -> wgpu::Color {
+    let alpha = f64::from(alpha);
+    wgpu::Color {
+        r: f64::from(red) * alpha,
+        g: f64::from(green) * alpha,
+        b: f64::from(blue) * alpha,
+        a: alpha,
+    }
+}
+
+impl Drop for WgpuRenderer {
+    fn drop(&mut self) {
+        self.destroy();
+    }
+}

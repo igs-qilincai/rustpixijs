@@ -1,0 +1,462 @@
+//! Draws geometry with a shader of the application or of a pipe.
+
+use rpixi_core::interface::{BlendMode, Geometry, RenderError, Shader, ShaderResource, State};
+use rpixi_core::math::Matrix;
+
+use super::bindings::{BindGroupKey, BindGroups, Buffers};
+use super::geometry::{SlotSource, VertexSlots, draw_range};
+use super::program::{MAX_GROUPS, PipelineKey, Programs};
+use super::{Blend, GlobalUniforms, columns, premultiplied};
+use crate::batch::TargetFormat;
+use crate::registry::{CustomItem, GpuResources, PipeContext, TargetInfo};
+use crate::stats::RenderStats;
+
+/// What meshes have for themselves, laid out like the struct of the same name in PixiJS.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct LocalUniforms {
+    transform: [[f32; 4]; 3],
+    color: [f32; 4],
+    round_pixels: f32,
+    padding: [f32; 3],
+}
+
+/// The declaration of [`LocalUniforms`] in WGSL, bound as `localUniforms`.
+pub const LOCAL_UNIFORMS_WGSL: &str = "\
+struct LocalUniforms {
+    uTransformMatrix: mat3x3f,
+    uColor: vec4f,
+    uRound: f32,
+}
+@group(1) @binding(0) var<uniform> localUniforms: LocalUniforms;
+";
+
+impl LocalUniforms {
+    pub fn new(transform: &Matrix, tint: [u8; 3], alpha: f32, round_pixels: bool) -> Self {
+        Self {
+            transform: columns(transform),
+            color: premultiplied(tint, alpha),
+            round_pixels: f32::from(u8::from(round_pixels)),
+            padding: [0.0; 3],
+        }
+    }
+}
+
+/// Something for a shader that the application does not set, and that differs from one instruction to the next.
+#[derive(Clone, Copy, Debug)]
+pub enum ShaderInput<'a> {
+    /// The bytes of a uniform struct.
+    Uniforms(&'a [u8]),
+    Texture(&'a wgpu::TextureView),
+    Sampler(&'a wgpu::Sampler),
+}
+
+/// A geometry, the shader to draw it with, and everything around them.
+///
+/// Resources are found by the names of the variables in the shader: first in `inputs`, then in [`Shader::resources`].
+/// Attributes are found by the names of the inputs of the vertex shader. What the shader does not declare is ignored.
+#[derive(Clone, Copy, Debug)]
+pub struct ShaderCall<'a> {
+    pub shader: &'a Shader,
+    pub geometry: &'a Geometry,
+    pub state: State,
+    /// Whether the shader returns colors that are not multiplied by alpha.
+    pub straight_alpha: bool,
+    pub inputs: &'a [(&'a str, ShaderInput<'a>)],
+    /// The first index, or vertex if there are no indices.
+    pub start: u32,
+    /// Replaces [`Geometry::count`].
+    pub count: Option<u32>,
+}
+
+impl<'a> ShaderCall<'a> {
+    pub const fn new(shader: &'a Shader, geometry: &'a Geometry) -> Self {
+        Self {
+            shader,
+            geometry,
+            state: State::DEFAULT_2D,
+            straight_alpha: false,
+            inputs: &[],
+            start: 0,
+            count: None,
+        }
+    }
+}
+
+/// Everything on the GPU that a [`ShaderCall`] needs. Only valid during the call of the renderer that prepared it.
+#[derive(Clone, Debug)]
+pub struct PreparedShader {
+    pipeline: wgpu::RenderPipeline,
+    groups: [Option<wgpu::BindGroup>; MAX_GROUPS],
+    /// Dynamic offsets of each group.
+    offsets: [Vec<u32>; MAX_GROUPS],
+    vertices: Vec<(wgpu::Buffer, u64)>,
+    indices: Option<wgpu::Buffer>,
+    range: std::ops::Range<u32>,
+    instances: u32,
+    stencil_reference: u32,
+}
+
+impl PreparedShader {
+    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, stats: &mut RenderStats) {
+        pass.set_pipeline(&self.pipeline);
+        pass.set_stencil_reference(self.stencil_reference);
+        for (index, (group, offsets)) in (0..).zip(self.groups.iter().zip(&self.offsets)) {
+            if let Some(group) = group {
+                pass.set_bind_group(index, group, offsets);
+            }
+        }
+        for (slot, (buffer, offset)) in (0..).zip(&self.vertices) {
+            pass.set_vertex_buffer(slot, buffer.slice(*offset..));
+        }
+        let instances = 0..self.instances;
+        match &self.indices {
+            Some(indices) => {
+                pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(self.range.clone(), 0, instances);
+            }
+            None => pass.draw(self.range.clone(), instances),
+        }
+        stats.draw_calls += 1;
+    }
+}
+
+/// Everything that was created for shaders, shared by all pipes.
+#[derive(Default)]
+pub struct Shaders {
+    programs: Programs,
+    buffers: Buffers,
+    bind_groups: BindGroups,
+    // Kept to not allocate them for every instruction.
+    sources: Vec<SlotSource>,
+    vertices: VertexSlots,
+    entries: Vec<u64>,
+}
+
+/// What is bound to a slot.
+enum Bound {
+    Buffer { buffer: wgpu::Buffer, size: u64 },
+    Texture(wgpu::TextureView),
+    Sampler(wgpu::Sampler),
+}
+
+impl Shaders {
+    /// Uploads what was collected for the current call.
+    pub(crate) fn flush(
+        &mut self,
+        gpu: &crate::gpu::Gpu,
+        resources: &GpuResources,
+        stats: &mut RenderStats,
+    ) {
+        self.buffers.flush(gpu, resources, stats);
+    }
+
+    pub(crate) fn release_idle(&mut self, resources: &mut GpuResources, max_idle_ms: Option<f64>) {
+        self.buffers.release_idle(resources, max_idle_ms);
+        if let Some(max) = max_idle_ms {
+            let before = resources.time().now_ms() - max;
+            self.bind_groups.release_idle(before);
+            self.programs.release_idle(before);
+        }
+    }
+
+    pub(crate) fn clear(&mut self) {
+        *self = Self::default();
+    }
+}
+
+impl PipeContext<'_> {
+    /// Uploads and creates what is needed to draw a geometry with a shader. The place to call it is
+    /// [`CustomPipe::prepare`](crate::registry::CustomPipe::prepare); it only takes long the first time.
+    ///
+    /// `None` if there is nothing to draw or a texture cannot be used now. Fails if the shader does not compile, or if
+    /// something is missing or does not fit.
+    pub fn prepare_shader(
+        &mut self,
+        call: &ShaderCall<'_>,
+        target: &TargetInfo,
+    ) -> Result<Option<PreparedShader>, RenderError> {
+        let (range, instances) = draw_range(call.geometry, call.start, call.count);
+        if range.is_empty() || instances == 0 {
+            return Ok(None);
+        }
+        self.prepare_range(call, target, range, instances)
+            .map_err(|reason| {
+                let label = call.shader.source.label();
+                RenderError::Gpu(format!("shader `{label}`: {reason}"))
+            })
+    }
+
+    fn prepare_range(
+        &mut self,
+        call: &ShaderCall<'_>,
+        target: &TargetInfo,
+        range: std::ops::Range<u32>,
+        instances: u32,
+    ) -> Result<Option<PreparedShader>, String> {
+        let Shaders {
+            programs,
+            buffers,
+            bind_groups,
+            sources,
+            vertices,
+            entries,
+            ..
+        } = &mut *self.shaders;
+        let now = self.resources.time().now_ms();
+        let (program, next_layout) = programs.get(self.gpu, &call.shader.source);
+        program.last_used_ms = now;
+
+        let input = |name: &str| {
+            let mut inputs = call.inputs.iter();
+            let found = inputs.find(|(other, _)| *other == name);
+            found.map(|(_, input)| *input)
+        };
+        let mut dynamic = 0;
+        for (index, slot) in program.slots.iter().enumerate() {
+            let is_dynamic = matches!(input(&slot.variable.name), Some(ShaderInput::Uniforms(_)));
+            if is_dynamic {
+                if index >= 32 {
+                    return Err("too many variables".to_owned());
+                }
+                dynamic |= 1 << index;
+            }
+        }
+        let layout = program.layout(self.gpu, next_layout, dynamic)?;
+
+        let mut groups = [const { None }; MAX_GROUPS];
+        let mut offsets: [Vec<u32>; MAX_GROUPS] = Default::default();
+        let mut slots = program.slots.iter().peekable();
+        let mut bound = Vec::new();
+        for (index, group_layout) in program.layouts[layout].groups.iter().enumerate() {
+            bound.clear();
+            entries.clear();
+            let mut is_lasting = true;
+            while let Some(slot) = slots.next_if(|slot| slot.variable.group as usize == index) {
+                let name = slot.variable.name.as_str();
+                let binding = slot.variable.binding;
+                let fits = |size: usize| match slot.size {
+                    Some(needed) if (needed as usize) > size => Err(format!(
+                        "`{name}` needs {needed} bytes, but only {size} were given"
+                    )),
+                    _ => Ok(()),
+                };
+                let resource = match input(name) {
+                    Some(ShaderInput::Uniforms(bytes)) => {
+                        fits(bytes.len())?;
+                        let place = buffers
+                            .dynamic(self.gpu, self.resources, bytes)
+                            .ok_or_else(|| format!("`{name}` is too large"))?;
+                        offsets[index].push(place.offset);
+                        entries.push(place.buffer.number());
+                        let buffer = self.resources.buffers.get(place.buffer);
+                        Bound::Buffer {
+                            buffer: buffer.cloned().ok_or("a buffer is gone")?,
+                            size: bytes.len() as u64,
+                        }
+                    }
+                    Some(ShaderInput::Texture(view)) => {
+                        is_lasting = false;
+                        Bound::Texture(view.clone())
+                    }
+                    Some(ShaderInput::Sampler(sampler)) => {
+                        is_lasting = false;
+                        Bound::Sampler(sampler.clone())
+                    }
+                    None => {
+                        let shared = call.shader.get(name).or_else(|| {
+                            // The sampler of a texture.
+                            let texture = call.shader.get(name.strip_suffix("Sampler")?)?;
+                            matches!(texture, ShaderResource::Texture(_)).then_some(texture)
+                        });
+                        match shared {
+                            Some(ShaderResource::Uniforms(group)) => {
+                                let (handle, size) = buffers
+                                    .uniforms(self.gpu, self.resources, self.stats, group)
+                                    .ok_or_else(|| format!("`{name}` has an unknown type"))?;
+                                fits(size)?;
+                                entries.push(handle.number());
+                                let buffer = self.resources.buffers.get(handle);
+                                Bound::Buffer {
+                                    buffer: buffer.cloned().ok_or("a buffer is gone")?,
+                                    size: size.min(super::bindings::MAX_UNIFORM_SIZE) as u64,
+                                }
+                            }
+                            Some(ShaderResource::Buffer(source)) => {
+                                if source.usage() != rpixi_core::interface::BufferUsage::Uniform {
+                                    return Err(format!("`{name}` is no buffer for uniforms"));
+                                }
+                                let (handle, size) =
+                                    buffers.buffer(self.gpu, self.resources, self.stats, source);
+                                fits(size)?;
+                                entries.push(handle.number());
+                                let buffer = self.resources.buffers.get(handle);
+                                Bound::Buffer {
+                                    buffer: buffer.cloned().ok_or("a buffer is gone")?,
+                                    size: size.clamp(4, super::bindings::MAX_UNIFORM_SIZE) as u64,
+                                }
+                            }
+                            Some(ShaderResource::Texture(id)) => {
+                                let state = self.store.prepare(
+                                    self.gpu,
+                                    self.resources,
+                                    self.textures,
+                                    self.stats,
+                                    *id,
+                                );
+                                let texture = self.store.prepared(*id);
+                                let (Some(state), Some(texture)) = (state, texture) else {
+                                    return Ok(None);
+                                };
+                                entries.push(state.key.number());
+                                if slot.variable.ty.starts_with("sampler") {
+                                    Bound::Sampler(texture.sampler.clone())
+                                } else {
+                                    Bound::Texture(texture.view.clone())
+                                }
+                            }
+                            Some(ShaderResource::Sampler(style)) => {
+                                let (number, sampler) = self.store.sampler(self.gpu, style);
+                                entries.push(number);
+                                Bound::Sampler(sampler)
+                            }
+                            _ => return Err(format!("nothing was given for `{name}`")),
+                        }
+                    }
+                };
+                check_kind(&slot.variable, &resource)?;
+                bound.push((binding, resource));
+            }
+            let create = || {
+                let entries: Vec<_> = bound
+                    .iter()
+                    .map(|(binding, bound)| wgpu::BindGroupEntry {
+                        binding: *binding,
+                        resource: match bound {
+                            Bound::Buffer { buffer, size } => {
+                                wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                                    buffer,
+                                    offset: 0,
+                                    size: wgpu::BufferSize::new(*size),
+                                })
+                            }
+                            Bound::Texture(view) => wgpu::BindingResource::TextureView(view),
+                            Bound::Sampler(sampler) => wgpu::BindingResource::Sampler(sampler),
+                        },
+                    })
+                    .collect();
+                self.gpu
+                    .device()
+                    .create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some(call.shader.source.label()),
+                        layout: group_layout,
+                        entries: &entries,
+                    })
+            };
+            groups[index] = Some(if is_lasting {
+                let mut key = BindGroupKey {
+                    layout: program.layouts[layout].id + index as u32,
+                    entries: std::mem::take(entries),
+                };
+                let group = bind_groups.get(&key, now, create);
+                *entries = std::mem::take(&mut key.entries);
+                group
+            } else {
+                create()
+            });
+        }
+
+        vertices.update(call.geometry, &program.inputs, sources)?;
+        let mut key = PipelineKey {
+            layout: program.layouts[layout].id,
+            vertices: std::mem::take(vertices),
+            target: TargetFormat::new(target),
+            blend: Blend::new(call.state.blend, call.straight_alpha),
+            topology: call.geometry.topology,
+            indexed: call.geometry.indices.is_some(),
+            depth_test: false,
+            depth_write: false,
+            culling: false,
+            clockwise: false,
+            polygon_offset: 0,
+        };
+        key.set_state(&call.state);
+        let pipeline = program.pipeline(self.gpu, layout, &key);
+        *vertices = std::mem::take(&mut key.vertices);
+        let pipeline = pipeline?;
+
+        let mut vertex_buffers = Vec::with_capacity(sources.len());
+        for source in &*sources {
+            let attribute = &call.geometry.attributes[source.attribute];
+            let (handle, _) =
+                buffers.buffer(self.gpu, self.resources, self.stats, &attribute.buffer);
+            let buffer = self.resources.buffers.get(handle);
+            vertex_buffers.push((buffer.cloned().ok_or("a buffer is gone")?, source.offset));
+        }
+        let indices = match &call.geometry.indices {
+            Some(source) => {
+                let (handle, _) = buffers.buffer(self.gpu, self.resources, self.stats, source);
+                let buffer = self.resources.buffers.get(handle);
+                Some(buffer.cloned().ok_or("a buffer is gone")?)
+            }
+            None => None,
+        };
+        Ok(Some(PreparedShader {
+            pipeline,
+            groups,
+            offsets,
+            vertices: vertex_buffers,
+            indices,
+            range,
+            instances,
+            stencil_reference: target.stencil_reference,
+        }))
+    }
+
+    /// [`PipeContext::prepare_shader`] for a custom instruction. The shader can also use `globalUniforms`
+    /// ([`GLOBAL_UNIFORMS_WGSL`](super::GLOBAL_UNIFORMS_WGSL)) and `localUniforms` ([`LOCAL_UNIFORMS_WGSL`]), and
+    /// [`BlendMode::Inherit`] becomes the blend mode of the instruction.
+    pub fn prepare_item(
+        &mut self,
+        call: &ShaderCall<'_>,
+        item: &CustomItem<'_>,
+        target: &TargetInfo,
+    ) -> Result<Option<PreparedShader>, RenderError> {
+        let size = (target.width, target.height);
+        let globals =
+            GlobalUniforms::new(&target.projection, &Matrix::IDENTITY, [255; 3], 1.0, size);
+        let round = item.node.round_pixels;
+        let locals = LocalUniforms::new(&item.transform, item.tint, item.alpha, round);
+        let mut inputs = Vec::with_capacity(call.inputs.len() + 2);
+        inputs.extend_from_slice(call.inputs);
+        let globals = ShaderInput::Uniforms(bytemuck::bytes_of(&globals));
+        inputs.push(("globalUniforms", globals));
+        let locals = ShaderInput::Uniforms(bytemuck::bytes_of(&locals));
+        inputs.push(("localUniforms", locals));
+        let mut call = ShaderCall {
+            inputs: &inputs,
+            ..*call
+        };
+        if call.state.blend == BlendMode::Inherit {
+            call.state.blend = item.custom.blend;
+        }
+        self.prepare_shader(&call, target)
+    }
+}
+
+/// wgpu would panic or reject the frame if a texture was bound as a sampler, for example.
+fn check_kind(variable: &super::wgsl::Variable, bound: &Bound) -> Result<(), String> {
+    let fits = match bound {
+        Bound::Buffer { .. } => variable.address_space == "uniform",
+        Bound::Texture(_) => variable.ty.starts_with("texture"),
+        Bound::Sampler(_) => variable.ty.starts_with("sampler"),
+    };
+    if fits {
+        Ok(())
+    } else {
+        Err(format!(
+            "`{}` has another type than what was given for it",
+            variable.name
+        ))
+    }
+}

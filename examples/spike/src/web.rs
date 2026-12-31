@@ -1,13 +1,14 @@
 //! Interface to the page that drives the spike in a browser.
 
 use js_sys::{Object, Reflect};
-use rpixi_render::batch::SpriteRenderer;
-use rpixi_render::gpu::{Gpu, GpuOptions};
-use rpixi_render::wgpu;
+use rpixi_core::interface::Renderer;
+use rpixi_render::gpu::{GpuOptions, Screen};
+use rpixi_render::{RendererOptions, WgpuRenderer, wgpu};
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
 
-use crate::run::{Error, LoadedScene, check_surface_sizes, describe, time_passes};
+use crate::bench::{Bench, CASES};
+use crate::run::{Error, LoadedScene, check_screen_sizes, describe};
 use crate::scene;
 
 pub fn init() {
@@ -16,11 +17,10 @@ pub fn init() {
     _ = console_log::init_with_level(log::Level::Warn);
 }
 
-/// The device and the canvas it presents to.
+/// A renderer and the canvas it presents to.
 #[wasm_bindgen]
 pub struct Spike {
-    gpu: Gpu,
-    surface: wgpu::Surface<'static>,
+    renderer: WgpuRenderer,
 }
 
 #[wasm_bindgen]
@@ -33,81 +33,64 @@ impl Spike {
             "auto" => wgpu::Backends::all(),
             _ => return Err(JsError::new("unknown backend")),
         };
-        let options = GpuOptions {
-            backends,
-            optional_features: wgpu::Features::TIMESTAMP_QUERY,
-        };
-        let create_surface = |instance: &wgpu::Instance| {
-            instance.create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone()))
-        };
-        let (gpu, surface) = Gpu::open(&options, Some(&create_surface)).await?;
-        let surface = surface.ok_or_else(|| JsError::new("no surface was created"))?;
-        Ok(Self { gpu, surface })
+        let renderer = WgpuRenderer::new(RendererOptions {
+            screen: Some(Screen::Canvas(canvas)),
+            gpu: GpuOptions {
+                backends,
+                ..GpuOptions::default()
+            },
+            ..RendererOptions::default()
+        })
+        .await?;
+        Ok(Self { renderer })
     }
 
     pub fn info(&self) -> Object {
-        object(describe(&self.gpu))
+        object(describe(self.renderer.gpu()))
     }
 
     /// Renders offscreen. The result has `pixels` as tightly packed RGBA8.
-    pub async fn capture(&self, scene: String) -> Result<Object, JsError> {
-        let capture = LoadedScene::new(&self.gpu, &scene)
+    pub async fn capture(&mut self, scene: String) -> Result<Object, JsError> {
+        let capture = LoadedScene::new(&scene)
             .map_err(to_js)?
-            .capture(&self.gpu)
+            .capture(&mut self.renderer)
             .await
             .map_err(to_js)?;
         let result = object([
             ("scene", scene),
-            ("width", capture.pixels.width.to_string()),
-            ("height", capture.pixels.height.to_string()),
-            ("drawCalls", capture.stats.draw_calls.to_string()),
+            ("width", capture.image.width.to_string()),
+            ("height", capture.image.height.to_string()),
+            ("drawCalls", capture.draw_calls.to_string()),
             ("problems", capture.problems.join(" | ")),
         ]);
-        let pixels = js_sys::Uint8Array::from(capture.pixels.data.as_slice());
+        let pixels = js_sys::Uint8Array::from(capture.image.pixels.as_slice());
         _ = Reflect::set(&result, &"pixels".into(), &pixels);
         Ok(result)
     }
 
-    /// Draws a scene to the canvas and returns the format of the canvas.
-    pub fn present(&self, scene: &str) -> Result<String, JsError> {
-        let scene = LoadedScene::new(&self.gpu, scene).map_err(to_js)?;
-        let (width, height) = (scene.scene.width, scene.scene.height);
-        let configuration = self.gpu.configure_surface(&self.surface, width, height)?;
-        let renderer = SpriteRenderer::new(&self.gpu, configuration.format)?;
-        let frame = match self.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(frame)
-            | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
-            other => return Err(JsError::new(&format!("no surface texture: {other:?}"))),
-        };
-        let view = frame.texture.create_view(&Default::default());
-        scene.draw(&self.gpu, &renderer, &view, None)?;
-        self.gpu.queue.present(frame);
-        Ok(format!("{:?}", configuration.format))
+    /// Draws a scene to the canvas.
+    pub fn present(&mut self, scene: &str) -> Result<(), JsError> {
+        let mut scene = LoadedScene::new(scene).map_err(to_js)?;
+        Ok(scene.draw(&mut self.renderer)?)
     }
 
-    /// Has to be called before the first `present`.
     #[wasm_bindgen(js_name = checkSurfaceSizes)]
-    pub fn check_surface_sizes(&self) -> Vec<String> {
-        check_surface_sizes(&self.gpu, &self.surface)
-    }
-
-    #[wasm_bindgen(js_name = timePasses)]
-    pub async fn time_passes(&self) -> Result<Vec<f64>, JsError> {
-        time_passes(&self.gpu).await.map_err(to_js)
+    pub fn check_surface_sizes(&mut self) -> Vec<String> {
+        check_screen_sizes(&mut self.renderer)
     }
 
     #[wasm_bindgen(js_name = takeErrors)]
     pub fn take_errors(&self) -> Vec<String> {
-        self.gpu.take_errors()
+        self.renderer.gpu().take_errors()
     }
 
     #[wasm_bindgen(js_name = lostReason)]
     pub fn lost_reason(&self) -> Option<String> {
-        self.gpu.lost_reason()
+        self.renderer.gpu().lost_reason()
     }
 
-    pub fn destroy(&self) {
-        self.gpu.destroy();
+    pub fn destroy(&mut self) {
+        self.renderer.destroy();
     }
 }
 
@@ -138,6 +121,42 @@ pub async fn detect_with_wgpu(canvas: HtmlCanvasElement) -> Result<String, JsErr
         })
         .await?;
     Ok(format!("{:?}", adapter.get_info().backend))
+}
+
+/// One case of the benchmark. The page measures the time, because the clock has to be precise.
+#[wasm_bindgen]
+pub struct BenchRun {
+    bench: Bench,
+}
+
+#[wasm_bindgen]
+impl BenchRun {
+    pub fn create(case: usize, sprites: usize) -> Result<BenchRun, JsError> {
+        let case = CASES
+            .get(case)
+            .ok_or_else(|| JsError::new("no such case"))?;
+        let bench = Bench::new(case, sprites).map_err(to_js)?;
+        Ok(Self { bench })
+    }
+
+    pub fn change(&mut self) -> Result<(), JsError> {
+        self.bench.change().map_err(to_js)
+    }
+
+    /// Returns draw calls, writes to buffers, and their size in bytes.
+    pub fn render(&mut self, spike: &mut Spike) -> Result<Vec<f64>, JsError> {
+        let stats = self.bench.render(&mut spike.renderer).map_err(to_js)?;
+        Ok(vec![
+            stats.draw_calls.into(),
+            stats.buffer_uploads.into(),
+            stats.uploaded_bytes as f64,
+        ])
+    }
+}
+
+#[wasm_bindgen(js_name = benchCases)]
+pub fn bench_cases() -> Vec<String> {
+    CASES.iter().map(|case| case.name.to_owned()).collect()
 }
 
 fn to_js(error: Error) -> JsError {

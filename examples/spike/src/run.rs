@@ -1,95 +1,95 @@
 //! What the desktop and the browser build have in common.
 
-use rpixi_render::batch::{BatchError, DrawStats, DrawTarget, SpriteRenderer};
-use rpixi_render::extract::{Pixels, create_target, read_buffer, read_texture, wait_until_idle};
-use rpixi_render::gpu::{Gpu, GpuError};
-use rpixi_render::texture::{Texture, TextureError};
-use rpixi_render::wgpu;
+use std::time::Duration;
+
+use rpixi_core::interface::testing::FrameBuilder;
+use rpixi_core::interface::{
+    CaptureOptions, CapturedImage, RenderError, RenderOptions, RenderTarget, Renderer,
+};
+use rpixi_render::gpu::Gpu;
+use rpixi_render::{WgpuRenderer, wgpu};
 
 use crate::scene::Scene;
 
 pub type Error = Box<dyn std::error::Error>;
 
-/// A scene whose textures are on the GPU.
+/// A scene as the renderer gets it.
 pub struct LoadedScene {
     pub scene: Scene,
-    textures: Vec<Texture>,
+    frame: FrameBuilder,
 }
 
 pub struct Capture {
-    pub pixels: Pixels,
-    pub stats: DrawStats,
+    pub image: CapturedImage,
+    pub draw_calls: u32,
     /// Deviations from the expected picture; empty if there are none.
     pub problems: Vec<String>,
 }
 
 impl LoadedScene {
-    pub fn new(gpu: &Gpu, name: &str) -> Result<Self, Error> {
+    pub fn new(name: &str) -> Result<Self, Error> {
         let scene = Scene::by_name(name).ok_or_else(|| format!("unknown scene {name:?}"))?;
-        let textures = scene.upload(gpu)?;
-        Ok(Self { scene, textures })
-    }
-
-    pub fn draw(
-        &self,
-        gpu: &Gpu,
-        renderer: &SpriteRenderer,
-        view: &wgpu::TextureView,
-        timestamp_writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
-    ) -> Result<DrawStats, BatchError> {
-        let target = DrawTarget {
-            view,
-            width: self.scene.width,
-            height: self.scene.height,
-            clear: self.scene.clear.clone(),
-            timestamp_writes,
-        };
-        renderer.draw(gpu, target, &self.textures, &self.scene.sprites)
+        let frame = scene.frame()?;
+        Ok(Self { scene, frame })
     }
 
     /// Renders offscreen and reads the result back.
-    pub async fn capture(&self, gpu: &Gpu) -> Result<Capture, Error> {
-        let target = create_target(gpu, self.scene.width, self.scene.height)?;
-        let renderer = offscreen_renderer(gpu)?;
-        let stats = self.draw(
-            gpu,
-            &renderer,
-            &target.create_view(&Default::default()),
-            None,
-        )?;
-        let pixels = read_texture(gpu, &target).await?;
-        let problems = self.scene.verify(stats, &pixels);
+    pub async fn capture(&mut self, renderer: &mut WgpuRenderer) -> Result<Capture, Error> {
+        let options = CaptureOptions {
+            width: self.scene.width,
+            height: self.scene.height,
+            clear: self.scene.clear,
+            transform: None,
+            antialias: false,
+            timeout: Duration::from_secs(10),
+        };
+        let image = renderer.capture(&mut self.frame.frame(), &options);
+        let draw_calls = renderer.stats().draw_calls;
+        let image = image.await?;
+        let problems = self.scene.verify(draw_calls, &image);
         Ok(Capture {
-            pixels,
-            stats,
+            image,
+            draw_calls,
             problems,
         })
     }
-}
 
-fn offscreen_renderer(gpu: &Gpu) -> Result<SpriteRenderer, TextureError> {
-    SpriteRenderer::new(gpu, wgpu::TextureFormat::Rgba8Unorm)
-}
-
-/// Checks which sizes a surface that was never configured accepts, and returns the deviations.
-///
-/// Accepting one that is not supported would make wgpu panic when it is asked for a texture.
-pub fn check_surface_sizes(gpu: &Gpu, surface: &wgpu::Surface<'_>) -> Vec<String> {
-    let max = gpu.device.limits().max_texture_dimension_2d;
-    let mut problems = Vec::new();
-    for (width, height) in [(0, 1), (1, 0), (max + 1, 1), (1, max + 1), (u32::MAX, 1)] {
-        match gpu.configure_surface(surface, width, height) {
-            Err(GpuError::SurfaceSize(TextureError::Size { max: limit, .. })) if limit == max => {}
-            other => problems.push(format!("{width}x{height}: {other:?}")),
-        }
+    /// Draws into the window or canvas, which gets the size of the scene.
+    pub fn draw(&mut self, renderer: &mut WgpuRenderer) -> Result<(), RenderError> {
+        let Scene { width, height, .. } = self.scene;
+        renderer.resize(width as f32, height as f32, 1.0);
+        let options = RenderOptions {
+            target: RenderTarget::Screen,
+            clear: Some(self.scene.clear),
+            transform: None,
+        };
+        renderer.render(&mut self.frame.frame(), &options)
     }
-    for (width, height) in [(max, 1), (1, max)] {
-        match gpu.configure_surface(surface, width, height) {
-            Ok(_) => match surface.get_current_texture() {
-                wgpu::CurrentSurfaceTexture::Success(_) => {}
-                other => problems.push(format!("{width}x{height}: {other:?}")),
-            },
-            Err(error) => problems.push(format!("{width}x{height}: {error}")),
+}
+
+/// Tries sizes that a screen can and cannot have, and returns the deviations.
+pub fn check_screen_sizes(renderer: &mut WgpuRenderer) -> Vec<String> {
+    let max = renderer.info().max_texture_size;
+    let mut problems = Vec::new();
+    let mut frame = FrameBuilder::new();
+    let options = RenderOptions {
+        target: RenderTarget::Screen,
+        clear: Some([0.0; 4]),
+        transform: None,
+    };
+    let too_large = |width, height| Err(RenderError::Size { width, height });
+    for (width, height, expected) in [
+        (0, 1, Ok(())),
+        (1, 0, Ok(())),
+        (max + 1, 1, too_large(max + 1, 1)),
+        (1, max + 1, too_large(1, max + 1)),
+        (max, 1, Ok(())),
+        (1, max, Ok(())),
+    ] {
+        renderer.resize(width as f32, height as f32, 1.0);
+        let result = renderer.render(&mut frame.frame(), &options);
+        if result != expected {
+            problems.push(format!("{width}x{height}: {result:?}"));
         }
     }
     problems
@@ -97,9 +97,10 @@ pub fn check_surface_sizes(gpu: &Gpu, surface: &wgpu::Surface<'_>) -> Vec<String
 
 /// Name and value pairs that describe the device.
 pub fn describe(gpu: &Gpu) -> Vec<(&'static str, String)> {
-    let info = gpu.adapter.get_info();
-    let limits = gpu.adapter.limits();
-    let flags = gpu.adapter.get_downlevel_capabilities().flags;
+    let info = gpu.adapter().get_info();
+    let limits = gpu.adapter().limits();
+    let flags = gpu.adapter().get_downlevel_capabilities().flags;
+    let has_timestamps = gpu.features().contains(wgpu::Features::TIMESTAMP_QUERY);
     vec![
         ("backend", format!("{:?}", info.backend)),
         ("adapter", info.name),
@@ -117,74 +118,6 @@ pub fn describe(gpu: &Gpu) -> Vec<(&'static str, String)> {
             "missingDownlevelFlags",
             format!("{:?}", wgpu::DownlevelFlags::compliant() - flags),
         ),
-        (
-            "timestampQuery",
-            gpu.adapter
-                .features()
-                .contains(wgpu::Features::TIMESTAMP_QUERY)
-                .to_string(),
-        ),
+        ("timestampQuery", has_timestamps.to_string()),
     ]
-}
-
-const TIMED_PASSES: u32 = 8;
-
-/// Times render passes and returns begin and end of each one in nanoseconds, relative to the first.
-pub async fn time_passes(gpu: &Gpu) -> Result<Vec<f64>, Error> {
-    if !gpu
-        .device
-        .features()
-        .contains(wgpu::Features::TIMESTAMP_QUERY)
-    {
-        return Err("the device has no timestamp queries".into());
-    }
-    let loaded = LoadedScene::new(gpu, "sprites")?;
-    let target = create_target(gpu, loaded.scene.width, loaded.scene.height)?;
-    let view = target.create_view(&Default::default());
-    let renderer = offscreen_renderer(gpu)?;
-    let count = TIMED_PASSES * 2;
-    let query_set = gpu.device.create_query_set(&wgpu::QuerySetDescriptor {
-        label: None,
-        ty: wgpu::QueryType::Timestamp,
-        count,
-    });
-    for pass in 0..TIMED_PASSES {
-        let writes = wgpu::RenderPassTimestampWrites {
-            query_set: &query_set,
-            beginning_of_pass_write_index: Some(pass * 2),
-            end_of_pass_write_index: Some(pass * 2 + 1),
-        };
-        loaded.draw(gpu, &renderer, &view, Some(writes))?;
-    }
-    // Metal does not order the resolve after the passes, so an end timestamp can still be missing.
-    wait_until_idle(gpu).await?;
-
-    let buffer = |usage| {
-        gpu.device.create_buffer(&wgpu::BufferDescriptor {
-            label: None,
-            size: u64::from(count) * 8,
-            usage,
-            mapped_at_creation: false,
-        })
-    };
-    let resolved = buffer(wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC);
-    let readback = buffer(wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ);
-    let mut encoder = gpu.device.create_command_encoder(&Default::default());
-    encoder.resolve_query_set(&query_set, 0..count, &resolved, 0);
-    encoder.copy_buffer_to_buffer(&resolved, 0, &readback, 0, resolved.size());
-    gpu.queue.submit([encoder.finish()]);
-
-    let bytes = read_buffer(gpu, &readback).await?;
-    let ticks: Vec<_> = bytes
-        .as_chunks::<8>()
-        .0
-        .iter()
-        .map(|bytes| u64::from_le_bytes(*bytes))
-        .collect();
-    let period = f64::from(gpu.queue.get_timestamp_period());
-    let first = ticks.first().copied().unwrap_or(0);
-    Ok(ticks
-        .iter()
-        .map(|tick| tick.wrapping_sub(first) as i64 as f64 * period)
-        .collect())
 }

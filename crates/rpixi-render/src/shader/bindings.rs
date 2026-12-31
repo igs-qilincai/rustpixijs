@@ -1,0 +1,293 @@
+//! Buffers with uniforms and vertices, and the bind groups made of them.
+
+use std::collections::HashMap;
+
+use rpixi_core::interface::{
+    Buffer, BufferUsage, ContentId, Pending, Revision, UniformGroup, WeakBuffer,
+};
+
+use super::uniforms;
+use crate::gpu::Gpu;
+use crate::registry::{GpuResources, Handle};
+use crate::stats::RenderStats;
+
+/// Dynamic offsets are multiples of this on every backend.
+const UNIFORM_ALIGNMENT: usize = 256;
+
+/// No uniform struct can be larger in WebGL2.
+pub(super) const MAX_UNIFORM_SIZE: usize = 16 * 1024;
+
+const CHUNK_SIZE: usize = 64 * 1024;
+
+fn create(
+    gpu: &Gpu,
+    resources: &mut GpuResources,
+    size: usize,
+    usage: wgpu::BufferUsages,
+) -> Handle<wgpu::Buffer> {
+    let descriptor = wgpu::BufferDescriptor {
+        label: Some("shader data"),
+        // Empty buffers cannot be bound, and writes need a multiple of 4.
+        size: size.next_multiple_of(4).max(16) as u64,
+        usage: usage | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    };
+    resources.create_buffer(gpu, &descriptor)
+}
+
+/// Writes bytes whose number may be no multiple of 4. `start` has to be one.
+fn write(gpu: &Gpu, stats: &mut RenderStats, buffer: &wgpu::Buffer, start: usize, bytes: &[u8]) {
+    let (whole, rest) = bytes.split_at(bytes.len() / 4 * 4);
+    if !whole.is_empty() {
+        gpu.queue().write_buffer(buffer, start as u64, whole);
+    }
+    if !rest.is_empty() {
+        let mut last = [0; 4];
+        last[..rest.len()].copy_from_slice(rest);
+        let start = start + whole.len();
+        gpu.queue().write_buffer(buffer, start as u64, &last);
+    }
+    stats.buffer_uploads += 1;
+    stats.uploaded_bytes += bytes.len() as u64;
+}
+
+struct Copy {
+    handle: Handle<wgpu::Buffer>,
+    revision: Revision,
+    size: usize,
+    /// `None` for uniform groups, which cannot be asked whether they still exist.
+    source: Option<WeakBuffer>,
+}
+
+/// A buffer that is written once per call of the renderer, and divided among many instructions.
+struct Chunk {
+    handle: Handle<wgpu::Buffer>,
+    /// What was uploaded last.
+    uploaded: Vec<u8>,
+}
+
+/// A place in a [`Chunk`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Dynamic {
+    pub buffer: Handle<wgpu::Buffer>,
+    pub offset: u32,
+}
+
+#[derive(Default)]
+pub(super) struct Buffers {
+    copies: HashMap<ContentId, Copy>,
+    chunks: Vec<Chunk>,
+    /// Contents of all chunks one after the other for the current call.
+    data: Vec<u8>,
+    words: Vec<u32>,
+}
+
+impl Buffers {
+    /// Uploads what changed in a buffer.
+    pub fn buffer(
+        &mut self,
+        gpu: &Gpu,
+        resources: &mut GpuResources,
+        stats: &mut RenderStats,
+        source: &Buffer,
+    ) -> (Handle<wgpu::Buffer>, usize) {
+        let id = source.id();
+        let known = self.copies.get(&id);
+        let known = known.filter(|copy| resources.buffers.get(copy.handle).is_some());
+        let seen = known.map(|copy| copy.revision);
+        let size = source.read(<[u8]>::len);
+        let reusable = known
+            .filter(|copy| copy.size == size)
+            .map(|copy| copy.handle);
+        let old = known.map(|copy| copy.handle);
+        let handle = reusable.unwrap_or_else(|| {
+            if let Some(old) = old {
+                resources.release_buffer(old);
+            }
+            let usage = match source.usage() {
+                BufferUsage::Vertex => wgpu::BufferUsages::VERTEX,
+                BufferUsage::Index => wgpu::BufferUsages::INDEX,
+                BufferUsage::Uniform => wgpu::BufferUsages::UNIFORM,
+            };
+            create(gpu, resources, size, usage)
+        });
+        let seen = seen.filter(|_| reusable.is_some());
+        if let Some(buffer) = resources.buffers.touch(handle)
+            && seen != Some(source.revision())
+        {
+            source.pending(seen, |bytes, pending| match pending {
+                Pending::Nothing => {}
+                Pending::Parts(parts) => {
+                    for (_, range) in parts {
+                        let start = range.start / 4 * 4;
+                        let end = range.end.next_multiple_of(4).min(bytes.len());
+                        if let Some(part) = bytes.get(start..end).filter(|part| !part.is_empty()) {
+                            write(gpu, stats, buffer, start, part);
+                        }
+                    }
+                }
+                Pending::Everything => write(gpu, stats, buffer, 0, bytes),
+            });
+        }
+        self.copies.insert(
+            id,
+            Copy {
+                handle,
+                revision: source.revision(),
+                size,
+                source: Some(source.downgrade()),
+            },
+        );
+        (handle, size)
+    }
+
+    /// Uploads a group if it changed. `None` if it has a type that is not known.
+    pub fn uniforms(
+        &mut self,
+        gpu: &Gpu,
+        resources: &mut GpuResources,
+        stats: &mut RenderStats,
+        group: &UniformGroup,
+    ) -> Option<(Handle<wgpu::Buffer>, usize)> {
+        let revision = group.revision();
+        let known = self.copies.get_mut(&group.id());
+        let known = known.filter(|copy| resources.buffers.get(copy.handle).is_some());
+        if let Some(copy) = known {
+            if let Some(buffer) = resources.buffers.touch(copy.handle)
+                && copy.revision != revision
+            {
+                // Neither types nor lengths can change.
+                group.read(|values| uniforms::pack(values, &mut self.words));
+                write(gpu, stats, buffer, 0, bytemuck::cast_slice(&self.words));
+                copy.revision = revision;
+            }
+            return Some((copy.handle, copy.size));
+        }
+        if !group.read(|values| uniforms::pack(values, &mut self.words)) {
+            return None;
+        }
+        let bytes: &[u8] = bytemuck::cast_slice(&self.words);
+        let handle = create(gpu, resources, bytes.len(), wgpu::BufferUsages::UNIFORM);
+        if let Some(buffer) = resources.buffers.get(handle) {
+            write(gpu, stats, buffer, 0, bytes);
+        }
+        let copy = Copy {
+            handle,
+            revision,
+            size: bytes.len(),
+            source: None,
+        };
+        self.copies.insert(group.id(), copy);
+        Some((handle, bytes.len()))
+    }
+
+    /// Finds a place for uniforms that only one instruction of the current call has. `None` if they are too large.
+    pub fn dynamic(
+        &mut self,
+        gpu: &Gpu,
+        resources: &mut GpuResources,
+        bytes: &[u8],
+    ) -> Option<Dynamic> {
+        if bytes.len() > MAX_UNIFORM_SIZE {
+            return None;
+        }
+        let size = bytes.len().next_multiple_of(UNIFORM_ALIGNMENT);
+        let used = self.data.len() % CHUNK_SIZE;
+        if used + size > CHUNK_SIZE {
+            self.data
+                .resize(self.data.len().next_multiple_of(CHUNK_SIZE), 0);
+        }
+        let start = self.data.len();
+        self.data.extend_from_slice(bytes);
+        self.data.resize(start + size, 0);
+        let index = start / CHUNK_SIZE;
+        while self.chunks.len() <= index {
+            let handle = create(gpu, resources, CHUNK_SIZE, wgpu::BufferUsages::UNIFORM);
+            self.chunks.push(Chunk {
+                handle,
+                uploaded: Vec::new(),
+            });
+        }
+        let buffer = self.chunks[index].handle;
+        resources.buffers.touch(buffer);
+        Some(Dynamic {
+            buffer,
+            offset: (start % CHUNK_SIZE) as u32,
+        })
+    }
+
+    /// Uploads the places that were given out since the last call, if their contents are new.
+    pub fn flush(&mut self, gpu: &Gpu, resources: &GpuResources, stats: &mut RenderStats) {
+        for (chunk, data) in self.chunks.iter_mut().zip(self.data.chunks(CHUNK_SIZE)) {
+            if chunk.uploaded.starts_with(data) {
+                continue;
+            }
+            if let Some(buffer) = resources.buffers.get(chunk.handle) {
+                write(gpu, stats, buffer, 0, data);
+            }
+            chunk.uploaded.clear();
+            chunk.uploaded.extend_from_slice(data);
+        }
+        self.data.clear();
+    }
+
+    /// Frees what belongs to nothing any more, or was not used for a while.
+    pub fn release_idle(&mut self, resources: &mut GpuResources, max_idle_ms: Option<f64>) {
+        self.copies.retain(|_, copy| {
+            let is_gone = copy
+                .source
+                .as_ref()
+                .is_some_and(|source| !source.is_alive());
+            let is_idle =
+                max_idle_ms.is_some_and(|max| resources.buffers.is_idle(copy.handle, max));
+            if is_gone || is_idle {
+                resources.release_buffer(copy.handle);
+            }
+            !is_gone && !is_idle
+        });
+    }
+}
+
+struct CachedBindGroup {
+    bind_group: wgpu::BindGroup,
+    last_used_ms: f64,
+}
+
+/// Names a bind group: its layout, and what is bound in the order of the layout.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub(super) struct BindGroupKey {
+    pub layout: u32,
+    pub entries: Vec<u64>,
+}
+
+#[derive(Default)]
+pub(super) struct BindGroups {
+    cached: HashMap<BindGroupKey, CachedBindGroup>,
+}
+
+impl BindGroups {
+    pub fn get(
+        &mut self,
+        key: &BindGroupKey,
+        now_ms: f64,
+        create: impl FnOnce() -> wgpu::BindGroup,
+    ) -> wgpu::BindGroup {
+        if let Some(cached) = self.cached.get_mut(key) {
+            cached.last_used_ms = now_ms;
+            return cached.bind_group.clone();
+        }
+        let bind_group = create();
+        let cached = CachedBindGroup {
+            bind_group: bind_group.clone(),
+            last_used_ms: now_ms,
+        };
+        self.cached.insert(key.clone(), cached);
+        bind_group
+    }
+
+    /// Keys never come back once a buffer or texture was replaced, so all of them go sooner or later.
+    pub fn release_idle(&mut self, before_ms: f64) {
+        self.cached
+            .retain(|_, cached| cached.last_used_ms >= before_ms);
+    }
+}

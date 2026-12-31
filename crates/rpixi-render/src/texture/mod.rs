@@ -1,115 +1,704 @@
-//! Texture sources, views and GPU uploads.
+//! The textures of the library on the GPU, and textures for intermediate results.
+
+mod blit;
+mod format;
+mod sampler;
+mod scratch;
+
+use std::collections::HashSet;
+
+use rpixi_core::interface::{
+    AlphaMode, Pending, RenderError, Revision, SamplerStyle, TextureContent, TextureDescriptor,
+    TextureId, TextureLibrary, TextureRegion, TextureShape, TextureSource,
+};
+
+pub(crate) use blit::Blitter;
+use blit::{MIPMAP_USAGES, subresource};
+pub use format::gpu_format;
+use sampler::Samplers;
+pub(crate) use scratch::ScratchPool;
 
 use crate::gpu::Gpu;
+use crate::hash::IdMap;
+use crate::registry::{GpuResources, Handle, TextureBinding};
+use crate::stats::RenderStats;
+use crate::target::{Attachments, sample_count};
 
-#[derive(Debug, thiserror::Error, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum TextureError {
-    #[error("texture size {width}x{height} is not between 1 and {max}")]
-    Size { width: u32, height: u32, max: u32 },
-    #[error("{expected} bytes of RGBA8 data expected, got {actual}")]
-    DataLength { expected: usize, actual: usize },
-}
+/// Names a view together with its sampler. Whoever caches bind groups compares it: it changes with either of them, and
+/// is never used twice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct BindingKey(u32);
 
-/// Checks a texture size and returns the byte length of its RGBA8 data.
-pub(crate) fn check_size(gpu: &Gpu, width: u32, height: u32) -> Result<usize, TextureError> {
-    check_size_limit(width, height, gpu.device.limits().max_texture_dimension_2d)
-}
-
-fn check_size_limit(width: u32, height: u32, max: u32) -> Result<usize, TextureError> {
-    if !(1..=max).contains(&width) || !(1..=max).contains(&height) {
-        return Err(TextureError::Size { width, height, max });
+impl BindingKey {
+    pub const fn number(self) -> u64 {
+        self.0 as u64
     }
-    Ok(width as usize * height as usize * 4)
 }
 
-/// A texture and the one sampler it is used with.
-pub struct Texture {
-    pub(crate) view: wgpu::TextureView,
-    pub(crate) sampler: wgpu::Sampler,
+/// What the batcher has to know about a texture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TextureState {
+    pub key: BindingKey,
+    /// Whether colors are not multiplied by alpha, which needs other blend equations.
+    pub straight: bool,
+    /// Whether shaders can sample it like an image: two dimensions, filterable, without comparison.
+    pub batchable: bool,
 }
 
-impl Texture {
-    /// Uploads tightly packed RGBA8 pixels whose alpha is not premultiplied.
-    pub fn from_rgba8(
-        gpu: &Gpu,
-        width: u32,
-        height: u32,
-        data: &[u8],
-        filter: wgpu::FilterMode,
-    ) -> Result<Self, TextureError> {
-        let expected = check_size(gpu, width, height)?;
-        if data.len() != expected {
-            return Err(TextureError::DataLength {
-                expected,
-                actual: data.len(),
-            });
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Allocation {
+    size: wgpu::Extent3d,
+    dimension: wgpu::TextureDimension,
+    format: wgpu::TextureFormat,
+    mip_level_count: u32,
+    usage: wgpu::TextureUsages,
+}
+
+struct Entry {
+    /// `None` if the texture belongs to the application.
+    handle: Option<Handle<wgpu::Texture>>,
+    texture: wgpu::Texture,
+    allocation: Allocation,
+    binding: TextureBinding,
+    state: TextureState,
+    style: SamplerStyle,
+    seen: Revision,
+    /// Whether the first level changed after the others were computed.
+    mipmaps_outdated: bool,
+    /// By mipmap level and layer.
+    targets: Vec<((u32, u32), Attachments)>,
+}
+
+impl Entry {
+    fn release(self, resources: &mut GpuResources) {
+        for (_, attachments) in self.targets {
+            attachments.release(resources);
         }
+        if let Some(handle) = self.handle {
+            resources.release_texture(handle);
+        }
+    }
+}
 
-        let size = wgpu::Extent3d {
+/// A buffer for pixels on their way is kept up to this size.
+const KEPT_STAGING: usize = 1 << 20;
+
+/// Copies of the textures of a library. A texture is uploaded when it is first used, and later only what changed.
+#[derive(Default)]
+pub struct TextureStore {
+    entries: IdMap<TextureId, Entry>,
+    external: IdMap<TextureId, wgpu::Texture>,
+    white: Option<(BindingKey, TextureBinding)>,
+    samplers: Samplers,
+    pub(crate) blitter: Blitter,
+    pub(crate) scratch: ScratchPool,
+    /// Work that has to be done before anything is drawn.
+    commands: Vec<wgpu::CommandBuffer>,
+    staging: Vec<u8>,
+    /// When it last looked for textures to free.
+    released: Option<Revision>,
+    /// Textures that cannot be used, each of which is only logged once.
+    reported: HashSet<TextureId>,
+    last_key: u32,
+    /// The target of the current call. It cannot be read at the same time.
+    drawn_into: Option<TextureId>,
+}
+
+impl TextureStore {
+    /// Shows `texture`, which other code draws, wherever the library has `id`. The id comes from
+    /// [`TextureLibrary::create_target`], whose descriptor says how it is sampled. Its size should be that of
+    /// `texture`. Call it again after the device was lost.
+    pub(crate) fn bind_external(
+        &mut self,
+        resources: &mut GpuResources,
+        id: TextureId,
+        texture: wgpu::Texture,
+    ) {
+        self.release(resources, id);
+        self.external.insert(id, texture);
+    }
+
+    /// Returns the texture if there was one.
+    pub(crate) fn unbind_external(
+        &mut self,
+        resources: &mut GpuResources,
+        id: TextureId,
+    ) -> Option<wgpu::Texture> {
+        let texture = self.external.remove(&id)?;
+        self.release(resources, id);
+        Some(texture)
+    }
+
+    fn release(&mut self, resources: &mut GpuResources, id: TextureId) {
+        if let Some(entry) = self.entries.remove(&id) {
+            entry.release(resources);
+        }
+        self.reported.remove(&id);
+    }
+
+    /// Frees copies of textures that were destroyed or unloaded.
+    pub(crate) fn release_unloaded(
+        &mut self,
+        resources: &mut GpuResources,
+        library: &TextureLibrary,
+    ) {
+        let revision = library.release_revision();
+        if self.released.replace(revision) == Some(revision) {
+            return;
+        }
+        let is_released = |id, entry: &Entry| {
+            library
+                .get(id)
+                .is_none_or(|source| source.is_unloaded(entry.seen))
+        };
+        let released: Vec<_> = self
+            .entries
+            .iter()
+            .filter_map(|(id, entry)| is_released(*id, entry).then_some(*id))
+            .collect();
+        for id in released {
+            self.release(resources, id);
+        }
+        self.external.retain(|id, _| library.contains(*id));
+        self.reported.retain(|id| library.contains(*id));
+    }
+
+    /// Frees textures that were not used for longer than `max_idle_ms`, except those whose content is only here.
+    pub(crate) fn release_idle(
+        &mut self,
+        resources: &mut GpuResources,
+        library: &TextureLibrary,
+        max_idle_ms: f64,
+    ) {
+        let is_idle = |id, entry: &Entry| {
+            let content = library.get(id).map(TextureSource::content);
+            matches!(content, Some(TextureContent::Pixels(_)))
+                && entry
+                    .handle
+                    .is_some_and(|handle| resources.textures.is_idle(handle, max_idle_ms))
+        };
+        let idle: Vec<_> = self
+            .entries
+            .iter()
+            .filter_map(|(id, entry)| is_idle(*id, entry).then_some(*id))
+            .collect();
+        for id in idle {
+            self.release(resources, id);
+        }
+        self.scratch.release_idle(resources, max_idle_ms);
+    }
+
+    /// Forgets everything, because all resources are gone.
+    pub(crate) fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Everything that has to be submitted before the commands that use the textures.
+    pub(crate) fn take_commands(&mut self) -> std::vec::Drain<'_, wgpu::CommandBuffer> {
+        self.commands.drain(..)
+    }
+
+    fn next_key(&mut self) -> BindingKey {
+        self.last_key += 1;
+        BindingKey(self.last_key)
+    }
+
+    /// A white pixel, for elements without a texture.
+    pub(crate) fn white(
+        &mut self,
+        gpu: &Gpu,
+        resources: &mut GpuResources,
+    ) -> (BindingKey, &TextureBinding) {
+        if self.white.is_none() {
+            let descriptor = wgpu::TextureDescriptor {
+                label: Some("white"),
+                size: wgpu::Extent3d::default(),
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                texture_binding_view_dimension: None,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            };
+            let texture = resources.create_scratch(gpu, &descriptor);
+            let layout = wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(4),
+                rows_per_image: None,
+            };
+            let to = texture.view.texture().as_image_copy();
+            gpu.queue()
+                .write_texture(to, &[255; 4], layout, wgpu::Extent3d::default());
+            let binding = TextureBinding {
+                view: texture.view,
+                sampler: self.samplers.get(gpu, &SamplerStyle::default()).1,
+            };
+            self.white = Some((self.next_key(), binding));
+        }
+        match &self.white {
+            Some((key, binding)) => (*key, binding),
+            None => unreachable!("it was just created"),
+        }
+    }
+
+    /// The binding of the white pixel, once it exists.
+    pub(crate) fn white_binding(&self) -> Option<&TextureBinding> {
+        self.white.as_ref().map(|(_, binding)| binding)
+    }
+
+    /// See [`PipeContext::texture`](crate::registry::PipeContext::texture).
+    pub(crate) fn binding(
+        &mut self,
+        gpu: &Gpu,
+        resources: &mut GpuResources,
+        library: &TextureLibrary,
+        stats: &mut RenderStats,
+        id: TextureId,
+    ) -> Result<Option<TextureBinding>, RenderError> {
+        let state = self.prepare(gpu, resources, library, stats, id);
+        Ok(state.and_then(|_| self.entries.get(&id).map(|entry| entry.binding.clone())))
+    }
+
+    /// The binding of a texture that was prepared in this call.
+    pub(crate) fn prepared(&self, id: TextureId) -> Option<&TextureBinding> {
+        self.entries.get(&id).map(|entry| &entry.binding)
+    }
+
+    /// A sampler together with a number that neither another one nor a [`BindingKey`] has.
+    pub(crate) fn sampler(&mut self, gpu: &Gpu, style: &SamplerStyle) -> (u64, wgpu::Sampler) {
+        let (number, sampler) = self.samplers.get(gpu, style);
+        (u64::from(number) | 1 << 63, sampler)
+    }
+
+    /// Uploads what is new. `None` if the texture does not exist or cannot be used now.
+    pub(crate) fn prepare(
+        &mut self,
+        gpu: &Gpu,
+        resources: &mut GpuResources,
+        library: &TextureLibrary,
+        stats: &mut RenderStats,
+        id: TextureId,
+    ) -> Option<TextureState> {
+        let source = library.get(id)?;
+        if self.drawn_into == Some(id) {
+            self.report(id, "it is drawn into and read at the same time");
+            return None;
+        }
+        self.synchronize(gpu, resources, source, stats, id)?;
+        let Self {
+            entries,
+            blitter,
+            commands,
+            ..
+        } = self;
+        let entry = entries.get_mut(&id)?;
+        if std::mem::take(&mut entry.mipmaps_outdated)
+            && entry.allocation.usage.contains(MIPMAP_USAGES)
+            && is_filterable(gpu, &entry.texture)
+        {
+            let mut encoder = gpu.device().create_command_encoder(&Default::default());
+            blitter.mipmaps(gpu, &mut encoder, &entry.texture);
+            commands.push(encoder.finish());
+        }
+        Some(entry.state)
+    }
+
+    fn report(&mut self, id: TextureId, reason: impl std::fmt::Display) {
+        if self.reported.insert(id) {
+            log::warn!("texture {id:?} cannot be used: {reason}");
+        }
+    }
+
+    /// Makes the copy of a texture equal to what the library has, except for mipmaps.
+    fn synchronize(
+        &mut self,
+        gpu: &Gpu,
+        resources: &mut GpuResources,
+        source: &TextureSource,
+        stats: &mut RenderStats,
+        id: TextureId,
+    ) -> Option<()> {
+        let descriptor = source.descriptor();
+        let mut entry = self.entries.get_mut(&id);
+        if let Some(entry) = &mut entry
+            && let Some(handle) = entry.handle
+        {
+            resources.textures.touch(handle);
+        }
+        let pending = source.pending(entry.as_ref().map(|entry| entry.seen));
+        match (pending, entry) {
+            (Pending::Nothing, Some(entry)) if entry.style == descriptor.style => return Some(()),
+            (Pending::Nothing, Some(_)) => {}
+            (Pending::Parts(parts), Some(entry)) => {
+                for (_, region) in parts {
+                    upload_region(
+                        gpu,
+                        &entry.texture,
+                        source,
+                        region,
+                        &mut self.staging,
+                        stats,
+                    );
+                }
+                entry.seen = source.revision();
+                entry.mipmaps_outdated = generates_mipmaps(descriptor);
+            }
+            _ => self.replace(gpu, resources, source, stats, id)?,
+        }
+        if self.entries.get(&id)?.style != descriptor.style {
+            let (_, sampler) = self.samplers.get(gpu, &descriptor.style);
+            let key = self.next_key();
+            let entry = self.entries.get_mut(&id)?;
+            entry.binding.sampler = sampler;
+            entry.style = descriptor.style;
+            entry.state.key = key;
+            entry.state.batchable = is_batchable(gpu, &entry.texture, descriptor);
+        }
+        Some(())
+    }
+
+    /// Uploads everything, into a new texture if the old one does not fit.
+    fn replace(
+        &mut self,
+        gpu: &Gpu,
+        resources: &mut GpuResources,
+        source: &TextureSource,
+        stats: &mut RenderStats,
+        id: TextureId,
+    ) -> Option<()> {
+        let descriptor = source.descriptor();
+        let external = self.external.get(&id).cloned();
+        let allocation = match &external {
+            Some(texture) => allocation_of(texture),
+            None => match allocation(gpu, descriptor, source.content()) {
+                Ok(allocation) => allocation,
+                Err(reason) => {
+                    if let Some(entry) = self.entries.remove(&id) {
+                        entry.release(resources);
+                    }
+                    self.report(id, reason);
+                    return None;
+                }
+            },
+        };
+        let fits = |entry: &Entry| match &external {
+            Some(texture) => entry.texture == *texture,
+            None => entry.allocation == allocation,
+        };
+        if !self.entries.get(&id).is_some_and(fits) {
+            if let Some(entry) = self.entries.remove(&id) {
+                entry.release(resources);
+            }
+            let (handle, texture) = match external {
+                Some(texture) => (None, texture),
+                None => {
+                    let handle = resources.create_texture(gpu, &allocation.descriptor(descriptor));
+                    (Some(handle), resources.textures.get(handle)?.clone())
+                }
+            };
+            let view = texture.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(view_dimension(descriptor.shape)),
+                ..Default::default()
+            });
+            let entry = Entry {
+                handle,
+                binding: TextureBinding {
+                    view,
+                    sampler: self.samplers.get(gpu, &descriptor.style).1,
+                },
+                state: TextureState {
+                    key: self.next_key(),
+                    straight: false,
+                    batchable: is_batchable(gpu, &texture, descriptor),
+                },
+                texture,
+                allocation,
+                style: descriptor.style,
+                seen: source.revision(),
+                mipmaps_outdated: false,
+                targets: Vec::new(),
+            };
+            self.entries.insert(id, entry);
+        }
+        let entry = self.entries.get_mut(&id)?;
+        entry.seen = source.revision();
+        entry.state.straight = descriptor.alpha_mode == AlphaMode::Straight;
+        if let TextureContent::Pixels(levels) = source.content() {
+            upload_levels(
+                gpu,
+                &entry.texture,
+                source,
+                levels,
+                &mut self.staging,
+                stats,
+            );
+            entry.mipmaps_outdated = generates_mipmaps(descriptor);
+        }
+        Some(())
+    }
+
+    /// Lends what to draw into for one layer of a mipmap level of a texture that only exists on the GPU. Until it is
+    /// given back with [`TextureStore::return_target`], the texture cannot be read.
+    pub(crate) fn take_target(
+        &mut self,
+        gpu: &Gpu,
+        resources: &mut GpuResources,
+        library: &TextureLibrary,
+        stats: &mut RenderStats,
+        (id, mip_level, layer): (TextureId, u32, u32),
+    ) -> Result<Attachments, RenderError> {
+        let error = || RenderError::Target(id);
+        let source = library.get(id).ok_or_else(error)?;
+        let descriptor = source.descriptor();
+        let exists = mip_level < descriptor.mip_level_count
+            && layer < descriptor.shape.layers(mip_level)
+            && !matches!(descriptor.shape, TextureShape::D3 { .. });
+        if !exists || *source.content() != TextureContent::Gpu {
+            return Err(error());
+        }
+        self.synchronize(gpu, resources, source, stats, id)
+            .ok_or_else(error)?;
+        let entry = self.entries.get_mut(&id).ok_or_else(error)?;
+        let drawable = wgpu::TextureUsages::RENDER_ATTACHMENT;
+        if !entry.allocation.usage.contains(drawable) {
+            return Err(error());
+        }
+        self.drawn_into = Some(id);
+        if mip_level == 0 {
+            entry.mipmaps_outdated = generates_mipmaps(descriptor);
+        }
+        let place = (mip_level, layer);
+        let known = entry.targets.iter().position(|(other, _)| *other == place);
+        if let Some(position) = known {
+            return Ok(entry.targets.swap_remove(position).1);
+        }
+        let view = subresource(&entry.texture, mip_level, layer);
+        let size = descriptor.level_size(mip_level);
+        let samples = sample_count(gpu, entry.allocation.format, descriptor.antialias);
+        let mut attachments = Attachments::new(view, size, samples, false);
+        // Nobody knows what the application did with its own texture.
+        if entry.handle.is_none() {
+            attachments.assume_content();
+        }
+        Ok(attachments)
+    }
+
+    pub(crate) fn return_target(
+        &mut self,
+        resources: &mut GpuResources,
+        (id, mip_level, layer): (TextureId, u32, u32),
+        attachments: Attachments,
+    ) {
+        self.drawn_into = None;
+        match self.entries.get_mut(&id) {
+            Some(entry) => entry.targets.push(((mip_level, layer), attachments)),
+            None => attachments.release(resources),
+        }
+    }
+
+    /// The texture behind an id, after it was prepared.
+    pub(crate) fn texture(&self, id: TextureId) -> Option<&wgpu::Texture> {
+        self.entries.get(&id).map(|entry| &entry.texture)
+    }
+}
+
+const fn generates_mipmaps(descriptor: &TextureDescriptor) -> bool {
+    descriptor.generate_mipmaps && descriptor.mip_level_count > 1
+}
+
+const fn view_dimension(shape: TextureShape) -> wgpu::TextureViewDimension {
+    match shape {
+        TextureShape::D2 => wgpu::TextureViewDimension::D2,
+        TextureShape::D2Array { .. } => wgpu::TextureViewDimension::D2Array,
+        TextureShape::Cube => wgpu::TextureViewDimension::Cube,
+        TextureShape::D3 { .. } => wgpu::TextureViewDimension::D3,
+    }
+}
+
+fn is_batchable(gpu: &Gpu, texture: &wgpu::Texture, descriptor: &TextureDescriptor) -> bool {
+    descriptor.shape == TextureShape::D2
+        && descriptor.style.compare.is_none()
+        && is_filterable(gpu, texture)
+}
+
+fn is_filterable(gpu: &Gpu, texture: &wgpu::Texture) -> bool {
+    let filterable = wgpu::TextureFormatFeatureFlags::FILTERABLE;
+    let features = gpu.format_features(texture.format());
+    features.flags.contains(filterable)
+}
+
+fn allocation_of(texture: &wgpu::Texture) -> Allocation {
+    Allocation {
+        size: texture.size(),
+        dimension: texture.dimension(),
+        format: texture.format(),
+        mip_level_count: texture.mip_level_count(),
+        usage: texture.usage(),
+    }
+}
+
+impl Allocation {
+    fn descriptor<'a>(&self, descriptor: &'a TextureDescriptor) -> wgpu::TextureDescriptor<'a> {
+        wgpu::TextureDescriptor {
+            label: Some(&descriptor.label)
+                .filter(|label| !label.is_empty())
+                .map(|label| &**label),
+            size: self.size,
+            mip_level_count: self.mip_level_count,
+            sample_count: 1,
+            dimension: self.dimension,
+            texture_binding_view_dimension: None,
+            format: self.format,
+            usage: self.usage,
+            view_formats: &[],
+        }
+    }
+}
+
+/// What to create for a texture, or why the device cannot do it.
+fn allocation(
+    gpu: &Gpu,
+    descriptor: &TextureDescriptor,
+    content: &TextureContent,
+) -> Result<Allocation, String> {
+    let format = gpu_format(descriptor.format)
+        .ok_or_else(|| format!("{:?} is not supported", descriptor.format))?;
+    let layers = descriptor.shape.layers(0);
+    let limits = gpu.limits();
+    let (dimension, max_size, max_layers) = match descriptor.shape {
+        TextureShape::D3 { .. } => {
+            let max = limits.max_texture_dimension_3d;
+            (wgpu::TextureDimension::D3, max, max)
+        }
+        _ => (
+            wgpu::TextureDimension::D2,
+            limits.max_texture_dimension_2d,
+            limits.max_texture_array_layers,
+        ),
+    };
+    let (width, height) = (descriptor.width, descriptor.height);
+    if width.max(height) > max_size || layers > max_layers {
+        return Err(format!(
+            "{width}x{height} pixels in {layers} layers are more than {max_size} and {max_layers}"
+        ));
+    }
+    let allowed = gpu.format_features(format).allowed_usages;
+    let mut usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
+    if !allowed.contains(usage) {
+        return Err(format!("{format:?} is not supported by the GPU"));
+    }
+    usage |= wgpu::TextureUsages::COPY_SRC & allowed;
+    let drawn = *content == TextureContent::Gpu && dimension == wgpu::TextureDimension::D2;
+    if drawn || generates_mipmaps(descriptor) {
+        usage |= MIPMAP_USAGES & allowed;
+    }
+    Ok(Allocation {
+        size: wgpu::Extent3d {
             width,
             height,
-            depth_or_array_layers: 1,
+            depth_or_array_layers: layers,
+        },
+        dimension,
+        format,
+        mip_level_count: descriptor.mip_level_count,
+        usage,
+    })
+}
+
+/// Whether the pixels have to be multiplied by alpha on their way to the GPU.
+const fn premultiplies(descriptor: &TextureDescriptor) -> bool {
+    matches!(descriptor.alpha_mode, AlphaMode::PremultiplyOnUpload)
+        && format::has_alpha(descriptor.format)
+}
+
+fn upload_levels(
+    gpu: &Gpu,
+    texture: &wgpu::Texture,
+    source: &TextureSource,
+    levels: &[Vec<u8>],
+    staging: &mut Vec<u8>,
+    stats: &mut RenderStats,
+) {
+    let descriptor = source.descriptor();
+    for (mip_level, pixels) in (0..).zip(levels) {
+        let (width, height) = descriptor.level_size(mip_level);
+        let region = TextureRegion {
+            mip_level,
+            width,
+            height,
+            ..TextureRegion::default()
         };
-        let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label: None,
-            size,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            texture_binding_view_dimension: None,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        gpu.queue.write_texture(
-            texture.as_image_copy(),
-            &premultiplied(data),
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(width * 4),
-                rows_per_image: None,
-            },
-            size,
-        );
-        Ok(Self {
-            view: texture.create_view(&wgpu::TextureViewDescriptor::default()),
-            sampler: gpu.device.create_sampler(&wgpu::SamplerDescriptor {
-                mag_filter: filter,
-                min_filter: filter,
-                ..Default::default()
-            }),
-        })
-    }
-}
-
-fn premultiplied(data: &[u8]) -> Vec<u8> {
-    let (pixels, _) = data.as_chunks::<4>();
-    pixels
-        .iter()
-        .flat_map(|&[r, g, b, a]| {
-            let scale = |channel: u8| ((u32::from(channel) * u32::from(a) + 127) / 255) as u8;
-            [scale(r), scale(g), scale(b), a]
-        })
-        .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn sizes_range_from_one_to_the_limit() {
-        assert_eq!(check_size_limit(1, 1, 2048), Ok(4));
-        assert_eq!(check_size_limit(2048, 1, 2048), Ok(8192));
-        assert_eq!(check_size_limit(1, 2048, 2048), Ok(8192));
-        for (width, height) in [(0, 1), (1, 0), (2049, 1), (1, 2049), (u32::MAX, u32::MAX)] {
-            let error = TextureError::Size {
-                width,
-                height,
-                max: 2048,
-            };
-            assert_eq!(check_size_limit(width, height, 2048), Err(error));
+        let layers = descriptor.shape.layers(mip_level);
+        if premultiplies(descriptor) {
+            staging.clear();
+            staging.extend_from_slice(pixels);
+            format::premultiply(descriptor.format, staging);
+            write(gpu, texture, descriptor, &region, layers, staging, stats);
+        } else {
+            write(gpu, texture, descriptor, &region, layers, pixels, stats);
         }
     }
+    if staging.capacity() > KEPT_STAGING {
+        *staging = Vec::new();
+    }
+}
+
+fn upload_region(
+    gpu: &Gpu,
+    texture: &wgpu::Texture,
+    source: &TextureSource,
+    region: &TextureRegion,
+    staging: &mut Vec<u8>,
+    stats: &mut RenderStats,
+) {
+    staging.clear();
+    for row in source.rows(region) {
+        staging.extend_from_slice(row);
+    }
+    let descriptor = source.descriptor();
+    if premultiplies(descriptor) {
+        format::premultiply(descriptor.format, staging);
+    }
+    if !staging.is_empty() {
+        write(gpu, texture, descriptor, region, 1, staging, stats);
+    }
+}
+
+/// Writes tightly packed pixels to a region and as many layers after it.
+fn write(
+    gpu: &Gpu,
+    texture: &wgpu::Texture,
+    descriptor: &TextureDescriptor,
+    region: &TextureRegion,
+    layers: u32,
+    pixels: &[u8],
+    stats: &mut RenderStats,
+) {
+    let block = descriptor.format.block_size();
+    gpu.queue().write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture,
+            mip_level: region.mip_level,
+            origin: wgpu::Origin3d {
+                x: region.x,
+                y: region.y,
+                z: region.layer,
+            },
+            aspect: wgpu::TextureAspect::All,
+        },
+        pixels,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(region.width.div_ceil(block.width) * block.bytes as u32),
+            rows_per_image: Some(region.height.div_ceil(block.height)),
+        },
+        wgpu::Extent3d {
+            width: region.width,
+            height: region.height,
+            depth_or_array_layers: layers,
+        },
+    );
+    stats.texture_uploads += 1;
+    stats.uploaded_bytes += pixels.len() as u64;
 }

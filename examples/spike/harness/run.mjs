@@ -1,6 +1,6 @@
 // Runs the spike on every backend and reports what it measures.
 //
-//   node examples/spike/harness/run.mjs [render] [fallback] [probe] [size]
+//   node examples/spike/harness/run.mjs [render] [fallback] [probe] [size] [bench]
 //
 // Without arguments everything runs, which takes a while: size makes twelve optimized builds. Results
 // go to target/spike/results. Set RPIXI_TOOLS or CHROME if the tools are not in .tools. Frame rates of
@@ -8,13 +8,14 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import { bench } from './bench.mjs';
 import { OUTPUT, buildDesktop, buildWeb } from './build.mjs';
 import { fallback } from './fallback.mjs';
 import { probe } from './probe.mjs';
 import { render } from './render.mjs';
 import { size } from './size.mjs';
 
-const COMMANDS = { render, fallback, probe, size };
+const COMMANDS = { render, fallback, probe, size, bench };
 
 const names = process.argv.length > 2 ? process.argv.slice(2) : Object.keys(COMMANDS);
 const unknown = names.filter((name) => !Object.hasOwn(COMMANDS, name));

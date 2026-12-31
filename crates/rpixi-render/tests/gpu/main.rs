@@ -1,0 +1,11 @@
+//! Draws on real GPUs and looks at the pixels: natively, and in Chrome with WebGPU and WebGL2.
+
+#[cfg(target_arch = "wasm32")]
+wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
+
+mod batches;
+#[cfg(target_arch = "wasm32")]
+mod browser;
+mod calls;
+mod harness;
+mod loss;

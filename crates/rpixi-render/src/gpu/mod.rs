@@ -1,0 +1,471 @@
+//! Backend selection, device creation and what happens when the device is lost.
+
+#[cfg(all(target_arch = "wasm32", feature = "webgl"))]
+mod webgl;
+
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use rpixi_core::interface::{Backend, RenderError, RendererInfo};
+
+/// Creates the surface to present to. It may run once per backend that is tried.
+pub type CreateSurface<'a> =
+    dyn Fn(&wgpu::Instance) -> Result<wgpu::Surface<'static>, wgpu::CreateSurfaceError> + 'a;
+
+/// The window or canvas to present to.
+#[derive(Clone)]
+#[non_exhaustive]
+pub enum Screen<'a> {
+    #[cfg(target_arch = "wasm32")]
+    Canvas(web_sys::HtmlCanvasElement),
+    #[cfg(target_arch = "wasm32")]
+    OffscreenCanvas(web_sys::OffscreenCanvas),
+    /// Anything else that wgpu can present to. Do not use it for canvases: with WebGL2, wgpu panics if the context
+    /// of the canvas is lost, which cannot be checked here.
+    Surface(&'a CreateSurface<'a>),
+}
+
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum GpuError {
+    #[error("no usable GPU backend: {}", .0.join("; "))]
+    NoBackend(Vec<String>),
+    #[error("the surface does not support any 8-bit unorm format")]
+    SurfaceFormat,
+    #[error("a surface of {width}x{height} pixels is not between 1 and {max}")]
+    SurfaceSize { width: u32, height: u32, max: u32 },
+    #[error("the surface could not be configured: {0}")]
+    SurfaceConfiguration(String),
+    #[error("the device was lost: {0}")]
+    Lost(String),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct GpuOptions {
+    /// Backends that may be used. The order of preference is fixed.
+    pub backends: wgpu::Backends,
+    /// Features to enable if the adapter has them.
+    pub optional_features: wgpu::Features,
+    /// Which GPU to prefer if there are several. Like PixiJS, the default leaves it to the system.
+    pub power_preference: wgpu::PowerPreference,
+}
+
+impl Default for GpuOptions {
+    fn default() -> Self {
+        Self {
+            backends: wgpu::Backends::all(),
+            optional_features: wgpu::Features::empty(),
+            power_preference: wgpu::PowerPreference::None,
+        }
+    }
+}
+
+/// How many errors are kept until someone asks for them.
+const KEPT_ERRORS: usize = 16;
+
+#[derive(Debug, Default)]
+struct Errors {
+    messages: Vec<String>,
+    /// How many did not fit into `messages`.
+    omitted: usize,
+}
+
+/// Shared with callbacks of wgpu, which demands `Send` on desktop.
+#[derive(Debug, Default)]
+struct Condition {
+    errors: Mutex<Errors>,
+    lost: Mutex<Option<String>>,
+    destroyed: AtomicBool,
+}
+
+impl Condition {
+    fn lose(&self, reason: impl FnOnce() -> String) {
+        lock(&self.lost).get_or_insert_with(reason);
+    }
+}
+
+struct Inner {
+    adapter: wgpu::Adapter,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    limits: wgpu::Limits,
+    features: wgpu::Features,
+    skipped: Vec<String>,
+    condition: Arc<Condition>,
+    #[cfg(all(target_arch = "wasm32", feature = "webgl"))]
+    context: Option<webgl::Context>,
+}
+
+/// A device together with what was learned while opening it. Clones share it.
+#[derive(Clone)]
+pub struct Gpu(Rc<Inner>);
+
+const CANDIDATES: &[wgpu::Backends] = if cfg!(target_arch = "wasm32") {
+    &[wgpu::Backends::BROWSER_WEBGPU, wgpu::Backends::GL]
+} else {
+    &[wgpu::Backends::all()]
+};
+
+type Opened = (Inner, Option<wgpu::Surface<'static>>);
+
+impl Gpu {
+    /// Opens the first backend that yields a device.
+    ///
+    /// On the web every failure of WebGPU leads to WebGL2: a missing `navigator.gpu`, no adapter, and
+    /// an adapter that refuses to create a device.
+    ///
+    /// Fails with WebGL2 if the context of the canvas is lost. If an earlier [`Gpu`] was destroyed, its context is
+    /// restored first. Otherwise wait for the event `webglcontextrestored` before trying again, or use another canvas.
+    pub async fn open(
+        options: &GpuOptions,
+        screen: Option<&Screen<'_>>,
+    ) -> Result<(Self, Option<wgpu::Surface<'static>>), GpuError> {
+        let allowed = options.backends & wgpu::Instance::enabled_backend_features();
+        let mut skipped = Vec::new();
+        for candidate in CANDIDATES {
+            let backends = *candidate & allowed;
+            if backends.is_empty() {
+                continue;
+            }
+            match open_backend(backends, options, screen).await {
+                Ok((mut inner, surface)) => {
+                    inner.skipped = skipped;
+                    return Ok((Self(Rc::new(inner)), surface));
+                }
+                Err(error) => {
+                    log::warn!("{backends:?} is not usable: {error}");
+                    skipped.push(format!("{backends:?}: {error}"));
+                }
+            }
+        }
+        Err(GpuError::NoBackend(skipped))
+    }
+
+    /// For creating resources to share with the renderer. Buffers and textures of the renderer itself are created
+    /// through [`GpuResources`](crate::registry::GpuResources).
+    pub fn device(&self) -> &wgpu::Device {
+        &self.0.device
+    }
+
+    pub fn queue(&self) -> &wgpu::Queue {
+        &self.0.queue
+    }
+
+    pub fn adapter(&self) -> &wgpu::Adapter {
+        &self.0.adapter
+    }
+
+    /// The limits the device was created with. Asking the device copies them every time.
+    pub fn limits(&self) -> &wgpu::Limits {
+        &self.0.limits
+    }
+
+    pub fn features(&self) -> wgpu::Features {
+        self.0.features
+    }
+
+    /// Longest side of a texture in pixels.
+    pub fn max_texture_size(&self) -> u32 {
+        self.0.limits.max_texture_dimension_2d
+    }
+
+    /// Why the backends that are preferred over this one were not used.
+    pub fn skipped_backends(&self) -> &[String] {
+        &self.0.skipped
+    }
+
+    /// What the device actually runs on.
+    pub fn info(&self) -> RendererInfo {
+        let info = self.0.adapter.get_info();
+        let backend = match info.backend {
+            wgpu::Backend::Metal => Backend::Metal,
+            wgpu::Backend::Vulkan => Backend::Vulkan,
+            wgpu::Backend::Dx12 => Backend::Dx12,
+            wgpu::Backend::BrowserWebGpu => Backend::WebGpu,
+            wgpu::Backend::Gl if cfg!(target_arch = "wasm32") => Backend::WebGl2,
+            wgpu::Backend::Gl => Backend::Gl,
+            _ => Backend::None,
+        };
+        let parts = [&info.name, &info.driver, &info.driver_info].map(|part| part.trim());
+        let known: Vec<_> = parts.into_iter().filter(|part| !part.is_empty()).collect();
+        RendererInfo {
+            backend,
+            adapter: known.join(", "),
+            skipped: self.0.skipped.clone(),
+            max_texture_size: self.max_texture_size(),
+        }
+    }
+
+    /// What textures of a format can be used for on this device.
+    pub fn format_features(&self, format: wgpu::TextureFormat) -> wgpu::TextureFormatFeatures {
+        let adapter = &self.0.adapter;
+        if adapter.get_downlevel_capabilities().is_webgpu_compliant() {
+            format.guaranteed_format_features(self.0.features)
+        } else {
+            adapter.get_texture_format_features(format)
+        }
+    }
+
+    /// Returns and clears the errors wgpu reported outside of an error scope. Only the first ones are kept.
+    pub fn take_errors(&self) -> Vec<String> {
+        let errors = std::mem::take(&mut *lock(&self.0.condition.errors));
+        let mut messages = errors.messages;
+        if errors.omitted > 0 {
+            messages.push(format!("{} more errors", errors.omitted));
+        }
+        messages
+    }
+
+    /// Why the device was lost, or `None` if it works. A lost device never works again, even if the
+    /// browser restores the WebGL2 context.
+    pub fn lost_reason(&self) -> Option<String> {
+        #[cfg(all(target_arch = "wasm32", feature = "webgl"))]
+        if self.0.context.as_ref().is_some_and(webgl::Context::is_lost) {
+            self.0.condition.lose(|| webgl::LOST.to_owned());
+        }
+        lock(&self.0.condition.lost).clone()
+    }
+
+    pub fn is_destroyed(&self) -> bool {
+        self.0.condition.destroyed.load(Ordering::Relaxed)
+    }
+
+    /// Whether the device can still be used.
+    pub fn check(&self) -> Result<(), RenderError> {
+        if self.is_destroyed() {
+            return Err(RenderError::Destroyed);
+        }
+        self.lost_reason()
+            .map_or(Ok(()), |reason| Err(RenderError::Lost(reason)))
+    }
+
+    /// [`Gpu::check`], and an error if wgpu reported any since the last call. Browsers report them late.
+    pub fn check_errors(&self) -> Result<(), RenderError> {
+        self.check()?;
+        match self.take_errors() {
+            errors if errors.is_empty() => Ok(()),
+            errors => Err(RenderError::Gpu(errors.join("; "))),
+        }
+    }
+
+    /// Releases the device, and with WebGL2 the context of the canvas. Unlike `wgpu::Device::destroy`, which
+    /// reports the loss at some later point, this is noticed at once.
+    pub fn destroy(&self) {
+        if self.0.condition.destroyed.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        self.0.release("it was destroyed");
+    }
+
+    /// Configures `surface` with a format that stores sRGB-encoded values without converting them,
+    /// because blending happens on encoded values.
+    pub fn configure_surface(
+        &self,
+        surface: &wgpu::Surface<'_>,
+        width: u32,
+        height: u32,
+    ) -> Result<wgpu::SurfaceConfiguration, GpuError> {
+        let max = self.max_texture_size();
+        if !(1..=max).contains(&width) || !(1..=max).contains(&height) {
+            return Err(GpuError::SurfaceSize { width, height, max });
+        }
+        let lost = || self.lost_reason().map(GpuError::Lost);
+        if let Some(error) = lost() {
+            return Err(error);
+        }
+        let capabilities = surface.get_capabilities(&self.0.adapter);
+        let format = capabilities
+            .formats
+            .iter()
+            .copied()
+            .find(|format| {
+                matches!(
+                    format,
+                    wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Bgra8Unorm
+                )
+            })
+            .ok_or(GpuError::SurfaceFormat)?;
+        let premultiplied = wgpu::CompositeAlphaMode::PreMultiplied;
+        let configuration = wgpu::SurfaceConfiguration {
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | (capabilities.usages & wgpu::TextureUsages::COPY_SRC),
+            // WebGL2 lists only `Opaque`, yet its canvas is composited with premultiplied alpha.
+            alpha_mode: if capabilities.alpha_modes.contains(&premultiplied) {
+                premultiplied
+            } else {
+                wgpu::CompositeAlphaMode::Auto
+            },
+            ..surface
+                .get_default_config(&self.0.adapter, width, height)
+                .ok_or(GpuError::SurfaceFormat)?
+        };
+        // If a surface was never configured successfully, wgpu panics as soon as it is asked for a
+        // texture, so other failures are returned as errors too.
+        let known_errors = self.error_count();
+        surface.configure(&self.0.device, &configuration);
+        // Whoever destroyed the device directly is only noticed here, and wgpu drops the error of `configure`.
+        _ = self.0.device.poll(wgpu::PollType::Poll);
+        if let Some(error) = lost() {
+            return Err(error);
+        }
+        if self.error_count() > known_errors {
+            let errors = self.take_errors();
+            return Err(GpuError::SurfaceConfiguration(errors.join("; ")));
+        }
+        Ok(configuration)
+    }
+
+    fn error_count(&self) -> usize {
+        let errors = lock(&self.0.condition.errors);
+        errors.messages.len() + errors.omitted
+    }
+}
+
+impl Inner {
+    fn release(&self, reason: &str) {
+        self.condition.lose(|| reason.to_owned());
+        self.device.destroy();
+        #[cfg(all(target_arch = "wasm32", feature = "webgl"))]
+        if let Some(context) = &self.context {
+            context.release();
+        }
+    }
+}
+
+impl Drop for Inner {
+    fn drop(&mut self) {
+        self.release("nobody uses it any more");
+    }
+}
+
+async fn open_backend(
+    backends: wgpu::Backends,
+    options: &GpuOptions,
+    screen: Option<&Screen<'_>>,
+) -> Result<Opened, Box<dyn std::error::Error>> {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+        backends,
+        ..wgpu::InstanceDescriptor::new_without_display_handle()
+    });
+
+    #[cfg(all(target_arch = "wasm32", feature = "webgl"))]
+    if backends == wgpu::Backends::GL {
+        // The adapter can only be found through a surface, so there is a canvas even if nobody wants to see it.
+        let own;
+        let screen = match screen {
+            Some(screen) => screen,
+            None => {
+                let canvas = web_sys::OffscreenCanvas::new(1, 1);
+                own = Screen::OffscreenCanvas(canvas.map_err(|_| "there is no OffscreenCanvas")?);
+                &own
+            }
+        };
+        let claim = webgl::Claim::new(screen).await?;
+        let surface = create_surface(&instance, screen)?;
+        let mut inner = request_device(&instance, options, Some(&surface)).await?;
+        inner.context = claim.map(|claim| claim.watch(&inner.condition));
+        return Ok((inner, Some(surface)));
+    }
+
+    // A canvas is bound to the type of its first context for good, so WebGPU must have a device
+    // before it touches the canvas; otherwise WebGL2 could not use it any more.
+    if backends == wgpu::Backends::BROWSER_WEBGPU {
+        let inner = request_device(&instance, options, None).await?;
+        // An error drops the device.
+        let surface = screen.map(|screen| create_surface(&instance, screen));
+        return Ok((inner, surface.transpose()?));
+    }
+
+    let surface = screen.map(|screen| create_surface(&instance, screen));
+    let surface = surface.transpose()?;
+    let inner = request_device(&instance, options, surface.as_ref()).await?;
+    Ok((inner, surface))
+}
+
+fn create_surface(
+    instance: &wgpu::Instance,
+    screen: &Screen<'_>,
+) -> Result<wgpu::Surface<'static>, wgpu::CreateSurfaceError> {
+    match screen {
+        #[cfg(target_arch = "wasm32")]
+        Screen::Canvas(canvas) => {
+            instance.create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone()))
+        }
+        #[cfg(target_arch = "wasm32")]
+        Screen::OffscreenCanvas(canvas) => {
+            instance.create_surface(wgpu::SurfaceTarget::OffscreenCanvas(canvas.clone()))
+        }
+        Screen::Surface(create) => create(instance),
+    }
+}
+
+async fn request_device(
+    instance: &wgpu::Instance,
+    options: &GpuOptions,
+    surface: Option<&wgpu::Surface<'static>>,
+) -> Result<Inner, Box<dyn std::error::Error>> {
+    let adapter = instance
+        .request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: options.power_preference,
+            compatible_surface: surface,
+            ..Default::default()
+        })
+        .await?;
+    // Without the feature, float textures cannot be drawn by the batcher.
+    let wanted = options.optional_features | wgpu::Features::FLOAT32_FILTERABLE;
+    let features = wanted & adapter.features();
+    let available = adapter.limits();
+    let limits = wgpu::Limits {
+        max_buffer_size: available.max_buffer_size,
+        ..wgpu::Limits::downlevel_webgl2_defaults().using_resolution(available)
+    };
+    let (device, queue) = adapter
+        .request_device(&wgpu::DeviceDescriptor {
+            label: Some("rpixi"),
+            required_features: features,
+            required_limits: limits.clone(),
+            ..Default::default()
+        })
+        .await?;
+
+    let condition = Arc::new(Condition::default());
+    // Without a handler wgpu panics on the first validation error.
+    device.on_uncaptured_error(Arc::new({
+        let condition = Arc::clone(&condition);
+        move |error: wgpu::Error| {
+            let mut errors = lock(&condition.errors);
+            if errors.messages.len() < KEPT_ERRORS {
+                log::error!("{error}");
+                errors.messages.push(error.to_string());
+            } else {
+                errors.omitted += 1;
+            }
+        }
+    }));
+    device.set_device_lost_callback({
+        let condition = Arc::clone(&condition);
+        move |reason, message| {
+            condition.lose(|| {
+                log::warn!("device lost ({reason:?}): {message}");
+                format!("{reason:?}: {message}")
+            });
+        }
+    });
+    Ok(Inner {
+        adapter,
+        device,
+        queue,
+        limits,
+        features,
+        skipped: Vec::new(),
+        condition,
+        #[cfg(all(target_arch = "wasm32", feature = "webgl"))]
+        context: None,
+    })
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}

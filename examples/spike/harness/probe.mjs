@@ -41,7 +41,7 @@ async function describeApis() {
     };
 }
 
-/** Times passes through wgpu, and by adding queries to its passes from outside. */
+/** Times the pass of a capture by adding queries to it from outside. */
 async function timestamps(build) {
     const { requestDevice } = GPUAdapter.prototype;
     let device;
@@ -52,7 +52,6 @@ async function timestamps(build) {
     };
     const module = await load(build);
     const spike = await module.Spike.create(newCanvas(), 'webgpu');
-    const viaWgpu = [...(await spike.timePasses())];
 
     const querySet = device.createQuerySet({ type: 'timestamp', count: 2 });
     const { beginRenderPass } = GPUCommandEncoder.prototype;
@@ -69,7 +68,7 @@ async function timestamps(build) {
     device.queue.submit([encoder.finish()]);
     await readback.mapAsync(GPUMapMode.READ);
     const [begin, end] = new BigUint64Array(readback.getMappedRange());
-    return { viaWgpu, injected: Number(end - begin), errors: spike.takeErrors() };
+    return { nanoseconds: Number(end - begin), errors: spike.takeErrors() };
 }
 
 /** Prepares a renderer whose context is about to be lost. */
