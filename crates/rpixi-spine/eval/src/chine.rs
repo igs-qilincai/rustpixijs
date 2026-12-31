@@ -120,7 +120,6 @@ impl Candidate for Chine {
             .collect();
         let mut frame = Frame {
             step: 0,
-            poses_only: false,
             bones: skeleton
                 .bones()
                 .iter()

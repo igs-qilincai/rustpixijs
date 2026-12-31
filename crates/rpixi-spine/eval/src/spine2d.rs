@@ -163,7 +163,6 @@ impl Candidate for Spine2d {
         self.boxes.update(skeleton, true);
         let mut frame = Frame {
             step: 0,
-            poses_only: false,
             bones: skeleton
                 .bones()
                 .iter()

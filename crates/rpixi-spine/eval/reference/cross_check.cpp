@@ -3,10 +3,12 @@
 //   clang++ -std=c++17 -O2 -ffp-contract=off -I <spine-cpp>/include cross_check.cpp <spine-cpp>/src/spine/*.cpp -o cross_check
 //   ./cross_check <reference dir> <spine-runtimes/examples dir>
 //
-// spine-cpp computes in f32 like the candidates, while the TypeScript runtime computes in f64. Only bones, draw
-// order, sequence frames and slot colors are written.
+// spine-cpp computes in f32 like the candidates, while the TypeScript runtime computes in f64. The output has the
+// format of frames.bin, except that attachment names are left out. Events are not recorded.
 #include <spine/spine.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -58,7 +60,84 @@ struct Op {
 	std::string name;
 };
 
-static void writeFrame(int step, Skeleton &skeleton) {
+struct Part {
+	uint32_t slot, page, blend;
+	Color color, dark;
+	bool hasDark;
+	std::vector<float> positions, uvs;
+	std::vector<uint32_t> indices;
+};
+
+static Color multiply(const Color &a, const Color &b) { return Color(a.r * b.r, a.g * b.g, a.b * b.b, a.a * b.a); }
+
+template<class T, class U>
+static void append(std::vector<T> &to, Array<U> &from) {
+	for (size_t i = 0; i < from.size(); i++) to.push_back(from[i]);
+}
+
+// What each slot draws. SkeletonRenderer cannot be used, because it merges slots without saying which they were.
+static std::vector<Part> drawnParts(Skeleton &skeleton, Atlas &atlas) {
+	static SkeletonClipping clipper;
+	std::vector<Part> parts;
+	auto &order = skeleton.getDrawOrder().getAppliedPose();
+	for (size_t i = 0; i < order.size(); i++) {
+		Slot &slot = *order[i];
+		SlotPose &pose = slot.getAppliedPose();
+		Attachment *attachment = slot.getBone().isActive() ? pose.getAttachment() : nullptr;
+		if (attachment && attachment->getRTTI().isExactly(ClippingAttachment::rtti)) {
+			clipper.clipStart(skeleton, slot, static_cast<ClippingAttachment *>(attachment));
+			continue;
+		}
+		Array<float> positions;
+		Array<unsigned short> indices;
+		Sequence *sequence = nullptr;
+		Color color;
+		if (attachment && attachment->getRTTI().isExactly(RegionAttachment::rtti)) {
+			auto &region = *static_cast<RegionAttachment *>(attachment);
+			sequence = &region.getSequence();
+			color = region.getColor();
+			positions.setSize(8, 0);
+			region.computeWorldVertices(slot, region.getOffsets(pose), positions, 0, 2);
+			for (int corner : {0, 1, 2, 2, 3, 0}) indices.add(corner);
+		} else if (attachment && attachment->getRTTI().isExactly(MeshAttachment::rtti)) {
+			auto &mesh = *static_cast<MeshAttachment *>(attachment);
+			sequence = &mesh.getSequence();
+			color = mesh.getColor();
+			positions.setSize(mesh.getWorldVerticesLength(), 0);
+			mesh.computeWorldVertices(skeleton, slot, 0, positions.size(), positions.buffer(), 0, 2);
+			indices.addAll(mesh.getTriangles());
+		}
+		if (sequence && color.a != 0 && pose.getColor().a != 0) {
+			const int frame = sequence->resolveIndex(pose);
+			AtlasPage *page = static_cast<AtlasRegion *>(sequence->getRegion(frame))->getPage();
+			Part part;
+			part.slot = slot.getData().getIndex();
+			part.page = UINT32_MAX;
+			for (size_t p = 0; p < atlas.getPages().size(); p++)
+				if (atlas.getPages()[p] == page) part.page = p;
+			part.blend = slot.getData().getBlendMode();
+			part.color = multiply(multiply(skeleton.getColor(), pose.getColor()), color);
+			part.hasDark = pose.hasDarkColor();
+			if (part.hasDark) part.dark = pose.getDarkColor();
+			if (clipper.isClipping()) {
+				clipper.clipTriangles(positions, indices, sequence->getUVs(frame), 2);
+				append(part.positions, clipper.getClippedVertices());
+				append(part.uvs, clipper.getClippedUVs());
+				append(part.indices, clipper.getClippedTriangles());
+			} else {
+				append(part.positions, positions);
+				append(part.uvs, sequence->getUVs(frame));
+				append(part.indices, indices);
+			}
+			if (!part.indices.empty()) parts.push_back(part);
+		}
+		clipper.clipEnd(slot);
+	}
+	clipper.clipEnd();
+	return parts;
+}
+
+static void writeFrame(int step, Skeleton &skeleton, Atlas &atlas) {
 	u(step);
 	auto &bones = skeleton.getBones();
 	u(bones.size());
@@ -80,9 +159,37 @@ static void writeFrame(int step, Skeleton &skeleton) {
 		u(p.hasDarkColor());
 		for (float v : {d.r, d.g, d.b}) f(v);
 	}
-	u(0);                              // parts
-	for (int i = 0; i < 4; i++) f(NAN);// bounds
-	u(0);                              // bounding boxes
+	const std::vector<Part> parts = drawnParts(skeleton, atlas);
+	float edges[4] = {INFINITY, INFINITY, -INFINITY, -INFINITY};
+	u(parts.size());
+	for (auto &part : parts) {
+		for (uint32_t v : {part.slot, part.page, part.blend}) u(v);
+		for (float v : {part.color.r, part.color.g, part.color.b, part.color.a}) f(v);
+		u(part.hasDark);
+		for (float v : {part.dark.r, part.dark.g, part.dark.b}) f(v);
+		u(part.positions.size() / 2);
+		for (float v : part.positions) f(v);
+		for (float v : part.uvs) f(v);
+		u(part.indices.size());
+		for (uint32_t v : part.indices) u(v);
+		for (size_t i = 0; i < part.positions.size(); i++) {
+			edges[i % 2] = std::min(edges[i % 2], part.positions[i]);
+			edges[2 + i % 2] = std::max(edges[2 + i % 2], part.positions[i]);
+		}
+	}
+	if (parts.empty())
+		for (int i = 0; i < 4; i++) f(NAN);
+	else
+		for (float v : {edges[0], edges[1], edges[2] - edges[0], edges[3] - edges[1]}) f(v);
+
+	SkeletonBounds bounds;
+	bounds.update(skeleton, true);
+	auto &polygons = bounds.getPolygons();
+	u(polygons.size());
+	for (size_t i = 0; i < polygons.size(); i++) {
+		u(polygons[i]->_count);
+		for (int j = 0; j < polygons[i]->_count; j++) f(polygons[i]->_vertices[j]);
+	}
 }
 
 int main(int argc, char **argv) {
@@ -95,7 +202,7 @@ int main(int argc, char **argv) {
 	frames.open(root + "/cpp-frames.bin", std::ios::binary);
 	std::ofstream offsets(root + "/cpp-offsets.txt");
 	std::ifstream plan(root + "/plan.txt");
-	std::map<std::string, SkeletonData *> rigs;
+	std::map<std::string, std::pair<SkeletonData *, Atlas *>> rigs;
 
 	std::string rig;
 	std::vector<std::string> skins;
@@ -132,7 +239,7 @@ int main(int argc, char **argv) {
 					std::cerr << rig << ": " << error.buffer() << "\n";
 					return 1;
 				}
-				rigs[rig] = data;
+				rigs[rig] = {data, atlas};
 			}
 		} else if (v[0] == "gravity") {
 			gravity = {std::stof(v[1]), std::stof(v[2])};
@@ -146,7 +253,7 @@ int main(int argc, char **argv) {
 		} else if (v[0] == "sample") {
 			samples.insert(std::stoi(v[1]));
 		} else if (v[0] == "run") {
-			SkeletonData &data = *rigs[rig];
+			SkeletonData &data = *rigs[rig].first;
 			Skeleton skeleton(data);
 			Skin combined("combined");
 			if (skins.size() == 1) skeleton.setSkin(skins[0].c_str());
@@ -177,7 +284,7 @@ int main(int argc, char **argv) {
 				state.apply(skeleton);
 				skeleton.setPosition(skeleton.getX() + moveX, skeleton.getY() + moveY);
 				skeleton.updateWorldTransform(Physics_Update);
-				if (samples.count(step)) writeFrame(step, skeleton);
+				if (samples.count(step)) writeFrame(step, skeleton, *rigs[rig].second);
 			}
 			count++;
 		}

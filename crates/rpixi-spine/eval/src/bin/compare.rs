@@ -91,16 +91,24 @@ struct Totals {
     bounds_presence: usize,
 }
 
+/// Returns the largest position error, or infinity when the material differs.
 fn compare_part(actual: &Part, expected: &Part, clipped: bool, t: &mut Totals) -> f32 {
-    if actual.page != expected.page || actual.blend != expected.blend {
-        t.page_or_blend += 1;
+    let error = compare_geometry(actual, expected, clipped, t);
+    let other_material = actual.page != expected.page || actual.blend != expected.blend;
+    let other_tint = actual.dark.is_some() != expected.dark.is_some();
+    t.page_or_blend += usize::from(other_material);
+    t.dark_presence += usize::from(other_tint);
+    if other_material || other_tint {
+        f32::INFINITY
+    } else {
+        error
     }
+}
+
+fn compare_geometry(actual: &Part, expected: &Part, clipped: bool, t: &mut Totals) -> f32 {
     t.part_color.push(&actual.color, &expected.color);
     if let (Some(a), Some(e)) = (actual.dark, expected.dark) {
         t.part_color.push(&a, &e);
-    }
-    if actual.dark.is_some() != expected.dark.is_some() {
-        t.dark_presence += 1;
     }
     // The TypeScript runtime starts a region at its bottom right corner, spine-cpp at the bottom left one.
     let turns = if expected.indices == [0, 1, 2, 2, 3, 0] {
@@ -217,7 +225,6 @@ fn compare_frame(
         structural = true;
     }
     let names_differ = judge_names
-        && !expected.poses_only
         && actual
             .slots
             .iter()
@@ -243,9 +250,6 @@ fn compare_frame(
         }
     }
 
-    if expected.poses_only {
-        return if structural { f32::INFINITY } else { worst };
-    }
     let same_slots = actual.parts.len() == expected.parts.len()
         && actual
             .parts
@@ -380,7 +384,7 @@ fn play<C: Candidate>(
     t: &mut Totals,
 ) -> Result<(f32, Option<u32>, String), String> {
     // chine only knows the placeholder name, even when the skin holds nothing for it, so it is judged by what it draws.
-    let judge_names = !C::NAME.starts_with("chine");
+    let judge_names = !C::NAME.starts_with("chine") && !reference.from_cpp();
     let mut candidate = C::start(data, s, y_down)?;
     let mut events = Vec::new();
     let mut worst = 0.0f32;
@@ -394,7 +398,7 @@ fn play<C: Candidate>(
         candidate.events(step, &mut events);
         if let Some(frame) = expected.next_if(|f| f.step == step) {
             let actual = candidate.frame();
-            if !reference.poses_only()
+            if !reference.from_cpp()
                 && EXPLAIN
                     .get()
                     .is_some_and(|name| *name == format!("{} [{}] {}", s.rig, s.group, s.label))
@@ -409,7 +413,7 @@ fn play<C: Candidate>(
         }
     }
     let mut note = String::new();
-    if !s.events.is_empty() && !reference.poses_only() {
+    if !s.events.is_empty() && !reference.from_cpp() {
         t.event_scenarios += 1;
         if !same_events(&events, &s.events, C::NAME.starts_with("chine")) {
             t.events += 1;
@@ -437,12 +441,14 @@ fn play<C: Candidate>(
 fn official_spread(ts: &Reference, cpp: &Reference, show: usize) {
     let mut totals = Totals::default();
     let mut runs = Vec::new();
+    let clipping = clipping_rigs(ts);
     for (s, c) in ts.scenarios.iter().zip(&cpp.scenarios) {
         let (colors, uvs) = (totals.slot_color.0.len(), totals.uv.0.len());
         let mut worst = 0.0f32;
         let mut first_bad_step = None;
         for (actual, expected) in ts.frames(s).iter().zip(cpp.frames(c)) {
-            let error = compare_frame(false, actual, &expected, false, &mut totals);
+            let clipped = clipping.contains(&s.rig);
+            let error = compare_frame(false, actual, &expected, clipped, &mut totals);
             if error > POSITION_LIMIT && first_bad_step.is_none() {
                 first_bad_step = Some(expected.step);
             }
@@ -453,6 +459,7 @@ fn official_spread(ts: &Reference, cpp: &Reference, show: usize) {
             totals.uv.max_since(uvs),
         );
         totals.wrong_color += usize::from(color > COLOR_LIMIT);
+        totals.wrong_uv += usize::from(uv > UV_LIMIT);
         totals.failed += usize::from(worst > POSITION_LIMIT);
         let scenario = format!("{} [{}] {}", s.rig, s.group, s.label);
         runs.push(Run {
@@ -470,17 +477,17 @@ fn official_spread(ts: &Reference, cpp: &Reference, show: usize) {
     report(&mut totals, &mut runs, show);
 }
 
+fn clipping_rigs(reference: &Reference) -> BTreeSet<&String> {
+    let rigs = reference.rigs.iter().filter(|r| r.clipping);
+    rigs.map(|r| &r.id).collect()
+}
+
 fn evaluate<C: Candidate>(reference: &Reference, y_down: YDown, only_y_down: bool, show: usize) {
     let mut totals = Totals::default();
     let mut runs = Vec::new();
     let mut loaded = BTreeMap::new();
     let mut load_errors = Vec::new();
-    let clipping: BTreeSet<&String> = reference
-        .rigs
-        .iter()
-        .filter(|r| r.clipping)
-        .map(|r| &r.id)
-        .collect();
+    let clipping = clipping_rigs(reference);
     for rig in &reference.rigs {
         let atlas =
             String::from_utf8(reference.read(&rig.atlas).expect("atlas")).expect("utf-8 atlas");
@@ -538,7 +545,7 @@ fn evaluate<C: Candidate>(reference: &Reference, y_down: YDown, only_y_down: boo
     println!(
         "\n## {} against {} ({y_down:?} y-down{})\n",
         C::NAME,
-        if reference.poses_only() {
+        if reference.from_cpp() {
             "spine-cpp"
         } else {
             "spine-core"

@@ -7,8 +7,6 @@ use serde::Deserialize;
 #[derive(Clone, Debug, Default)]
 pub struct Frame {
     pub step: u32,
-    /// Only bones, draw order, sequence frames and slot colors were recorded.
-    pub poses_only: bool,
     /// World `a, b, c, d, x, y`. `None` for bones the active skin leaves out.
     pub bones: Vec<Option<[f32; 6]>>,
     pub draw_order: Vec<u32>,
@@ -127,7 +125,7 @@ pub struct Reference {
     pub scenarios: Vec<Scenario>,
     strings: Vec<String>,
     frames: Vec<u8>,
-    poses_only: bool,
+    from_cpp: bool,
     root: PathBuf,
     examples: PathBuf,
 }
@@ -170,7 +168,7 @@ impl Reference {
             scenarios: index.scenarios,
             strings: index.strings,
             frames: std::fs::read(root.join("frames.bin"))?,
-            poses_only: false,
+            from_cpp: false,
             root: root.to_owned(),
             examples: examples.to_owned(),
         })
@@ -183,7 +181,7 @@ impl Reference {
         };
         let mut reference = Self::open(root, examples)?;
         reference.frames = std::fs::read(root.join("cpp-frames.bin"))?;
-        reference.poses_only = true;
+        reference.from_cpp = true;
         assert_eq!(
             offsets.lines().count(),
             reference.scenarios.len(),
@@ -204,8 +202,9 @@ impl Reference {
         std::fs::read(root.join(relative))
     }
 
-    pub fn poses_only(&self) -> bool {
-        self.poses_only
+    /// Whether this comes from spine-cpp, without attachment names and events.
+    pub fn from_cpp(&self) -> bool {
+        self.from_cpp
     }
 
     pub fn frames(&self, scenario: &Scenario) -> Vec<Frame> {
@@ -259,7 +258,6 @@ impl Reference {
         });
         Frame {
             step,
-            poses_only: self.poses_only,
             bones,
             draw_order,
             slots,
