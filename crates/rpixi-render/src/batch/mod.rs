@@ -42,7 +42,7 @@ pub struct Sprite {
 struct Vertex {
     position: [f32; 2],
     uv: [f32; 2],
-    /// Premultiplied RGBA.
+    /// RGBA, not premultiplied.
     color: [u8; 4],
     /// A flag to round to whole pixels, not supported yet, and the texture slot.
     flags_and_texture: [u16; 2],
@@ -102,7 +102,8 @@ fn build_geometry(sprites: &[Sprite], texture_count: usize) -> Result<Geometry, 
             batch.indices.end = first_index + 6;
         }
 
-        let argb = sprite.tint.to_premultiplied(sprite.alpha, true);
+        // The shader multiplies color and alpha. Doing it here would round the product to 8 bits.
+        let argb = sprite.tint.to_premultiplied(sprite.alpha, false);
         let [a, r, g, b] = argb.to_be_bytes();
         let Rectangle {
             x,
@@ -432,6 +433,15 @@ mod tests {
             .map(|vertex| vertex.flags_and_texture[1])
             .collect();
         assert_eq!(slots, [0, 1, 0]);
+    }
+
+    #[test]
+    fn vertex_colors_are_not_premultiplied() {
+        let mut sprites = sprites([0]);
+        sprites[0].tint = Color::new([255_u8, 128, 64]).unwrap();
+        sprites[0].alpha = 0.5;
+        let geometry = build_geometry(&sprites, 1).unwrap();
+        assert_eq!(geometry.vertices[0].color, [255, 128, 64, 127]);
     }
 
     #[test]

@@ -7,7 +7,7 @@ use rpixi_render::wgpu;
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
 
-use crate::run::{Error, LoadedScene, describe, time_passes};
+use crate::run::{Error, LoadedScene, check_surface_sizes, describe, time_passes};
 use crate::scene;
 
 pub fn init() {
@@ -85,6 +85,12 @@ impl Spike {
         Ok(format!("{:?}", configuration.format))
     }
 
+    /// Has to be called before the first `present`.
+    #[wasm_bindgen(js_name = checkSurfaceSizes)]
+    pub fn check_surface_sizes(&self) -> Vec<String> {
+        check_surface_sizes(&self.gpu, &self.surface)
+    }
+
     #[wasm_bindgen(js_name = timePasses)]
     pub async fn time_passes(&self) -> Result<Vec<f64>, JsError> {
         time_passes(&self.gpu).await.map_err(to_js)
@@ -101,7 +107,7 @@ impl Spike {
     }
 
     pub fn destroy(&self) {
-        self.gpu.device.destroy();
+        self.gpu.destroy();
     }
 }
 

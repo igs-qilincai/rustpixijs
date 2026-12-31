@@ -17,7 +17,7 @@ use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::window::{Window, WindowId};
 
-use crate::run::{Error, LoadedScene, describe, time_passes};
+use crate::run::{Error, LoadedScene, check_surface_sizes, describe, time_passes};
 use crate::scene;
 
 const USAGE: &str = "usage: spike offscreen <output directory>
@@ -118,10 +118,12 @@ impl WindowState {
         let (gpu, surface) = Gpu::open(&GpuOptions::default(), Some(&create_surface)).await?;
         let surface = surface.ok_or("no surface was created")?;
         let scene = LoadedScene::new(&gpu, WINDOW_SCENE)?;
+        let size_problems = check_surface_sizes(&gpu, &surface);
         let configuration =
             gpu.configure_surface(&surface, scene.scene.width, scene.scene.height)?;
         print_json(&describe(&gpu));
         print_json(&[
+            ("surfaceSizeProblems", size_problems.join(" | ")),
             ("surfaceFormat", format!("{:?}", configuration.format)),
             ("surfaceUsage", format!("{:?}", configuration.usage)),
             ("presentMode", format!("{:?}", configuration.present_mode)),

@@ -26,7 +26,30 @@ async function metal(mode, directory) {
         const pixels = new Uint8Array(await readFile(join(directory, `${line.scene}.rgba`)));
         pictures[line.scene] = { ...line, pixels };
     }
-    return { device, pictures };
+    const surfaceProblems = lines.map((line) => line.surfaceSizeProblems).filter(Boolean);
+    return { device, pictures, surfaceProblems };
+}
+
+/** Runs in the page. Tries sizes a canvas cannot have, and presenting without a device. */
+async function checkSurface(build, backend) {
+    const module = await load(build);
+    const open = () => module.Spike.create(newCanvas(), backend);
+    const problems = [];
+    const spike = await open();
+    try {
+        problems.push(...spike.checkSurfaceSizes(), ...spike.takeErrors());
+    } catch (error) {
+        problems.push(`surface sizes: ${error}`);
+    }
+    const destroyed = await open();
+    destroyed.destroy();
+    try {
+        destroyed.present('sprites');
+    } catch (error) {
+        // A panic in WASM surfaces as a RuntimeError.
+        if (error instanceof WebAssembly.RuntimeError) problems.push(`present without a device: ${error}`);
+    }
+    return problems;
 }
 
 /** Renders in Chrome and returns the offscreen captures and the content of the canvas. */
@@ -52,7 +75,9 @@ async function chrome(port, build, { backend, screenshot, ...options }) {
         }
         await page.call((scene) => void present(spike, canvas, scene), 'sprites');
         await writeFile(screenshot, await page.screenshot());
-        return { version: await browser.version(), device, pictures, canvas, messages: page.messages };
+        const messages = [...page.messages];
+        const surfaceProblems = await page.call(checkSurface, build, backend);
+        return { version: await browser.version(), device, pictures, canvas, messages, surfaceProblems };
     });
 }
 
@@ -77,7 +102,7 @@ export async function render(build, results) {
             failures.push(`${a}, ${scene}: ${straight.above2} pixels differ by more than 2`);
         }
     };
-    for (const [name, { device, pictures, canvas = {}, messages = [] }] of Object.entries(runs)) {
+    for (const [name, { device, pictures, canvas = {}, messages = [], surfaceProblems }] of Object.entries(runs)) {
         console.log(`${name}: ${device.backend} on ${device.adapter}`);
         const directory = join(results, name.replaceAll(' ', '-'));
         await mkdir(directory, { recursive: true });
@@ -95,7 +120,7 @@ export async function render(build, results) {
             if (errors) failures.push(`${name}, canvas ${scene}: ${errors}`);
             add(scene, `${name} canvas`, 'its offscreen capture', pixels, pictures[scene].pixels);
         }
-        failures.push(...messages.map((message) => `${name}: ${message}`));
+        failures.push(...[...messages, ...surfaceProblems].map((message) => `${name}: ${message}`));
     }
     for (const mode of ['headless', 'headed']) {
         for (const [scene, { pixels }] of Object.entries(runs[`chrome webgl ${mode}`].pictures)) {

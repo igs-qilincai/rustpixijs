@@ -12,6 +12,8 @@ const LOADS = [
     ['webgpu, heavy', 'webgpu', 2000],
 ];
 
+const RESTORED = 'api, restored before the renderer looked';
+
 const mode = (headless) => (headless ? 'headless' : 'headed');
 
 /** Runs in the page. */
@@ -86,13 +88,24 @@ async function beforeLoss(build, backend) {
     present(spike, canvas, 'sprites');
 }
 
-function loseThroughApi(backend) {
+async function loseThroughApi(backend, restore) {
     if (backend === 'webgpu') {
         spike.destroy();
-    } else {
-        globalThis.loseContext = canvas.getContext('webgl2').getExtension('WEBGL_lose_context');
-        loseContext.loseContext();
+        return;
     }
+    const happened = (type) => new Promise((resolve) => canvas.addEventListener(type, resolve, { once: true }));
+    const extension = canvas.getContext('webgl2').getExtension('WEBGL_lose_context');
+    const lost = happened('webglcontextlost');
+    extension.loseContext();
+    if (!restore) {
+        globalThis.loseContext = extension;
+        return;
+    }
+    await lost;
+    const restored = happened('webglcontextrestored');
+    // Restoring is only allowed once the event has been handled.
+    setTimeout(() => extension.restoreContext());
+    await restored;
 }
 
 /** Reports what the renderer notices, then replaces it. */
@@ -108,7 +121,7 @@ async function afterLoss() {
     const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     const same = ({ pixels, errors }) => (pixels === before ? 'same picture' : 'wrong picture') + (errors && `, ${errors}`);
 
-    const result = { events: [...events], 'reported by wgpu': spike.lostReason() ?? 'no' };
+    const result = { events: [...events], 'lostReason()': spike.lostReason() ?? 'none' };
     result['present after'] = await settle(() => `returned ${spike.present('sprites')}`);
     result['capture after'] = await settle(async () => same(await capture(spike, 'sprites')));
     result['free after'] = await settle(() => spike.free() ?? 'ok');
@@ -239,12 +252,12 @@ export async function probe(build) {
 
         data.loss = [];
         for (const backend of ['webgl', 'webgpu']) {
-            for (const cause of ['api', 'GPU process crash']) {
+            for (const cause of ['api', 'GPU process crash', ...(backend === 'webgl' ? [RESTORED] : [])]) {
                 await withChrome({}, async (browser) => {
                     const page = await browser.open(url);
                     await page.call(beforeLoss, build, backend);
-                    if (cause === 'api') await page.call(loseThroughApi, backend);
-                    else browser.crashGpuProcess();
+                    if (cause === 'GPU process crash') browser.crashGpuProcess();
+                    else await page.call(loseThroughApi, backend, cause === RESTORED);
                     await sleep(1500);
                     const result = await page.call(afterLoss);
                     data.loss.push({ backend, cause, ...result, console: page.messages });

@@ -16,14 +16,16 @@ const SCENARIOS = [
     { name: 'no navigator.gpu', host: INSECURE_HOST, expected: 'Gl' },
     { name: 'no adapter', flags: ['--disable-features=WebGPUService'], expected: 'Gl' },
     { name: 'no device', preload: rejectDevice, expected: 'Gl' },
+    { name: 'canvas has a WebGL2 context', canvasInUse: true, expected: 'Gl' },
     { name: 'neither API', flags: ['--disable-gpu'], expected: 'error' },
+    { name: 'WebGPU works', variant: 'webgpu', expected: 'BrowserWebGpu' },
     { name: 'no navigator.gpu', variant: 'webgpu', host: INSECURE_HOST, expected: 'error' },
     { name: 'no adapter', variant: 'webgpu', flags: ['--disable-features=WebGPUService'], expected: 'error' },
     { name: 'WebGPU works', variant: 'webgl', expected: 'Gl' },
 ];
 
 /** Runs in the page. */
-async function openAndCapture(build) {
+async function openAndCapture(build, canvasInUse) {
     const facts = { 'navigator.gpu': 'gpu' in navigator, adapter: false };
     try {
         facts.adapter = Boolean(await navigator.gpu?.requestAdapter());
@@ -32,10 +34,23 @@ async function openAndCapture(build) {
     }
     const module = await load(build);
     facts.detectWithWgpu = await module.detectWithWgpu(newCanvas()).catch((error) => `error: ${error.message}`);
+    const devices = new Set();
+    if (globalThis.GPUAdapter) {
+        const { requestDevice } = GPUAdapter.prototype;
+        GPUAdapter.prototype.requestDevice = async function (...args) {
+            const device = await requestDevice.apply(this, args);
+            devices.add(device);
+            device.lost.then(() => devices.delete(device));
+            return device;
+        };
+    }
     try {
-        const spike = await module.Spike.create(newCanvas(), 'auto');
+        const canvas = newCanvas();
+        if (canvasInUse) canvas.getContext('webgl2');
+        const spike = await module.Spike.create(canvas, 'auto');
         const { backend, skipped } = spike.info();
-        return { ...facts, backend, skipped, capture: await capture(spike, 'sprites') };
+        const picture = await capture(spike, 'sprites');
+        return { ...facts, backend, skipped, webgpuDevices: devices.size, capture: picture };
     } catch (error) {
         return { ...facts, backend: 'error', skipped: error.message };
     }
@@ -51,11 +66,11 @@ export async function fallback(build) {
     const failures = [];
     let reference;
     await withServer(async (port) => {
-        for (const { name, variant = 'both', host = 'localhost', flags = [], preload, expected } of SCENARIOS) {
+        for (const { name, variant = 'both', host = 'localhost', flags = [], preload, canvasInUse = false, expected } of SCENARIOS) {
             const allFlags = [...flags, `--host-resolver-rules=MAP ${INSECURE_HOST} 127.0.0.1`];
             await withChrome({ flags: allFlags }, async (browser) => {
                 const page = await browser.open(`http://${host}:${port}/index.html`, preload);
-                const { capture, ...result } = await page.call(openAndCapture, builds[variant]);
+                const { capture, ...result } = await page.call(openAndCapture, builds[variant], canvasInUse);
                 const label = `${variant} build, ${name}`;
                 const row = { build: variant, scenario: name, ...result };
                 if (capture) {
@@ -67,6 +82,9 @@ export async function fallback(build) {
                     if (capture.problems || capture.errors) {
                         failures.push(`${label}: ${capture.problems} ${capture.errors}`);
                     }
+                }
+                if (capture && result.webgpuDevices !== (expected === 'BrowserWebGpu' ? 1 : 0)) {
+                    failures.push(`${label}: ${result.webgpuDevices} WebGPU devices are alive`);
                 }
                 if (result.backend !== expected) failures.push(`${label}: ${result.backend}, not ${expected}`);
                 data.push(row);

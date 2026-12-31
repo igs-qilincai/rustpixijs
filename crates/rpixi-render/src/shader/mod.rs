@@ -52,7 +52,7 @@ fn vs_main(
     var out: VertexOutput;
     out.position = vec4f(position * projection.scale + projection.offset, 0.0, 1.0);
     out.uv = uv;
-    out.color = color;
+    out.color = vec4f(color.rgb * color.a, color.a);
     out.texture_index = flags_and_texture.y;
     return out;
 }}

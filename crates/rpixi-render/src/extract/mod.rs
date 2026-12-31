@@ -15,6 +15,8 @@ pub enum ExtractError {
     Format(wgpu::TextureFormat),
     #[error("mapping the readback buffer failed: {0}")]
     Map(String),
+    #[error("the device was lost: {0}")]
+    Lost(String),
     #[error("the GPU did not finish within {MAX_WAIT_MS} ms")]
     Timeout,
 }
@@ -118,7 +120,10 @@ pub async fn read_buffer(gpu: &Gpu, buffer: &wgpu::Buffer) -> Result<Vec<u8>, Ex
     });
     let take = || result.lock().unwrap_or_else(PoisonError::into_inner).take();
     let mapped = wait_for(gpu, take).await?;
-    mapped.map_err(|error| ExtractError::Map(error.to_string()))?;
+    mapped.map_err(|error| match gpu.lost_reason() {
+        Some(reason) => ExtractError::Lost(reason),
+        None => ExtractError::Map(error.to_string()),
+    })?;
     let view = buffer
         .get_mapped_range(..)
         .map_err(|error| ExtractError::Map(error.to_string()))?;
@@ -153,6 +158,10 @@ async fn wait_for<T>(gpu: &Gpu, mut take: impl FnMut() -> Option<T>) -> Result<T
         _ = gpu.device.poll(wgpu::PollType::Poll);
         if let Some(value) = take() {
             return Ok(value);
+        }
+        // The fences of a lost WebGL2 context are never signaled.
+        if let Some(reason) = gpu.lost_reason() {
+            return Err(ExtractError::Lost(reason));
         }
         if js_sys::Date::now() - start > f64::from(MAX_WAIT_MS) {
             return Err(ExtractError::Timeout);

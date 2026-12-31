@@ -13,7 +13,10 @@ pub enum TextureError {
 
 /// Checks a texture size and returns the byte length of its RGBA8 data.
 pub(crate) fn check_size(gpu: &Gpu, width: u32, height: u32) -> Result<usize, TextureError> {
-    let max = gpu.device.limits().max_texture_dimension_2d;
+    check_size_limit(width, height, gpu.device.limits().max_texture_dimension_2d)
+}
+
+fn check_size_limit(width: u32, height: u32, max: u32) -> Result<usize, TextureError> {
     if !(1..=max).contains(&width) || !(1..=max).contains(&height) {
         return Err(TextureError::Size { width, height, max });
     }
@@ -89,4 +92,24 @@ fn premultiplied(data: &[u8]) -> Vec<u8> {
             [scale(r), scale(g), scale(b), a]
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sizes_range_from_one_to_the_limit() {
+        assert_eq!(check_size_limit(1, 1, 2048), Ok(4));
+        assert_eq!(check_size_limit(2048, 1, 2048), Ok(8192));
+        assert_eq!(check_size_limit(1, 2048, 2048), Ok(8192));
+        for (width, height) in [(0, 1), (1, 0), (2049, 1), (1, 2049), (u32::MAX, u32::MAX)] {
+            let error = TextureError::Size {
+                width,
+                height,
+                max: 2048,
+            };
+            assert_eq!(check_size_limit(width, height, 2048), Err(error));
+        }
+    }
 }

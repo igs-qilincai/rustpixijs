@@ -2,7 +2,7 @@
 
 use rpixi_render::batch::{BatchError, DrawStats, DrawTarget, SpriteRenderer};
 use rpixi_render::extract::{Pixels, create_target, read_buffer, read_texture, wait_until_idle};
-use rpixi_render::gpu::Gpu;
+use rpixi_render::gpu::{Gpu, GpuError};
 use rpixi_render::texture::{Texture, TextureError};
 use rpixi_render::wgpu;
 
@@ -69,6 +69,30 @@ impl LoadedScene {
 
 fn offscreen_renderer(gpu: &Gpu) -> Result<SpriteRenderer, TextureError> {
     SpriteRenderer::new(gpu, wgpu::TextureFormat::Rgba8Unorm)
+}
+
+/// Checks which sizes a surface that was never configured accepts, and returns the deviations.
+///
+/// Accepting one that is not supported would make wgpu panic when it is asked for a texture.
+pub fn check_surface_sizes(gpu: &Gpu, surface: &wgpu::Surface<'_>) -> Vec<String> {
+    let max = gpu.device.limits().max_texture_dimension_2d;
+    let mut problems = Vec::new();
+    for (width, height) in [(0, 1), (1, 0), (max + 1, 1), (1, max + 1), (u32::MAX, 1)] {
+        match gpu.configure_surface(surface, width, height) {
+            Err(GpuError::SurfaceSize(TextureError::Size { max: limit, .. })) if limit == max => {}
+            other => problems.push(format!("{width}x{height}: {other:?}")),
+        }
+    }
+    for (width, height) in [(max, 1), (1, max)] {
+        match gpu.configure_surface(surface, width, height) {
+            Ok(_) => match surface.get_current_texture() {
+                wgpu::CurrentSurfaceTexture::Success(_) => {}
+                other => problems.push(format!("{width}x{height}: {other:?}")),
+            },
+            Err(error) => problems.push(format!("{width}x{height}: {error}")),
+        }
+    }
+    problems
 }
 
 /// Name and value pairs that describe the device.
