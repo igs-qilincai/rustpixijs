@@ -68,8 +68,8 @@ SOFTWARE.
 `Polygon.contains` in PixiJS is adapted from this package. The port is in
 `crates/rpixi-core/src/shapes/polygon.rs`.
 
-- Source: https://github.com/substack/point-in-polygon
-- License text: from the npm package, version 1.1.0
+- Source: https://www.npmjs.com/package/point-in-polygon
+- License text: from version 1.1.0
 
 ```text
 The MIT License (MIT)
