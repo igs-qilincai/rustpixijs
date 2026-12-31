@@ -6,7 +6,7 @@ use rpixi_core::interface::{RenderError, RenderFrame, RenderGroupId};
 use rpixi_core::math::{Matrix, Point};
 
 use super::{WgpuRenderer, sample_count};
-use crate::batch::TargetFormat;
+use crate::batch::{GroupGlobals, TargetFormat};
 use crate::extract::Released;
 use crate::filter;
 use crate::gpu::Gpu;
@@ -303,8 +303,6 @@ impl WgpuRenderer {
         let mut pass = DrawPass::begin(&mut ctx, encoder, target, options, stencil_reference);
         let mut info = job.info;
         let mut format = TargetFormat::new(&info);
-        // The dynamic offset that is bound, if no pipe could have changed it.
-        let mut bound = None;
         let globals = self.plan.globals.bind_group();
         let mut result = Ok(());
         for step in &job.steps {
@@ -320,12 +318,8 @@ impl WgpuRenderer {
                     globals: usual,
                     isolated,
                 } => {
-                    let mut bind = |pass: &mut wgpu::RenderPass<'_>, is_isolated: bool| {
-                        let offset = if is_isolated { *isolated } else { *usual };
-                        if bound != Some(offset) {
-                            pass.set_bind_group(0, globals, &[offset]);
-                            bound = Some(offset);
-                        }
+                    let Some(bind_group) = globals else {
+                        continue;
                     };
                     self.batcher.draw(
                         &self.gpu,
@@ -334,7 +328,11 @@ impl WgpuRenderer {
                         *group,
                         batches.clone(),
                         &format,
-                        &mut bind,
+                        &GroupGlobals {
+                            bind_group,
+                            usual: *usual,
+                            isolated: *isolated,
+                        },
                     );
                 }
                 Step::Quad {
@@ -344,7 +342,6 @@ impl WgpuRenderer {
                     globals: offset,
                 } => {
                     pass.set_bind_group(0, globals, &[*offset]);
-                    bound = Some(*offset);
                     self.batcher.draw_quad(
                         &self.gpu,
                         &mut pass,
@@ -365,7 +362,6 @@ impl WgpuRenderer {
                         pass.may_clear = custom.clears;
                         result = result.and(pipe.draw(&mut ctx, &mut pass, &item, &info));
                     }
-                    bound = None;
                 }
             }
         }

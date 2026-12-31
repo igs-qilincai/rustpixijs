@@ -7,15 +7,15 @@ use rpixi_core::interface::{
     RenderError, Revision, SectionKind, TextureId, Topology,
 };
 
+use super::bundle::{self, Bundle, Bundles, GroupGlobals};
 use super::material::{Materials, pack_default};
 use super::pipeline::{BatchFormat, Pipelines, TargetFormat, texture_class};
-use super::{BatchContext, MAX_TEXTURES, key_of};
+use super::{BatchContext, DrawContext, MAX_TEXTURES, key_of};
 use crate::buffer::MirroredBuffer;
-use crate::gpu::Gpu;
 use crate::hash::IdMap;
 use crate::shader::Blend;
-use crate::stats::RenderStats;
 use crate::texture::BindingKey;
+use wgpu::util::RenderEncoder;
 
 /// All vertices with the same material, in the order of the elements.
 struct Stream {
@@ -83,6 +83,7 @@ pub(super) struct GroupGeometry {
     runs: Vec<(Range<u32>, Range<u32>)>,
     /// Whether all batches have a bind group.
     bound: bool,
+    bundles: Bundles,
     /// Kept to avoid allocations.
     moved: Vec<u32>,
     spare: Vec<Vec<u32>>,
@@ -100,6 +101,7 @@ impl Default for GroupGeometry {
             batches: Vec::new(),
             runs: Vec::new(),
             bound: false,
+            bundles: Bundles::default(),
             moved: Vec::new(),
             spare: Vec::new(),
         }
@@ -117,6 +119,11 @@ impl GroupGeometry {
     /// Reads everything again next time.
     pub const fn forget(&mut self) {
         self.seen = None;
+    }
+
+    /// Frees what was not used for a while. `now` counts the calls of the renderer.
+    pub fn release_idle(&mut self, now: u32) {
+        self.bundles.release_idle(now);
     }
 
     pub fn batches_of(&self, run: usize) -> Range<u32> {
@@ -163,13 +170,11 @@ impl GroupGeometry {
         }
         self.seen = Some(set.revision());
 
-        for stream in &mut self.streams {
-            stream
-                .vertices
-                .upload(ctx.gpu, ctx.resources, ctx.stats, ctx.patches)?;
+        let vertices = self.streams.iter_mut().map(|stream| &mut stream.vertices);
+        for buffer in vertices.chain([&mut self.indices]) {
+            let is_new = buffer.upload(ctx.gpu, ctx.resources, ctx.stats, ctx.patches)?;
+            debug_assert!(!is_new || !self.bound, "bundles keep the old buffer");
         }
-        self.indices
-            .upload(ctx.gpu, ctx.resources, ctx.stats, ctx.patches)?;
         Ok(())
     }
 
@@ -542,6 +547,7 @@ impl GroupGeometry {
         if std::mem::replace(&mut self.bound, true) {
             return Ok(());
         }
+        self.bundles.clear();
         let white_key = ctx.store.white(ctx.gpu, ctx.resources).0;
         let Some(white) = ctx.store.white_binding() else {
             return Ok(());
@@ -569,27 +575,57 @@ impl GroupGeometry {
         Ok(())
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "parts of the renderer that are borrowed separately"
-    )]
+    /// Draws some batches.
     pub fn draw(
-        &self,
-        gpu: &Gpu,
+        &mut self,
+        ctx: &mut DrawContext<'_>,
         pass: &mut wgpu::RenderPass<'_>,
-        stats: &mut RenderStats,
-        materials: &mut Materials,
-        pipelines: &mut Pipelines,
         batches: Range<u32>,
         target: &TargetFormat,
-        globals: &mut dyn FnMut(&mut wgpu::RenderPass<'_>, bool),
+        globals: &GroupGlobals<'_>,
     ) {
+        let mut bundles = std::mem::take(&mut self.bundles);
+        let bundle = bundles.get(&batches, target, globals, ctx.round, || {
+            let mut encoder = bundle::encoder(ctx.gpu, target);
+            let (draw_calls, elements) =
+                self.record(ctx, &mut encoder, batches.clone(), target, globals);
+            let commands = encoder.finish(&wgpu::RenderBundleDescriptor {
+                label: Some("batches"),
+            });
+            Bundle {
+                commands,
+                draw_calls,
+                elements,
+            }
+        });
+        let (draw_calls, elements) = match bundle {
+            Some(bundle) => {
+                pass.execute_bundles([&bundle.commands]);
+                (bundle.draw_calls, bundle.elements)
+            }
+            None => self.record(ctx, pass, batches, target, globals),
+        };
+        self.bundles = bundles;
+        ctx.stats.draw_calls += draw_calls;
+        ctx.stats.elements += elements;
+    }
+
+    /// Returns how many draw calls and elements there are.
+    fn record<'a>(
+        &self,
+        ctx: &mut DrawContext<'_>,
+        out: &mut impl RenderEncoder<'a>,
+        batches: Range<u32>,
+        target: &TargetFormat,
+        globals: &GroupGlobals<'_>,
+    ) -> (u32, u32) {
         let range = batches.start as usize..batches.end as usize;
         let batches = self.batches.get(range).unwrap_or_default();
         let (mut format, mut stream, mut isolated) = (None, None, None);
         let mut bound: Option<&wgpu::BindGroup> = None;
+        let (mut draw_calls, mut elements) = (0, 0);
         if let Some(indices) = self.indices.get().filter(|_| !batches.is_empty()) {
-            pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
+            out.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
         }
         for batch in batches {
             let Some(current) = self.streams.get(usize::from(batch.stream)) else {
@@ -609,28 +645,37 @@ impl GroupGeometry {
                 continue;
             };
             if format != Some(wanted) {
-                let Some(pipeline) = pipelines.pipeline(gpu, materials, &wanted, target) else {
+                let pipeline = ctx
+                    .pipelines
+                    .pipeline(ctx.gpu, ctx.materials, &wanted, target);
+                let Some(pipeline) = pipeline else {
                     continue;
                 };
-                pass.set_pipeline(pipeline);
+                out.set_pipeline(pipeline);
                 format = Some(wanted);
             }
             if isolated != Some(batch.isolated) {
-                globals(pass, batch.isolated);
+                let offset = if batch.isolated {
+                    globals.isolated
+                } else {
+                    globals.usual
+                };
+                out.set_bind_group(0, Some(globals.bind_group), &[offset]);
                 isolated = Some(batch.isolated);
             }
             if stream != Some(batch.stream) {
-                pass.set_vertex_buffer(0, vertices.slice(..));
+                out.set_vertex_buffer(0, Some(vertices.slice(..)));
                 stream = Some(batch.stream);
             }
             if bound != Some(textures) {
-                pass.set_bind_group(1, textures, &[]);
+                out.set_bind_group(1, Some(textures), &[]);
                 bound = Some(textures);
             }
-            pass.draw_indexed(batch.indices.clone(), 0, 0..1);
-            stats.draw_calls += 1;
-            stats.elements += batch.elements;
+            out.draw_indexed(batch.indices.clone(), 0, 0..1);
+            draw_calls += 1;
+            elements += batch.elements;
         }
+        (draw_calls, elements)
     }
 }
 

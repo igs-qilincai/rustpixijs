@@ -16,6 +16,7 @@ mod harness;
 mod loss;
 mod meshes;
 mod owners;
+mod random;
 mod shaders;
 mod targets;
 mod textures;

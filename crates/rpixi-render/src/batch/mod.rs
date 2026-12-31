@@ -7,6 +7,7 @@
 //! The rules for what shares a batch are ported from PixiJS v8.24.0 src/rendering/batcher/shared/Batcher.ts (MIT, see
 //! THIRD_PARTY_NOTICES.md).
 
+mod bundle;
 mod group;
 mod material;
 mod pipeline;
@@ -18,6 +19,7 @@ use rpixi_core::interface::{
 use rpixi_core::math::{Matrix, Point};
 use rpixi_core::shapes::Rectangle;
 
+pub(crate) use bundle::GroupGlobals;
 use group::GroupGeometry;
 pub(crate) use material::vertex_format;
 use material::{BUILT_IN, Materials, Vertex};
@@ -59,6 +61,16 @@ pub(crate) struct BatchContext<'a> {
     pub patches: &'a mut Patches,
     /// Whether all vertices snap to whole pixels.
     pub round_pixels: bool,
+}
+
+/// What it takes to draw a group.
+struct DrawContext<'a> {
+    gpu: &'a Gpu,
+    stats: &'a mut RenderStats,
+    materials: &'a mut Materials,
+    pipelines: &'a mut Pipelines,
+    /// Counts the calls of the renderer.
+    round: u32,
 }
 
 /// A part of an image that the renderer draws by itself, such as the texture of a cached group.
@@ -129,17 +141,22 @@ pub(crate) struct Batcher {
     groups: PerOwner<IdMap<RenderGroupId, GroupGeometry>>,
     materials: Materials,
     pub pipelines: Pipelines,
+    /// Counts the calls of [`Batcher::select`].
+    round: u32,
 }
 
 impl Batcher {
     /// Turns to the groups of a scene. Forgets those that no longer exist.
     pub fn select(&mut self, resources: &mut GpuResources, groups: &RenderGroups) {
+        self.round = self.round.wrapping_add(1);
+        let round = self.round;
         self.groups.select(groups.id(), || groups.watch());
         for mut geometry in self.groups.orphans().flat_map(IdMap::into_values) {
             geometry.release(resources);
         }
         self.groups.retain(|id, geometry| {
             let keep = groups.contains(*id);
+            geometry.release_idle(round);
             if !keep {
                 geometry.release(resources);
             }
@@ -171,8 +188,7 @@ impl Batcher {
         geometry.map_or(0..0, |geometry| geometry.batches_of(run))
     }
 
-    /// Draws some batches of a group. `globals` binds the [`GlobalUniforms`](crate::shader::GlobalUniforms) for
-    /// ordinary batches, and for those inside of a section that is composited on its own.
+    /// Draws some batches of a group. Everything that was bound to the pass can be something else afterwards.
     #[expect(
         clippy::too_many_arguments,
         reason = "parts of the renderer that are borrowed separately"
@@ -185,19 +201,17 @@ impl Batcher {
         id: RenderGroupId,
         batches: std::ops::Range<u32>,
         target: &TargetFormat,
-        globals: &mut dyn FnMut(&mut wgpu::RenderPass<'_>, bool),
+        globals: &GroupGlobals<'_>,
     ) {
-        if let Some(geometry) = self.groups.get(&id) {
-            geometry.draw(
+        if let Some(geometry) = self.groups.get_mut(&id) {
+            let mut ctx = DrawContext {
                 gpu,
-                pass,
                 stats,
-                &mut self.materials,
-                &mut self.pipelines,
-                batches,
-                target,
-                globals,
-            );
+                materials: &mut self.materials,
+                pipelines: &mut self.pipelines,
+                round: self.round,
+            };
+            geometry.draw(&mut ctx, pass, batches, target, globals);
         }
     }
 

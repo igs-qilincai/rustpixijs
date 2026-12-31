@@ -5,8 +5,8 @@ use std::rc::Rc;
 use rpixi_core::bounds::Bounds;
 use rpixi_core::interface::{
     BlendMode, CacheOptions, CaptureOptions, ContractError, ElementDesc, ElementKey,
-    InstructionWriter, NodeState, Payload, RenderFrame, RenderGroup, Renderer, Revision, ScaleMode,
-    SectionKind, TextureDescriptor,
+    InstructionWriter, NodeState, Payload, RenderFrame, RenderGroup, RenderGroupId, Renderer,
+    Revision, ScaleMode, SectionKind, TextureDescriptor,
 };
 use rpixi_core::math::Matrix;
 use rpixi_core::shapes::Rectangle;
@@ -26,7 +26,7 @@ const fn at(x: f32, y: f32) -> Matrix {
 }
 
 /// Adds a group that the root shows between a blue quad and a white one.
-fn between(stage: &mut Stage, group: RenderGroup) -> rpixi_core::interface::RenderGroupId {
+fn between(stage: &mut Stage, group: RenderGroup) -> RenderGroupId {
     let id = stage.builder.groups.insert(group);
     let node = stage.builder.node();
     stage.write(|writer| {
@@ -70,6 +70,76 @@ async fn groups_have_their_own_transform_and_color(backend: Backends) {
     stage.group(inner).alpha = 1.0;
     assert_eq!(rows(&stage.capture(4, 1).await), ["BRWW"]);
     assert_eq!(stage.renderer.stats().draw_calls, 4);
+}
+
+/// Draw calls of a group that stays the same are recorded. What they depend on can still change.
+async fn groups_can_be_drawn_in_new_places(backend: Backends) {
+    let mut stage = Stage::new(backend).await;
+    let [many, one] = [(); 2].map(|()| stage.builder.groups.insert(RenderGroup::default()));
+    let [first, isolated, second] = [(); 3].map(|()| stage.builder.node());
+    let row = |y: f32| {
+        // Each has a blend mode of its own, and so a draw call.
+        let element = move |x: u8| ElementDesc {
+            blend: [BlendMode::Add, BlendMode::Normal][usize::from(x % 2)],
+            ..colored(x.into(), [x.into(), y, 1.0, 1.0], RED_COLOR)
+        };
+        (0..10).map(element).collect::<Vec<_>>()
+    };
+    stage.write_group(many, |writer| {
+        draw(writer, first, &row(0.0))?;
+        writer.begin_node(NodeState {
+            alpha: 0.5,
+            ..isolated
+        });
+        writer.begin_section(SectionKind::Isolated {
+            blend: BlendMode::Normal,
+        })?;
+        for element in row(1.0) {
+            writer.element(&element)?;
+        }
+        writer.end_section()
+    });
+    let set = &mut stage.group(many).instructions;
+    let (index, _) = set.sections_with_index().next().unwrap();
+    set.set_section_bounds(index, Bounds::new(0.0, 0.0, 10.0, 2.0), Bounds::default());
+    stage.write_group(one, |writer| {
+        let green = colored(0, [0.0, 0.0, 1.0, 2.0], GREEN_COLOR);
+        draw(writer, second, &[green])
+    });
+    let place = |stage: &mut Stage, groups: &[RenderGroupId]| {
+        stage.write(|writer| {
+            for group in groups {
+                writer.group(*group);
+            }
+            Ok(())
+        });
+    };
+
+    place(&mut stage, &[many, one]);
+    for _ in 0..3 {
+        let shown = rows(&stage.capture(10, 2).await);
+        assert_eq!(shown, ["GRRRRRRRRR", "Grrrrrrrrr"]);
+        assert_eq!(stage.renderer.stats().draw_calls, 22);
+    }
+    // The uniforms of the group are now behind those of the other one.
+    stage.group(many).transform = at(1.0, 0.0);
+    place(&mut stage, &[one, many]);
+    for _ in 0..3 {
+        let shown = rows(&stage.capture(10, 2).await);
+        assert_eq!(shown, ["GRRRRRRRRR", "Grrrrrrrrr"]);
+    }
+    stage.group(many).alpha = 0.5;
+    assert_eq!(rows(&stage.capture(9, 1).await), ["Grrrrrrrr"]);
+
+    // Another kind of target.
+    let options = CaptureOptions {
+        antialias: true,
+        ..image(9, 1)
+    };
+    for _ in 0..3 {
+        assert_eq!(rows(&stage.capture_with(&options).await), ["Grrrrrrrr"]);
+        assert_eq!(rows(&stage.capture(9, 1).await), ["Grrrrrrrr"]);
+    }
 }
 
 async fn cached_groups_are_textures(backend: Backends) {
@@ -905,6 +975,7 @@ on_all_backends!(
     cached_groups_can_be_nested,
     sections_can_protect_channels,
     groups_have_their_own_transform_and_color,
+    groups_can_be_drawn_in_new_places,
     cached_groups_are_textures,
     cached_groups_end_with_their_bounds,
     cached_groups_fade_like_in_pixi,

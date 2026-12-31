@@ -50,7 +50,7 @@ impl Mesh {
 }
 
 #[derive(Default)]
-struct MeshPipe(HashMap<(NodeId, ElementKey), PreparedShader>);
+pub struct MeshPipe(HashMap<(NodeId, ElementKey), PreparedShader>);
 
 impl CustomPipe for MeshPipe {
     fn uses_depth(&self, custom: &Custom) -> bool {
