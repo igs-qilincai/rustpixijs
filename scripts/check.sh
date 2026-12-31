@@ -81,6 +81,7 @@ for text in '' text bitmap-text text,bitmap-text; do
         wasm_check "${selection[@]}"
     done
 done
+step cargo clippy --locked --target wasm32-unknown-unknown -p rpixi --examples -- -D warnings
 wasm_check -p rpixi-spine
 wasm_check -p rpixi-visual
 wasm_check -p spike

@@ -77,7 +77,8 @@ fn main() {
     wasm_bindgen_futures::spawn_local(async {
         let document = web_sys::window().and_then(|window| window.document());
         let canvas = document.and_then(|document| document.query_selector("canvas").ok()?);
-        let Some(canvas) = canvas.and_then(|canvas| canvas.dyn_into().ok()) else {
+        let canvas = canvas.and_then(|canvas| canvas.dyn_into::<web_sys::HtmlCanvasElement>().ok());
+        let Some(canvas) = canvas else {
             return;
         };
         // It goes on without the handle.
