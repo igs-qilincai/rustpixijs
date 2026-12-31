@@ -22,3 +22,8 @@ f0a7fc86fe0b5fe1e567a715d86aff4ff99308ce tests/visual/selftest/baselines/double-
 947243fc55474ace7bb3acdac1d209be29f01e6c crates/rpixi-text/tests/fonts/RpixiTestVariable.ttf: ASCII subset of Inter Variable (OFL 1.1)
 8ef48eb4a8e842f62f482067c9fb4d98a783583e crates/rpixi-text/tests/fonts/RpixiTestEmoji.ttf: faces drawn by our own script, COLR v0
 e641607e76021c79ec38c48cd2726f872a66a685 crates/rpixi-text/tests/fonts/RpixiTestEmojiBitmap.ttf: faces drawn by our own script, sbix
+
+9b4ee4d31143a8d988d7fbd5c262ee9469f907b7 tests/visual/scenes/m0/baselines/m0-batch-split.png: drawn by rpixi from colors in our own scene
+4d89655966aeaef823cac12a474fee64eaf42c69 tests/visual/scenes/m0/baselines/m0-pixel-centers.png: drawn by rpixi from colors in our own scene
+bf62d038646ceabca2d70495e854ae652757631a tests/visual/scenes/m0/baselines/m0-sprites.png: drawn by rpixi from colors in our own scene
+5d846cd1db7e65ef1b7ed8ad983cc3653b7ab395 tests/visual/scenes/m0/baselines/m0-textures-16.png: drawn by rpixi from colors in our own scene
