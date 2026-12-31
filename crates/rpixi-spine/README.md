@@ -12,7 +12,8 @@ and the [Spine Runtimes License](LICENSE).
 
 This crate is covered by the Spine Runtimes License in [LICENSE](LICENSE), Copyright (c) 2013-2026, Esoteric Software LLC,
 unlike the rest of rpixi. Anything you distribute that contains it has to include that license and copyright notice. If
-you do not use Spine, do not enable this crate; nothing else in rpixi depends on it.
+you do not use Spine, do not enable this crate. In rpixi only the test tool in `tests/visual` depends on it, which is not
+published.
 
 The poses are computed by the third-party crate [spine2d](https://crates.io/crates/spine2d). It is published as
 `MIT OR Apache-2.0`, but parts of it follow the official C++ runtime closely, so treat it as covered by the Spine Runtimes

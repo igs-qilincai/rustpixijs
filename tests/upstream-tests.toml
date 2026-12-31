@@ -2433,7 +2433,7 @@ milestone = "M1"
 handling = "port"
 platform = "native"
 cases = 14
-note = "Deliberate deviation in \"should measure correctly multiple children\": expect x 100 to 200 instead of 200 to 300. Upstream applies the transform of a nested render group twice when the group itself is queried. getFastGlobalBounds has two more bugs that no case covers; do not copy them and add a case for each: the bounds of a nested render group with effects are added without its transform relative to the parent group, and a boundsArea is added with the world transform although the group transform is applied afterwards, which counts the group twice."
+note = "Deliberate deviation in \"should measure correctly multiple children\": expect x 100 to 200 instead of 200 to 300. Upstream applies the transform of a nested render group twice when the group itself is queried. See docs/DEVIATIONS.md. getFastGlobalBounds has two more bugs that no case covers, and fixing them needs approval as well: the bounds of a nested render group with effects are added without its transform relative to the parent group, and a boundsArea is added with the world transform although the group transform is applied afterwards, which counts the group twice."
 
 [[test]]
 path = "src/scene/container/__tests__/getGlobalPosition.test.ts"

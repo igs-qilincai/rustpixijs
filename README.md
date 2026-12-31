@@ -11,9 +11,10 @@ it is not published to crates.io.
 
 Early development; nothing is drawn on screen yet.
 
-- Done: math, shapes, bounds and colors, with unit tests partly ported from PixiJS.
-- Not started: scene graph, rendering, text, assets, events and Spine. Their modules are empty, and so are
-  `tests/visual` and `examples/spike`.
+- Done: math, shapes, bounds and colors, with unit tests partly ported from PixiJS, and the tool that compares
+  pictures with those of PixiJS.
+- Not started: scene graph, rendering, text, assets, events and Spine. Their modules are empty, and so is
+  `examples/spike`.
 
 There are no performance results yet. A benchmark against PixiJS is planned as the last step.
 [PLAN.md](PLAN.md) (in Traditional Chinese) has the full scope and milestones.
@@ -25,7 +26,7 @@ There are no performance results yet. A benchmark against PixiJS is planned as t
 | `crates/rpixi-core` | Renderer-independent foundation: math, colors, shapes, scene graph, hit testing |
 | `crates/rpixi-render` | wgpu renderer |
 | `crates/rpixi-text` | Text layout and fonts |
-| `crates/rpixi-spine` | Optional Spine integration, not used by the other crates |
+| `crates/rpixi-spine` | Optional Spine integration, only used by the unpublished test tool in `tests/visual` |
 | `crates/rpixi` | Main crate: application, assets, events |
 | `tests/visual` | Image comparison against the PixiJS visual tests |
 | `examples/spike` | Backend experiment |
