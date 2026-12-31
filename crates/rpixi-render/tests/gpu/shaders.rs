@@ -1,5 +1,8 @@
 //! Custom pipes and filters, and the shaders they draw with.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use rpixi_core::bounds::Bounds;
 use rpixi_core::interface::{
     Buffer, BufferUsage, Filter, FilterProgram, Geometry, Payload, RenderError, Renderer,
@@ -158,6 +161,29 @@ async fn depth_and_culling_follow_the_state(backend: Backends) {
     }
 }
 
+/// Two times the same tilted square: without an offset, the second one is not in front of the first.
+async fn offsets_push_slopes_away(backend: Backends) {
+    let mut stage = stage(backend).await;
+    let plain = source(PLAIN);
+    let corners = [0.0, 0.0, 0.2, 0.0, 1.0, 0.2, 1.0, 0.0, 0.8, 1.0, 1.0, 0.8];
+    let corners = floats(BufferUsage::Vertex, &corners);
+    let mesh = |color, polygon_offset| {
+        let mut mesh = flat(&plain, [0.0; 4], 0.0, &[0.0; 2], color);
+        mesh.geometry.attributes[0].buffer = corners.clone();
+        mesh.state = State {
+            depth_test: true,
+            polygon_offset,
+            ..State::default()
+        };
+        mesh
+    };
+    for (offset, expected) in [(0.0, "R"), (0.5, "R"), (-0.5, "G"), (f32::NAN, "R")] {
+        let meshes = vec![mesh(OPAQUE_RED, 0.0), mesh(OPAQUE_GREEN, offset)];
+        show(&mut stage, Matrix::IDENTITY, meshes);
+        assert_eq!(rows(&stage.capture(1, 1).await), [expected], "{offset}");
+    }
+}
+
 async fn mistakes_in_shaders_are_errors(backend: Backends) {
     let mut stage = stage(backend).await;
     let plain = source(PLAIN);
@@ -209,7 +235,13 @@ async fn mistakes_in_shaders_are_errors(backend: Backends) {
 }
 
 /// Shows a texture with a shader that ends with this function, and moved by some pixels of the input.
-pub struct Show(ShaderSource);
+pub struct Show {
+    source: ShaderSource,
+    /// Draws more than the area, in units.
+    pub spread: f32,
+    /// What the last pass got.
+    pub followed: Rc<Cell<Option<Matrix>>>,
+}
 
 impl Show {
     pub fn new(color: &str) -> Self {
@@ -236,7 +268,11 @@ impl Show {
                 let behind = textureSample(uBackdrop, uSampler, in.uv);
                 return COLOR;
             }";
-        Self(ShaderSource::new("show", wgsl.replace("COLOR", color)))
+        Self {
+            source: ShaderSource::new("show", wgsl.replace("COLOR", color)),
+            spread: 0.0,
+            followed: Rc::default(),
+        }
     }
 }
 
@@ -248,14 +284,18 @@ impl FilterPipe for Show {
         pass: &FilterPass<'_>,
     ) -> Result<(), RenderError> {
         let shift = pass.parameters.get::<f32>().copied().unwrap_or(0.0);
-        let area = &pass.area;
+        self.followed.set(pass.followed);
         let [u, v, width, height] = pass.input_uvs();
+        let [across, down] = [width / pass.area.width, height / pass.area.height];
+        let [across, down] = [across, down].map(|scale| scale * self.spread);
+        let mut area = pass.area;
+        area.pad(self.spread, self.spread);
         let Matrix { a, b, c, d, tx, ty } = pass.target.projection;
         let pixel = 1.0 / pass.input.texture().width() as f32;
         #[rustfmt::skip]
         let place = [
             area.x, area.y, area.width, area.height,
-            u, v, width, height,
+            u - across, v - down, width + 2.0 * across, height + 2.0 * down,
             a, b, 0.0, 0.0,
             c, d, 0.0, 0.0,
             tx, ty, 1.0, 0.0,
@@ -274,7 +314,8 @@ impl FilterPipe for Show {
                 ShaderInput::Texture(pass.backdrop.unwrap_or(pass.input)),
             ),
         ];
-        let shader = Shader::new(self.0.clone()).with("uSampler", ShaderResource::Sampler(NEAREST));
+        let shader =
+            Shader::new(self.source.clone()).with("uSampler", ShaderResource::Sampler(NEAREST));
         let call = ShaderCall {
             inputs: &inputs,
             ..ShaderCall::new(&shader, &geometry)
@@ -320,6 +361,55 @@ async fn filters_get_the_content_of_their_section(backend: Backends) {
     // The second one undoes the swap, but not the movement. Left of the input is its first column again.
     draw_with(&mut stage, vec![filter(1.0), filter(0.0)]);
     assert_eq!(rows(&stage.capture(5, 1).await), ["BRRGW"]);
+}
+
+/// Filters may draw too much, and nothing of earlier frames is left in the textures between them.
+async fn filters_only_change_their_area(backend: Backends) {
+    let mut stage = Stage::new(backend).await;
+    let show = Show {
+        spread: 1.0,
+        ..Show::new("texel")
+    };
+    let followed = show.followed.clone();
+    stage.renderer.extensions().add_filter(ID, show);
+    let filter = |shift: f32, padding| Filter {
+        padding,
+        ..Filter::new(FilterProgram::Pipe {
+            pipe: ID,
+            parameters: Payload::new(shift),
+        })
+    };
+    let node = stage.builder.node();
+    let moved = Matrix::new(1.0, 0.0, 0.0, 1.0, 3.0, 4.0);
+    let mut capture = async |filters: Vec<Filter>, alpha, width: f32| {
+        stage.write(|writer| {
+            writer.begin_node(node);
+            let filters = filters.into();
+            writer.begin_section(SectionKind::Filter { filters })?;
+            writer.element(&colored(0, [2.0, 0.0, width, 1.0], [1.0, 0.0, 0.0, alpha]))?;
+            writer.end_section()
+        });
+        let set = &mut stage.root().instructions;
+        let (index, _) = set.sections_with_index().next().unwrap();
+        set.set_section_bounds(index, Bounds::new(2.0, 0.0, 4.0, 1.0), Bounds::default());
+        set.set_followed(index, vec![Some(moved)]);
+        stage.capture(6, 1).await
+    };
+    let one = capture(vec![filter(0.0, 0.0)], 1.0, 2.0).await;
+    assert_eq!(rows(&one), ["..RR.."]);
+    assert_eq!(followed.get(), Some(moved));
+    // Padding makes room for the movement, and adds up.
+    let one = capture(vec![filter(1.0, 1.0)], 1.0, 2.0).await;
+    assert_eq!(rows(&one), ["...RR."]);
+    let two = || vec![filter(1.0, 1.0), filter(1.0, 1.0)];
+    assert_eq!(rows(&capture(two(), 1.0, 2.0).await), ["....RR"]);
+    // Would be mixed with what is there already.
+    for _ in 0..3 {
+        let shown = capture(two(), 0.5, 1.0).await;
+        let alphas: Vec<_> = (0..6).map(|x| pixel(&shown, x, 0)[3]).collect();
+        assert!(alphas[4].abs_diff(128) <= 1, "{alphas:?}");
+        assert_eq!([&alphas[..4], &alphas[5..]].concat(), [0; 5]);
+    }
 }
 
 /// A filter divides what is around it into two passes, both of which begin with the mask that applies there.
@@ -404,4 +494,6 @@ on_all_backends!(
     depth_and_culling_follow_the_state,
     mistakes_in_shaders_are_errors,
     filters_get_the_content_of_their_section,
+    filters_only_change_their_area,
+    offsets_push_slopes_away,
 );

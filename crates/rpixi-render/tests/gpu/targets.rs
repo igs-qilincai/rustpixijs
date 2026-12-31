@@ -415,15 +415,23 @@ async fn geometries_can_be_drawn_in_part(backend: Backends) {
     let mut mesh = Mesh::new(square(), shader);
     mesh.geometry.attributes = vec![attribute("aPosition", &corners, VertexFormat::Float32x2)];
     mesh.geometry.indices = Some(indices(&[0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]));
-    for (in_geometry, in_call, expected) in [
-        (None, None, "W.W"),
-        (Some(6), None, "W.."),
-        (Some(6), Some(12), "W.W"),
-        (None, Some(6), "W.."),
-        (Some(0), None, "..."),
-        (Some(100), None, "W.W"),
+    // The second square with the indices of the first.
+    let far = 8 * size_of::<f32>() as u32;
+    for (offset, in_geometry, start, in_call, expected) in [
+        (0, None, 0, None, "W.W"),
+        (0, Some(6), 0, None, "W.."),
+        (0, Some(6), 0, Some(12), "W.W"),
+        (0, None, 0, Some(6), "W.."),
+        (0, None, 6, None, "..W"),
+        (0, None, 6, Some(6), "..W"),
+        (0, None, 12, None, "..."),
+        (0, Some(0), 0, None, "..."),
+        (0, Some(100), 0, None, "W.W"),
+        (far, None, 0, Some(6), "..W"),
     ] {
+        mesh.geometry.attributes[0].offset = offset;
         mesh.geometry.count = in_geometry;
+        mesh.start = start;
         mesh.count = in_call;
         show(&mut stage, Matrix::IDENTITY, vec![mesh.clone()]);
         assert_eq!(rows(&stage.capture(3, 1).await), [expected]);

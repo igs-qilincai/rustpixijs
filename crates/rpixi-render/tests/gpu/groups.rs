@@ -222,6 +222,28 @@ async fn cached_groups_have_whole_pixels(backend: Backends) {
     assert_eq!(rows(&stage.capture_with(&options).await), ["RRGG"]);
 }
 
+async fn cached_groups_are_blended_as_a_whole(backend: Backends) {
+    let mut stage = Stage::new(backend).await;
+    let node = stage.builder.node();
+    let id = between(
+        &mut stage,
+        RenderGroup {
+            blend: BlendMode::Add,
+            cache: Some(CacheOptions::default()),
+            bounds: Bounds::new(0.0, 0.0, 1.0, 1.0),
+            ..RenderGroup::default()
+        },
+    );
+    let green = colored(0, [0.0, 0.0, 1.0, 1.0], GREEN_COLOR);
+    stage.write_group(id, |writer| draw(writer, node, &[green]));
+    // The first time with the texture that was just drawn, then with the one from before.
+    for _ in 0..2 {
+        let shown = stage.capture(4, 1).await;
+        assert_eq!(pixel(&shown, 0, 0), [0, 255, 255, 255]);
+        assert_eq!(pixel(&shown, 1, 0), BLUE);
+    }
+}
+
 async fn textures_of_cached_groups_are_freed(backend: Backends) {
     let mut stage = Stage::new(backend).await;
     let node = stage.builder.node();
@@ -795,6 +817,7 @@ on_all_backends!(
     cached_groups_are_textures,
     cached_groups_fade_like_in_pixi,
     cached_groups_have_whole_pixels,
+    cached_groups_are_blended_as_a_whole,
     textures_of_cached_groups_are_freed,
     isolated_sections_only_replace_the_alpha_of_their_own_node,
     customs_have_the_tint_of_their_group,

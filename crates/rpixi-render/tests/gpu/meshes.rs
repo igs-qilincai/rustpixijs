@@ -32,6 +32,7 @@ pub struct Mesh {
     pub shader: Shader,
     pub state: State,
     pub ranges: Vec<(&'static str, Range)>,
+    pub start: u32,
     pub count: Option<u32>,
 }
 
@@ -42,6 +43,7 @@ impl Mesh {
             shader,
             state: State::default(),
             ranges: Vec::new(),
+            start: 0,
             count: None,
         }
     }
@@ -79,6 +81,7 @@ impl CustomPipe for MeshPipe {
         let call = ShaderCall {
             state: mesh.state,
             inputs: &inputs,
+            start: mesh.start,
             count: mesh.count,
             ..ShaderCall::new(&mesh.shader, &mesh.geometry)
         };
