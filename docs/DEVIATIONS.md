@@ -200,3 +200,35 @@ Every deviation is listed here and confirmed in review.
 - **rpixi:** the next frame has the new one.
 - **Example:** `sprite.blendMode = 'add'` shows at once, whether the sprite is a render group or not.
 - **Ported test:** none covers this. The tests in `crates/rpixi-core/tests/scene/render_groups.rs` do.
+
+## Soft light on WebGPU
+
+- **Upstream:** the WGSL version of `SoftLightBlend` (`src/advanced-blend-modes/SoftLightBlend.ts`) has the first two
+  arguments of `select` the wrong way round, so dark colors get the formula for light ones and the other way round. The
+  GLSL version is right.
+- **rpixi:** uses the formula of the GLSL version on every backend.
+- **Example:** 0.25 blended with 0.25 gives 0.156 on WebGL. Upstream gives 0.125 on WebGPU.
+- **Ported test:** none covers this. The demo `container_blend-modes_comparison` shows it, and
+  `node tests/demos/run.mjs patches` proves that nothing else differs.
+
+## Drop shadows on WebGPU
+
+- **Upstream:** a `UniformGroup` has one buffer, which is written at once (`updateUniformGroup` in
+  `src/rendering/renderers/shared/shader/UboSystem.ts`), while all passes of a frame are submitted together. So every pass
+  sees the last values. `KawaseBlurFilter` of pixi-filters 6.1.5, which blurs the shadow of `DropShadowFilter`, changes
+  its uniforms before each pass and so blurs too little.
+- **rpixi:** gives every pass uniforms of its own, so shadows look as they do on WebGL.
+- **Example:** with the default blur of 2, the three passes sample at a distance of 2.5, 1.8 and 1.2 pixels. Upstream
+  uses 1.2 for all of them on WebGPU.
+- **Ported test:** none covers this. The demos with `wrong_on_webgpu = "shadow"` in `tests/demos.toml` show it, and
+  `node tests/demos/run.mjs patches` proves that nothing else differs.
+
+## Weight of texts on macOS
+
+- **Upstream:** the browser draws the glyphs of `Text` and of `BitmapText` without a font file. On macOS, Chrome makes
+  strokes thicker the brighter the color is.
+- **rpixi:** draws them alike in every color, on every platform and a little thinner than Chrome draws black ones.
+- **Example:** in the website demos, dark texts have 84 % to 89 % of the ink that Chrome uses. For bright ones it is
+  78 % in the median and 61 % at the least. `tests/demos/README.md` explains how ink is measured.
+- **Ported test:** none covers this. The comparison of the demos gives all texts of PixiJS the glyphs of black ones, and
+  lists for every text how much ink rpixi has compared to unchanged ones.
