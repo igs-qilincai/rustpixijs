@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+license-file = "LICENSE"
 
 [lints]
 workspace = true
@@ -11,4 +12,6 @@ workspace = true
 [dependencies]
 log.workspace = true
 rpixi-core.workspace = true
+# Chosen in EVALUATION.md. Its types stay out of the public API so that it can be replaced.
+spine2d = { version = "=0.7.1", default-features = false, features = ["binary", "json"] }
 thiserror.workspace = true

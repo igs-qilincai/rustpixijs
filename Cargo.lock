@@ -2336,6 +2336,7 @@ version = "0.1.0"
 dependencies = [
  "log",
  "rpixi-core",
+ "spine2d",
  "thiserror 2.0.28",
 ]
 
@@ -2676,6 +2677,18 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "winit",
+]
+
+[[package]]
+name = "spine2d"
+version = "0.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "817b3b779bb6569d896f5c71cfb5e70572a4c216be5b17c11e7c7a19e85ce054"
+dependencies = [
+ "indexmap",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
