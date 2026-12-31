@@ -64,8 +64,15 @@ impl ScratchPool {
         if !(1..=max).contains(&width) || !(1..=max).contains(&height) {
             return Err(RenderError::Size { width, height });
         }
+        let (width, height) = self.optimal_size(gpu, (width, height));
+        Ok(self.exact(gpu, resources, width, height, format, 1))
+    }
+
+    /// The size of a texture for something that fits into one: powers of two, or the size of the screen.
+    pub fn optimal_size(&self, gpu: &Gpu, (width, height): (u32, u32)) -> (u32, u32) {
+        let max = gpu.max_texture_size();
         let (width, height) = self.screen.optimal_size(width, height, 1.0);
-        Ok(self.exact(gpu, resources, width.min(max), height.min(max), format, 1))
+        (width.min(max), height.min(max))
     }
 
     /// The size has to be possible.

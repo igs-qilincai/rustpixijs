@@ -24,6 +24,8 @@ pub(crate) struct CachedImage {
     pub area: Rectangle,
     /// Pixels per unit. Less than requested if the texture would be too large.
     pub resolution: f32,
+    /// Right and bottom of the content in texture coordinates.
+    pub uv: [f32; 2],
     /// `None` if the group has no content.
     pub bind_group: Option<wgpu::BindGroup>,
 }
@@ -83,6 +85,7 @@ impl Caches {
             image: CachedImage {
                 area,
                 resolution,
+                uv: [1.0; 2],
                 bind_group: None,
             },
         };
@@ -95,10 +98,16 @@ impl Caches {
         }
 
         let pixels = |length: f32| ((length * resolution).ceil() as u32).clamp(1, max as u32);
-        let size = (pixels(area.width), pixels(area.height));
-        // The texture ends with a whole pixel, which can lie beyond the bounds.
-        cache.image.area.width = size.0 as f32 / resolution;
-        cache.image.area.height = size.1 as f32 / resolution;
+        let content = (pixels(area.width), pixels(area.height));
+        // It ends with a whole pixel, which can lie beyond the bounds.
+        cache.image.area.width = content.0 as f32 / resolution;
+        cache.image.area.height = content.1 as f32 / resolution;
+        // The same size as in PixiJS, because the empty rest has an effect on the last row and column of pixels.
+        let size = store.scratch.optimal_size(gpu, content);
+        cache.image.uv = [
+            content.0 as f32 / size.0 as f32,
+            content.1 as f32 / size.1 as f32,
+        ];
         let old = old.filter(|texture| {
             let old = texture.view.texture();
             let fits = (old.width(), old.height()) == size;
@@ -131,7 +140,8 @@ impl Caches {
         let (_, sampler) = store.sampler(gpu, &style);
         cache.image.bind_group = Some(pipelines.bind_image(gpu, &texture.view, &sampler));
         let samples = sample_count(gpu, FORMAT, antialias);
-        let target = Attachments::new(texture.view.clone(), size, samples, true);
+        let mut target = Attachments::new(texture.view.clone(), size, samples, true);
+        target.set_viewport(Some([0, 0, content.0, content.1]));
         cache.texture = Some(texture);
         let image = cache.image.clone();
         self.0.insert(id, cache);

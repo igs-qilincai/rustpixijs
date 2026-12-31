@@ -623,7 +623,7 @@ impl Plan {
         };
         let quad = Quad {
             rect: image.area,
-            uv: [1.0; 2],
+            uv: image.uv,
             round_pixels: ctx.round_pixels,
         };
         let blend = Blend::new(blend, false);

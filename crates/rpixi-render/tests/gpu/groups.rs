@@ -139,6 +139,44 @@ fn red_mesh(writer: &mut InstructionWriter, x: f32) -> Result<(), ContractError>
     )
 }
 
+/// PixiJS takes textures with powers of two as sizes. What is larger than its content fades at the right and the bottom.
+async fn cached_groups_fade_like_in_pixi(backend: Backends) {
+    let mut stage = Stage::new(backend).await;
+    let node = stage.builder.node();
+    for (size, last) in [(3.0, 191_u8), (4.0, 255), (5.0, 191)] {
+        let id = stage.builder.groups.insert(RenderGroup {
+            bounds: Bounds::new(0.0, 0.0, size, size),
+            transform: Matrix::new(2.0, 0.0, 0.0, 2.0, 0.0, 0.0),
+            cache: Some(CacheOptions::default()),
+            ..RenderGroup::default()
+        });
+        let all = [0.0, 0.0, size, size];
+        stage.write_group(id, |writer| {
+            draw(writer, node, &[colored(0, all, [1.0; 4])])
+        });
+        stage.write(|writer| {
+            writer.group(id);
+            Ok(())
+        });
+        let shown = stage.capture(12, 12).await;
+        let end = 2 * size as u32;
+        for (x, y, alpha) in [
+            (0, 0, 255),
+            (end - 2, end - 2, 255),
+            (end - 1, 0, last),
+            (0, end - 1, last),
+            (end, 0, 0),
+            (0, end, 0),
+        ] {
+            let alpha_shown = pixel(&shown, x, y)[3];
+            assert!(
+                alpha.abs_diff(alpha_shown) <= 2,
+                "{size}: {alpha_shown} at {x}, {y}"
+            );
+        }
+    }
+}
+
 /// Transforms outside of a cached group move its texture, not what is in it.
 async fn cached_groups_can_contain_others(backend: Backends) {
     let mut stage = Stage::new(backend).await;
@@ -562,6 +600,7 @@ on_all_backends!(
     sections_can_protect_channels,
     groups_have_their_own_transform_and_color,
     cached_groups_are_textures,
+    cached_groups_fade_like_in_pixi,
     cached_groups_can_contain_others,
     customs_in_cached_groups_move_with_the_texture,
     isolated_sections_are_drawn_as_one,
