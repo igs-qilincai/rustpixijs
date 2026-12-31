@@ -1,9 +1,9 @@
 # rpixi：以 Rust 重寫 PixiJS 的實作計畫
 
-狀態：v19，已通過子代理複核（2026-12-31）
+狀態：v20，已通過子代理複核（2027-01-01）
 基準版本：PixiJS 8.24.0（tag `v8.24.0`，MIT）
 工具鏈：Rust 1.101.0，targets `aarch64-apple-darwin`、`wasm32-unknown-unknown`
-鎖定版本：wgpu 31.0.1、winit 0.30.13（不用 0.31 beta）、accesskit_winit 0.34.3、cosmic-text 0.19.0、earcut 0.4.10（與上游鎖定的 earcut 3.0.2 演算法相同）
+鎖定版本：wgpu 31.0.1、winit 0.30.13（不用 0.31 beta）、accesskit_winit 0.34.3、cosmic-text 0.19.0。earcut 不用 crate，見「向量圖形」一項
 
 ## 1. 目標與範圍
 
@@ -81,7 +81,7 @@ examples/             桌面與 Web 共用範例
 4. **GPU**：wgpu 31。桌面用 Metal／Vulkan／DX12。Web 開啟 `webgpu` 與 `webgl` feature，依序嘗試 WebGPU、WebGL2，直到成功建立 device，不用 `new_instance_with_webgpu_detection`（它只檢查 adapter，device 建立失敗時不會退回）。WebGPU 先取得 device 才碰 canvas；WebGL2 必須先建立 surface 才找得到 adapter。device 建好後的步驟若失敗，先 destroy 再退回。rpixi 對 `webglcontextlost` 呼叫 `preventDefault()`，等 `webglcontextrestored` 後才在同一 canvas 重開，或換新的 canvas；提早重開要回傳錯誤，不得 panic。MSAA 目標若可能以不清除的方式重開（filter 或 mask 彈回、`clear: false`），顏色樣本與 depth／stencil 都要保留，不得只用 resolve 後的貼圖還原；確定不會重開時可以丟棄，例如視窗目標當幀的最後一個 pass，或使用者標明只用一次的目標。canvas 一旦取得 context 就不能換類型，重建時若要更換後端，必須換新的 canvas；WebGPU surface 建立後才失敗而退回時也一樣。limits 用 `downlevel_webgl2_defaults().using_resolution(...)`，`max_buffer_size` 依 adapter 提高。每個 device 都要裝錯誤處理，緩衝不用 `mapped_at_creation`。wgpu 型別不得出現在 core 的 API。
 5. **Shader**：只寫 WGSL，須在 WebGL2 限制內可用：每批最多 16 張貼圖、每張貼圖只搭配一個 sampler、無 storage buffer、無 compute。Chrome WebGPU 不會強制套用較低的 limits，所以是否符合只能由 Metal 或 WebGL2 的測試證明。
 6. **Batcher**：頂點格式必須可自訂。graphics-smooth 與 Spine 雙色染色都需要額外屬性。
-7. **向量圖形**：移植 Pixi 自己的路徑建構、線條與 fill 演算法，三角化用 `earcut` crate。不用 lyon。漸層貼圖自行產生，上游是用 Canvas 2D。
+7. **向量圖形**：移植 Pixi 自己的路徑建構、線條與 fill 演算法。三角化移植 PixiJS 鎖定的 earcut 3.0.2（ISC），不用 `earcut` crate：索引要與上游完全相同，並以步數計數器限制整張圖的工作量，點數或洞數本身不構成略過的理由。PixiJS 幾秒內畫得出的圖不得略過；上游會無限迴圈或超過步數上限的多邊形，略過並警告。PixiJS 升級 earcut 時才跟著更新，並重跑索引比對。不用 lyon。漸層貼圖自行產生，上游是用 Canvas 2D。
 8. **文字**：`cosmic-text` 只負責單行塑形與 bidi；斷行、字距、對齊、行高依 Pixi 規則自行實作。預設換行模式與 Pixi 相同，另提供適合中文的 Unicode 模式，中文範例使用後者。自建 glyph atlas，使用中的項目不移動或以版本號通知；繼承 alpha 小於 1 或非 normal 混色，且有描邊、陰影或字形重疊時，改用整塊合成的貼圖；漸層、pattern、模糊陰影與套用 filter 的文字也是。字型一律由資源載入，不內嵌進 WASM。WOFF 與 WOFF2 由資源載入層先解碼成 TTF／OTF 再交給文字庫，使用純 Rust 的 `wuff`（MIT），以 Cargo feature `woff` 控制，預設開啟；WASM 增加的體積由 W2 (d) 實測並記錄。字型家族名稱比對不分大小寫，與 CSS 相同（只限向量字型，BitmapFont 名稱照上游區分）。BitmapText 與完整文字以 Cargo feature 分開。測試使用固定字型檔。
 9. **事件**：沿用捕獲／目標／冒泡語意。handler 以 id 登記，簽名為 `FnMut(&mut Context<'_>, &mut FederatedEvent)`，呼叫期間取出再放回；ticker callback 取得同樣的 context。context 提供 `&mut Scene`、畫面尺寸、ticker 啟停，以及：
    - 同步 render：對指定節點執行一次完整的 `Scene::update`（`delta_ms` 為 0，解析度取目標貼圖的），再呼叫 `Renderer::render`。與上游相同，該節點會成為 RenderGroup，子樹的 `onRender` 也會執行。報告中的錯誤、計數與 `needs_frame` 併入下一個畫面幀。畫面幀一律重新 `update` 主根後才繪製。
@@ -108,7 +108,7 @@ examples/             桌面與 Web 共用範例
 | M1 核心 | 場景圖、變換、bounds、RenderGroup、InstructionSet、RenderLayer、batcher、貼圖、RenderTexture、`generateTexture`、最小圖片載入、基本混色、Sprite | 指令重用測試 |
 | M2 Graphics | 路徑、fill、stroke、漸層、pattern、SVG path 與 SVG 文件解析、GraphicsContext、graphics-smooth | — |
 | M3 特效 | scissor／stencil／alpha／color mask、filter 管線、內建 filter 與自訂 WGSL filter、進階混色、cacheAsTexture | — |
-| M4 文字 | Text、BitmapText、由字型檔動態產生 BitmapFont、SplitText、SDF | 列出 text-bitmap 中使用預製字型、可比對上游的場景；其餘自建基準圖；中英文換行測試 |
+| M4 文字 | Text、BitmapText、由字型檔動態產生 BitmapFont、SplitText、SDF | 列出 text-bitmap 中使用預製字型、可比對上游的場景；其餘自建基準圖；中英文換行測試；繪製階段的 alpha 與陰影測試（4.2 節文字規則的最後一項） |
 | M5 應用層 | Application、主執行緒的 OffscreenCanvas、ticker、事件、自訂游標圖片、資源載入、SVG 檔載入為貼圖（Web 照上游：以 data URI 交給 `Image`，畫到 2D canvas 後讀回，canvas 不設 `willReadFrequently`；桌面用 `resvg` 0.51.0，只在桌面編入，以 Cargo feature `svg` 控制，預設開啟，`<text>` 使用系統字型，與瀏覽器相同；沒有寬高時尺寸以鎖定的 Chrome 實測為準；`parseAsGraphicsContext` 由 Graphics 解析，照上游不套用 transform 與 viewBox）、spritesheet、AnimatedSprite、壓縮貼圖、擷取結果編碼為 PNG | 桌面與 Web 都能玩的小遊戲範例；事件語意測試 |
 | M6 其餘物件 | Mesh、Rope、Plane、PerspectiveMesh、TilingSprite、NineSliceSprite、ParticleContainer、culling、自訂 Shader／UniformGroup／Geometry／State、MRT、3D／array／cube 貼圖、prepare、GC、math-extras、SVG 匯出 | — |
 | M7 收尾 | 效能調校、API 文件、範例 | 調校前後的數據與改動說明；全部里程碑的場景、demo 與測試重跑通過 |
@@ -204,7 +204,7 @@ PixiJS 的 `SoftLightBlend` 在 WGSL 把 `select` 的兩個分支寫反，與 GL
 - `pixi.js` 匯出的 `Application`：覆寫 `preference`，並供放大時共用 renderer。
 - 時間：`performance.now`、`Date.now`、`requestAnimationFrame`、`setTimeout`、`setInterval`，每步 1/60 秒，素材載入完成後才開始計步。PixiJS、GSAP、GIF 因此同步。影片驗證時每步設定 `currentTime` 並等待 `seeked`。
 - `Math.random`：固定種子，demo 模組載入前重設；兩端呼叫順序相同。
-- 只在比對用的截圖中：兩端的 2D canvas 一律設 `willReadFrequently`，固定由 CPU 點陣化。PixiJS 端的 `fillText` 與 `strokeText` 先以黑色畫在暫存 canvas，再以 `source-in` 套用原本的填色（純色、漸層或 pattern），最後照原本的 alpha、混合模式與陰影畫回；含 emoji 的字串不套用。性能測試都不設。
+- 只在比對用的截圖中：兩端的 2D canvas 一律設 `willReadFrequently`，固定由 CPU 點陣化；例外是 SVG 點陣化比對的第 (2) 項，須另取一張不設此選項的 GPU canvas 貼圖。PixiJS 端的 `fillText` 與 `strokeText` 先以黑色畫在暫存 canvas，再以 `source-in` 套用原本的填色（純色、漸層或 pattern），最後照原本的 alpha、混合模式與陰影畫回；含 emoji 的字串不套用。性能測試都不設。
 - 指標與鍵盤輸入由腳本送出。畫布 1280×720、DPR 1。
 - 網路請求一律由本機檔案回應，缺檔即失敗，執行時不連外網。`text_web-font_google` 所載入的 `webfont.js` 由外層以自寫的等效程式回應，只等待本機字型就緒。
 - 字型：兩端使用同一份檔案。demo 自帶字型用原檔；系統字型對應到可再散布的替代字型（Arial 用 Arimo，Courier New 用 Cousine，其餘列表）。PixiJS 端以同名 `@font-face` 提供，demo 開始前載入全部字重；`sans-serif` 等泛型名稱在設定 canvas `font` 時換名。Dotrice（WOFF）與 Crosterian（WOFF2）兩端都直接載入原檔。報告註明字型與官網不同。
@@ -217,16 +217,19 @@ PixiJS 的 `SoftLightBlend` 在 WGSL 把 `select` 的兩個分支寫反，與 GL
 - 門檻：每通道容差 4。超出容差的像素數不得高於「PixiJS 截圖中與背景不同的像素數」的 0.6%，下限 20 px。
 - 逐節點檢查：在 PixiJS 端逐一隱藏每個可見的非文字節點並重畫，隱藏前後超出容差的像素即該節點的範圍；rpixi 在每個範圍內超出容差的像素不得超過一半。範圍不足 20 px 的節點合併成一組檢查。葉節點超過 200 個時，以固定間隔取 200 個。葉節點量不到變化時（例如已快取），改隱藏其父容器；仍量不到者，由複核者看圖。
 - 另外，以 16 px 為間隔取 32×32 區塊（相鄰區塊重疊），任一區塊內超出容差的像素不得超過 25%，避免漏掉整個小物件。例外由主 session 核可並附理由，不得依 rpixi 的輸出放寬。
-- `sprite_svg` 與 `sprite_svg_custom-data` 的 R-N 標為 `adapted`，以 `resvg` 取代瀏覽器的點陣化。兩者的邊緣反鋸齒不同，所以分兩項驗收，都須通過：(1) 只在比對時改用 Chrome 點陣化的同一張貼圖，R-N 須通過上面全部規則；(2) `resvg` 與 Chrome 的貼圖大小相同，換成預乘值後以 8×8 區塊取平均，每通道差 ≤ 4，並由複核者並排看圖。整張平移 1 px 須不通過。視覺場景 `graphics-svg-texture` 與 `svg-decimal-resolution` 的 Metal 若因同一原因超過嚴格守門，比照第 (2) 項。
+- `sprite_svg` 與 `sprite_svg_custom-data` 的 R-N 標為 `adapted`，以 `resvg` 取代瀏覽器的點陣化。兩者的邊緣反鋸齒不同，所以分兩項驗收，都須通過：(1) 只在比對時改用 Chrome 點陣化的同一張貼圖，R-N 須通過上面全部規則；(2) `resvg` 的貼圖須與 Chrome 的 GPU canvas（不設 `willReadFrequently`，即 PixiJS 的實際路徑）大小相同。兩者換成預乘值，以 8×8 區塊取平均，右側與下方不足 8 px 的部分併入前一個區塊；區塊的差取四個通道中最大者。有無邊緣只由 Chrome GPU canvas 的圖判定：區塊內任一像素與周圍 8 個像素之一（含相鄰區塊的）有通道相差超過 16，該區塊即有邊緣。對比超過 16 的細線算有邊緣，每像素變化不超過 16 的漸層與淡色圖形算沒有邊緣。(a) 沒有邊緣的區塊，差 ≤ 4。(b) 有邊緣的區塊，另取同一檔案在 Chrome CPU canvas（`willReadFrequently: true`）的區塊平均，計算 `resvg` 的平均到這兩個 Chrome 平均所夾區間的距離：每個區塊 ≤ 7，全部有邊緣區塊的平均 ≤ 1。整張平移 0.5 px 與 1 px 都須不通過。含 `<text>` 的檔案不套用 (a)、(b)，改查貼圖大小與文字範圍。複核者一律並排看圖，並特別注意筆畫寬度與小圖形，這兩者的小差異無法由數字判定。視覺場景 `graphics-svg-texture` 與 `svg-decimal-resolution` 的 Metal 若因同一原因超過嚴格守門，比照第 (2) 項。
 - 執行狀態：任一端在執行期間有錯誤、裝置或 context 遺失、實際後端不符、結果檔缺漏，或畫面為單一顏色（隱藏文字的那張，若 PixiJS 的也是單一顏色則不算），該格即失敗；比對工具須自行檢查，不得只看圖片。
 - 自我檢查：以空白畫面代入必須不通過；內容有變化時，以前一張截圖代入也必須不通過。只移除文字、移除文字後方的物件、整塊塗滿雜訊，也都必須不通過。
 - 文字：兩端每張截圖另交一張隱藏全部文字節點的圖，以 `renderable = false` 隱藏，不用 `visible`。這張不豁免任何區域，照上面全部規則。有文字的那一張，文字節點的 bounds 以外照上面的規則；有濾鏡的文字，範圍加上濾鏡的 padding；整頁截圖比照畫布。bounds 內另外判定：
   - 使用預製字型（XML、fnt）的 BitmapText 不套用文字規則，照一般節點比對。
-  - 字串、字級、行數、填色（漸層與 pattern 含色標、方向與變換）、描邊、陰影、alpha 與 tint 相同；位置差 ≤ 2 px，寬高差 ≤ 5%。
-  - 以兩張圖每像素最大的通道差為筆墨量：總量差 ≤ 25%；筆墨量最大的 10% 像素（至少 20 個），平均顏色每通道差 ≤ 36。
+  - 字串、字型（family、字重、斜體）、字級、行數、填色（漸層與 pattern 含色標、方向與變換）、描邊、陰影、標籤樣式、alpha 與 tint 相同；位置差 ≤ 2 px，寬高差 ≤ 5%。
+  - 以兩張圖每像素最大的通道差為筆墨量：總量差 ≤ 25%；筆墨量最大的 10% 像素（至少 20 個），平均顏色每通道差 ≤ 40。
+  - 色相：取上述 10% 像素因文字而產生的平均改變量（各通道帶正負號），將 rpixi 的乘上一個係數，使兩者差的平方和最小，之後每通道差 ≤ 5。只用於填色為純色、沒有標籤樣式，且文字背後顏色一致的文字：PixiJS 隱藏文字的截圖在這些像素內，每通道最大與最小值相差 ≤ 32。
   - 字形：每段文字的筆墨圖各自除以總量，做 3×3 模糊，在 ±2 px 內取最小差異，≤ 0.12；差異為兩圖絕對差總和的一半。
   - macOS 的 Chrome 會依文字顏色改變筆畫粗細，rpixi 不會，所以 PixiJS 端比對用的截圖改以黑字的字形上色。以測試證明這項修正只影響粗細：黑字套用前後每通道差 ≤ 1；其他顏色、漸層與描邊，在字形完全覆蓋的像素差 ≤ 4。未修正的截圖也保留，報告逐段列出 rpixi 對原樣 Chrome 的筆墨量比，不列入通過條件，並記入 `docs/DEVIATIONS.md`。
-  - 36 與 0.12 由 W2-D 在兩個後端，以 `rpixi-text` 畫出的全部截圖驗證後定案；定案後凍結，不得依引擎的結果放寬。文字占內容一半以上的 demo，由複核者逐張並排看圖。
+  - 上列數值已定案並凍結（2027-01-01），不得依引擎的結果放寬。依據：以 `rpixi-text` 的字形代入全部含文字的 demo，兩個後端、全部截圖，字形維持原位或左右偏移 1/8 與 1/4 px，全部通過；最大值為顏色 35.8、色相 3.3、字形 0.100，筆墨量比 0.79–1.00。環境為 macOS 26.4.1、Chrome for Testing 159.0.8154.112；更換 Chrome 或 macOS 版本後先重做校準（腳本在 `.tools/demos-calibration/`，不進版控），超出上述最大值時回報主 session。整段文字偏移半個像素會不通過，應修正 rpixi 的版面取整，不調整門檻。
+  - 人工看圖：文字占內容一半以上的 demo，由複核者逐張並排看圖。另外必看 `text_filters_cartoon`（濾鏡重新上色，測不到錯字與偏色）與 `text_alignment`（測不到圖形與文字的前後順序）。
+  - 繪製階段的 alpha 小誤差與漏畫陰影，在單一 demo 內可能測不到，由 M4 的 Text 測試補上：同一段文字在透明背景以 alpha 1 與 0.5 各畫一次，後者每像素的預乘值為前者的一半，差 ≤ 1；有無陰影各畫一次，差異須出現在陰影的位置。
 - 本機檢視頁：選一個 demo 即可並排、同步播放兩端，供人工檢查。
 
 素材與公開 repo：
@@ -266,6 +269,7 @@ PixiJS 的 `SoftLightBlend` 在 WGSL 把 `select` 的兩個分支寫反，與 GL
 | `roundShape` | Stack Overflow，CC BY-SA | 重寫 |
 | `ColorMatrixFilter`、`NoiseFilter` | glfx.js；前者另有 Stack Overflow | 前者的 hue 重寫，其餘加聲明 |
 | DDS 解析、mipmap 與 Basis／KTX2 worker | DirectXTex、web-texture-tool | 查明後加聲明 |
+| `earcut`（PixiJS 的相依套件） | mapbox/earcut 3.0.2，ISC | 移植，加聲明 |
 
 ### 6.1 平行實作
 
@@ -284,7 +288,7 @@ PixiJS 的 `SoftLightBlend` 在 WGSL 把 `select` 的兩個分支寫反，與 GL
 | W2 | (a) `rpixi-core/src/{scene,hit_test}/**`；(b) `rpixi-render/**`，含共用的 shader 資源綁定 `rpixi-render/src/shader/**`，並實作 `RenderStats` 與資源登記表、偵測 context 遺失，且能由貼圖庫的來源資料重建；(c) `rpixi-core/src/graphics/**`；(d) `rpixi/src/assets/**` | W1.5 |
 | W2-D | 與 W2 平行，不寫引擎程式，不計入 4 條上限。範圍：`tests/demos.toml`、`tests/demos/**`、`scripts/fetch-reference.sh`、`examples/demos/**`、根 `Cargo.toml` 的成員一行與 `Cargo.lock`。沿用 `tests/visual/driver/**`，需要修改時回報；`scripts/check.sh` 由 W2.5 接上 | 計畫 v12 通過；建立 `examples/demos/**` 與修改根 `Cargo.toml` 要等 W1.5 合併 |
 | W2.5 | 單一子代理：M1 整合與驗收，並記錄 sprite 場景的初步幀時間，供日後發現效能退步；另移植至少 3 個 demo 並通過驗證 | W2 |
-| W2-P | 與 W2.5 平行。範圍：`rpixi-render/src/{gpu,batch}/**`、`rpixi-render/src/renderer/record.rs`、`examples/spike/**` 的量測工具、根 `Cargo.toml` 的 profile。wgpu 的 WebGL2 後端不比對既有狀態，draw call 多時落後 PixiJS。(1) 在 rpixi 自己使用的 WebGL2 context 上過濾重複的狀態呼叫，不維護 wgpu 的分支。只過濾列明的高頻呼叫，其餘原樣通過；每次送出前清空記錄，context 遺失、還原或換 renderer 時重設，同一 context 不重複安裝；不用 `eval` 或 `Function::new`。另設檢查模式：每個 draw 前查詢真實的 GL 狀態，須與記錄一致。(2) 評估靜態批次使用 render bundle。(3) 評估各 crate 分別設定 `opt-level`；profile 與 `[patch]` 一樣只在最上層 workspace 有效，建議值寫入 README。驗收：像素測試在三個後端通過，WebGL2 另在檢查模式與關閉過濾時各跑一次，畫面都相同。「64 貼圖靜態」「混色交錯」「每批 2 貼圖」三個場景與 PixiJS 交錯量 3 次取中位數，WebGL2 每幀吞吐時間不超過 PixiJS 的 1.05 倍，WebGPU 不比原本慢 5% 以上；CPU 時間一併記錄。未達標時列出差距與原因，由主 session 決定是否接受 | W2 (b) 合併 |
+| W2-P | 與 W2.5 平行。範圍：`rpixi-render/src/{gpu,batch}/**`、`rpixi-render/src/renderer/record.rs`、`examples/spike/**` 的量測工具、根 `Cargo.toml` 的 profile。wgpu 的 WebGL2 後端不比對既有狀態，draw call 多時落後 PixiJS。(1) 在 rpixi 自己使用的 WebGL2 context 上過濾重複的狀態呼叫，不維護 wgpu 的分支。只過濾列明的高頻呼叫，其餘原樣通過；每次送出前清空記錄，context 遺失、還原或換 renderer 時重設，同一 context 不重複安裝；不用 `eval` 或 `Function::new`。另設檢查模式：每個 draw 前查詢真實的 GL 狀態，須與記錄一致。(2) 評估靜態批次使用 render bundle。(3) 縮短大量 sprite 換貼圖的時間：在 `InstructionSet` 新增只供 core 內部使用的方法（`pub(crate)`），由場景直接改寫 sprite 的四邊形、UV 與貼圖，省去建立並逐項檢查整份 `ElementDesc`。變更仍記入同一份 `Changes`，公開介面與 batcher 的讀取方式不變。可另改 `rpixi-core/src/interface/instruction/**`、`rpixi-core/src/scene/{frame,sprite,sprite_textures,dependencies}.rs` 與 `docs/INTERFACES.md` 的對應數字，core 的其他檔案不在範圍內。量測場景使用正式的 `Scene`，加入 `examples/spike/**`：10,000 個 sprite 每幀換來源、換圖集區塊、保持設定的寬高，共三種。目標是整幀 CPU 時間（換貼圖、`Scene::update`、`Renderer::render`）不超過 PixiJS（換貼圖、`render()`）的 1.05 倍，兩端都在 WebGL2 與 WebGPU 量，並註明建置設定。只更新的時間另列，不作為門檻。(4) 評估各 crate 分別設定 `opt-level`；profile 與 `[patch]` 一樣只在最上層 workspace 有效，建議值寫入 README。驗收：像素測試在三個後端通過，WebGL2 另在檢查模式與關閉過濾時各跑一次，畫面都相同。(3) 另須通過隨機場景測試 20,000 個種子（`RPIXI_SEEDS=0..20000`，release）。改動前後交錯量 3 次取中位數，三種換貼圖的更新時間都要縮短，100,000 個 sprite 靜態與全部移動不得變慢 5% 以上，否則不合併這一項。「64 貼圖靜態」「混色交錯」「每批 2 貼圖」三個場景與 PixiJS 交錯量 3 次取中位數，WebGL2 每幀吞吐時間不超過 PixiJS 的 1.05 倍，WebGPU 不比原本慢 5% 以上；CPU 時間一併記錄。未達標時列出差距與原因，由主 session 決定是否接受 | W2 (b) 合併；(3) 另須等 W2 (a) 合併 |
 | W3 | (a) M2：`rpixi-render/src/graphics/**`、`rpixi-core/src/graphics/**`；(b) filter、混色、cacheAsTexture：`rpixi-render/src/{filter,render_group}/**`；(c) 排版與字型解析：`rpixi-text/**`；(d) 事件、Application、ticker：`rpixi/src/{events,app}/**`、`rpixi-core/src/hit_test/**` | W2.5、W2-P |
 | W3.5 | (a) mask 與 M3 驗收：`rpixi-render/src/{mask,filter,render_group}/**`；(b) 文字渲染與 M4 驗收：`rpixi-render/src/text/**`、`rpixi-text/**`；(c) 性能測試工具：`benchmarks/**`（可改根 `Cargo.toml` 的成員與 `scripts/check.sh`）；完成 harness，以及 sprite、巢狀樹、混色、Graphics、filter、hit test 場景的兩端實作，並預先建立其餘場景的目錄 | W3 |
 | W4 | (a) M6a 物件與工具：TilingSprite、NineSliceSprite、ParticleContainer、culling、prepare、GC、math-extras、SVG 匯出；(b) M6b Mesh 與材質：Mesh、Rope、Plane、PerspectiveMesh、自訂 Shader 的公開 API、MRT、3D／array／cube 貼圖；(c) M8；(d) M5 其餘與 M5 驗收：AnimatedSprite、壓縮貼圖、小遊戲，以及 demo 共用模組 `examples/demos/src/common/**`（easing 與 easeEach、含標籤、`call`、`defaults` 與相對位置參數的 timeline、stagger 含 amount、keyframe、yoyo、repeatDelay、set、from、fromTo 與 immediateRender、quickTo、函式值與 random、getProperty、restart／paused／kill／timeScale、onUpdate／onComplete、PixiPlugin 屬性、Physics2D、Inertia、DropShadowFilter、DustMotesFilter，以及 1280×720 設計尺寸的共用 `setup`；後兩者以 PixiJS repo 的 MIT 版本 `examples/shared/` 為準，不取官網 repo 的版本）。各線在 `benchmarks/scenes/<名稱>/**` 補上兩端場景：(a) ParticleContainer、TilingSprite、NineSliceSprite；(b) Mesh；(c) Spine；(d) mask、Text、BitmapText | W3.5 |
@@ -294,7 +298,7 @@ PixiJS 的 `SoftLightBlend` 在 WGSL 把 `select` 的兩個分支寫反，與 GL
 
 W2-P 進行期間，W2.5 不改 W2-P 範圍內的檔案，需要修改時回報。兩線的性能量測不得同時進行，量測時也不得有其他建置。W2.5 的初步幀時間在 W2-P 合併後才記錄。
 
-W2 (c) 刪除 SVG 影像模式（`svg/{image,sweep,outline}.rs`、相關測試，以及 `docs/DEVIATIONS.md` 的對應段落），並把 `rpixi-core` 與 `rpixi-text` 的 earcut 改鎖 0.4.10。W2 (d) 內建兩個平台的點陣化，應用程式不必再設定 `set_svg_backend`；`parseAsGraphicsContext` 等 (c) 合併後接上。W2 (d) 另可修改 `rpixi/Cargo.toml`、`Cargo.lock`、`scenes.toml` 與 `upstream-tests.toml` 的 SVG 備註，以及 `scripts/check.sh` 的 `single_version`：`resvg` 的文字功能會帶入另一版 skrifa，改為只檢查 `rpixi-text` 的相依樹。
+W2 (c) 刪除 SVG 影像模式（`svg/{image,sweep,outline}.rs`、相關測試，以及 `docs/DEVIATIONS.md` 的對應段落），並以自己移植的 earcut 3.0.2 取代 `earcut` crate，由 `rpixi-core` 公開，`rpixi-text` 的評估工具改用同一份。W2 (c) 另可修改 `rpixi-text/Cargo.toml`、`rpixi-text/eval/vector.rs`、`Cargo.lock` 與 `scripts/check.sh`：後者加跑 `rpixi-core` 與 `rpixi-text` 的 release 測試，因為有些錯誤只在 release 出現。其他 crate 有大量純計算的程式時再加入。同時更新 `docs/DEVIATIONS.md` 中 earcut 與工作量上限的段落，寫明步數上限、最壞情況約需的時間與會被略過的圖形；`THIRD_PARTY_NOTICES.md` 改為移植的檔案與 3.0.2 的版權年份。W2 (d) 內建兩個平台的點陣化，應用程式不必再設定 `set_svg_backend`；`parseAsGraphicsContext` 等 (c) 合併後接上。W2 (d) 另可修改 `rpixi/Cargo.toml`、`Cargo.lock`、`scenes.toml` 與 `upstream-tests.toml` 的 SVG 備註，以及 `scripts/check.sh` 的 `single_version`：`resvg` 的文字功能會帶入另一版 skrifa，改為只檢查 `rpixi-text` 的相依樹。
 
 PixiJS 端的性能場景依官方效能指南撰寫，由複核者確認沒有刻意寫慢。W3.5 與 W4 的驗收線各移植至少 3 個所屬里程碑的 demo，以便提早發現功能缺口。W5 的調校開始前凍結場景、demo 與 PixiJS 端，之後的修改由主 session 核可。
 
@@ -302,7 +306,7 @@ W1.5 凍結的介面：`NodeId`／`NodeKind`／`View`、InstructionSet 與元素
 
 所有 render 模組都經由登記表建立 GPU 資源；W4 (a) 只加回收策略與公開 API。不能依賴 wgpu 的內部計數，WebGPU 後端固定回傳預設值。
 
-凍結分兩級。W2 會用到的型別必須有可編譯的定義與契約測試。事件簽名，以及 filter、Shader、UniformGroup、Geometry、State 的描述先定簽名，W3 開工前可依 W2 的結果修正一次，由 W2.5 執行。`Renderer::capture` 例外，由 W2 (b) 現在修改，範圍限 `interface/renderer.rs`、`testing/recorder.rs` 與對應的契約測試：回傳 `LocalFuture<'static, …>`；返回前完成編碼與 submit，內容以呼叫當下為準；等待期間 renderer 可照常使用；裝置遺失或 renderer 銷毀時回傳錯誤。
+凍結分兩級。W2 會用到的型別必須有可編譯的定義與契約測試。事件簽名，以及 filter、Shader、UniformGroup、Geometry、State 的描述先定簽名，W3 開工前可依 W2 的結果修正一次，由 W2.5 執行。`Renderer::capture` 例外，由 W2 (b) 現在修改，範圍限 `interface/renderer.rs`、`testing/recorder.rs` 與對應的契約測試：回傳 `LocalFuture<'static, …>`；返回前完成編碼與 submit，內容以呼叫當下為準；等待期間 renderer 可照常使用；裝置遺失或 renderer 銷毀時回傳錯誤。`InstructionSet` 另由 W2-P 新增一個不公開的方法，既有簽名不變。
 
 共用型別集中在 `rpixi-core/src/interface/**`，W2 各線只能使用，不得修改；W2 (a) 另可在 `interface/error.rs` 新增「`onRender` 中呼叫 `Scene::update`」的錯誤項。W1.5 (b) 另提供記錄指令的假 renderer 與手工建立 InstructionSet 的工具：W2 的 (a)、(c) 用前者測試，(b) 用後者測試，(d) 直接對貼圖庫測試。這些工具放在 `rpixi-core/src/interface/**`，不另設 Cargo feature。比對工具的 `Engine` 改接正式場景圖，由 W2.5 完成。
 
