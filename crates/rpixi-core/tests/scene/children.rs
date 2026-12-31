@@ -480,11 +480,10 @@ fn a_replacement_leaves_its_old_parent() {
     let [container, other, old, new, stranger] = world.containers();
     let error = ChildError::NotAChild(stranger);
     assert_eq!(world.replace_child(stranger, new), Err(error));
-    // PixiJS would remove it, see docs/DEVIATIONS.md.
-    let children = world.children(container).to_vec();
-    world.replace_child(old, old).unwrap();
-    assert_eq!(world.children(container), children);
     world.add(container, [old]);
+    // PixiJS would remove it, see docs/DEVIATIONS.md.
+    world.replace_child(old, old).unwrap();
+    assert_eq!(world.children(container), [old]);
     world.add(other, [new]);
     world.replace_child(old, new).unwrap();
     assert_eq!(world.children(container), [new]);
