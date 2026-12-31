@@ -1,6 +1,6 @@
 # rpixi：以 Rust 重寫 PixiJS 的實作計畫
 
-狀態：v15，已通過子代理複核（2026-12-31）
+狀態：v16 草案（收緊 demo 比對），待複核
 基準版本：PixiJS 8.24.0（tag `v8.24.0`，MIT）
 工具鏈：Rust 1.101.0，targets `aarch64-apple-darwin`、`wasm32-unknown-unknown`
 鎖定版本：wgpu 31.0.1、winit 0.30.13（不用 0.31 beta）、accesskit_winit 0.34.3、cosmic-text 0.19.0、earcut 0.4.13
@@ -197,6 +197,8 @@ pixi-filters 6.1.5 的 `KawaseBlurFilter` 在同一幀的多趟模糊之間重�
 - rpixi 移植 `DropShadowFilter` 時，每一趟使用各自的 uniform。
 - 報告註明這項差異與原因：PixiJS 在 WebGPU 對同一個 UniformGroup 每幀只保留最後一個值，內建的 `BlurFilter` 已自行避開，pixi-filters 6.1.5 沒有配合。
 
+PixiJS 的 `SoftLightBlend` 在 WGSL 把 `select` 的兩個分支寫反，與 GLSL 不同，影響 `container_blend-modes_comparison`。rpixi 三個後端都採用 GLSL 的公式，記入 `docs/DEVIATIONS.md`。這個 demo 比照陰影錯誤處理：PixiJS 端不修正，R-GPU 與 R-N 改與 P-GL 比對畫面，性能照常計入，並以測試證明差異只來自這一點。
+
 除上述修正外，PixiJS 端逐字執行上游原始檔，只在外層（`tests/demos/**`）接管下列項目：
 - `pixi.js` 匯出的 `Application`：覆寫 `preference`，並供放大時共用 renderer。
 - 時間：`performance.now`、`Date.now`、`requestAnimationFrame`、`setTimeout`、`setInterval`，每步 1/60 秒，素材載入完成後才開始計步。PixiJS、GSAP、GIF 因此同步。影片驗證時每步設定 `currentTime` 並等待 `seeked`。
@@ -209,10 +211,14 @@ pixi-filters 6.1.5 的 `KawaseBlurFilter` 在同一幀的多趟模糊之間重�
 
 比對：
 - 截圖：靜態 demo 一張；有動畫者至少三個時間點；有互動者每個步驟後一張。PixiJS 端每次即時產生，不提交截圖。
-- 配對：R-GPU 對 P-GPU，R-GL 對 P-GL，R-N 對 P-GPU。P-GPU 為 `unsupported` 或受陰影錯誤影響者，依上文改與 P-GL 比對。
-- 門檻：每通道容差 4。超出的像素數不得高於「PixiJS 截圖中與背景不同的像素數」的 0.6%，下限 20 px。另外，文字區域以外的任一 32×32 區塊內，超出容差的像素不得超過 25%，避免漏掉整個小物件。例外由主 session 核可並附理由，不得依 rpixi 的輸出放寬。
-- 自我檢查：以空白畫面代入必須不通過；內容有變化時，以前一張截圖代入也必須不通過。
-- 文字節點的 bounds 內另外判定：字串、字級、行數、顏色相同，位置差 ≤ 2 px，寬高差 ≤ 5%，非背景像素的總覆蓋量差 ≤ 25%。其餘區域照上面的門檻。文字占內容一半以上的 demo，由複核者逐張並排看圖。
+- 配對：R-GPU 對 P-GPU，R-GL 對 P-GL，R-N 對 P-GPU。P-GPU 為 `unsupported`，或受陰影或 soft-light 錯誤影響者，依上文改與 P-GL 比對。
+- 門檻：每通道容差 4。超出容差的像素數不得高於下列兩者中較小者，下限 20 px：
+  1. 「PixiJS 截圖中與背景不同的像素數」的 0.6%。
+  2. 該截圖「最小可見變化」的一半。做法：在 PixiJS 端逐一隱藏每個可見的顯示節點並重畫，取超出容差像素數的最小非零值；節點超過 200 個時，以固定間隔取 200 個。
+- 另外，以 16 px 為間隔取 32×32 區塊（相鄰區塊重疊），任一區塊內超出容差的像素不得超過 25%，避免漏掉整個小物件。例外由主 session 核可並附理由，不得依 rpixi 的輸出放寬。
+- 執行狀態：任一端在執行期間有錯誤、裝置或 context 遺失、實際後端不符、結果檔缺漏，或畫面為單一顏色，該格即失敗；比對工具須自行檢查，不得只看圖片。
+- 自我檢查：以空白畫面代入必須不通過；內容有變化時，以前一張截圖代入也必須不通過。只移除文字、移除文字後方的物件、整塊塗滿雜訊，也都必須不通過。
+- 文字：兩端每張截圖另交一張隱藏全部文字節點的圖。這張不豁免任何區域，整張照上面的門檻。有文字的那一張，文字節點的 bounds 以外照上面的門檻，bounds 內另外判定：字串、字級、行數、顏色相同；位置差 ≤ 2 px，寬高差 ≤ 5%；以「有字與無字兩張圖的差」為筆墨，總覆蓋量差 ≤ 25%，筆墨的平均顏色每通道差 ≤ 10。文字占內容一半以上的 demo，由複核者逐張並排看圖。
 - 本機檢視頁：選一個 demo 即可並排、同步播放兩端，供人工檢查。
 
 素材與公開 repo：
@@ -240,7 +246,7 @@ pixi-filters 6.1.5 的 `KawaseBlurFilter` 在同一幀的多趟模糊之間重�
 - 每條工作線由實作子代理完成，再由另一個子代理獨立複核；未過則退回修正。
 - git：`main` 只放通過複核的內容，每條工作線用獨立分支與 git worktree。只推送 `main`，規則見 6.2。
 - 上游原始碼與基準圖只作參考與測試資料，移植的檔案保留 MIT 版權聲明。上游檔案若註明改寫自其他專案，移植者要查明原授權並加入 `THIRD_PARTY_NOTICES.md`；查不到或與 MIT 不相容者，依數學定義自行重寫，不逐行移植。複核者逐檔檢查。
-- 預設照上游行為。確定是上游錯誤且修正不影響畫面基準時，可由主 session 核可後修正，並記錄在 `docs/DEVIATIONS.md`。已核可：(1) `getFastGlobalBounds` 對巢狀 render group 重複套用變換；(2) 擷取畫面時三個後端一律回傳未預乘的 RGBA（上游 WebGL 的 `getPixels` 不做反預乘），來源本來就未預乘的貼圖不再除一次。(2) 由 W2 (b) 實作時補入該文件。(3) `onRender` 階段才首次掛上的回呼，一律從下一幀開始執行；(4) 派發途中被移除的 listener 不再執行，執行中的 handler 與 `onRender` 不會被遞迴呼叫。(5) `onRender` 拿不到 renderer，在其中呼叫 `Scene::update` 會回報錯誤。(3) 至 (5) 不是上游錯誤，而是上游行為不一致或與 DOM 不同，經個別核可。
+- 盡量與上游一致。上游做不到的，rpixi 也可以不做，不另外增加上游沒有的功能。確定是上游錯誤，且能順手修正（改動小、不影響畫面基準、不改變公開行為的意義）時，直接修正並記錄在 `docs/DEVIATIONS.md`，由複核者確認；費工或有風險的，保持與上游相同。已核可：(1) `getFastGlobalBounds` 對巢狀 render group 重複套用變換；(2) 擷取畫面時三個後端一律回傳未預乘的 RGBA（上游 WebGL 的 `getPixels` 不做反預乘），來源本來就未預乘的貼圖不再除一次。(2) 由 W2 (b) 實作時補入該文件。(3) `onRender` 階段才首次掛上的回呼，一律從下一幀開始執行；(4) 派發途中被移除的 listener 不再執行，執行中的 handler 與 `onRender` 不會被遞迴呼叫。(5) `onRender` 拿不到 renderer，在其中呼叫 `Scene::update` 會回報錯誤。(3) 至 (5) 不是上游錯誤，而是上游行為不一致或與 DOM 不同，經個別核可。
 
 已知要處理的間接來源：
 
@@ -381,7 +387,7 @@ W1 (c) 的結論：選用 `spine2d` =0.7.1。以官方 4.3 素材比對 1,091 �
 
 官網 demo（第 4.2 節的 115 個，逐一比較）：
 - 前置：該格已通過畫面比對。未通過者退回修正後再量，不得以「不計」結案。
-- 「原樣」負載：內容與參數不變，量 CPU 幀時間與 draw call 數。
+- 「原樣」負載：內容與參數不變，量 CPU 幀時間與 draw call 數。計時範圍與第 8 節「CPU 幀時間」相同：由外層提供一個同步函式，只含更新與送出，不含影片定位等等待；份數大於 1 時，涵蓋全部份數的更新與繪製。
 - 「放大」負載：另加量吞吐量，總結以此為準。外層的 `Application` 讓 N 份 demo 共用 renderer 與時鐘，每份有自己的 stage 與相同的 `app.screen`，排格用的變換加在 stage 外層的節點；排成 √N×√N 格，每份縮為 1/√N，總像素大致不變。rpixi 端用相同排法，輸入只送第 1 份。
 - N 取 1、4、16、64、256 中第一個讓 P-GL 吞吐量達到每幀 4 ms 的值，五組相同；到 256 仍不足就用 256。PixiJS 任一後端在該級記憶體不足、報錯、頁面當掉，或一次量測（含暖機）超過 3 分鐘，就逐級退回，直到兩個後端都能跑完。N 只依 PixiJS 的結果決定，在量 rpixi 之前寫入 `tests/demos.toml`，之後不改。退回的原因，以及退回後未達 4 ms 者，都在 `benchmarks/DEMOS.md` 註明，不得據此推論 rpixi 較快。rpixi 在選定的 N 記憶體不足、報錯或當掉是缺陷，須修正，不得以此退回；若只是較慢，則量到跑完並照實記錄。
 - 不適合複製者（DOM、影片、全螢幕 shader）改為放大畫布，方式記在 `tests/demos.toml`。
