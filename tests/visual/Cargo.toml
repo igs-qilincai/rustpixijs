@@ -13,12 +13,17 @@ default = ["webgpu", "webgl"]
 webgpu = ["rpixi-render/webgpu"]
 webgl = ["rpixi-render/webgl"]
 
+[[bin]]
+name = "visual"
+path = "src/main.rs"
+
 [dependencies]
 image.workspace = true
 log.workspace = true
 rpixi-core.workspace = true
 rpixi-render.workspace = true
 serde.workspace = true
+serde_json = "=1.0.158"
 thiserror.workspace = true
 toml = "=1.2.3"
 
@@ -32,4 +37,8 @@ console_log.workspace = true
 js-sys.workspace = true
 wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true
-web-sys = { workspace = true, features = ["Document", "Element", "HtmlCanvasElement", "Window"] }
+web-sys = { workspace = true, features = ["Document", "Element", "HtmlCanvasElement", "Response", "Window"] }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "=0.3.81"
+web-sys = { workspace = true, features = ["CssStyleDeclaration", "HtmlElement", "PointerEvent", "WheelEvent"] }

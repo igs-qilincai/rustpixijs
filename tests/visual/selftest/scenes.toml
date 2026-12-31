@@ -1,0 +1,48 @@
+# Scenes of the test double. They prove that the harness works and belong to no milestone.
+
+[[scene]]
+id = "double-shapes"
+milestone = "M0"
+needs = "test double"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+reason = "drawn by the test double"
+
+[[scene]]
+id = "double-odd-size"
+milestone = "M0"
+needs = "test double"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+reason = "drawn by the test double"
+
+[[scene]]
+id = "double-asset"
+milestone = "M0"
+needs = "test double, asset loading"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+reason = "drawn by the test double"
+
+[[scene]]
+id = "double-faint"
+milestone = "M0"
+needs = "test double"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+guard = { kind = "strict", tolerance = 8, max_diff = 100 }
+reason = "drawn by the test double"
+
+[[scene]]
+id = "double-hidden"
+milestone = "M0"
+needs = "test double"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+guard = { kind = "control", min_diff = 3000 }
+reason = "drawn by the test double"

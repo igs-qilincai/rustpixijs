@@ -1,0 +1,98 @@
+// The runner cargo starts for every test binary built for wasm32: `wasm-test-runner.mjs <file> [args]`.
+//
+// wasm-bindgen-test-runner prepares and serves the test page, but can only drive a browser through
+// WebDriver. In its interactive mode it leaves that to someone else, which is Chrome for Testing here.
+
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:net';
+
+import { Chrome } from './chrome.mjs';
+import { sendInput } from './input.mjs';
+import { findWasmBindgen } from './tools.mjs';
+
+const TIMEOUT = Number(process.env.RPIXI_TEST_TIMEOUT ?? 300) * 1000;
+
+async function freePort() {
+    const server = createServer();
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+    await new Promise((resolve) => server.close(resolve));
+    return port;
+}
+
+/** Starts the test server. Resolves with its URL, or with null if the file has no matching tests. */
+function startServer(address) {
+    const server = spawn(findWasmBindgen('wasm-bindgen-test-runner'), process.argv.slice(2), {
+        env: {
+            ...process.env,
+            NO_HEADLESS: '1',
+            WASM_BINDGEN_USE_BROWSER: '1',
+            WASM_BINDGEN_TEST_ADDRESS: address,
+        },
+        stdio: ['ignore', 'pipe', 'inherit'],
+    });
+    let output = '';
+    const url = new Promise((resolve, reject) => {
+        server.on('error', reject);
+        server.stdout.setEncoding('utf8').on('data', (text) => {
+            output += text;
+            if (output.includes(`http://${address}`)) resolve(`http://${address}/`);
+        });
+        server.on('close', (code) => {
+            if (code === 0) {
+                process.stdout.write(output);
+                resolve(null);
+            } else {
+                reject(new Error(`wasm-bindgen-test-runner failed (${code})\n${output}`));
+            }
+        });
+    });
+    return { server, url };
+}
+
+/** Waits for the summary the page writes into its `#output` element, and prints everything. */
+async function readResult(page) {
+    const deadline = Date.now() + TIMEOUT;
+    let shown = '';
+    for (;;) {
+        const text = await page.evaluate('document.getElementById("output")?.textContent ?? ""');
+        // The page replaces its first message, and only appends after that.
+        process.stdout.write(text.startsWith(shown) ? text.slice(shown.length) : text);
+        shown = text;
+        const result = text.match(/^test result: (\w+)/m);
+        if (result) {
+            process.stdout.write('\n');
+            return result[1] === 'ok';
+        }
+        if (Date.now() > deadline) throw new Error(`no result after ${TIMEOUT / 1000} s`);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+}
+
+async function main() {
+    const { server, url } = startServer(`127.0.0.1:${await freePort()}`);
+    let chrome;
+    try {
+        const address = await url;
+        if (!address) return true;
+        chrome = await Chrome.launch();
+        const page = await chrome.newPage();
+        await page.expose('rpixiDriver_send', (text) => sendInput(page, text));
+        await page.send('Page.addScriptToEvaluateOnNewDocument', {
+            source: 'globalThis.rpixiDriver = { send: rpixiDriver_send };',
+        });
+        await page.open(address);
+        return await readResult(page);
+    } finally {
+        await chrome?.close();
+        server.kill();
+    }
+}
+
+main().then(
+    (passed) => process.exit(passed ? 0 : 1),
+    (error) => {
+        console.error(error.message);
+        process.exit(1);
+    },
+);

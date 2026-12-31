@@ -1,0 +1,119 @@
+# Visual tests
+
+Draws scenes on Metal (offscreen), Chrome WebGPU and Chrome WebGL2, and compares the pictures with
+those of PixiJS 8.24.0. It also runs Rust tests in Chrome, with real mouse, touch and wheel input.
+
+## Setup
+
+| What | Where | Override |
+|---|---|---|
+| PixiJS sources and pictures | `scripts/fetch-reference.sh` puts them into `reference/pixijs` | `RPIXI_REFERENCE_DIR` |
+| Chrome for Testing 159.0.8154.112 | `.tools/chrome-for-testing/chrome-<platform>/` | `RPIXI_CHROME` |
+| wasm-bindgen CLI and its test runner, in the version of `Cargo.lock` | `.tools/bin` | `RPIXI_TOOLS_DIR` replaces `.tools` |
+
+Node 24 drives the browser over the DevTools protocol without any npm package. Every run starts its
+own Chrome with an empty profile.
+
+## Commands
+
+```sh
+node tests/visual/run.mjs scenes --milestone M1                 # acceptance of a milestone
+node tests/visual/run.mjs scenes --milestone M1 --scene sprite-reparent --backend webgl2
+node tests/visual/run.mjs test -p <crate> --test <name>         # Rust tests in Chrome
+node tests/visual/run.mjs selftest                              # does the harness catch mistakes?
+node tests/visual/run.mjs check                                 # do the lists match upstream?
+cargo test -p rpixi-visual                                      # the comparison itself, and the lists
+```
+
+Exit codes: 0 everything passed, 1 something failed, 2 there is no verdict, for example because the
+build failed or no scene was selected. `scenes` writes `target/visual/<milestone>/report`: `summary.md`,
+`summary.json`, and for every failure a picture with the expected, the actual and the difference side
+by side.
+
+A milestone passes when a run without `--scene` and `--backend` exits with 0. Scenes that are listed
+but not written count as failed. Look at the scenes under "Passed, but look at them" as well: upstream's
+measure is lenient and accepts, for example, green on blue.
+
+## Adding scenes
+
+`scenes.toml` lists every upstream scene with its milestone, backends, reference and limit. Only the
+owner of a milestone writes its scenes, all inside `scenes/<milestone>/`:
+
+1. Add `scenes/m1/<id with underscores>.rs`. The id is the one in `scenes.toml`.
+
+   ```rust
+   // Ported from PixiJS v8.24.0 tests/visual/scenes/sprite/sprite-reparent.scene.ts.
+   use crate::engine::SceneError;
+   use crate::scene::{Scene, SceneContext};
+
+   pub const SCENE: Scene = Scene::new("sprite-reparent", |cx| Box::pin(build(cx)));
+
+   async fn build(cx: &mut SceneContext) -> Result<(), SceneError> {
+       let png = cx.assets.load("bunny.png").await?;
+       // Draw into `cx.stage`.
+       Ok(())
+   }
+   ```
+
+2. Declare the module in `scenes/m1/mod.rs` and add `sprite_reparent::SCENE` to `SCENES`.
+
+`.setup(Setup { .. })` changes the size, background, antialiasing or depth of the output.
+`cx.assets.load` reads from upstream's `tests/visual/assets`, `cx.assets.load_upstream` from anywhere
+in the checkout. Embed files of our own, such as fonts, with `include_bytes!`.
+
+A scene of our own that has no upstream counterpart goes into `scenes/<milestone>/extra.toml`. It has the
+format of `scenes.toml` without `source`, uses `baseline = "self"` and needs a `reason`.
+
+### Pictures of our own
+
+For `baseline = "self"` run `node tests/visual/run.mjs bless --milestone M4 --scene <id>`. This stores the
+Metal picture in `scenes/<milestone>/baselines/`, and all three backends are compared with it. The
+picture proves nothing until a reviewer has looked at it. `--replace` overwrites an existing one.
+
+### Guards
+
+Some references are so faint that an empty or moved picture stays within the limit. Their entries have
+a `guard`:
+
+- `strict`: at most `max_diff` pixels may have a channel that is off by more than `tolerance`.
+- `control`: for scenes that show nothing on purpose. The scene also has to define
+  `.control(..)`, the same scene with the property under test reversed. Its picture has to differ in at
+  least `min_diff` pixels, which proves that the content could have been drawn.
+
+`check` reports references that need a guard and have none. Never raise a limit to make a scene pass.
+
+## Rust tests in Chrome
+
+`run.mjs test` passes its arguments to `cargo test --target wasm32-unknown-unknown`. The crate needs
+`wasm-bindgen-test` as a dev-dependency. This is how a test runs on the desktop and in Chrome:
+
+```rust
+#[cfg(target_arch = "wasm32")]
+wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
+
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+fn works_everywhere() {}
+```
+
+The page can fetch files below the directory of the crate under test. `rpixi_visual::web::input::send`
+sends trusted input through the browser's own hit testing, and resizes the viewport; `tests/web.rs` shows
+how. `RPIXI_TEST_TIMEOUT` sets the seconds a test file may take, 300 by default.
+
+## Connecting the renderer
+
+Scenes draw into `Engine::Stage` and know nothing else about the renderer. To connect the real one,
+implement `Engine` (`src/engine.rs`) and point `ActiveEngine` at it. The test double keeps serving the
+self-test; its pictures never count for a milestone.
+
+- `capture` returns tightly packed RGBA8: straight alpha, sRGB-encoded, first row at the top.
+- `info` has to report the backend that wgpu really picked. A silent fallback then fails the run.
+- Everything is `async`, because the browser must not block. On the desktop it runs to the end at once.
+
+## Upstream unit tests
+
+`tests/upstream-tests.toml` lists all unit test files of upstream with the work line and milestone that
+ports them, and every case that is not ported with the reason. Its header explains the fields.
+
+The comparison is a port of pixelmatch 5.3.0. `tests/pixelmatch.mjs` records results of the original,
+`tests/pixelmatch.rs` compares the port with them.
