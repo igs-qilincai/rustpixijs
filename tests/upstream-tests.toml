@@ -2433,7 +2433,7 @@ milestone = "M1"
 handling = "port"
 platform = "native"
 cases = 14
-note = "\"should measure correctly multiple children\" expects x 200 to 300 for a nested render group placed at x 100, because upstream applies that group's transform twice when the group itself is queried; the main session should decide whether to copy or correct this value."
+note = "Deliberate deviation in \"should measure correctly multiple children\": expect x 100 to 200 instead of 200 to 300. Upstream applies the transform of a nested render group twice when the group itself is queried. getFastGlobalBounds has two more bugs that no case covers; do not copy them and add a case for each: the bounds of a nested render group with effects are added without its transform relative to the parent group, and a boundsArea is added with the world transform although the group transform is applied afterwards, which counts the group twice."
 
 [[test]]
 path = "src/scene/container/__tests__/getGlobalPosition.test.ts"
@@ -2646,7 +2646,7 @@ milestone = "M2"
 handling = "port"
 platform = "native"
 cases = 2
-note = "Upstream uses the excluded Canvas 2D renderer, but the asserted pixels (translucent linear/radial gradient and sub-frame texture fill keep their unpremultiplied colour) must hold for any renderer, so render the same shapes offscreen through wgpu; the it.each gradient case at line 11 is missing from tests.json and is ported as well."
+note = "Upstream uses the excluded Canvas 2D renderer, but the asserted pixels (translucent linear/radial gradient and sub-frame texture fill keep their unpremultiplied colour) must hold for any renderer, so render the same shapes offscreen through wgpu; the it.each case at line 11 counts once but has two gradient types to port."
 
 [[test]]
 path = "src/scene/graphics/__tests__/Graphics.Destroy.test.ts"
@@ -2685,7 +2685,7 @@ milestone = "M2"
 handling = "port"
 platform = "native"
 cases = 13
-note = "The clear case is observed through an empty instruction list, empty bounds and the next shape being untransformed; the itLocalOnly case at line 234 (non-batched graphics still render on a second WebGPU renderer after the first is destroyed) is missing from tests.json and goes to W3a with the other renderer cases."
+note = "The clear case is observed through an empty instruction list, empty bounds and the next shape being untransformed; the itLocalOnly case at line 234 (non-batched graphics still render on a second WebGPU renderer after the first is destroyed) runs only locally upstream; port it too, together with W3a's renderer cases."
 
 [[test.deferred]]
 cases = [
@@ -2835,7 +2835,7 @@ milestone = "M6b"
 handling = "port"
 platform = "native"
 cases = 6
-note = "Emptied _gpuData is observed as RenderStats live buffers returning to the previous count, and the normal-npm state through the blended pixels of a non-premultiplied texture; tests.json lacks the itLocalOnly case \"should render a non-batched mesh with a WebGPU renderer after another one was destroyed\", which should be ported too."
+note = "Emptied _gpuData is observed as RenderStats live buffers returning to the previous count, and the normal-npm state through the blended pixels of a non-premultiplied texture; the itLocalOnly case \"should render a non-batched mesh with a WebGPU renderer after another one was destroyed\" runs only locally upstream and has to be ported too."
 
 [[test]]
 path = "src/scene/particle-container/shared/__tests__/Particle.test.ts"
