@@ -1,6 +1,6 @@
 # rpixi：以 Rust 重寫 PixiJS 的實作計畫
 
-狀態：v9 草案（套用 v8 複核意見），待最終確認
+狀態：v9，已通過子代理複核（2026-12-31）
 基準版本：PixiJS 8.24.0（tag `v8.24.0`，MIT）
 工具鏈：Rust 1.101.0，targets `aarch64-apple-darwin`、`wasm32-unknown-unknown`
 鎖定版本：wgpu 31.0.1、winit 0.30.13（不用 0.31 beta）、accesskit_winit 0.34.3、cosmic-text 0.19.0、earcut 0.4.13
@@ -58,13 +58,13 @@ examples/             桌面與 Web 共用範例
 2. **節點與 crate 邊界**：
    - core 定義 `trait View`。每幀順序固定，屬於凍結介面：
      1. `onRender`。
-     2. `prepare(&mut self, ctx)`：對有變更的 view 排版或算姿勢、刷新 bounds，並可設定子節點的區域變換、alpha 與可見性。可重複呼叫，不推進時間。
+     2. `prepare(&mut self, ctx)`：對有變更的 view 排版或算姿勢、刷新 bounds，並可設定子節點的區域變換、alpha 與可見性。先父後子；此時讀到的世界變換由 core 沿父節點即時計算，不是上一幀的值。可重複呼叫，不推進時間。
      3. core 計算變換、繼承的 alpha 與混色。
      4. `validate(&mut self, ctx)`：回報結構是否改變，算出的頂點可供後續沿用。
      5. 同一 RenderGroup 中任一 view 的結構改變，就整組重新 `emit`；否則只對有變更的 view 呼叫 `update`。
-   - `bounds(&self)` 與 `contains_point(&self)` 只讀快取，查詢前由 core 先執行該節點的 `prepare`。
+   - `bounds(&self)` 與 `contains_point(&self)` 只讀快取，查詢前由 core 先對其祖先、該節點與子樹中有變更者執行 `prepare`。
    - `ctx` 提供當下的世界變換、解析度、統計計數，以及以型別為鍵的共用資源表；字型庫與 atlas 由下游 crate 定義，core 不認得其型別。第 3 步之後另提供繼承的 alpha 與混色。共用資源帶版本號，改變時使用它的 view 標記為變更。
-   - 元素與 GPU 無關：頂點、`u32` 索引、`TextureId`、`BlendMode`、材質 id，使用節點區域座標；變換、tint、alpha、roundPixels 由 render 套用。view 為每個元素指定鍵，`update` 以鍵更新頂點、UV、顏色與貼圖。元素數或索引改變即為結構改變。
+   - 元素與 GPU 無關：頂點、`u32` 索引、`TextureId`、`BlendMode`、材質 id，使用節點區域座標；變換、tint、alpha、roundPixels 由 render 套用。view 為每個元素指定鍵，`update` 以鍵更新頂點、UV、顏色與貼圖。元素數、頂點數、索引、混色或材質改變即為結構改變。
    - 批次切分只存在 render。換貼圖不算結構改變；放不進原批次時由 render 重切批次，不重建指令。
    - `emit` 可插入指定子節點的子樹、輸出由 render 端登記的 pipe 執行的自訂指令，也可成對開始與結束「多邊形遮罩」或「獨立合成」區段。
    - 節點離開場景或刪除時通知 view，以釋放共用資源中的資料。
@@ -199,13 +199,13 @@ examples/             桌面與 Web 共用範例
 
 PixiJS 端的性能場景依官方效能指南撰寫，由複核者確認沒有刻意寫慢。W5 開始前凍結場景與 PixiJS 端，之後的修改由主 session 核可。
 
-W1.5 凍結的介面：`NodeId`／`NodeKind`／`View`、InstructionSet 與元素型別、pipe 登記方式、`TextureId`／TextureSource／frame、BlendMode、Effect（mask 與 filter）描述、可自訂頂點格式的 batcher、事件與 onRender 簽名、離屏擷取函式（非同步，帶逾時與遺失錯誤）、renderer 的 destroy、實際後端與 adapter 的回報、貼圖的局部更新與 alpha 模式、錯誤型別、Shader／UniformGroup／Geometry／State 的描述型別（filter、Graphics、Mesh 共用）、`RenderStats`（本幀元素數、draw call、貼圖上傳、緩衝上傳、三角化與 glyph 光柵化次數，以及存活的貼圖與緩衝數）、GPU 資源登記表（建立、觸碰、釋放、最後使用時間，時鐘可注入）。 `View` 的執行順序與 `ctx`、元素鍵、區段指令、共用資源表與版本號、節點移除通知；貼圖庫（core 持有 `TextureId` 與 CPU 端來源資料，負責建立、局部更新與銷毀，render 依 id 延遲上傳）；`FillStyle`／`StrokeStyle`（Graphics 與 Text 共用）。
+W1.5 凍結的介面：`NodeId`／`NodeKind`／`View`、InstructionSet 與元素型別、pipe 登記方式、`TextureId`／TextureSource／frame、BlendMode、Effect（mask 與 filter）描述、可自訂頂點格式的 batcher、事件與 onRender 簽名、離屏擷取函式（非同步，帶逾時與遺失錯誤）、renderer 的 destroy、實際後端與 adapter 的回報、貼圖的局部更新與 alpha 模式、錯誤型別、Shader／UniformGroup／Geometry／State 的描述型別（filter、Graphics、Mesh 共用）、`RenderStats`（本幀元素數、draw call、貼圖上傳、緩衝上傳、三角化與 glyph 光柵化次數，以及存活的貼圖與緩衝數）、GPU 資源登記表（建立、觸碰、釋放、最後使用時間，時鐘可注入）；`View` 的執行順序與 `ctx`、元素鍵、區段指令、共用資源表與版本號、節點移除通知；貼圖庫（core 持有 `TextureId` 與 CPU 端來源資料，負責建立、局部更新與銷毀，render 依 id 延遲上傳）；`FillStyle`／`StrokeStyle`（Graphics 與 Text 共用）。
 
 所有 render 模組都經由登記表建立 GPU 資源；W4 (a) 只加回收策略與公開 API。不能依賴 wgpu 的內部計數，WebGPU 後端固定回傳預設值。
 
-凍結分兩級。W2 會用到的型別必須有可編譯的定義與契約測試。事件簽名，以及 filter、Shader、UniformGroup、Geometry、State 的描述先定簽名，W3 開工前可依 W2 的結果修正一次。
+凍結分兩級。W2 會用到的型別必須有可編譯的定義與契約測試。事件簽名，以及 filter、Shader、UniformGroup、Geometry、State 的描述先定簽名，W3 開工前可依 W2 的結果修正一次，由 W2.5 執行。
 
-共用型別集中在 `rpixi-core/src/interface/**`，W2 各線只能使用，不得修改。W1.5 (b) 另提供記錄指令的假 renderer 與手工建立 InstructionSet 的工具：W2 的 (a)、(c) 用前者測試，(b) 用後者測試，(d) 直接對貼圖庫測試。比對工具的 `Engine` 改接正式場景圖，由 W2.5 完成。
+共用型別集中在 `rpixi-core/src/interface/**`，W2 各線只能使用，不得修改。W1.5 (b) 另提供記錄指令的假 renderer 與手工建立 InstructionSet 的工具：W2 的 (a)、(c) 用前者測試，(b) 用後者測試，(d) 直接對貼圖庫測試。這些工具放在 `rpixi-core/src/interface/**`，不另設 Cargo feature。比對工具的 `Engine` 改接正式場景圖，由 W2.5 完成。
 
 W1.5 (b) 的完成條件：
 - 逐項對照 `rpixi-spine/EVALUATION.md` 與 `rpixi-text/EVALUATION.md` 列出的介面需求，標明由哪個介面滿足，或不採用的理由。
