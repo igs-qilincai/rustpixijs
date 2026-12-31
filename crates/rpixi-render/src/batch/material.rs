@@ -55,18 +55,14 @@ impl BatchMaterial for DefaultMaterial {
     }
 }
 
-/// PixiJS cuts off the fraction. The small offset makes up for colors that were divided by 255 before.
-fn to_byte(value: f32) -> u8 {
-    (value + 1e-3) as u8
-}
-
+/// Cuts off the fraction, like PixiJS.
 fn color_bytes(color: [f32; 4], tint: [u8; 3], alpha: f32) -> [u8; 4] {
     let [red, green, blue, own_alpha] = color;
     [
-        to_byte(red * f32::from(tint[0])),
-        to_byte(green * f32::from(tint[1])),
-        to_byte(blue * f32::from(tint[2])),
-        to_byte(own_alpha * alpha * 255.0),
+        (red * f32::from(tint[0])) as u8,
+        (green * f32::from(tint[1])) as u8,
+        (blue * f32::from(tint[2])) as u8,
+        (own_alpha * alpha * 255.0) as u8,
     ]
 }
 
@@ -283,14 +279,24 @@ pub(crate) const fn vertex_format(format: VertexFormat) -> Option<wgpu::VertexFo
 mod tests {
     use super::*;
 
+    /// PixiJS calculates with integers and with `f64`.
     #[test]
-    fn colors_survive_the_way_through_floats() {
-        for byte in 0..=255 {
-            let part = f32::from(byte) / 255.0;
-            assert_eq!(color_bytes([part; 4], [255; 3], 1.0), [byte; 4]);
-            assert_eq!(color_bytes([1.0; 4], [byte; 3], part), [byte; 4]);
+    fn colors_are_as_exact_as_in_pixi() {
+        for color in 0..=255_u8 {
+            for tint in 0..=255_u8 {
+                let part = f32::from(color) / 255.0;
+                let expected = (u32::from(color) * u32::from(tint) / 255) as u8;
+                let bytes = color_bytes([part; 4], [tint; 3], f32::from(tint) / 255.0);
+                assert_eq!(bytes, [expected; 4], "{color} and {tint}");
+            }
         }
-        // The fraction is cut off.
-        assert_eq!(color_bytes([0.5; 4], [255; 3], 0.5), [127, 127, 127, 63]);
+        for a in 0..=100 {
+            for b in 0..=100 {
+                let [a, b] = [a, b].map(|percent| f64::from(percent) / 100.0);
+                let bytes = color_bytes([a as f32; 4], [255; 3], b as f32);
+                assert_eq!(bytes[0], (a * 255.0) as u8, "{a}");
+                assert_eq!(bytes[3], (a * b * 255.0) as u8, "{a} and {b}");
+            }
+        }
     }
 }
