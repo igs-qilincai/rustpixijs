@@ -9,3 +9,9 @@
 # The second form waives rules for this content, for example for the designer's mailbox in a font.
 # "denylist 3" is line 3 of info/denylist.txt, so only append to that file. It can be waived only for binary
 # files, where compressed data may match by chance. No other rule can be waived.
+
+6fb05375a5d454d32dd337eec70609887d476b5c tests/visual/selftest/baselines/double-asset.png: drawn by our own test double: blue background, three orange and yellow rectangles
+880873833adfd8c218a022d8885824630fe7d97b tests/visual/selftest/baselines/double-faint.png: drawn by our own test double: blue background, one green square
+0d5f13e9ebd2bcc9c4ba31611c23017234f9db5a tests/visual/selftest/baselines/double-hidden.png: drawn by our own test double: plain blue
+4fb39ac3cf61f9acf2cc9735a85e048ff3a711ca tests/visual/selftest/baselines/double-odd-size.png: drawn by our own test double: orange, yellow, black and translucent white rectangles, 100x60
+f0a7fc86fe0b5fe1e567a715d86aff4ff99308ce tests/visual/selftest/baselines/double-shapes.png: drawn by our own test double: orange, yellow, black and translucent white rectangles, 128x128
