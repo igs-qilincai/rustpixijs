@@ -163,6 +163,8 @@ impl View for Frame {
 /// Puts one node into another one.
 type Nest = fn(&mut World, NodeId, NodeId);
 
+type Create = fn(&mut World) -> NodeId;
+
 /// In browsers, there is 1 MB for the stack.
 #[test]
 fn the_deepest_scenes_fit_into_a_small_stack() {
@@ -179,7 +181,7 @@ fn the_deepest_scenes_fit_into_a_small_stack() {
         world.set_render_group(inner, true).unwrap();
     };
     let view = |world: &mut World| world.create_view(Frame::default());
-    let cases: [(&str, fn(&mut World) -> NodeId, Nest); 6] = [
+    let cases: [(&str, Create, Nest); 6] = [
         ("containers", World::container, child),
         ("views", view, child),
         ("groups", World::container, group),

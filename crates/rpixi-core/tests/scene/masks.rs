@@ -30,11 +30,13 @@ fn draw(world: &mut World, root: NodeId, nodes: &[NodeId]) -> Vec<Drawn> {
     steps.collect()
 }
 
+type Change<'a> = &'a dyn Fn(&mut World, &[NodeId]);
+
 /// Runs the same steps in a scene without render groups and in one with them, and expects the same picture.
 fn compare(
     build: impl Fn(&mut World) -> (NodeId, Vec<NodeId>),
     groups: &[usize],
-    steps: &[&dyn Fn(&mut World, &[NodeId])],
+    steps: &[Change<'_>],
 ) {
     let mut worlds = [World::new(), World::new()];
     let built = [0, 1].map(|index| build(&mut worlds[index]));
@@ -88,7 +90,7 @@ fn cached(world: &mut World) -> (NodeId, Vec<NodeId>) {
     (root, nodes)
 }
 
-const STEPS: [&dyn Fn(&mut World, &[NodeId]); 9] = [
+const STEPS: [Change<'static>; 9] = [
     &|world, nodes| world.move_to(nodes[3], 30.0, 0.0),
     &|world, nodes| world.move_to(nodes[2], 0.0, 40.0),
     &|world, nodes| world.move_to(nodes[1], 310.0, 0.0),
@@ -156,7 +158,7 @@ fn foreign_mask(world: &mut World) -> (NodeId, Vec<NodeId>) {
 
 #[test]
 fn a_mask_from_another_group_is_drawn_where_it_belongs() {
-    let steps: [&dyn Fn(&mut World, &[NodeId]); 6] = [
+    let steps: [Change<'_>; 6] = [
         &|world, nodes| world.move_to(nodes[1], 150.0, 0.0),
         &|world, nodes| world.move_to(nodes[0], 90.0, 0.0),
         &|world, nodes| world.set_alpha(nodes[1], 0.25).unwrap(),
@@ -208,7 +210,7 @@ fn a_mask_within_a_mask_is_at_its_own_place_too() {
         world.set_mask(inner, Some(Mask::new(second))).unwrap();
         (root, vec![outer, user, first, second, inner, loose])
     };
-    let steps: [&dyn Fn(&mut World, &[NodeId]); 3] = [
+    let steps: [Change<'_>; 3] = [
         &|world, nodes| world.move_to(nodes[0], 0.0, 10.0),
         &|world, nodes| world.move_to(nodes[3], 0.0, 0.0),
         &|world, nodes| world.move_to(nodes[4], 7.0, 7.0),
