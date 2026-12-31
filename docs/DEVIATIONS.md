@@ -497,15 +497,3 @@ masks in each other, each used twice, took longer than that and needed 3 GB unti
 - **Example:** a circle with a radius of 1,000,000 has 4,096 points at its edge instead of 13,012.
 - **Ported test:** none covers this. `crates/rpixi-core/src/graphics/tests/robustness.rs` and
   `crates/rpixi-core/src/graphics/path/tests.rs` do.
-
-## Limits of SVG images
-
-- **Upstream:** the browser draws SVG images, with its own limits.
-- **rpixi:** `SvgDocument::draw_image` stops after 100,000 elements, including the copies by `<use>`, or 5,000,000
-  points, with a message in the log. Copies can contain each other 16 levels deep, and gradients can take over
-  attributes from each other as often. Lines with 100,000 dashes or more are drawn without them. Textures of gradients
-  are at most 1,024 pixels wide, and only 64 after 67,108,864 pixels for all of them. An area whose outline crosses
-  itself too often is filled without its fill rule, with a message in the log. What it does not support at all is
-  in its documentation, and a message in the log names the elements.
-- **Example:** ten nested groups of ten copies each would be 10,000,000,000 elements.
-- **Ported test:** none covers this. `crates/rpixi-core/src/graphics/svg/tests/image.rs` does.

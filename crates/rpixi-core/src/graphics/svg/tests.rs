@@ -1,8 +1,6 @@
 // The first tests are ported from PixiJS v8.24.0 src/scene/graphics/shared/__tests__/SVGParser.test.ts,
 // fillOperations.test.ts, parseSVGDefinitions.test.ts and pathOperations.test.ts (MIT, see THIRD_PARTY_NOTICES.md).
 
-mod image;
-
 use super::draw::{are_nested, gradients};
 use super::path_data::{estimated_area, subpaths};
 use super::*;

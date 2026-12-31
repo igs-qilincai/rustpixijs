@@ -1,11 +1,7 @@
 //! SVG documents and paths.
 
 mod draw;
-mod image;
-mod outline;
 mod path_data;
-mod reader;
-mod sweep;
 mod xml;
 
 pub(super) use path_data::parse_path_data;
@@ -13,7 +9,6 @@ use xml::Element;
 
 use super::GraphicsContext;
 use crate::color::ColorError;
-use crate::math::Point;
 
 /// Why SVG could not be read.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
@@ -52,32 +47,10 @@ impl SvgDocument {
     /// Draws the document like `GraphicsContext.svg` in PixiJS.
     ///
     /// That is much less than what a browser shows: transforms, the view box, dashes, line caps and joins, style
-    /// sheets and text are ignored. What was drawn before an error stays.
+    /// sheets and text are ignored. What was drawn before an error stays. For everything else, load the document as a
+    /// texture.
     pub fn draw(&self, context: &GraphicsContext) -> Result<(), SvgError> {
         draw::draw(self, context)
-    }
-
-    /// Width and height in whole pixels when the document is used as an image, as `HTMLImageElement` has them.
-    ///
-    /// Without the attributes `width` and `height`, this is the largest size within 300 × 150 that has the ratio of
-    /// the view box.
-    pub fn size(&self) -> Point {
-        let [width, height] = image::size(self);
-        Point::new(width.round() as f32, height.round() as f32)
-    }
-
-    /// Draws the document like a browser does when it stretches the image to `width` × `height` pixels, to make a
-    /// texture of it.
-    ///
-    /// In contrast to [`draw`](Self::draw), transforms, the view box, `preserveAspectRatio`, both fill rules, caps,
-    /// joins, dashes, percentages, units, gradients with their transforms, nested documents and `<use>` have an
-    /// effect. As in a browser, mistakes are skipped.
-    ///
-    /// Not supported are style sheets, text, images, clip paths, masks, filters, markers and patterns. A warning in the
-    /// log names those that the document contains. The opacity of a group applies to each of its elements. What is
-    /// outside of the image is not cut off.
-    pub fn draw_image(&self, width: f32, height: f32) -> GraphicsContext {
-        image::draw(self, [width, height].map(f64::from))
     }
 
     fn root(&self) -> &Element {

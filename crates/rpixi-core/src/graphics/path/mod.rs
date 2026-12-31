@@ -14,8 +14,7 @@ use std::cell::{OnceCell, RefCell};
 use std::f64::consts::{FRAC_PI_2, TAU};
 use std::rc::Rc;
 
-pub(crate) use arc::{MAX_SEGMENTS, SvgArc, svg_arc_to_curves};
-pub(crate) use curves::bezier;
+pub(crate) use arc::MAX_SEGMENTS;
 pub use curves::{default_bezier_smoothness, set_default_bezier_smoothness};
 pub(crate) use polygon::orientation;
 pub(crate) use shape_path::{PathShape, Primitive, ShapePath};

@@ -490,25 +490,6 @@ impl Scratch {
     }
 }
 
-/// The triangles of a line, for those that transform them afterwards.
-pub(crate) fn line_triangles(
-    points: &[Vertex],
-    style: &StrokeStyle,
-    closed: bool,
-) -> impl Iterator<Item = [Vertex; 3]> + use<> {
-    let mut triangles = Triangles::default();
-    line::stroke(points, style, closed, &mut triangles);
-    let Triangles {
-        positions, indices, ..
-    } = triangles;
-    let position = move |index: u32| positions[index as usize].map(f64::from);
-    let (indices, _) = indices.as_chunks::<3>();
-    let indices = indices.to_vec();
-    indices
-        .into_iter()
-        .map(move |triangle| triangle.map(&position))
-}
-
 fn uvs(positions: &[[f32; 2]], matrix: &Affine) -> impl Iterator<Item = [f32; 2]> {
     positions.iter().map(|position| {
         let uv = matrix.apply(position.map(f64::from));

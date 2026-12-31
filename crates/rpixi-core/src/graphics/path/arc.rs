@@ -94,7 +94,7 @@ pub(super) fn arc_to(points: &mut Vec<Vertex>, corner: Vertex, end: Vertex, radi
 
 /// An arc of an ellipse as in the `d` attribute of SVG.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct SvgArc {
+pub(super) struct SvgArc {
     pub radii: Vertex,
     /// In degrees.
     pub rotation: f64,
@@ -117,10 +117,7 @@ pub(super) fn arc_to_svg(points: &mut Vec<Vertex>, arc: &SvgArc) {
 }
 
 /// The curves have at most a quarter of the ellipse each. An empty result means that there is nothing to draw.
-pub(crate) fn svg_arc_to_curves(
-    [x1, y1]: Vertex,
-    arc: &SvgArc,
-) -> impl Iterator<Item = [Vertex; 3]> + use<> {
+fn svg_arc_to_curves([x1, y1]: Vertex, arc: &SvgArc) -> impl Iterator<Item = [Vertex; 3]> + use<> {
     let [x2, y2] = arc.end;
     let [mut rx, mut ry] = arc.radii.map(f64::abs);
     let (sin, cos) = (arc.rotation * TAU / 360.0).sin_cos();

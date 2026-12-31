@@ -240,16 +240,16 @@ fn radial_pixels(stops: &Stops, size: u32, kind: &GradientKind) -> Vec<u8> {
 }
 
 /// A circle that moves and grows.
-pub(super) struct Circles {
-    pub start: Vertex,
-    pub offset: Vertex,
-    pub radius: f64,
-    pub growth: f64,
+struct Circles {
+    start: Vertex,
+    offset: Vertex,
+    radius: f64,
+    growth: f64,
 }
 
 impl Circles {
     /// The last time at which the circle goes through a point.
-    pub fn position(&self, point: Vertex) -> Option<f64> {
+    fn position(&self, point: Vertex) -> Option<f64> {
         let [x, y] = [point[0] - self.start[0], point[1] - self.start[1]];
         let [dx, dy] = self.offset;
         // The solutions of |point - time * offset| = radius + time * growth

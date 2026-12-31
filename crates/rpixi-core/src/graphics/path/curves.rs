@@ -49,7 +49,7 @@ fn is_near(a: Vertex, b: Vertex, tolerance: f64) -> bool {
 }
 
 /// Adds the points of a cubic curve without its first one.
-pub(crate) fn bezier(points: &mut Vec<Vertex>, curve: [Vertex; 4], smoothness: Option<f32>) {
+pub(super) fn bezier(points: &mut Vec<Vertex>, curve: [Vertex; 4], smoothness: Option<f32>) {
     divide_bezier(points, curve, tolerance(smoothness), 0);
     points.push(curve[3]);
 }

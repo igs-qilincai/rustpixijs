@@ -105,18 +105,6 @@ fn speed() {
                 black_box(context.contains_point(Point::new(x, y)));
             }
         });
-        measure(
-            "tiger.svg as an image, elements to instructions",
-            100,
-            |_| {
-                black_box(document.draw_image(900.0, 900.0));
-            },
-        );
-        let context = document.draw_image(900.0, 900.0);
-        measure("tiger.svg as an image, triangles", 100, |_| {
-            context.outdate();
-            build(&context);
-        });
     }
 
     measure("1000 shapes, new context", 200, |frame| {
