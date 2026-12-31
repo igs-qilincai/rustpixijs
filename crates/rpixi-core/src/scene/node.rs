@@ -7,8 +7,8 @@ use super::layer::Layered;
 use super::lifecycle::Listeners;
 use crate::bounds::Bounds;
 use crate::interface::{
-    BlendMode, Effects, EventMode, HitArea, NodeId, NodeKind, NodeSlot, OnRender, Placement, TextureId,
-    ViewInputs,
+    BlendMode, Effects, EventMode, HitArea, NodeId, NodeKind, NodeSlot, OnRender, Placement,
+    TextureId, ViewInputs,
 };
 use crate::math::{Matrix, Point};
 use crate::shapes::Rectangle;
@@ -69,6 +69,13 @@ bitflags! {
         const CALLED = 1 << 30;
         /// The bounds of its sections or its render group have to be measured again.
         const REMEASURE = 1 << 31;
+
+        /// Everything that is only known together with the nodes around it.
+        const STATE = Self::ENTERED.bits()
+            | Self::DIRTY.bits()
+            | Self::SHOWN.bits()
+            | Self::MOVED.bits()
+            | Self::QUEUED.bits();
     }
 }
 

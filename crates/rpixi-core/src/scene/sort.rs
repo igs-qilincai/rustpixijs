@@ -9,10 +9,7 @@ const SHORT_RUN: usize = 16;
 
 /// Stable, and fast for lists that are almost in order. In contrast to the standard library, it does not panic if the
 /// answers of `compare` contradict each other.
-pub(super) fn merge_sort<T: Copy>(
-    list: &mut [T],
-    mut compare: impl FnMut(&T, &T) -> Ordering,
-) {
+pub(super) fn merge_sort<T: Copy>(list: &mut [T], mut compare: impl FnMut(&T, &T) -> Ordering) {
     let mut ends = Vec::new();
     let mut start = 0;
     while start < list.len() {
@@ -121,12 +118,16 @@ impl Scene {
     }
 
     pub fn sortable_children(&self, node: NodeId) -> bool {
-        self.nodes.get(node).is_some_and(|node| node.has(Flags::SORTABLE))
+        self.nodes
+            .get(node)
+            .is_some_and(|node| node.has(Flags::SORTABLE))
     }
 
     /// Whether [`Scene::sort_children`] has something to do.
     pub fn sort_dirty(&self, node: NodeId) -> bool {
-        self.nodes.get(node).is_some_and(|node| node.has(Flags::SORT_DIRTY))
+        self.nodes
+            .get(node)
+            .is_some_and(|node| node.has(Flags::SORT_DIRTY))
     }
 
     /// Sorts the children by their z index now, if they or their z index changed. Those with the same one keep their
@@ -223,7 +224,10 @@ impl Scene {
     }
 
     pub(super) fn sort_by_z_index(&self, list: &mut [NodeId]) {
-        let mut keys: Vec<_> = list.iter().map(|node| (self.z_index(*node), *node)).collect();
+        let mut keys: Vec<_> = list
+            .iter()
+            .map(|node| (self.z_index(*node), *node))
+            .collect();
         merge_sort(&mut keys, |(a, _), (b, _)| {
             a.partial_cmp(b).unwrap_or(Ordering::Equal)
         });

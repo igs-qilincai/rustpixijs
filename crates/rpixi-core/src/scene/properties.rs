@@ -100,7 +100,9 @@ impl Scene {
 
     /// From the coordinates of a node to those of its parent, without what the view of the parent adds.
     pub fn transform(&self, node: NodeId) -> Matrix {
-        self.nodes.get(node).map_or(Matrix::IDENTITY, |node| node.local)
+        self.nodes
+            .get(node)
+            .map_or(Matrix::IDENTITY, |node| node.local)
     }
 
     fn moved(&mut self, node: NodeId) {
@@ -140,7 +142,9 @@ impl Scene {
     }
 
     fn part<T>(&self, node: NodeId, get: impl FnOnce(&Parts) -> T, default: T) -> T {
-        self.nodes.get(node).map_or(default, |node| get(&node.parts()))
+        self.nodes
+            .get(node)
+            .map_or(default, |node| get(&node.parts()))
     }
 
     pub fn set_position(
@@ -319,7 +323,11 @@ impl Scene {
 /// The scale that makes something as large as wanted, with the sign of the present one.
 fn scale_for(wanted: f32, size: f32, scale: f32) -> f32 {
     let sign = if scale == 0.0 { 1.0 } else { scale.signum() };
-    if size == 0.0 { sign } else { wanted / size * sign }
+    if size == 0.0 {
+        sign
+    } else {
+        wanted / size * sign
+    }
 }
 
 /// Appearance.
@@ -348,7 +356,9 @@ impl Scene {
     }
 
     pub fn tint(&self, node: NodeId) -> [u8; 3] {
-        self.nodes.get(node).map_or([255; 3], |node| node.paint.tint)
+        self.nodes
+            .get(node)
+            .map_or([255; 3], |node| node.paint.tint)
     }
 
     pub fn set_blend(&mut self, node: NodeId, blend: BlendMode) -> Result<(), SceneError> {
@@ -549,7 +559,11 @@ impl Scene {
             return;
         };
         entry.flags.remove(Flags::MASKED);
-        let Some(mask) = entry.extras.as_mut().and_then(|extras| extras.effects.mask.take()) else {
+        let Some(mask) = entry
+            .extras
+            .as_mut()
+            .and_then(|extras| extras.effects.mask.take())
+        else {
             return;
         };
         update_effect_flags(entry);

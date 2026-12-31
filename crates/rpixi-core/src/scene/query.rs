@@ -2,8 +2,8 @@
 // toLocalGlobalMixin.ts and getGlobalMixin.ts (MIT, see THIRD_PARTY_NOTICES.md).
 
 use super::Scene;
-use super::node::{Flags, Paint, State};
-use crate::interface::{NodeId, NodeKind, SceneError};
+use super::node::{Flags, Node, Paint, State};
+use crate::interface::{EventMode, HitArea, NodeId, NodeKind, SceneError, View};
 use crate::math::{Matrix, Point};
 
 /// Coordinates. Views that place their children are prepared before if they changed.
@@ -11,9 +11,9 @@ impl Scene {
     /// From the coordinates of a node to those around its topmost parent, including the transform of that one.
     pub fn global_transform(&mut self, node: NodeId) -> Result<Matrix, SceneError> {
         self.node(node)?;
+        self.collect_changes();
         if self.nests_views {
             let mut report = std::mem::take(&mut self.pending);
-            self.collect_changes();
             self.prepare_parents(node, None, &mut report);
             self.pending = report;
         }
@@ -113,7 +113,10 @@ impl Scene {
     /// As in PixiJS, sprites and graphics without a label of their own are called like their type.
     pub fn label(&self, node: NodeId) -> Option<&str> {
         let node = self.nodes.get(node)?;
-        let label = node.extras.as_ref().and_then(|extras| extras.label.as_deref());
+        let label = node
+            .extras
+            .as_ref()
+            .and_then(|extras| extras.label.as_deref());
         label.or(match node.kind {
             NodeKind::Sprite(_) => Some("Sprite"),
             NodeKind::Graphics(_) => Some("Graphics"),
@@ -166,12 +169,7 @@ impl Scene {
     }
 
     /// Goes on as long as `visit` returns true. All children come first, then what is below each of them.
-    fn visit_labels(
-        &self,
-        node: NodeId,
-        deep: bool,
-        mut visit: impl FnMut(NodeId, &str) -> bool,
-    ) {
+    fn visit_labels(&self, node: NodeId, deep: bool, mut visit: impl FnMut(NodeId, &str) -> bool) {
         let mut stack = vec![node];
         while let Some(id) = stack.pop() {
             let children = self.children(id);
@@ -183,8 +181,11 @@ impl Scene {
                 }
             }
             if deep {
-                let has_children =
-                    |id: &&NodeId| self.nodes.get(**id).is_some_and(|node| !node.children.is_empty());
+                let has_children = |id: &&NodeId| {
+                    self.nodes
+                        .get(**id)
+                        .is_some_and(|node| !node.children.is_empty())
+                };
                 stack.extend(children.iter().rev().filter(has_children));
             }
         }
@@ -192,6 +193,96 @@ impl Scene {
 
     /// Whether the node was part of the last frame: it and everything around it up to the root was shown.
     pub fn is_shown(&self, node: NodeId) -> bool {
-        self.nodes.get(node).is_some_and(|node| !node.has(Flags::NEW)) && self.is_drawn(node)
+        self.nodes
+            .get(node)
+            .is_some_and(|node| !node.has(Flags::NEW))
+            && self.is_drawn(node)
+    }
+}
+
+/// A node as hit tests see it.
+#[derive(Clone, Copy)]
+pub(crate) struct Candidate<'a>(&'a Node);
+
+impl<'a> Candidate<'a> {
+    pub fn event_mode(&self) -> EventMode {
+        let extras = self.0.extras.as_ref();
+        extras.map_or_else(EventMode::default, |extras| extras.event_mode)
+    }
+
+    pub fn interactive_children(&self) -> bool {
+        let extras = self.0.extras.as_ref();
+        extras.is_none_or(|extras| !extras.ignores_children)
+    }
+
+    /// Whether the node or something below it can be hit. `mode` is what it inherits, or its own one.
+    pub fn can_be_hit(&self, mode: EventMode) -> bool {
+        const SHOWN: Flags = Flags::VISIBLE.union(Flags::RENDERABLE);
+        const HIDDEN: Flags = Flags::PLACED_HIDDEN.union(Flags::IS_MASK);
+        if !self.0.has(SHOWN) || self.0.flags.intersects(HIDDEN) {
+            return false;
+        }
+        let has_children = self.interactive_children() && !self.0.children.is_empty();
+        match self.event_mode() {
+            EventMode::None => false,
+            EventMode::Passive if !self.interactive_children() => false,
+            _ => has_children || mode.is_interactive(),
+        }
+    }
+
+    pub const fn needs_prepare(&self) -> bool {
+        self.0.has(Flags::VIEW) && (!self.0.has(Flags::PREPARED) || self.0.has(Flags::READER))
+    }
+
+    /// From its coordinates to those of its parent.
+    pub fn transform(&self) -> Matrix {
+        self.0.placed_transform()
+    }
+
+    pub fn hit_area(&self) -> Option<&'a HitArea> {
+        self.0.extras.as_ref()?.hit_area.as_ref()
+    }
+
+    pub fn view(&self) -> Option<&'a dyn View> {
+        self.0.kind.view()
+    }
+}
+
+/// For hit tests.
+impl Scene {
+    pub(crate) fn candidate(&self, node: NodeId) -> Option<Candidate<'_>> {
+        self.nodes.get(node).map(Candidate)
+    }
+
+    /// Takes note of everything that changed outside of the scene.
+    pub(crate) fn start_query(&mut self) {
+        self.collect_changes();
+    }
+
+    /// Runs the view of a node if it changed. Those above it must have run already.
+    pub(crate) fn prepare_in_query(&mut self, node: NodeId, top: Option<NodeId>) {
+        if !self.needs_prepare(node, top) {
+            return;
+        }
+        let mut report = std::mem::take(&mut self.pending);
+        self.prepare_view(node, top, &mut report);
+        self.pending = report;
+        // Its instructions are not up to date any more.
+        self.queue_view(node);
+        self.work = true;
+    }
+
+    /// Where the mask of a node is in the coordinates around the root.
+    pub(crate) fn mask_transform(&self, user: NodeId, mask: NodeId, root: NodeId) -> Matrix {
+        if self.parent(mask).is_some() {
+            return self.chain_transform(mask, Some(root));
+        }
+        // Without a parent, it is in the coordinates of the render group that contains its user.
+        let above = |node: &NodeId| self.parent(*node).filter(|_| *node != root);
+        let mut around = std::iter::successors(Some(user), above);
+        let owner = around.find(|node| self.render_group(*node).is_some());
+        let mut transform = self.chain_transform(owner.unwrap_or(root), Some(root));
+        transform.append(&self.transform(mask));
+        transform
     }
 }

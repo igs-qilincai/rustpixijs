@@ -26,7 +26,8 @@ impl Users {
 
     fn keep(&mut self, is_user: impl Fn(NodeId) -> bool) {
         let mut seen = HashSet::new();
-        self.nodes.retain(|node| is_user(*node) && seen.insert(*node));
+        self.nodes
+            .retain(|node| is_user(*node) && seen.insert(*node));
         self.count = self.nodes.len();
     }
 }

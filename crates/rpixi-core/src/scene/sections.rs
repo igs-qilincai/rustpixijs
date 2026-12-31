@@ -4,8 +4,11 @@ use super::Scene;
 use super::bounds::{Frame, Measure};
 use super::emit::{Step, apply};
 use super::node::{Flags, State};
+use super::space::Space;
 use crate::bounds::Bounds;
-use crate::interface::{Filter, InstructionSet, MaskMethod, NodeId, NodeSlot, SectionIndex, SectionKind};
+use crate::interface::{
+    Filter, InstructionSet, MaskMethod, NodeId, NodeSlot, SectionIndex, SectionKind,
+};
 use crate::math::Matrix;
 
 /// A section whose bounds are kept up to date.
@@ -32,7 +35,10 @@ impl Scene {
     /// Lists the sections of new instructions.
     pub(super) fn find_sections(&self, space: u32, set: &InstructionSet) -> Vec<MeasuredSection> {
         let mut found = Vec::new();
-        let copies = self.spaces.get(space).map_or(&[][..], |space| &space.copies);
+        let copies = self
+            .spaces
+            .get(space)
+            .map_or(&[][..], |space| &space.copies);
         for (index, section) in set.sections_with_index() {
             let kind = match &section.kind {
                 SectionKind::Mask {
@@ -68,7 +74,8 @@ impl Scene {
     pub(super) fn update_sections(&mut self, root: NodeId) {
         for position in 0..self.below_root.len() {
             let index = self.below_root[position];
-            let Some(space) = self.spaces.get_mut(index).filter(|space| space.active) else {
+            let is_wanted = |space: &&mut Space| space.active && !space.inlined;
+            let Some(space) = self.spaces.get_mut(index).filter(is_wanted) else {
                 continue;
             };
             let missed = space.last_run + 1 != self.run;
@@ -138,12 +145,17 @@ impl Scene {
         let Some(node) = self.nodes.get(section.owner) else {
             return;
         };
-        let states = self.groups.get(group_id).map(|group| group.instructions.nodes());
+        let states = self
+            .groups
+            .get(group_id)
+            .map(|group| group.instructions.nodes());
         let Some(state) = states.and_then(|states| states.get(section.slot.index())) else {
             return;
         };
         let transform = state.transform;
-        let mask = self.mask(section.owner).filter(|_| section.kind == Kind::Mask);
+        let mask = self
+            .mask(section.owner)
+            .filter(|_| section.kind == Kind::Mask);
         let mask_transform =
             mask.and_then(|mask| self.mask_transform_in(index, section, mask.node));
         let measured_at = Some((transform, mask_transform));

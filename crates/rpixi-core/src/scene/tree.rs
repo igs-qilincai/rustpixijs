@@ -96,11 +96,44 @@ impl Scene {
             }
         }
         let index = self.link(parent, child, index);
+        if old_parent.is_some() {
+            self.follow_parent(parent, child);
+        }
         if self.has_listeners() {
             self.notify(parent, &NodeEvent::ChildAdded { child, index });
             self.notify(child, &NodeEvent::Added { parent });
         }
         Ok(())
+    }
+
+    /// Nodes that have a state are below others that have one. A node came from somewhere else, so this may not be the
+    /// case any more.
+    fn follow_parent(&mut self, parent: NodeId, child: NodeId) {
+        let is_entered = |node: &NodeId| {
+            self.nodes
+                .get(*node)
+                .is_some_and(|node| node.has(Flags::ENTERED))
+        };
+        if is_entered(&parent) || !is_entered(&child) {
+            return;
+        }
+        let mut around = std::iter::successors(Some(parent), |node| self.parent(*node));
+        if !around.any(|node| is_entered(&node)) {
+            self.leave(child);
+            return;
+        }
+        // The parent is new in the scene. Views do not have to know that.
+        let mut stack = vec![child];
+        while let Some(id) = stack.pop() {
+            // Render groups have their states for themselves.
+            if let Some(node) = self.nodes.get_mut(id)
+                && !node.has(Flags::OWNER)
+            {
+                node.flags.remove(Flags::STATE);
+                node.flags.insert(Flags::NEW);
+                stack.extend(node.children.entries());
+            }
+        }
     }
 
     fn check_child(&mut self, parent: NodeId, child: NodeId) -> Result<(), SceneError> {
@@ -340,12 +373,7 @@ impl Scene {
         Ok(self.reparent(parent, child, index)?)
     }
 
-    fn reparent(
-        &mut self,
-        parent: NodeId,
-        child: NodeId,
-        index: usize,
-    ) -> Result<(), SceneError> {
+    fn reparent(&mut self, parent: NodeId, child: NodeId, index: usize) -> Result<(), SceneError> {
         if self.node(child)?.parent == Some(parent) {
             return self.insert_child(parent, child, index);
         }
@@ -429,9 +457,7 @@ impl Scene {
 
     /// Removes a node that has left the scene already.
     fn delete(&mut self, id: NodeId) -> Option<Node> {
-        const LISTED: Flags = Flags::LAYERED
-            .union(Flags::READER)
-            .union(Flags::CALLED);
+        const LISTED: Flags = Flags::LAYERED.union(Flags::READER).union(Flags::CALLED);
         let flags = self.nodes.get(id)?.flags;
         if flags.contains(Flags::MASKED) {
             self.release_mask(id);
@@ -510,15 +536,11 @@ impl Scene {
 
     /// Tells the views of a node and everything below it that they left the scene, parents first.
     pub(super) fn leave(&mut self, node: NodeId) {
-        const FORGOTTEN: Flags = Flags::ENTERED
-            .union(Flags::DIRTY)
-            .union(Flags::SHOWN)
-            .union(Flags::MOVED)
+        const FORGOTTEN: Flags = Flags::STATE
             .union(Flags::PREPARED)
             .union(Flags::VALIDATED)
             .union(Flags::WRITTEN)
             .union(Flags::IN_USE)
-            .union(Flags::QUEUED)
             .union(Flags::READER);
         let mut masks = HashSet::new();
         let mut stack = std::mem::take(&mut self.stack);
@@ -547,19 +569,14 @@ impl Scene {
                 let inputs = std::mem::take(&mut node.inputs);
                 self.dependencies.release(&inputs);
             }
-            let (is_owner, is_masked, space) = (
-                node.has(Flags::OWNER),
-                node.has(Flags::MASKED),
-                node.space,
-            );
+            let (is_owner, is_masked, space) =
+                (node.has(Flags::OWNER), node.has(Flags::MASKED), node.space);
             if is_owner && let Some(space) = self.spaces.get_mut(space) {
                 space.fresh = true;
                 space.outdated = true;
             }
-            if was_in_use {
-                // Whoever asks for them again has to run the view.
-                self.bounds_changed(Some(id));
-            }
+            // Whoever asks for them again has to run the views.
+            self.bounds_changed(Some(id));
             if is_masked
                 && let Some(mask) = self.mask(id)
                 && self.is_abandoned(mask.node)
@@ -575,11 +592,14 @@ impl Scene {
 
     /// Whether a node is a mask without a parent and none of its users is in the scene.
     fn is_abandoned(&self, mask: NodeId) -> bool {
-        let is_entered =
-            |node: &NodeId| self.nodes.get(*node).is_some_and(|node| node.has(Flags::ENTERED));
-        self.nodes.get(mask).is_some_and(|node| {
-            node.parent.is_none() && !node.masked().iter().any(is_entered)
-        })
+        let is_entered = |node: &NodeId| {
+            self.nodes
+                .get(*node)
+                .is_some_and(|node| node.has(Flags::ENTERED))
+        };
+        self.nodes
+            .get(mask)
+            .is_some_and(|node| node.parent.is_none() && !node.masked().iter().any(is_entered))
     }
 
     /// Whether `whole` cannot be drawn without `part`, which is somewhere below it, in one of the masks or in
@@ -613,11 +633,7 @@ impl Scene {
     }
 
     /// Makes sure that `lower` can become a part of `upper`.
-    pub(super) fn reserve_depth(
-        &mut self,
-        upper: NodeId,
-        lower: NodeId,
-    ) -> Result<(), SceneError> {
+    pub(super) fn reserve_depth(&mut self, upper: NodeId, lower: NodeId) -> Result<(), SceneError> {
         let height = |scene: &Self| scene.nodes.get(lower).map_or(0, |node| node.height);
         if self.raise(upper, height(self) + 1) {
             return Ok(());
@@ -639,8 +655,7 @@ impl Scene {
             let mut waiting = Vec::new();
             let mut next = Some((node, height));
             while let Some((id, height)) = next.take().or_else(|| waiting.pop()) {
-                let Some(node) = self.nodes.get_mut(id).filter(|node| node.height < height)
-                else {
+                let Some(node) = self.nodes.get_mut(id).filter(|node| node.height < height) else {
                     continue;
                 };
                 if height > MAX_DEPTH {

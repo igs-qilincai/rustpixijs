@@ -111,7 +111,11 @@ impl Scene {
     }
 
     pub(super) fn notify(&mut self, node: NodeId, event: &NodeEvent) {
-        let Some(entry) = self.nodes.get(node).filter(|node| node.has(Flags::LISTENERS)) else {
+        let Some(entry) = self
+            .nodes
+            .get(node)
+            .filter(|node| node.has(Flags::LISTENERS))
+        else {
             return;
         };
         let Some(extras) = &entry.extras else {
@@ -123,7 +127,9 @@ impl Scene {
             .map(|listener| listener.id)
             .collect();
         for id in waiting {
-            let handler = self.listener(node, id).and_then(|entry| entry.handler.take());
+            let handler = self
+                .listener(node, id)
+                .and_then(|entry| entry.handler.take());
             let Some(mut handler) = handler else {
                 continue;
             };

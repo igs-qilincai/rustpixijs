@@ -169,12 +169,20 @@ impl<'a> Measure<'a> {
         Some(bounds)
     }
 
+    /// The nodes between a mask and the measured node move the mask, but they may not count themselves.
+    fn watch_parents(&mut self, mask: NodeId, root: NodeId) {
+        let scene = self.scene;
+        let parents = std::iter::successors(scene.parent(mask), |node| scene.parent(*node));
+        self.seen.extend(parents.take_while(|node| *node != root));
+    }
+
     fn mask_transform(&mut self, id: NodeId, node: &Node, around: Option<NodeId>) -> Matrix {
         let scene = self.scene;
         match self.frame {
             Frame::Local(root) => {
                 let (transform, is_inside) = scene.transform_within(id, root);
                 self.is_volatile |= !is_inside;
+                self.watch_parents(id, root);
                 transform
             }
             Frame::Global => scene.chain_transform(id, None),
@@ -186,6 +194,7 @@ impl<'a> Measure<'a> {
                 let (inner, is_inside) = scene.transform_within(id, root);
                 let mut result = transform;
                 if is_inside {
+                    self.watch_parents(id, root);
                     result.append(&inner);
                     return result;
                 }
@@ -383,7 +392,8 @@ impl Scene {
     /// Whether the view of a node contains a point in local coordinates. Views that changed are prepared
     /// before, as for [`Scene::local_bounds`].
     pub fn view_contains(&mut self, node: NodeId, point: Point) -> Result<bool, SceneError> {
-        self.prepare_query(node)?;
+        self.global_transform(node)?;
+        self.prepare_in_query(node, None);
         let view = self.node(node)?.kind.view();
         Ok(view.is_some_and(|view| view.contains_point(point)))
     }
@@ -399,7 +409,8 @@ impl Scene {
         Ok(())
     }
 
-    /// Prepares the views of a node and everything below it, including the masks there.
+    /// Prepares the views that the bounds of a node depend on: those of itself, of everything visible below it, and
+    /// of the masks there.
     fn prepare_below(&mut self, node: NodeId, report: &mut crate::interface::FrameReport) {
         let mut seen_masks = std::collections::HashSet::new();
         let mut stack = std::mem::take(&mut self.stack);
@@ -411,7 +422,7 @@ impl Scene {
             let Some(node) = self.nodes.get(id) else {
                 continue;
             };
-            // Everything below it was measured, so nothing there has changed.
+            // Everything that counts was measured, so nothing there has changed.
             if node.has(Flags::MEASURED | Flags::HAS_BOUNDS) && self.readers.is_empty() {
                 continue;
             }
@@ -424,10 +435,18 @@ impl Scene {
             let Some(node) = self.nodes.get(id) else {
                 continue;
             };
-            stack.extend(node.children.entries());
-            if node.has(Flags::MASKED) {
-                let mask = self.mask(id).map(|mask| mask.node);
-                stack.extend(mask.filter(|mask| seen_masks.insert(*mask)));
+            let children = node.children.entries().iter();
+            stack.extend(children.filter(|child| {
+                let child = self.nodes.get(**child);
+                child.is_some_and(|child| child.is_visible() && !child.has(Flags::IS_MASK))
+            }));
+            if node.has(Flags::MASKED)
+                && let Some(mask) = self.mask(id).map(|mask| mask.node)
+                && seen_masks.insert(mask)
+            {
+                // It can be anywhere.
+                self.prepare_parents(mask, None, report);
+                stack.push(mask);
             }
         }
         stack.truncate(start);
@@ -452,14 +471,15 @@ impl Scene {
         let mut next = node;
         while let Some(id) = next.or_else(|| waiting.pop()) {
             next = None;
-            let Some(node) = self.nodes.get_mut(id).filter(|node| node.has(Flags::MEASURED))
+            let Some(node) = self
+                .nodes
+                .get_mut(id)
+                .filter(|node| node.has(Flags::MEASURED))
             else {
                 continue;
             };
             node.flags.remove(Flags::MEASURED | Flags::HAS_BOUNDS);
-            if node.flags.intersects(Flags::EFFECTS | Flags::OWNER)
-                && !node.has(Flags::REMEASURE)
-            {
+            if node.flags.intersects(Flags::EFFECTS | Flags::OWNER) && !node.has(Flags::REMEASURE) {
                 node.flags.insert(Flags::REMEASURE);
                 self.remeasured.push(id);
             }

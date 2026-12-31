@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use super::Scene;
 use super::emit::{Emitter, Place, apply};
 use super::node::{Callback, Flags, Inputs, ManyInputs, State, Values};
+use super::space::Space;
 use crate::interface::{
     Counters, FrameError, FrameErrorKind, FrameInput, FrameReport, InstructionSet, NodeId,
     NodeKind, OnRenderContext, Placement, Preload, PrepareContext, RenderFrame, RenderGroup,
@@ -92,14 +93,17 @@ impl Scene {
         self.update_views(&views, report);
         for position in 0..self.below_root.len() {
             let index = self.below_root[position];
-            if self.is_active(index) && self.spaces.get(index).is_some_and(|space| space.outdated) {
+            // Nobody refers to the instructions of those that are inlined.
+            let is_wanted = |space: &Space| space.active && space.outdated && !space.inlined;
+            if self.spaces.get(index).is_some_and(is_wanted) {
                 self.emit_space(index, report);
             }
         }
         self.update_sections(root);
         for position in 0..self.below_root.len() {
             let index = self.below_root[position];
-            if let Some(space) = self.spaces.get_mut(index).filter(|space| space.active) {
+            let is_current = |space: &&mut Space| space.active && !space.inlined;
+            if let Some(space) = self.spaces.get_mut(index).filter(is_current) {
                 space.last_run = self.run;
             }
         }
@@ -278,15 +282,14 @@ impl Scene {
                 self.view_changed(node);
             }
         }
-        if self.dependencies.have_changes(&self.resources, &self.textures) {
+        if self
+            .dependencies
+            .have_changes(&self.resources, &self.textures)
+        {
             let mut found = std::mem::take(&mut self.stack);
             let start = found.len();
-            self.dependencies.collect(
-                &mut self.nodes,
-                &self.resources,
-                &self.textures,
-                &mut found,
-            );
+            self.dependencies
+                .collect(&mut self.nodes, &self.resources, &self.textures, &mut found);
             for &id in &found[start..] {
                 self.queue_view(id);
                 self.bounds_changed(Some(id));
@@ -367,7 +370,7 @@ impl Scene {
             || read.world_transform && self.chain_transform(id, top) != with.world_transform
     }
 
-    fn needs_prepare(&self, id: NodeId, top: Option<NodeId>) -> bool {
+    pub(super) fn needs_prepare(&self, id: NodeId, top: Option<NodeId>) -> bool {
         self.nodes.get(id).is_some_and(|node| {
             node.has(Flags::VIEW)
                 && (!node.has(Flags::PREPARED)
@@ -389,9 +392,10 @@ impl Scene {
     }
 
     fn prepare_shown(&mut self, id: NodeId, root: NodeId, report: &mut FrameReport) {
-        let is_shown = self.nodes.get(id).is_some_and(|node| {
-            node.has(Flags::SHOWN) && self.is_active(node.space)
-        });
+        let is_shown = self
+            .nodes
+            .get(id)
+            .is_some_and(|node| node.has(Flags::SHOWN) && self.is_active(node.space));
         if is_shown && self.prepare_view(id, Some(root), report) {
             self.settle_all(root);
         }
@@ -428,8 +432,7 @@ impl Scene {
             return;
         }
         let parent = |node: NodeId| self.parent(node).filter(|_| Some(node) != top);
-        let parents: Vec<_> =
-            std::iter::successors(parent(node), |node| parent(*node)).collect();
+        let parents: Vec<_> = std::iter::successors(parent(node), |node| parent(*node)).collect();
         for &parent in parents.iter().rev() {
             self.prepare_view(parent, top, report);
         }
@@ -449,8 +452,7 @@ impl Scene {
         let Some(node) = self.nodes.get_mut(id) else {
             return false;
         };
-        node.flags
-            .insert(Flags::PREPARED | Flags::IN_USE);
+        node.flags.insert(Flags::PREPARED | Flags::IN_USE);
         node.flags.remove(Flags::VALIDATED);
 
         let mut read = std::mem::take(&mut self.read);
@@ -478,10 +480,11 @@ impl Scene {
             node.children.close_gaps();
             let nodes = &self.nodes;
             let world_transform = || Self::chain_of(nodes, id, top);
-            let children = nodes.get(id).map_or(&[][..], |node| node.children.as_slice());
+            let children = nodes
+                .get(id)
+                .map_or(&[][..], |node| node.children.as_slice());
             let is_child = |child| nodes.get(child).is_some_and(|node| node.parent == Some(id));
-            let mut ctx =
-                PrepareContext::new(id, services, &world_transform, children, &is_child);
+            let mut ctx = PrepareContext::new(id, services, &world_transform, children, &is_child);
             if let Some(view) = kind.view_mut() {
                 view.prepare(&mut ctx);
             }
@@ -821,7 +824,10 @@ impl Scene {
         let Some(set) = group.map(|group| &mut group.instructions) else {
             return;
         };
-        let is_there = set.nodes().get(slot.index()).is_some_and(|state| state.node == id);
+        let is_there = set
+            .nodes()
+            .get(slot.index())
+            .is_some_and(|state| state.node == id);
         let Some(view) = self.nodes.get(id).and_then(|node| node.kind.view()) else {
             return;
         };

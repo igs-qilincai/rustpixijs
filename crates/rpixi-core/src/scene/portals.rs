@@ -14,7 +14,10 @@ enum Drawn {
     Nowhere,
     /// In the target of the space `surface`. Below a mask without a parent, `around` is the space whose
     /// coordinates that mask is in.
-    Once { surface: u32, around: Option<u32> },
+    Once {
+        surface: u32,
+        around: Option<u32>,
+    },
     /// In different places, so its content has to be written into each of them.
     Often,
 }
@@ -52,7 +55,10 @@ impl Scene {
             let id = self.layered_nodes[position];
             let shown = self.is_drawn(id);
             if let Some(node) = self.nodes.get_mut(id)
-                && let Some(layered) = node.extras.as_mut().and_then(|extras| extras.layer.as_mut())
+                && let Some(layered) = node
+                    .extras
+                    .as_mut()
+                    .and_then(|extras| extras.layer.as_mut())
                 && std::mem::replace(&mut layered.shown, shown) != shown
             {
                 let layer = layered.layer;
@@ -67,6 +73,14 @@ impl Scene {
             return;
         }
         self.has_inlined = false;
+        // The root has its own instructions, however it was drawn in frames with other roots.
+        if let Some(&index) = self.below_root.first()
+            && let Some(space) = self.spaces.get_mut(index)
+            && std::mem::take(&mut space.inlined)
+        {
+            let owner = space.owner;
+            self.appearance_changed(owner);
+        }
         let mut known = HashMap::new();
         for position in 1..self.below_root.len() {
             let index = self.below_root[position];
@@ -90,6 +104,7 @@ impl Scene {
                     space.to_surface = transform;
                     (space.paint.tint, space.paint.alpha) = (paint.tint, paint.alpha);
                 }
+                space.outdated |= inlined;
                 if std::mem::replace(&mut space.inlined, inlined) != inlined {
                     self.appearance_changed(owner);
                 }
@@ -285,7 +300,9 @@ impl Scene {
                 if top == self.chain(relation.from).1 {
                     let between = product(&self.inverse_chain(relation.from), &transform);
                     value.transform.append(&between);
-                    value.paint = value.paint.with(&self.paint_between(relation.from, relation.to));
+                    value.paint = value
+                        .paint
+                        .with(&self.paint_between(relation.from, relation.to));
                 } else if top == self.chain(start).1 {
                     value.transform = product(&self.inverse_chain(start), &transform);
                     value.paint = self.paint_between(start, relation.to);
@@ -350,7 +367,10 @@ impl Scene {
                 {
                     let state = apply(&relation.value, copied.relation, &node.state);
                     let set = &mut group.instructions;
-                    if set.nodes().get(copied.slot.index()).map(|state| state.blend)
+                    if set
+                        .nodes()
+                        .get(copied.slot.index())
+                        .map(|state| state.blend)
                         != Some(state.paint.blend)
                     {
                         space.outdated = true;
@@ -423,7 +443,12 @@ impl Scene {
         let Some(entry) = self.nodes.get(node) else {
             return;
         };
-        let users: Vec<_> = entry.masked().iter().copied().chain(entry.layer()).collect();
+        let users: Vec<_> = entry
+            .masked()
+            .iter()
+            .copied()
+            .chain(entry.layer())
+            .collect();
         for user in users {
             self.restructure(user);
         }

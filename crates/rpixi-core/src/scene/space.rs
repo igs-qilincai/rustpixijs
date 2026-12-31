@@ -37,7 +37,7 @@ pub(super) struct Space {
     inner: Vec<u32>,
     /// Takes part in the current frame.
     pub active: bool,
-    /// The last run in which it was active.
+    /// The last run in which its instructions were brought up to date.
     pub last_run: u64,
     /// The state of the owner relative to the space around it.
     pub outer: State,
@@ -169,7 +169,8 @@ impl Scene {
         let space = self.spaces.insert(Space::new(owner, group));
         if let Some(node) = self.nodes.get_mut(owner) {
             node.flags.insert(Flags::OWNER);
-            node.flags.remove(Flags::DIRTY | Flags::MOVED | Flags::QUEUED);
+            node.flags
+                .remove(Flags::DIRTY | Flags::MOVED | Flags::QUEUED);
             node.space = space;
             node.depth = 0;
             node.state = State::default();
@@ -213,8 +214,11 @@ impl Scene {
             return;
         };
         let space = entry.space;
-        let is_loose =
-            entry.has(Flags::OWNER) && self.spaces.get(space).is_some_and(|space| space.group.is_none());
+        let is_loose = entry.has(Flags::OWNER)
+            && self
+                .spaces
+                .get(space)
+                .is_some_and(|space| space.group.is_none());
         if is_loose {
             entry.flags.remove(Flags::OWNER);
             entry.flags.insert(Flags::NEW);
@@ -451,8 +455,8 @@ impl Scene {
         let force = force || node.has(Flags::NEW);
         node.flags.remove(Flags::DIRTY | Flags::NEW);
         node.flags.insert(Flags::ENTERED);
-        let is_elsewhere = node.space != around.space
-            && node.flags.intersects(Flags::IS_MASK | Flags::LAYERED);
+        let is_elsewhere =
+            node.space != around.space && node.flags.intersects(Flags::IS_MASK | Flags::LAYERED);
         node.change_space(around.space);
         node.depth = around.depth;
         if is_elsewhere {
@@ -658,15 +662,25 @@ impl Scene {
     pub(super) fn is_drawn(&self, node: NodeId) -> bool {
         let mut next = self.nodes.get(node);
         while let Some(node) = next {
-            if node.has(Flags::OWNER) && self.spaces.get(node.space).is_some_and(|s| s.group.is_some())
+            if node.has(Flags::OWNER)
+                && self
+                    .spaces
+                    .get(node.space)
+                    .is_some_and(|s| s.group.is_some())
             {
-                return self.spaces.get(node.space).is_some_and(|space| space.active);
+                return self
+                    .spaces
+                    .get(node.space)
+                    .is_some_and(|space| space.active);
             }
             if !node.has(Flags::ENTERED | Flags::SHOWN) {
                 return false;
             }
             if node.has(Flags::OWNER) {
-                return self.spaces.get(node.space).is_some_and(|space| space.active);
+                return self
+                    .spaces
+                    .get(node.space)
+                    .is_some_and(|space| space.active);
             }
             next = node.parent.and_then(|parent| self.nodes.get(parent));
         }

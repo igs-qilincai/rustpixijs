@@ -348,7 +348,12 @@ impl<'a> Emitter<'a> {
             self.begin(writer, id, node, position);
             return;
         }
-        let Some(space) = self.scene.spaces.get(node.space).filter(|space| space.active) else {
+        let Some(space) = self
+            .scene
+            .spaces
+            .get(node.space)
+            .filter(|space| space.active)
+        else {
             return;
         };
         if !space.inlined {
