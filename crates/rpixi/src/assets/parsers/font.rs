@@ -2,7 +2,6 @@
 
 use std::rc::Rc;
 
-use rpixi_text::TextError;
 use rpixi_text::font::{FaceId, FontDescriptor};
 use rpixi_text::style::FontStyle;
 
@@ -102,7 +101,7 @@ impl LoaderParser for LoadFont {
         let descriptors = descriptors(&family, &asset.data);
         let (ctx, url) = (ctx.clone(), url.to_owned());
         Box::pin(async move {
-            let bytes = bytes.await?.into_vec();
+            let bytes = ctx.decompress_font(bytes.await?).await?.into_vec();
             let loaded = ctx.commit(move |stores| {
                 let Some(fonts) = stores.fonts.as_deref_mut() else {
                     return Err(AssetError::Unsupported(
@@ -117,12 +116,7 @@ impl LoaderParser for LoadFont {
                             for face in faces {
                                 fonts.remove(face);
                             }
-                            return Err(match error {
-                                TextError::CompressedFont(_) => {
-                                    AssetError::Unsupported(error.to_string())
-                                }
-                                _ => AssetError::invalid("font", error),
-                            });
+                            return Err(AssetError::invalid("font", error));
                         }
                     }
                 }

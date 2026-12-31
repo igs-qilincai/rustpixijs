@@ -274,6 +274,9 @@ What follows from Rust, from the desktop or from the scope of rpixi. The tests a
 - **The desktop reads files only.** Web addresses need `NativePlatform::mount`.
 - **The desktop has no AVIF decoder.** Format detection chooses another file, if there is one.
 - **SVG** needs a backend, see `Assets::set_svg_backend`.
+- **WOFF and WOFF2** are decompressed by the crate `wuff` and not by the browser, so they need the feature `woff`.
+  Known limit: a damaged or malicious WOFF2 file is refused, but may take much memory until then. An open change of
+  `wuff` (number 29) names 373 MB for a file of 583 KB.
 - **There are no settings for workers and `crossOrigin`,** and no loader for videos yet.
 
 ## Assets with fewer surprises

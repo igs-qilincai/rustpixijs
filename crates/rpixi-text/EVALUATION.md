@@ -405,11 +405,12 @@ level 1 would take about 1.3 MB. It replaces a generated font that showed code p
 no use left: the real font covers layout, wrapping and drawing, and the atlas can be filled by using several
 sizes.
 
-**WOFF2.** The upstream test fonts `outfit.woff2` and `Crosterian.woff2` are both OFL. Converted to TTF with
-fontTools they load and draw. Decided: no WOFF2 decoder at run time, since it adds a Brotli decoder to every
-download while the web server can compress TTF files itself. The library recognizes WOFF and WOFF2 and returns
-`TextError::CompressedFont`. Upstream scenes that need these fonts can convert them when the reference files
-are fetched.
+**WOFF and WOFF2.** This crate takes TTF and OTF files only. It recognizes the compressed formats and returns
+`TextError::CompressedFont`. The asset loader of `rpixi` decompresses them first with `wuff` 0.2.10, which is
+written in Rust, behind the feature `woff` that is on by default. That adds 110 KB to a gzipped WASM build, half
+of it for the dictionary of Brotli. The upstream fonts `outfit.woff2`, `Crosterian.woff2` and
+`Dotrice-Regular.woff` get the same outlines and advances as with fontTools, on the desktop and in Chrome. The
+Chinese test font takes 3.6 ms in Chrome on an Apple M4 Pro.
 
 ## Proposed interface
 

@@ -1,6 +1,6 @@
 // Ported from PixiJS v8.24.0 src/scene/text-bitmap/__tests__/BitmapFontLoader.test.ts and the font cases of
 // src/assets/__tests__/Assets.test.ts and src/assets/loader/__tests__/Loader.test.ts (MIT, see
-// THIRD_PARTY_NOTICES.md). The fonts are our own, and TrueType ones where PixiJS uses WOFF2.
+// THIRD_PARTY_NOTICES.md). The fonts are our own.
 
 #[cfg(feature = "text")]
 mod files {
@@ -16,6 +16,9 @@ mod files {
 
     use crate::support::{BASE, FONT, World};
 
+    const WOFF: &[u8] = include_bytes!("../fixtures/RpixiTestSans.woff");
+    const WOFF2: &[u8] = include_bytes!("../fixtures/RpixiTestSans.woff2");
+
     /// Whether text in this family uses the first face of the asset.
     fn finds(world: &mut World, style: &TextStyle, font: &FontAsset, index: usize) -> bool {
         let faces = world.fonts.resolve(style).unwrap();
@@ -29,10 +32,20 @@ mod files {
         }
     }
 
+    /// WOFF2 like the font of PixiJS, if this build can read it.
+    async fn ready() -> (World, &'static str) {
+        let world = World::ready().await;
+        if !cfg!(feature = "woff") {
+            return (world, "fonts/test-sans.ttf");
+        }
+        world.site.add("fonts/test-sans.woff2", WOFF2);
+        (world, "fonts/test-sans.woff2")
+    }
+
     #[async_test]
     async fn should_load_a_font() {
-        let mut world = World::ready().await;
-        let font: Rc<FontAsset> = world.load("fonts/test-sans.ttf").await;
+        let (mut world, url) = ready().await;
+        let font: Rc<FontAsset> = world.load(url).await;
         assert_eq!(font.family, "Test Sans");
         assert_eq!(font.faces.len(), 1);
         assert!(finds(&mut world, &in_family("Test Sans"), &font, 0));
@@ -40,12 +53,12 @@ mod files {
 
     #[async_test]
     async fn should_load_a_font_with_custom_attributes() {
-        let mut world = World::ready().await;
+        let (mut world, url) = ready().await;
         let data = AssetData::new()
             .with("family", "Overridden")
             .with("style", "italic")
             .with("weights", vec!["normal", "900"]);
-        let asset = UnresolvedAsset::new("fonts/test-sans.ttf").with_data(data);
+        let asset = UnresolvedAsset::new(url).with_data(data);
         let font: Rc<FontAsset> = world.load(asset).await;
         assert_eq!(font.family, "Overridden");
         assert_eq!(font.faces.len(), 2);
@@ -54,15 +67,18 @@ mod files {
             ..in_family("Overridden")
         };
         assert!(finds(&mut world, &style, &font, 0));
+        // The weights share the work.
+        let count = world.site.take_decompressed();
+        assert_eq!(count, usize::from(cfg!(feature = "woff")));
     }
 
     #[async_test]
     async fn should_unload_a_font() {
-        let mut world = World::ready().await;
+        let (mut world, url) = ready().await;
         for _ in 0..3 {
-            world.load::<Rc<FontAsset>>("fonts/test-sans.ttf").await;
+            world.load::<Rc<FontAsset>>(url).await;
             assert!(!world.fonts.is_empty());
-            world.unload("fonts/test-sans.ttf").await;
+            world.unload(url).await;
             assert!(world.fonts.is_empty());
         }
     }
@@ -106,12 +122,47 @@ mod files {
         assert!(world.fonts.is_empty());
     }
 
+    #[cfg(feature = "woff")]
     #[async_test]
-    async fn compressed_fonts_are_errors_that_say_what_to_do() {
+    async fn the_format_does_not_depend_on_the_name() {
         let mut world = World::ready().await;
-        world.site.add("fonts/web.woff", b"wOFF and so on");
-        world.site.add("fonts/web.woff2", b"wOF2 and so on");
-        for (name, format) in [("web.woff", "WOFF"), ("web.woff2", "WOFF2")] {
+        world.site.add("fonts/a.ttf", WOFF2);
+        world.site.add("fonts/b.woff2", WOFF);
+        world.site.add("fonts/c.woff", FONT);
+        for (name, family) in [("a.ttf", "A"), ("b.woff2", "B"), ("c.woff", "C")] {
+            let font: Rc<FontAsset> = world.load(format!("fonts/{name}")).await;
+            assert!(finds(&mut world, &in_family(family), &font, 0), "{name}");
+        }
+        assert_eq!(world.site.take_decompressed(), 2);
+    }
+
+    #[cfg(feature = "woff")]
+    #[async_test]
+    async fn damaged_compressed_fonts_are_errors() {
+        let mut world = World::ready().await;
+        world.site.add("fonts/a.woff", &WOFF[..WOFF.len() / 2]);
+        world.site.add("fonts/b.woff2", &WOFF2[..WOFF2.len() / 2]);
+        for name in ["a.woff", "b.woff2"] {
+            let result = world
+                .try_load::<Rc<FontAsset>>(format!("fonts/{name}"))
+                .await;
+            assert_eq!(
+                result.unwrap_err().to_string(),
+                format!(
+                    "failed to load {BASE}fonts/{name}: invalid font: the compressed data is damaged"
+                )
+            );
+        }
+        assert!(world.fonts.is_empty());
+    }
+
+    #[cfg(not(feature = "woff"))]
+    #[async_test]
+    async fn compressed_fonts_name_the_feature() {
+        let mut world = World::ready().await;
+        world.site.add("fonts/a.woff", WOFF);
+        world.site.add("fonts/b.woff2", WOFF2);
+        for (name, format) in [("a.woff", "WOFF"), ("b.woff2", "WOFF2")] {
             let result = world
                 .try_load::<Rc<FontAsset>>(format!("fonts/{name}"))
                 .await;
@@ -120,8 +171,8 @@ mod files {
             assert_eq!(
                 error.to_string(),
                 format!(
-                    "failed to load {BASE}fonts/{name}: {format} fonts are not supported, \
-                     convert the file to TTF or OTF"
+                    "failed to load {BASE}fonts/{name}: this build cannot read {format} fonts, \
+                     it needs the feature `woff`"
                 )
             );
         }

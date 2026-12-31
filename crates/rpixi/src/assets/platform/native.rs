@@ -8,7 +8,7 @@ use super::pool::Pool;
 use super::{AssetLimits, Bytes, DecodeOptions, Platform};
 use crate::assets::image::{self, ImageData};
 use crate::assets::url::{percent_decode, shorten};
-use crate::assets::{AssetError, ImageFormat, LocalFuture, path};
+use crate::assets::{AssetError, ImageFormat, LocalFuture, path, woff};
 
 /// Reads files from disk and decodes them on other threads.
 #[derive(Default)]
@@ -162,6 +162,13 @@ impl Platform for NativePlatform {
         options: DecodeOptions,
     ) -> LocalFuture<Result<ImageData, AssetError>> {
         Box::pin(self.pool.run(move || image::decode(&bytes, options.limits)))
+    }
+
+    fn decompress_font(&self, bytes: Bytes) -> LocalFuture<Result<Bytes, AssetError>> {
+        Box::pin(
+            self.pool
+                .run(move || woff::decompress(&bytes).map(Bytes::from)),
+        )
     }
 
     fn supports(&self, format: ImageFormat) -> LocalFuture<bool> {

@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::image::ImageData;
-use super::{AssetError, ImageFormat, LocalFuture};
+use super::{AssetError, ImageFormat, LocalFuture, woff};
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
@@ -145,6 +145,12 @@ pub trait Platform {
         bytes: Bytes,
         options: DecodeOptions,
     ) -> LocalFuture<Result<ImageData, AssetError>>;
+
+    /// Returns the TTF or OTF file inside of a WOFF or WOFF2 file.
+    fn decompress_font(&self, bytes: Bytes) -> LocalFuture<Result<Bytes, AssetError>> {
+        let font = woff::decompress(&bytes).map(Bytes::from);
+        Box::pin(std::future::ready(font))
+    }
 
     /// Whether images of a format can be decoded.
     fn supports(&self, format: ImageFormat) -> LocalFuture<bool>;

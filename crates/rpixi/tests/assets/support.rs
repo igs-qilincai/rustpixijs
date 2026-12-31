@@ -35,6 +35,7 @@ struct State {
     fetched: RefCell<Vec<String>>,
     naps: RefCell<Vec<Duration>>,
     decoded: RefCell<Vec<DecodeOptions>>,
+    decompressed: Cell<usize>,
     is_paused: Cell<bool>,
     held: RefCell<HashSet<String>>,
     waiting: RefCell<Vec<Waker>>,
@@ -63,6 +64,12 @@ impl Site {
     /// How images were decoded since the last call.
     pub fn take_decoded(&self) -> Vec<DecodeOptions> {
         self.0.decoded.take()
+    }
+
+    /// The number of fonts that were decompressed since the last call.
+    #[cfg(feature = "text")]
+    pub fn take_decompressed(&self) -> usize {
+        self.0.decompressed.take()
     }
 
     /// Lets the server answer no more until [`Site::resume`].
@@ -125,6 +132,12 @@ impl Platform for SitePlatform {
     ) -> LocalFuture<Result<ImageData, AssetError>> {
         self.site.0.decoded.borrow_mut().push(options);
         self.real.decode_image(bytes, options)
+    }
+
+    fn decompress_font(&self, bytes: Bytes) -> LocalFuture<Result<Bytes, AssetError>> {
+        let count = &self.site.0.decompressed;
+        count.set(count.get() + 1);
+        self.real.decompress_font(bytes)
     }
 
     fn supports(&self, _: ImageFormat) -> LocalFuture<bool> {

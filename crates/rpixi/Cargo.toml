@@ -9,13 +9,15 @@ publish.workspace = true
 workspace = true
 
 [features]
-default = ["webgpu", "webgl", "text", "bitmap-text", "png", "jpeg", "webp"]
+default = ["webgpu", "webgl", "text", "bitmap-text", "woff", "png", "jpeg", "webp"]
 webgpu = ["rpixi-render/webgpu"]
 webgl = ["rpixi-render/webgl"]
 # Text in fonts loaded at run time, about 500 KB of a gzipped WASM build.
 text = ["rpixi-text/text"]
 # Text in fonts prepared as images.
 bitmap-text = ["rpixi-text/bitmap-text"]
+# Fonts in WOFF and WOFF2 files, about 110 KB of a gzipped WASM build.
+woff = ["text", "dep:wuff"]
 # Image decoders of desktop builds. On the web the browser decodes all formats, so these change nothing.
 png = ["dep:moxcms", "dep:png"]
 jpeg = ["dep:moxcms", "dep:zune-core", "dep:zune-jpeg"]
@@ -37,6 +39,10 @@ serde_json = { version = "=1.0.158", features = ["preserve_order"] }
 thiserror.workspace = true
 web-time = "=1.1.0"
 winit.workspace = true
+wuff = { version = "=0.2.10", optional = true }
+
+[dev-dependencies]
+ttf-parser = "=0.25.1"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 accesskit_winit = "=0.34.3"

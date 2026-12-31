@@ -13,7 +13,7 @@ use super::task::{Completer, Promise, all, yield_now};
 use super::url::{decode_data_url, has_extension, is_font, shorten};
 use super::{
     Asset, AssetError, AssetLimits, AssetStores, Bytes, DecodeOptions, LocalFuture, ResolvedAsset,
-    path,
+    path, woff,
 };
 
 /// Reads one kind of asset.
@@ -520,6 +520,14 @@ impl LoadContext {
             limits: self.limits(),
         };
         self.shared.platform.decode_image(bytes, options)
+    }
+
+    /// Decompresses WOFF and WOFF2 files, on another thread if possible. Other files stay as they are.
+    pub fn decompress_font(&self, bytes: Bytes) -> LocalFuture<Result<Bytes, AssetError>> {
+        if woff::format(&bytes).is_none() {
+            return Box::pin(std::future::ready(Ok(bytes)));
+        }
+        self.shared.platform.decompress_font(bytes)
     }
 
     /// Waits without blocking anything.

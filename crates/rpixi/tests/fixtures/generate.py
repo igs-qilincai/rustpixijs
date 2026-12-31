@@ -1,5 +1,6 @@
-"""Writes the images of this directory. Needs Pillow: python3 generate.py
+"""Writes the images and fonts of this directory. Needs Pillow, fontTools and brotli: python3 generate.py
 
+The fonts are a compressed copy of one in crates/rpixi-text/tests/fonts, where its license is.
 Variants with color profiles, orientations and the like are made by tests/assets/files.rs.
 
 The expected colors in tests/assets/images.rs were read from Chrome, so they have to be measured again
@@ -10,6 +11,7 @@ import os
 import struct
 import zlib
 
+from fontTools.ttLib import TTFont
 from PIL import Image
 
 os.chdir(os.path.dirname(os.path.abspath(__file__)))
@@ -60,3 +62,9 @@ photo.save("photo.webp", quality=80)
 Image.frombytes("RGBA", (SIZE, SIZE), b"".join(swatch)).save("swatch.webp", lossless=True, exact=True)
 photo.putalpha(photo.convert("L"))
 photo.save("photo-alpha.webp", quality=80)
+
+for flavor in ("woff", "woff2"):
+    source = "../../../rpixi-text/tests/fonts/RpixiTestSans.ttf"
+    font = TTFont(source, recalcBBoxes=False, recalcTimestamp=False)
+    font.flavor = flavor
+    font.save("RpixiTestSans." + flavor)

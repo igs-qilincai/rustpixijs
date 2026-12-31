@@ -47,6 +47,7 @@ mod state;
 mod task;
 mod types;
 mod url;
+mod woff;
 
 pub use asset::{Asset, Custom, FromAsset, Json, LoadedAssets};
 pub use cache::{Cache, CacheParser};
