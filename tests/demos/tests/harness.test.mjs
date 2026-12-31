@@ -3,13 +3,14 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { extname, join } from 'node:path';
 import { after, before, test } from 'node:test';
 
 import { Chrome } from '../../visual/driver/chrome.mjs';
 import { capture, waitForDemo } from '../driver/capture.mjs';
-import { compare } from '../driver/compare.mjs';
+import { compare, inkOf } from '../driver/compare.mjs';
 import { findCopies } from '../driver/copies.mjs';
+import { coverage } from '../driver/fonts.mjs';
 import { inspect } from '../driver/inspect.mjs';
 import { readManifest } from '../driver/inventory.mjs';
 import { pageOf, rpixiPageOf } from '../driver/pages.mjs';
@@ -83,7 +84,7 @@ test('what the list says wrongly is noticed', async () => {
     const wrong = (id, change) => problemsOf({ ...find(id), ...change });
     assert.match(await wrong('events_click', { assets: [] }), /it loads .*bunny\.png/);
     assert.match(await wrong('events_click', { size: [640, 360] }), /the canvas has 1280 × 720 pixels/);
-    assert.match(await wrong('events_click', { input: [], shots: [1, 20] }), /the canvas of step 1 would pass/);
+    assert.match(await wrong('events_click', { input: [], shots: [1, 20] }), /step 20, canvas: the picture of step 1 would pass/);
     assert.match(await wrong('text_fill_gradient', { fonts: ['Roboto'] }), /it uses the fonts/);
     assert.match(await wrong('gsap_animation_basic', { gsap: '1 draw gsap' }), /the order of updates is "1 gsap draw"/);
     assert.match(await wrong('misc_screen-shot', { shots: [1, 60] }), /nothing is drawn in step 60/);
@@ -96,17 +97,83 @@ test('the clock, the random numbers and the input do not depend on real time', a
     assert.equal(new Set(first.shots.map(({ hash }) => hash)).size, 5);
 });
 
-test('the shadow is only corrected on request', async () => {
-    const demo = { ...find('gsap_animation_basic'), shots: [60] };
-    const pictureOf = async (backend, options) => (await run(demo, backend, options)).shots[0];
-    const expected = await pictureOf('webgl2');
-    assert.match(compare(expected, await pictureOf('webgpu')).failures.join('\n'), /pixels differ/);
-    assert.deepEqual(compare(expected, await pictureOf('webgpu', { ownUniforms: true })).failures, []);
-    for (const each of manifest.demo) {
-        for (const backend of ['webgpu', 'webgl2']) {
-            assert.doesNotMatch(pageOf({ demo: each, backend, copies: 4 }), /own_uniforms|measure/);
-        }
+test('what PixiJS draws wrong on WebGPU is corrected in the pictures', async () => {
+    for (const [id, step] of [['gsap_animation_basic', 60], ['container_blend-modes_comparison', 1]]) {
+        const demo = { ...find(id), shots: [step] };
+        const pictureOf = async (backend, options) => (await run(demo, backend, options)).shots[0];
+        const expected = await pictureOf('webgl2', { nodes: true });
+        assert.match(compare(expected, await pictureOf('webgpu', { isUncorrected: true })).failures.join('\n'), /pixels differ/, id);
+        assert.deepEqual(compare(expected, await pictureOf('webgpu')).failures, [], id);
     }
+});
+
+test('what goes wrong while a demo runs is noticed, even if the page hides it', async () => {
+    const mistakes = [
+        ['webgpu', 'demoShell.view.renderer.gpu.device.destroy()', /the WebGPU device is lost/],
+        ['webgpu', 'demoShell.view.renderer.gpu.device.createBuffer({ size: 4, usage: 0 })', /WebGPU: /],
+        ['webgl2', `demoShell.view.renderer.gl.getExtension('WEBGL_lose_context').loseContext()`, /the WebGL context is lost/],
+        ['webgl2', 'demoShell.view.renderer.gl.enable(1)', /WebGL: error 0x500/],
+        ['webgl2', `void console.error('something failed')`, /something failed/],
+        ['webgl2', '0', /^$/],
+    ];
+    await withPage(async (page, url) => {
+        for (const [backend, mistake, expected] of mistakes) {
+            await page.open(url + pageOf({ demo: find('events_click'), backend }));
+            await page.evaluate(`(${waitForDemo})()`);
+            await page.evaluate('demo.step(1)');
+            await page.evaluate(`${mistake}, undefined`);
+            await page.evaluate('new Promise((done) => demoShell.real.setTimeout(done, 100))');
+            const { errors, backends } = await page.evaluate('demoWitness.finish()');
+            assert.match(errors.join('\n'), expected, mistake);
+            assert.deepEqual(backends, [backend]);
+        }
+    });
+});
+
+test('a page that uses another backend is noticed', async () => {
+    const page = ({ demo, hasTexts }) => pageOf({ demo, hasTexts, backend: 'webgl2' });
+    const { errors } = await run(find('events_click'), 'webgpu', { page });
+    assert.match(errors.join('\n'), /it draws with webgl2 instead of webgpu/);
+});
+
+test('texts are found and left out, whatever draws them', async () => {
+    for (const id of ['three_basic-integration', 'text_alignment', 'text_bitmap_web-font_loading']) {
+        const { shots, errors } = await run(find(id), 'webgl2');
+        assert.deepEqual(errors, [], id);
+        assert.ok(shots[0].texts.length > 0, id);
+        for (const { bounds } of shots[0].texts) assert.ok(inkOf(shots[0], bounds).amount > 0, id);
+    }
+});
+
+test('a star is not hit where its mask hides it', async () => {
+    const { shots } = await run(find('events_custom-hitarea'), 'webgl2');
+    /** Within the part of the last star that shows. */
+    const colorAt = (step) => {
+        const { pixels, width } = shots.find((shot) => shot.step === step);
+        return [...pixels.subarray((280 * width + 660) * 4, (280 * width + 661) * 4)];
+    };
+    const [white, hit, hidden] = [1, 70, 80].map(colorAt);
+    assert.ok(hit[0] < white[0] / 2);
+    assert.deepEqual(hidden, white);
+});
+
+test('nothing outside of this machine can be reached', () => withPage(async (page, url) => {
+    await page.open(`${url}/demos.json`);
+    const isReached = (address) => page.evaluate(`fetch('${address}', { mode: 'no-cors' }).then(() => true, () => false)`);
+    assert.equal(await isReached('/demos.json'), true);
+    assert.equal(await isReached('https://pixijs.com/'), false);
+}));
+
+test('the textures that Chrome makes of SVG files are handed on', async () => {
+    const demo = { ...find('sprite_svg_custom-data'), shots: [1] };
+    const { svgs, errors } = await run(demo, 'webgl2', { nodes: true });
+    assert.deepEqual(errors, []);
+    assert.deepEqual(svgs.map(({ file, resolution }) => [file, resolution]), [[demo.rasterized[0], 4]]);
+    const [{ width, height, pixels }] = svgs;
+    assert.equal(pixels.length, width * height * 4);
+    assert.ok(pixels.some((value) => value > 0) && pixels.some((value) => value === 0));
+    const problems = await problemsOf({ ...demo, rasterized: undefined }, 'webgl2', { nodes: true });
+    assert.match(problems, /it rasterizes \S+tiger\.svg/);
 });
 
 test('only the performance measurement leaves Canvas 2D to Chrome', async () => {
@@ -144,41 +211,30 @@ test('copies fill a grid and only the first gets the input', async () => {
     assert.deepEqual([...changed], [0]);
 });
 
-test('fonts look the same after the conversion', async () => {
-    const files = manifest.demo.flatMap(({ assets }) => assets).filter((file) => /\.woff2?$/.test(file));
-    assert.ok(files.length >= 2);
-    await withPage(async (page, url) => {
-        await page.open(`${url}/demos.json`);
-        for (const file of new Set(files)) {
-            const original = (await readFile(join(REFERENCE, file))).toString('base64');
-            const converted = JSON.stringify(`/reference/${file}`);
-            const isEqual = await page.evaluate(`(${drawsTheSame})(${converted}, "${original}")`);
-            assert.ok(isEqual, file);
+test('font files arrive as they are', async () => {
+    const files = find('text_bitmap_web-font_loading').assets;
+    const kinds = { '.ttf': 'font/ttf', '.otf': 'font/otf', '.woff': 'font/woff', '.woff2': 'font/woff2' };
+    assert.deepEqual(files.map((file) => extname(file)).sort(), Object.keys(kinds).sort());
+    const server = await serve(manifest);
+    try {
+        for (const file of files) {
+            const response = await fetch(`${server.url}/reference/${file}`);
+            assert.equal(response.headers.get('content-type'), kinds[extname(file)]);
+            const original = await readFile(join(REFERENCE, file));
+            assert.ok(original.equals(Buffer.from(await response.arrayBuffer())), file);
+            // The check for missing characters can read them all.
+            const has = coverage(original);
+            assert.deepEqual(['A', 'z', '中'].map((character) => has(character.codePointAt(0))), [true, true, false], file);
         }
-    });
-});
-
-/** Runs in the page. */
-async function drawsTheSame(url, original) {
-    const bytes = Uint8Array.from(atob(original), (character) => character.charCodeAt(0));
-    const pictures = [];
-    for (const [name, source] of [['converted', `url(${url})`], ['original', bytes]]) {
-        const face = await new FontFace(name, source).load();
-        document.fonts.add(face);
-        const context = new OffscreenCanvas(900, 120).getContext('2d', { willReadFrequently: true });
-        context.font = `40px ${name}`;
-        context.fillText('The quick brown fox jumps 0123456789', 5, 50);
-        context.fillText('OVER THE LAZY DOG & more: AV To', 5, 105);
-        pictures.push(context.getImageData(0, 0, 900, 120).data);
+    } finally {
+        await server.close();
     }
-    const [a, b] = pictures;
-    return a.some((value) => value > 0) && a.every((value, i) => value === b[i]);
-}
+});
 
 test('pictures of the rpixi page are compared', async () => {
     const drawn = {};
     for (const id of ['events_click', 'assets_async']) {
-        const reference = await run(find(id), 'webgl2');
+        const reference = await run(find(id), 'webgl2', { nodes: true });
         const candidate = await run(find(id), 'webgl2', { page: rpixiPageOf, rpixi });
         assert.deepEqual(candidate.errors, []);
         drawn[id] = reference.shots.flatMap((shot, i) => compare(shot, candidate.shots[i]).failures);
@@ -209,9 +265,10 @@ test('the viewer steps through both sides', () => withPage(async (page, url) => 
     assert.match(await textOf('status'), /^step 2,.*pixels differ in the block/);
 
     for (const [id, cell, title] of [
-        ['mesh_custom_shader_geometry', 'r_gpu', 'PixiJS, WebGPU, patched for WebGPU'],
+        ['mesh_custom_shader_geometry', 'r_gpu', 'PixiJS, WebGPU, patched'],
         ['mesh_custom_shader_geometry', 'r_gl', 'PixiJS, WebGL 2'],
-        ['graphics_smooth-dash-line', 'r_gpu', 'PixiJS, WebGL 2'],
+        ['graphics_smooth-dash-line', 'r_gpu', 'PixiJS, WebGPU, patched and corrected'],
+        ['mesh_shader-toy', 'r_gpu', 'PixiJS, WebGL 2'],
     ]) {
         await choose(cell, 'cell');
         await choose(id, 'demo');

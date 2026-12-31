@@ -1,7 +1,7 @@
 // Shows a demo with PixiJS and with rpixi next to each other and steps through both at the same time. The input script
 // of the demo runs on both sides.
 
-import { compare, referenceOf } from '/driver/compare.mjs';
+import { compare, referencesOf } from '/driver/compare.mjs';
 import { pageOf, rpixiPageOf } from '/driver/pages.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -15,6 +15,7 @@ let isPlaying = false;
 /** Changes with every restart, so that what still runs for the old demo notices. */
 let round = 0;
 
+const backendOf = (cell) => (cell.endsWith('gl') ? 'webgl2' : 'webgpu');
 const current = () => manifest.demo.find(({ id }) => id === $('demo').value);
 
 for (const { id } of manifest.demo) $('demo').add(new Option(ported.includes(id) ? id : `${id} （未移植）`, id));
@@ -28,15 +29,16 @@ async function restart() {
     step = 0;
     sides = [];
     const cell = $('cell').value;
-    const usesWebGl = referenceOf(demo, cell) === 'p_gl';
-    const note = demo.patched && !usesWebGl ? ', patched for WebGPU' : '';
-    $('pixi-title').textContent = `PixiJS, ${usesWebGl ? 'WebGL 2' : 'WebGPU'}${note}`;
+    const backend = backendOf(referencesOf(demo, cell)[0]);
+    const changes = [demo.patched && 'patched', demo.wrong_on_webgpu && 'corrected'].filter(Boolean).join(' and ');
+    const note = changes && backend === 'webgpu' ? `, ${changes}` : '';
+    $('pixi-title').textContent = `PixiJS, ${backend === 'webgpu' ? 'WebGPU' : 'WebGL 2'}${note}`;
     showFacts(demo);
     const isPorted = ported.includes(demo.id) && demo[cell] !== 'n/a';
     const opened = await Promise.all([
-        openSide('pixi', pageOf({ demo, backend: usesWebGl ? 'webgl2' : 'webgpu' })),
+        openSide('pixi', pageOf({ demo, backend })),
         isPorted
-            ? openSide('rpixi', rpixiPageOf({ demo, backend: cell === 'r_gl' ? 'webgl2' : 'webgpu' }))
+            ? openSide('rpixi', rpixiPageOf({ demo, backend: backendOf(cell) }))
             : closeSide('rpixi', demo[cell] === 'n/a' ? 'n/a' : '未移植'),
     ]);
     if (mine !== round) return;
@@ -44,19 +46,23 @@ async function restart() {
     await advance(1);
 }
 
-async function openSide(name, url) {
-    const frame = $(name);
-    $(`${name}-message`).textContent = '';
-    frame.style.visibility = 'visible';
+async function open(frame, url) {
     await new Promise((resolve) => {
         frame.addEventListener('load', resolve, { once: true });
         frame.contentWindow.location.replace(url);
     });
+    const { demo } = frame.contentWindow;
+    if (!demo) throw new Error('The page did not start.');
+    await demo.ready;
+    return demo;
+}
+
+async function openSide(name, url) {
+    const frame = $(name);
+    $(`${name}-message`).textContent = '';
+    frame.style.visibility = 'visible';
     try {
-        const { demo } = frame.contentWindow;
-        if (!demo) throw new Error('The page did not start.');
-        await demo.ready;
-        return demo;
+        return await open(frame, url);
     } catch (error) {
         $(`${name}-message`).textContent = error.message;
         return null;
@@ -111,13 +117,43 @@ async function compareNow() {
         $('status').textContent += ': there is nothing to compare';
         return;
     }
-    const { failures, differing, allowed } = compare(...pictures);
+    const [reference, candidate, alternative] = await complete(pictures);
+    const { failures, differing, allowed } = compare(reference, candidate, alternative);
     $('status').textContent += `: ${differing} pixels differ, ${allowed} may. ${failures.join('; ') || 'Passed.'}`;
+}
+
+/** Adds what the comparison needs besides the pictures on the screen: those without texts, and the second reference. */
+async function complete([reference, candidate]) {
+    const demo = current();
+    const cell = $('cell').value;
+    const [first, second] = referencesOf(demo, cell).map(backendOf);
+    const without = { demo, hasTexts: false };
+    const own = await replay(pageOf({ ...without, backend: first, nodes: true }));
+    const { pixels } = await replay(rpixiPageOf({ ...without, backend: backendOf(cell) }));
+    const shots = [{ ...reference, plain: own.pixels, nodes: own.nodes }, { ...candidate, plain: pixels }];
+    if (!second) return shots;
+    const other = await replay(pageOf({ demo, backend: second }));
+    const { pixels: plain } = await replay(pageOf({ ...without, backend: second }));
+    return [...shots, { ...other, plain }];
+}
+
+/** Runs a page from the beginning to the current step, out of sight, and returns its picture. */
+async function replay(url) {
+    const frame = document.createElement('iframe');
+    Object.assign(frame.style, { position: 'fixed', left: '200vw' });
+    document.body.append(frame);
+    try {
+        const demo = await open(frame, url);
+        for (let number = 1; number < step; number++) await demo.step(number);
+        return await demo.step(step, true);
+    } finally {
+        frame.remove();
+    }
 }
 
 function showFacts(demo) {
     const rows = ['source', 'kind', 'features', 'p_gpu', 'p_gl', 'r_gpu', 'r_gl', 'r_n', 'unsupported', 'adapted'];
-    rows.push('narrow_shadow', 'not_applicable', 'gsap', 'decision', 'waiting', 'note');
+    rows.push('wrong_on_webgpu', 'not_applicable', 'gsap', 'decision', 'waiting', 'note');
     $('facts').replaceChildren(
         ...rows.filter((name) => demo[name]).flatMap((name) => {
             const [title, value] = [document.createElement('dt'), document.createElement('dd')];

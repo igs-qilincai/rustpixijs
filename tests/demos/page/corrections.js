@@ -1,12 +1,11 @@
-// Only for `run.mjs patches`, which shows with it why shadows differ between the backends of PixiJS. Pictures that rpixi
-// is compared with and performance measurements never use it.
-//
-// `KawaseBlurFilter` of pixi-filters 6.1.5 writes another value to the same UniformGroup before every pass. On WebGPU,
-// PixiJS only keeps the last value of a group per frame. Here every value has a filter, and so a group, of its own.
+// Only for `run.mjs patches`, which shows with it why some pictures differ between the backends of PixiJS. Pictures that
+// rpixi is compared with and performance measurements never use it.
 
 import { KawaseBlurFilter } from 'pixi-filters';
 import { TexturePool } from 'pixi.js';
 
+// `KawaseBlurFilter` of pixi-filters 6.1.5 writes another value to the same UniformGroup before every pass. On WebGPU,
+// PixiJS only keeps the last value of a group per frame. Here every value has a filter, and so a group, of its own.
 const { apply } = KawaseBlurFilter.prototype;
 const passes = new Map();
 
@@ -26,4 +25,13 @@ KawaseBlurFilter.prototype.apply = function (manager, input, output, clear) {
         [source, target] = [target, source];
     });
     TexturePool.returnTexture(spare);
+};
+
+// `SoftLightBlend` of PixiJS has the first two arguments of `select` in WGSL the wrong way round. In GLSL it is right.
+const DARK = '2.0 * base * blend + base * base * (1.0 - 2.0 * blend)';
+const LIGHT = 'sqrt(base) * (2.0 * blend - 1.0) + 2.0 * base * (1.0 - blend)';
+const { createShaderModule } = GPUDevice.prototype;
+GPUDevice.prototype.createShaderModule = function ({ code, ...rest }) {
+    const corrected = code.replace(`select(${DARK}, ${LIGHT},`, `select(${LIGHT}, ${DARK},`);
+    return createShaderModule.call(this, { ...rest, code: corrected });
 };

@@ -7,7 +7,6 @@ import { createServer } from 'node:http';
 import { stripTypeScriptTypes } from 'node:module';
 import { extname, join, posix, sep } from 'node:path';
 
-import { toTrueType } from './fonts.mjs';
 import { applyPatch } from './patches.mjs';
 import { HERE, OUTPUT, REFERENCE } from './paths.mjs';
 
@@ -27,8 +26,8 @@ const TYPES = {
     '.ts': 'text/javascript',
     '.ttf': 'font/ttf',
     '.wasm': 'application/wasm',
-    '.woff': 'font/ttf',
-    '.woff2': 'font/ttf',
+    '.woff': 'font/woff',
+    '.woff2': 'font/woff2',
     '.xml': 'text/xml',
 };
 
@@ -154,7 +153,6 @@ async function load(file, headers, patch) {
     const type = extname(file).toLowerCase();
     let body = await readFile(file);
     if (patch) body = Buffer.from(applyPatch(patch, body.toString('utf8')));
-    if (/^\.woff2?$/.test(type)) return { type, body: toTrueType(body) };
     if (type === '.ts') return { type, body: compile(body.toString('utf8')) };
     if (/^\.(frag|vert|wgsl)$/.test(type) && headers['sec-fetch-dest'] === 'script') {
         return { type: '.js', body: `export default ${JSON.stringify(body.toString('utf8'))};` };

@@ -1,13 +1,19 @@
 // Draws demos in Chrome for Testing, with PixiJS or with the web build of rpixi.
 
 import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 
 import { Chrome } from '../../visual/driver/chrome.mjs';
 import { pageOf } from './pages.mjs';
+import { HERE } from './paths.mjs';
 import { decodePng } from './png.mjs';
-import { serve } from './server.mjs';
+import { unpackRuns } from './runs.mjs';
+import { remoteFile, serve } from './server.mjs';
 
 const SIZE = [1280, 720];
+/** Every page gets these first, so that a port cannot forget them. */
+const SCRIPTS = await Promise.all(['witness.js', 'canvas2d.js'].map((name) => readFile(join(HERE, 'page', name), 'utf8')));
 /** Also the longest time that one performance measurement may take. */
 const TIMEOUT = 180_000;
 /** The last step of the performance measurement. */
@@ -20,7 +26,9 @@ export function pageSize(demo, copies = 1) {
 }
 
 /**
- * Draws the jobs, `workers` at a time, each in a page of its own.
+ * Draws the jobs, `workers` at a time, each in a page of its own, and each a second time without texts. Those pictures
+ * become `plain` in the shots of the first. They do not come from drawing a step twice, which some demos would notice.
+ * Enlarged demos are only drawn once.
  *
  * @param jobs - `{ demo, backend }` and what else `pageOf` takes
  * @param options.until - only runs to this step, as the performance measurement does, without taking pictures
@@ -46,7 +54,15 @@ export async function capture(manifest, jobs, { workers = 4, copies = 1, page = 
             for (let job = queue.shift(); job; job = queue.shift()) {
                 state.remote.length = 0;
                 state.uploads.clear();
-                await onResult(job, await draw({ ...job, copies }, { chrome, server, state, address: page, until }));
+                const context = { chrome, server, state, address: page, until };
+                const result = await draw({ ...job, copies }, context);
+                if (copies === 1 && !until) {
+                    const plain = await draw({ ...job, copies, hasTexts: false }, context);
+                    result.errors.push(...plain.errors.map((error) => `without texts: ${error}`));
+                    result.shots = result.shots.map((shot, i) => withPlain(shot, plain.shots[i]));
+                    result.svgs = plain.svgs;
+                }
+                await onResult(job, result);
             }
         } finally {
             await chrome?.close();
@@ -57,13 +73,20 @@ export async function capture(manifest, jobs, { workers = 4, copies = 1, page = 
     return version;
 }
 
+function withPlain(shot, plain) {
+    if (!plain) return shot;
+    const { pixels, nodes, unmeasured, hash } = plain;
+    return { ...shot, plain: pixels, nodes, unmeasured, hash: `${shot.hash} ${hash}` };
+}
+
 async function draw(job, { chrome, server, state, address, until }) {
     const { demo, copies } = job;
     const page = await chrome.newPage();
-    const result = { shots: [], order: [], errors: [] };
+    const result = { shots: [], order: [], errors: [], backends: [] };
     try {
         const [width, height] = pageSize(demo, copies);
         await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+        for (const source of SCRIPTS) await page.send('Page.addScriptToEvaluateOnNewDocument', { source });
         await page.open(server.url + address(job));
         await page.evaluate(`(${waitForDemo})()`, { timeout: TIMEOUT });
         let last = 0;
@@ -79,17 +102,36 @@ async function draw(job, { chrome, server, state, address, until }) {
             const shot = { step, ...(await advanceTo(step, true)) };
             shot.pixels = new Uint8ClampedArray(state.uploads.get(`/shot/${step}`));
             state.uploads.delete(`/shot/${step}`);
+            if (shot.nodes) {
+                const packed = Uint8Array.from(state.uploads.get(`/nodes/${step}`));
+                const runs = unpackRuns(new Uint32Array(packed.buffer));
+                shot.nodes = shot.nodes.map((name, i) => ({ name, runs: runs[i] }));
+                state.uploads.delete(`/nodes/${step}`);
+            }
             shot.hash = hashOf(shot);
-            if (demo.page) {
+            if (demo.page && job.hasTexts !== false) {
                 const { data } = await page.send('Page.captureScreenshot', { format: 'png' });
-                shot.page = { ...decodePng(Buffer.from(data, 'base64')), background: shot.background, texts: [] };
+                shot.page = pageShot(decodePng(Buffer.from(data, 'base64')), shot);
                 shot.page.hash = hashOf(shot.page);
             }
             result.shots.push(shot);
         }
-        if (demo.gsap && copies === 1 && !until) await advanceTo(LAST_STEP, false);
+        if (demo.gsap && copies === 1 && !until && job.hasTexts !== false) await advanceTo(LAST_STEP, false);
+        if (job.nodes && job.hasTexts === false) {
+            const found = await page.evaluate(`(${takeSvgs})()`, { timeout: TIMEOUT });
+            result.svgs = found.map(({ url, ...svg }, i) => ({
+                ...svg,
+                file: remoteFile(url),
+                pixels: new Uint8ClampedArray(state.uploads.get(`/svg/${i}`)),
+            }));
+        }
         result.report = await page.evaluate('demo.report()');
-        result.errors.push(...result.report.errors);
+        const { errors, warnings, backends } = await page.evaluate('demoWitness.finish()');
+        Object.assign(result, { warnings, backends });
+        result.errors.push(...errors);
+        if (backends.join() !== job.backend) {
+            result.errors.push(`it draws with ${backends.join(' and ') || 'nothing'} instead of ${job.backend}`);
+        }
     } catch (error) {
         result.errors.push(error.message);
     } finally {
@@ -119,11 +161,21 @@ async function advance(from, to, take) {
         orders.push((taken?.order ?? globalThis.demo.order).join(' '));
         if (taken) picture = taken;
     }
-    const { pixels, order, ...rest } = picture;
+    const { pixels, order, nodes, ...rest } = picture;
     // Images in the HTML of the page are decoded late, and are blank until then.
     if (take) await Promise.all([...document.images].map((image) => image.decode().catch(() => {})));
     if (take) await fetch(`/shot/${to}`, { method: 'POST', body: pixels });
-    return { ...rest, orders };
+    if (!nodes) return { ...rest, orders };
+    const { packRuns } = await import('/driver/runs.mjs');
+    await fetch(`/nodes/${to}`, { method: 'POST', body: packRuns(nodes.map(({ runs }) => runs)) });
+    return { ...rest, nodes: nodes.map(({ name }) => name), orders };
+}
+
+/** Runs in the page. */
+async function takeSvgs() {
+    const found = globalThis.demo.svgs();
+    await Promise.all(found.map(({ pixels }, i) => fetch(`/svg/${i}`, { method: 'POST', body: pixels })));
+    return found.map(({ pixels, ...svg }) => svg);
 }
 
 /** Runs in the page. */
@@ -147,6 +199,11 @@ async function runThrough(last) {
         if (frames.length > 2) await frames.shift();
     }
     await Promise.all(frames);
+}
+
+/** The texts of a page are not taken apart. Both sides draw them with the same browser. */
+export function pageShot(picture, { background }) {
+    return { ...picture, background, texts: [] };
 }
 
 function hashOf({ pixels, texts, width, height }) {

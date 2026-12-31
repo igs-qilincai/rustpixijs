@@ -13,6 +13,8 @@
 # assets        files it loads, below `reference`. [[license]] has their licenses
 # fonts         families of [[font]] it draws with, besides font files among the assets
 # cursors       those of the assets that are only images of CSS cursors
+# rasterized    those of the assets that are SVG files drawn as a texture. The desktop has another rasterizer than Chrome.
+#               README says how its pictures are compared nevertheless
 # origin        third-party code in it, to be handled as in section 6 of PLAN.md
 # size          size of the canvas, if it is not 1280 × 720
 # page          the picture also contains HTML. Web cells compare the page, the desktop compares the canvas
@@ -29,8 +31,9 @@
 # p_gpu, p_gl   PixiJS with WebGPU and WebGL 2: run, or unsupported. `unsupported` begins with the upstream file that
 #               shows why. rpixi is compared with the other backend then
 # patched       on WebGPU, PixiJS does not run the original files. [[patch]] says why and what differs
-# narrow_shadow it uses DropShadowFilter, whose shadow PixiJS blurs too little on WebGPU: see README. R-GPU and R-N are
-#               compared with P-GL then. The performance of P-GPU counts as usual
+# wrong_on_webgpu  what PixiJS draws wrong there: `shadow`, with DropShadowFilter, or `soft-light`, with that blend mode.
+#               README has the causes. The pictures of P-GPU are drawn with a correction then. Its performance is measured
+#               without, and counts as usual
 # r_gpu, r_gl   rpixi with WebGPU and WebGL 2 in the browser, and
 # r_n           on the desktop: full; adapted, with what was replaced in `adapted`; or n/a, with `not_applicable`. The
 #               user has to agree to each n/a
@@ -108,7 +111,7 @@ note = "The repository of the website declares no license. Local use only."
 # Demos that cannot work on WebGPU as they are, which goes unnoticed upstream because the website uses WebGL. For these,
 # PixiJS does NOT run the original files on WebGPU. The patches only rename things, and do not change any computation.
 # WebGL always runs the original. `run.mjs patches` shows that without the patch WebGPU reports `error`, and that with
-# it the picture is that of WebGL, apart from the shadow that `narrow_shadow` stands for.
+# it the picture is that of WebGL, apart from what `wrong_on_webgpu` stands for.
 
 [[patch]]
 file = "pixijs/examples/shared/DustMotesFilter.ts"
@@ -400,6 +403,7 @@ copies_failed = [
 ]
 p_gpu = "run"
 p_gl = "run"
+wrong_on_webgpu = "soft-light"
 r_gpu = "full"
 r_gl = "full"
 r_n = "full"
@@ -421,9 +425,10 @@ assets = [
     "pixijs/examples/assets/spritesheet/monsters.png",
 ]
 fonts = []
-shots = [1, 60, 90, 150]
+shots = [1, 60, 90, 150, 210]
 input = [
     { step = 61, kind = "tap", x = 640, y = 360 },
+    { step = 151, kind = "tap", x = 640, y = 360 },
 ]
 enlarge = "copies"
 p_gpu = "run"
@@ -522,6 +527,10 @@ input = [
 ]
 enlarge = "canvas"
 enlarge_reason = "HTML controls"
+copies_failed = [
+    { copies = 64, cell = "p_gpu", reason = "WebGPU: Texture size (width:10240, height:5760) exceeded maximum texture size (width:8192, height:8192)" },
+    { copies = 256, cell = "p_gpu", reason = "WebGPU: Texture size (width:20480, height:11520) exceeded maximum texture size (width:8192, height:8192)" },
+]
 p_gpu = "run"
 p_gl = "run"
 r_gpu = "full"
@@ -568,6 +577,10 @@ input = [
 ]
 enlarge = "canvas"
 enlarge_reason = "HTML element"
+copies_failed = [
+    { copies = 64, cell = "p_gpu", reason = "WebGPU: Texture size (width:10240, height:5760) exceeded maximum texture size (width:8192, height:8192)" },
+    { copies = 256, cell = "p_gpu", reason = "WebGPU: Texture size (width:20480, height:11520) exceeded maximum texture size (width:8192, height:8192)" },
+]
 p_gpu = "run"
 p_gl = "run"
 r_gpu = "full"
@@ -645,7 +658,7 @@ features = [
 packages = []
 assets = ["pixijs/examples/assets/yellowstar.png"]
 fonts = ["Arial"]
-shots = [1, 10, 20, 30, 40, 50, 60, 80]
+shots = [1, 10, 20, 30, 40, 50, 60, 70, 80]
 input = [
     { step = 10, kind = "move", x = 130, y = 280 },
     { step = 20, kind = "down" },
@@ -654,8 +667,8 @@ input = [
     { step = 40, kind = "move", x = 255, y = 205 },
     { step = 50, kind = "move", x = 500, y = 280 },
     { step = 60, kind = "move", x = 580, y = 280 },
-    { step = 70, kind = "move", x = 720, y = 280 },
-    { step = 80, kind = "move", x = 640, y = 280 },
+    { step = 70, kind = "move", x = 640, y = 280 },
+    { step = 80, kind = "move", x = 720, y = 280 },
 ]
 enlarge = "copies"
 p_gpu = "run"
@@ -663,7 +676,7 @@ p_gl = "run"
 r_gpu = "full"
 r_gl = "full"
 r_n = "full"
-note = "A comment in the demo says that a hitArea ignores the mask. PixiJS does not hit the hidden part, though, as the move in step 70 shows."
+note = "A comment in the demo says that a hitArea ignores the mask. PixiJS does not hit the hidden part, though: in step 80 the star gets its color back."
 
 [[demo]]
 id = "events_custom-pointer"
@@ -823,7 +836,7 @@ assets = [
     "pixijs/examples/assets/pixi-filters/depth_blur_moby.jpg",
 ]
 fonts = []
-shots = [1, 60, 180]
+shots = [1, 60, 180, 400]
 input = []
 enlarge = "copies"
 copies_failed = [
@@ -835,6 +848,7 @@ p_gl = "run"
 r_gpu = "full"
 r_gl = "full"
 r_n = "full"
+note = "One of the strengths is negative from step 315 on."
 decision = "A negative strength draws the same as upstream."
 
 [[demo]]
@@ -1138,7 +1152,7 @@ r_gpu = "adapted"
 r_gl = "adapted"
 r_n = "adapted"
 patched = true
-narrow_shadow = true
+wrong_on_webgpu = "shadow"
 adapted = "GSAP; `common` has the same easing functions and timelines. DropShadowFilter of pixi-filters; `common` has a port of it."
 decision = "rpixi has no global defaults. The port sets them on each object. Event handlers and ticker callbacks get a context that renders and extracts at once (W2.5)."
 
@@ -1171,7 +1185,7 @@ r_gpu = "adapted"
 r_gl = "adapted"
 r_n = "adapted"
 patched = true
-narrow_shadow = true
+wrong_on_webgpu = "shadow"
 adapted = "GSAP; `common` has the same easing functions and timelines. DropShadowFilter of pixi-filters; `common` has a port of it."
 decision = "rpixi has no global defaults. The port sets them on each object."
 
@@ -1205,7 +1219,7 @@ r_gpu = "adapted"
 r_gl = "adapted"
 r_n = "adapted"
 patched = true
-narrow_shadow = true
+wrong_on_webgpu = "shadow"
 adapted = "GSAP; `common` has the same easing functions and timelines. DropShadowFilter of pixi-filters; `common` has a port of it."
 decision = "rpixi has no global defaults. The port sets them on each object."
 
@@ -1232,6 +1246,9 @@ input = [
 ]
 enlarge = "canvas"
 enlarge_reason = "HTML controls"
+copies_failed = [
+    { copies = 256, cell = "p_gpu", reason = "WebGPU: Texture size (width:10239, height:11520) exceeded maximum texture size (width:8192, height:8192)" },
+]
 p_gpu = "run"
 p_gl = "run"
 r_gpu = "full"
@@ -1326,7 +1343,7 @@ copies_failed = [
 ]
 p_gpu = "run"
 p_gl = "run"
-narrow_shadow = true
+wrong_on_webgpu = "shadow"
 r_gpu = "adapted"
 r_gl = "adapted"
 r_n = "adapted"
@@ -1358,7 +1375,7 @@ measure = [31, 130]
 enlarge = "copies"
 p_gpu = "run"
 p_gl = "run"
-narrow_shadow = true
+wrong_on_webgpu = "shadow"
 r_gpu = "adapted"
 r_gl = "adapted"
 r_n = "adapted"
@@ -1386,7 +1403,7 @@ copies_failed = [
 ]
 p_gpu = "run"
 p_gl = "run"
-narrow_shadow = true
+wrong_on_webgpu = "shadow"
 r_gpu = "adapted"
 r_gl = "adapted"
 r_n = "adapted"
@@ -1442,7 +1459,7 @@ copies_failed = [
 ]
 p_gpu = "run"
 p_gl = "run"
-narrow_shadow = true
+wrong_on_webgpu = "shadow"
 r_gpu = "adapted"
 r_gl = "adapted"
 r_n = "adapted"
@@ -1532,7 +1549,7 @@ copies_failed = [
 ]
 p_gpu = "run"
 p_gl = "run"
-narrow_shadow = true
+wrong_on_webgpu = "shadow"
 r_gpu = "adapted"
 r_gl = "adapted"
 r_n = "adapted"
@@ -1561,6 +1578,10 @@ input = [
 ]
 enlarge = "canvas"
 enlarge_reason = "HTML element"
+copies_failed = [
+    { copies = 64, cell = "p_gpu", reason = "WebGPU: Texture size (width:10240, height:5760) exceeded maximum texture size (width:8192, height:8192)" },
+    { copies = 256, cell = "p_gpu", reason = "WebGPU: Texture size (width:20480, height:11520) exceeded maximum texture size (width:8192, height:8192)" },
+]
 p_gpu = "run"
 p_gl = "run"
 r_gpu = "adapted"
@@ -1804,6 +1825,10 @@ shots = [1, 60, 180]
 input = []
 enlarge = "canvas"
 enlarge_reason = "shader that fills the screen"
+copies_failed = [
+    { copies = 64, cell = "p_gl", reason = "WebGL only draws 7680 × 4320 pixels of 10240 × 5760" },
+    { copies = 256, cell = "p_gl", reason = "WebGL only draws 6869 × 4829 pixels of 20480 × 11520" },
+]
 p_gpu = "unsupported"
 p_gl = "run"
 r_gpu = "full"
@@ -2124,6 +2149,10 @@ input = [
     { step = 10, kind = "move", x = 1000, y = 600 },
 ]
 enlarge = "copies"
+copies_failed = [
+    { copies = 64, cell = "p_gpu", reason = "the page crashed" },
+    { copies = 256, cell = "p_gpu", reason = "the page crashed" },
+]
 p_gpu = "run"
 p_gl = "run"
 r_gpu = "full"
@@ -2327,6 +2356,7 @@ features = [
 packages = []
 assets = ["pixijs/examples/assets/tiger.svg"]
 fonts = []
+rasterized = ["pixijs/examples/assets/tiger.svg"]
 shots = [1, 60, 180]
 input = []
 enlarge = "copies"
@@ -2334,7 +2364,8 @@ p_gpu = "run"
 p_gl = "run"
 r_gpu = "full"
 r_gl = "full"
-r_n = "full"
+r_n = "adapted"
+adapted = "The desktop rasterizes the SVG file with resvg instead of the browser. Its picture is drawn with the texture of Chrome, and W2 (d) compares the two textures."
 decision = "As a texture, an SVG honors `transform` and `viewBox`, as in browsers."
 
 [[demo]]
@@ -2349,6 +2380,7 @@ features = [
 packages = []
 assets = ["pixijs/examples/assets/tiger.svg"]
 fonts = []
+rasterized = ["pixijs/examples/assets/tiger.svg"]
 shots = [1, 60, 180]
 input = []
 enlarge = "copies"
@@ -2356,7 +2388,8 @@ p_gpu = "run"
 p_gl = "run"
 r_gpu = "full"
 r_gl = "full"
-r_n = "full"
+r_n = "adapted"
+adapted = "The desktop rasterizes the SVG file with resvg instead of the browser. Its picture is drawn with the texture of Chrome, and W2 (d) compares the two textures."
 decision = "As a texture, an SVG honors `transform` and `viewBox`, as in browsers."
 
 [[demo]]
@@ -2424,6 +2457,10 @@ input = [
 ]
 enlarge = "canvas"
 enlarge_reason = "video"
+copies_failed = [
+    { copies = 64, cell = "p_gpu", reason = "WebGPU: Texture size (width:10240, height:5760) exceeded maximum texture size (width:8192, height:8192)" },
+    { copies = 256, cell = "p_gpu", reason = "WebGPU: Texture size (width:20480, height:11520) exceeded maximum texture size (width:8192, height:8192)" },
+]
 p_gpu = "run"
 p_gl = "run"
 r_gpu = "full"
@@ -2463,8 +2500,8 @@ source = "pixijs/examples/text_bitmap_web-font_loading.ts"
 group = "content"
 kind = "static"
 features = [
-    "M4: BitmapText from font files",
-    "M5: TTF and OTF fonts",
+    "M4: Text",
+    "M5: TTF, OTF, WOFF and WOFF2 fonts",
 ]
 packages = []
 assets = [
@@ -2482,7 +2519,6 @@ p_gl = "run"
 r_gpu = "full"
 r_gl = "full"
 r_n = "full"
-note = "Both sides use TTF versions of the WOFF and WOFF2 files, made by `run.mjs fonts`."
 
 [[demo]]
 id = "text_bitmap_word-wrap_break-words"
@@ -2695,6 +2731,10 @@ shots = [1, 60, 180]
 input = []
 enlarge = "canvas"
 enlarge_reason = "three.js owns the canvas and the frames"
+copies_failed = [
+    { copies = 64, cell = "p_gl", reason = "WebGL only draws 7680 × 4320 pixels of 10240 × 5760" },
+    { copies = 256, cell = "p_gl", reason = "WebGL only draws 6869 × 4829 pixels of 20480 × 11520" },
+]
 p_gpu = "unsupported"
 p_gl = "run"
 r_gpu = "adapted"
@@ -2853,7 +2893,7 @@ r_gpu = "adapted"
 r_gl = "adapted"
 r_n = "adapted"
 patched = true
-narrow_shadow = true
+wrong_on_webgpu = "shadow"
 adapted = "GSAP; `common` has the same easing functions and timelines. DropShadowFilter of pixi-filters; `common` has a port of it."
 decision = "rpixi has no global defaults. The port sets them on each object."
 
@@ -2898,7 +2938,7 @@ r_gpu = "adapted"
 r_gl = "adapted"
 r_n = "adapted"
 patched = true
-narrow_shadow = true
+wrong_on_webgpu = "shadow"
 adapted = "GSAP; `common` has the same easing functions and timelines. DropShadowFilter of pixi-filters; `common` has a port of it."
 decision = "rpixi has no global defaults. The port sets them on each object."
 
@@ -2933,7 +2973,7 @@ r_gpu = "adapted"
 r_gl = "adapted"
 r_n = "adapted"
 patched = true
-narrow_shadow = true
+wrong_on_webgpu = "shadow"
 adapted = "GSAP; `common` has the same easing functions and timelines. DropShadowFilter of pixi-filters; `common` has a port of it."
 decision = "rpixi has no global defaults. The port sets them on each object."
 
@@ -2967,7 +3007,7 @@ r_gpu = "adapted"
 r_gl = "adapted"
 r_n = "adapted"
 patched = true
-narrow_shadow = true
+wrong_on_webgpu = "shadow"
 adapted = "GSAP; `common` has the same easing functions and timelines. DropShadowFilter of pixi-filters; `common` has a port of it."
 decision = "rpixi has no global defaults. The port sets them on each object."
 
@@ -3000,7 +3040,7 @@ r_gpu = "adapted"
 r_gl = "adapted"
 r_n = "adapted"
 patched = true
-narrow_shadow = true
+wrong_on_webgpu = "shadow"
 adapted = "GSAP; `common` has the same easing functions and timelines. DropShadowFilter of pixi-filters; `common` has a port of it."
 decision = "rpixi has no global defaults. The port sets them on each object."
 
@@ -3044,7 +3084,7 @@ r_gpu = "adapted"
 r_gl = "adapted"
 r_n = "adapted"
 patched = true
-narrow_shadow = true
+wrong_on_webgpu = "shadow"
 adapted = "GSAP; `common` has the same easing functions and timelines. DropShadowFilter of pixi-filters; `common` has a port of it."
 decision = "rpixi has no global defaults. The port sets them on each object."
 
@@ -3077,7 +3117,7 @@ r_gpu = "adapted"
 r_gl = "adapted"
 r_n = "adapted"
 patched = true
-narrow_shadow = true
+wrong_on_webgpu = "shadow"
 adapted = "GSAP; `common` has the same easing functions and timelines. DropShadowFilter of pixi-filters; `common` has a port of it."
 decision = "rpixi has no global defaults. The port sets them on each object."
 note = "The long text comes from the website without a license. The port loads it from a local data file."
@@ -3111,6 +3151,6 @@ r_gpu = "adapted"
 r_gl = "adapted"
 r_n = "adapted"
 patched = true
-narrow_shadow = true
+wrong_on_webgpu = "shadow"
 adapted = "GSAP; `common` has the same easing functions and timelines. DropShadowFilter of pixi-filters; `common` has a port of it."
 decision = "rpixi has no global defaults. The port sets them on each object."

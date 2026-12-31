@@ -1,7 +1,7 @@
 # Website demos
 
-Runs the 115 demos of the PixiJS website, unchanged, in PixiJS 8.24.0 and compares the ports in `examples/demos` with
-them. `tests/demos.toml` lists the demos, and its header explains the fields.
+Runs the 115 demos of the PixiJS website in PixiJS 8.24.0 and compares the ports in `examples/demos` with them.
+`tests/demos.toml` lists the demos, and its header explains the fields.
 
 ## Setup
 
@@ -16,34 +16,37 @@ Nothing in `reference` may be committed, and neither may pictures of the demos: 
 
 ```sh
 node tests/demos/run.mjs check                          # does the list match upstream?
-node tests/demos/run.mjs pixi                           # draw everything with PixiJS, twice (about 2 minutes)
+node tests/demos/run.mjs pixi                           # draw everything with PixiJS, twice (10 minutes)
 node tests/demos/run.mjs pixi --demo events_click --cell p_gl
 node tests/demos/run.mjs pixi --copies 4                # do the demos also run enlarged?
-node tests/demos/run.mjs patches                        # why do pictures of WebGPU need patches, or P-GL instead?
+node tests/demos/run.mjs patches                        # why do pictures of WebGPU need patches and corrections?
 node tests/demos/run.mjs copies --demo misc_slots --copies 64    # how many copies does PixiJS finish?
 node tests/demos/run.mjs rpixi --demo events_click      # draw with the web build of rpixi
 node tests/demos/run.mjs compare --demo events_click    # rpixi against PixiJS
-node tests/demos/run.mjs fonts                          # TrueType versions of WOFF fonts, for rpixi
 node tests/demos/run.mjs view                           # both sides next to each other
 node --test "tests/demos/tests/*.test.mjs"              # does the harness catch mistakes?
 ```
 
 Exit codes: 0 everything passed, 1 something failed, 2 there is no verdict. Pictures go to `target/demos`.
 
-`pixi` fails when the two runs differ in a single pixel, and also when a demo reports an error (WebGPU validation
-errors included), asks for a file or character that is missing, does not load exactly the `assets` of the list, uses
-other `fonts` or another `size`, updates GSAP and PixiJS in another order than `gsap` says, or when an empty picture
-or that of the previous shot would pass for a shot.
+`pixi` fails when the two runs differ in a single pixel, and also when a demo reports an error, loses its device or
+context, draws with another backend, asks for a file or character that is missing, does not load exactly the `assets` of
+the list, uses other `fonts` or another `size`, or updates GSAP and PixiJS in another order than `gsap` says. It also
+tries the comparison on every picture: an empty picture, that of the previous shot, and pictures without the texts, with
+noise instead of them, or without what is behind them must not pass. Below the result it lists what somebody has to look
+at: nodes that change nothing when they are left out, demos that are mostly text, and where the two backends differ.
 
-`patches` proves two things that the list says about PixiJS on WebGPU:
+`patches` proves what the list says about PixiJS on WebGPU, by comparing with WebGL, which always draws the original:
 
-- `patched`: the original reports the error of its `[[patch]]`. With the patch, its picture is that of WebGL, which
-  always draws the original.
-- `narrow_shadow`: on WebGPU, PixiJS only keeps the last value that a `UniformGroup` has in a frame. The `BlurFilter`
-  that is part of PixiJS avoids this, but `KawaseBlurFilter` of pixi-filters 6.1.5, which draws the shadow of
-  `DropShadowFilter`, writes another value before every pass and so blurs too little. The picture differs from that of
-  WebGL, and no longer does when every pass has uniforms of its own (`page/own-uniforms.js`). Only this command makes
-  that correction. The pictures that rpixi is compared with, and the performance measurement, use pixi-filters as it is.
+- `patched`: the original reports the error of its `[[patch]]`. With the patch, the picture is that of WebGL.
+- `wrong_on_webgpu`: the picture differs from that of WebGL, and no longer does with `page/corrections.js`. All pictures
+  of these demos are drawn with it. The performance measurement uses PixiJS as it is.
+  - `shadow`: on WebGPU, PixiJS only keeps the last value that a `UniformGroup` has in a frame. The `BlurFilter` that is
+    part of PixiJS avoids this, but `KawaseBlurFilter` of pixi-filters 6.1.5, which draws the shadow of
+    `DropShadowFilter`, writes another value before every pass and so blurs too little. The correction gives every pass
+    uniforms of its own. A port of the filter does the same.
+  - `soft-light`: the WGSL version of `SoftLightBlend` has the branches of `select` the wrong way round, compared to the
+    GLSL version. The correction swaps them. rpixi uses the formula of the GLSL version everywhere.
 
 ## Porting a demo
 
@@ -78,7 +81,7 @@ Each step runs in this order:
 2. Videos seek to the time they show.
 3. Timers that are due, in the order of their time.
 4. The callbacks of the animation frame, in the order they were requested. These are the ticker of the application,
-   with `deltaTime` 1, and that of GSAP.
+   with `deltaTime` 1, and that of GSAP. PixiJS draws in there.
 5. The picture is taken.
 
 GSAP always updates before PixiJS draws. `gsap` in the list gives the order for every demo: `1 gsap draw | 151 draw`
@@ -101,9 +104,9 @@ positions in a simulation, uses `f64`.
 
 Both sides use the same files, given by the `[[font]]` tables: Arimo for Arial, Helvetica and `sans-serif`, Cousine
 for Courier New and `monospace`, and so on. That is why texts look different from the website. Characters from U+1F000
-to U+1FAFF that the font of a text lacks come from Noto Color Emoji. Fonts among the `assets` are used as they are, but
-rpixi cannot read WOFF, so `run.mjs fonts` unpacks these. Names of fonts ignore the case, as in CSS: PixiJS registers
-`PixelifySans.ttf` as `Pixelifysans`.
+to U+1FAFF that the font of a text lacks come from Noto Color Emoji. Fonts among the `assets` are used as they are, also
+those in WOFF and WOFF2. Names of fonts ignore the case, as in CSS: PixiJS registers `PixelifySans.ttf` as
+`Pixelifysans`.
 
 ### Copies
 
@@ -112,6 +115,12 @@ clock and are drawn together, once per step. Each has its own stage and sees an 
 fill a grid of √N × √N cells, row by row. The node of a cell is outside the stage and scales it by 1/√N. Only the
 first copy gets input, with the coordinates scaled the same way. Demos with `enlarge = "canvas"` run once, on a canvas
 with N times the pixels.
+
+What is timed is one synchronous call, `demo.frame()`: steps 3 and 4 above for all copies, until everything is submitted.
+The clock already stands at the step. Input, loading and seeking (`demo.prepare(n)`) come before, and waiting for what
+the frame started to load (`await demo.settled()`) comes after. `demo.step(n)` does all three. Pages for the measurement
+are opened with `measure=1` (`measure: true` for `pageOf`), which switches off the corrections and what only exists for
+checks. A port offers the same three functions.
 
 N follows from PixiJS alone (section 8 of `PLAN.md`). It is the first number at which P-GL needs 4 ms per frame, or 256.
 If one of the backends of PixiJS runs out of memory, reports an error, crashes, or needs more than three minutes for a
@@ -126,40 +135,80 @@ up (`ubo batch got too big`).
 
 ## Comparison
 
-R-GPU is compared with P-GPU, R-GL with P-GL, and R-N with P-GPU. Where P-GPU is `unsupported`, or the demo has a
-`narrow_shadow`, all three are compared with P-GL. A port of `DropShadowFilter` gives every pass its own uniforms.
+R-GPU and R-N are compared with P-GPU. R-GL is compared with P-GL and P-GPU at once, and may show any color between the
+two: on WebGL, wgpu draws upside down compared to PixiJS, so it samples edges at other places. Where P-GPU is
+`unsupported`, all three are compared with P-GL alone.
+
+Every shot is drawn twice, with and without its texts. The picture without texts is compared as a whole, the one with
+texts outside of their bounds:
 
 - A pixel differs if one of its channels, with alpha multiplied in, is off by more than 4.
 - At most 0.6 % as many pixels may differ as the picture of PixiJS has that are not background, but always 20.
-- In no block of 32 × 32 pixels may more than a quarter differ.
-- Text is left out of these, because the rasterizers differ. For each text node the string, size, number of lines and
-  color have to be the same, the position within 2 pixels, width and height within 5 %, and the number of pixels it
-  covers within 25 %.
-- With `page = true` the web cells also compare the page with its HTML. The desktop compares the canvas alone.
+- In no block of 32 × 32 pixels may more than a quarter differ. There is a block every 16 pixels.
+- For every node that is not a text, at most half of the pixels that change in PixiJS when the node is left out may
+  differ. Nodes with fewer than 20 such pixels are taken together. Of more than 200 nodes, 200 are tried. If nothing
+  changes, for example inside of a cache, the parent is left out instead.
+
+Within the bounds of a text the rasterizers differ, so other things are compared:
+
+- The string, size, number of lines and color have to be the same, the position within 2 pixels, width and height
+  within 5 %.
+- The ink of a pixel is the largest change of a channel between the pictures with and without texts. The sum has to be
+  within 25 %. The average color of the tenth of the pixels with the most ink, at least 20, may be off by 28 per channel.
+
+Whatever the pictures show, a cell fails if one side reported an error, lost its device or context, or drew with another
+backend, if a file is missing or comes from another build, or if a picture has only one color. The picture without texts
+may have one color if that of PixiJS does.
+
+With `page = true` the web cells also compare the page with its HTML, without treating its texts in a special way. The
+desktop compares the canvas alone.
+
+The limits are in `driver/compare.mjs`. They are not loosened for a demo.
 
 ## What a port has to provide
 
 In the browser, `run.mjs rpixi` and the viewer open the web build in `target/demos/rpixi/pkg`:
 
 - `ported.json`: the ids of the demos it contains, as a list.
-- `index.html?demo=<id>&backend=<webgpu|webgl2>&copies=<N>&input=<JSON>`, which offers `globalThis.demo` exactly as
-  `page/runner.js` does. `page/takeover.js` can be used for the clock.
+- `index.html?demo=<id>&backend=<webgpu|webgl2>&copies=<N>&input=<JSON>&texts=<0|1>`, which offers `globalThis.demo`
+  exactly as `page/runner.js` does. `page/takeover.js` can be used for the clock. With `texts=0` all texts are left out
+  while it draws, by `renderable = false`. `visible` would change bounds, and so what filters cover.
 
-On the desktop, a program writes the same files as `run.mjs rpixi` to `target/demos/rpixi/r_n/<id>`, for every shot:
+On the desktop, a program writes the files to `target/demos/rpixi/r_n/<id>`. These are the same as `run.mjs rpixi` writes:
 
-- `<step>.png`: RGBA, alpha not multiplied in.
+- `<step>.png`, for every shot: RGBA, alpha not multiplied in.
+- `<step>-plain.png`: the same without texts, from a second run.
 - `<step>.json`: `{ "background": [r, g, b, a], "texts": [...] }`, where the texts are those of the scene in the order
   they are drawn, as `describeTexts` in `page/pixi.js` returns them.
+- `result.json`: `{ "errors": [], "backend": "metal", "build": "<anything that names the build>" }`. `errors` has
+  everything that went wrong in both runs, validation errors and a lost device included. `backend` is what the device
+  reports, not what was asked for.
+
+In the browser the harness finds out errors and the backend itself.
+
+Demos with `rasterized` in the list show an SVG file as a texture. The desktop rasterizes it with `resvg`, whose edges
+differ from those of Chrome, so there are two checks, and both have to pass:
+
+1. For these pictures, the desktop program does not rasterize the file, but loads what Chrome made of it. The
+   `result.json` of PixiJS, in the directory of the cell it is compared with, lists it under `svgs`: the `file`, the
+   `picture` next to it (alpha not multiplied in), its `resolution`, and a `hash`. The `result.json` of the desktop has
+   to list the same `file` and `hash` under `svgs`, or `compare` fails the cell. Everything else is as usual.
+2. The texture of `resvg` is compared with that of Chrome in blocks of 8 × 8 pixels. The tests of the asset loader do
+   that, not `compare`.
 
 ## What differs from the website
 
-The original files run unchanged, except on WebGPU for the demos with `patched = true`. Only their surroundings differ:
+The original files run as they are, apart from the types and comments of TypeScript, which are removed. On WebGPU, demos
+with `patched` or `wrong_on_webgpu` get the changes that `patches` proves. Only their surroundings differ:
 
 - `preference` is overridden, and it is an error if PixiJS then uses another backend.
 - The clock, timers, animation frames and random numbers are those above. Videos stay paused and seek.
-- Requests to other hosts are answered with files of `reference`. There is no connection to the internet.
+- Requests to other hosts are answered with files of `reference`. Chrome cannot reach the internet.
+- `Assets` loads images in the page instead of a worker (`preferWorkers: false`), because only the page can tell when a
+  file has arrived.
 - `webfont.js` of Google is replaced by `page/webfont.js`, which waits for the fonts that are there already.
-- Canvas 2D draws without the GPU, because Chrome otherwise changes between the two and edges differ. With
-  `measure=1` in the address (`measure: true` for `pageOf`) it is left alone. Use that to measure performance, but not
-  for pictures. All demos run with it, but the edges of texts and SVG files change, and in the two demos with
-  `tiger.svg` by far more than the comparison allows.
+- Canvas 2D draws without the GPU (`page/canvas2d.js`), because Chrome otherwise changes between the two and edges
+  differ. The driver does the same to the page of rpixi, which also rasterizes SVG files this way. For the viewer, that
+  page has to load `/harness/canvas2d.js` itself. With `measure=1` in the address (`measure: true` for `pageOf`) it is
+  left alone. Use that to measure performance, but not for pictures: all demos run with it, but the edges of texts and
+  SVG files change, and in the two demos with `rasterized` by far more than the comparison allows.

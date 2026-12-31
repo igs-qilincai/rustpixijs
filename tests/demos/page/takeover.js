@@ -2,6 +2,7 @@
 // that a demo advances only when `demoShell.frame` is called, and it keeps count of what is still loading.
 
 (() => {
+    const { errors = [], warnings = [] } = globalThis.demoWitness ?? {};
     const real = {
         setTimeout: setTimeout.bind(globalThis),
         requestAnimationFrame: requestAnimationFrame.bind(globalThis),
@@ -12,13 +13,14 @@
         real,
         /** Milliseconds since the first step. Stands still while the demo loads. */
         time: 0,
-        errors: [],
-        warnings: [],
+        /** What witness.js notes. */
+        errors,
+        warnings,
         /** What was updated and drawn since the array was emptied: 'gsap' or 'draw'. */
         order: [],
-        /** Characters drawn with the 2D canvas, by the font family that came first. */
         /** Family and URL of the fonts that the demo loads. */
         faces: [],
+        /** Characters drawn with the 2D canvas, by the font family that came first. */
         glyphs: new Map(),
     };
     globalThis.demoShell = shell;
@@ -267,19 +269,6 @@
         }
     };
 
-    // Canvas 2D --------------------------------------------------------------------------------------------------
-
-    // Chrome draws with the GPU or without it, as it sees fit, and the edges differ. This decides for the latter.
-    // PixiJS rasterizes texts and SVG files this way, so the performance measurement must not set it.
-    if (new URLSearchParams(location.search).get('measure') !== '1') {
-        for (const type of [HTMLCanvasElement, OffscreenCanvas]) {
-            const { getContext } = type.prototype;
-            type.prototype.getContext = function (kind, options) {
-                return getContext.call(this, kind, kind === '2d' ? { ...options, willReadFrequently: true } : options);
-            };
-        }
-    }
-
     // Text -------------------------------------------------------------------------------------------------------
 
     // The font that demos.toml has for emoji. Without it, Chrome would take one of the system.
@@ -304,7 +293,9 @@
                 set.call(this, `${named}, "${EMOJI}"`);
             },
         });
-        for (const name of ['fillText', 'strokeText']) {
+        // Only for the check that the fonts have all characters.
+        const isMeasured = new URLSearchParams(location.search).get('measure') === '1';
+        for (const name of isMeasured ? [] : ['fillText', 'strokeText']) {
             const original = type.prototype[name];
             type.prototype[name] = function (text, ...values) {
                 const families = this.font.replace(/^.*?\d(?:px|pt|em)\s+/, '');
@@ -315,33 +306,5 @@
                 return original.call(this, text, ...values);
             };
         }
-    }
-
-    // Problems ---------------------------------------------------------------------------------------------------
-
-    addEventListener('error', (event) => shell.errors.push(event.message ?? 'a resource failed to load'), true);
-    addEventListener('unhandledrejection', ({ reason }) => shell.errors.push(String(reason?.stack ?? reason)));
-    for (const [name, list] of [
-        ['error', shell.errors],
-        ['warn', shell.warnings],
-    ]) {
-        const original = console[name].bind(console);
-        console[name] = (...values) => {
-            list.push(values.map((value) => String(value?.stack ?? value)).join(' '));
-            original(...values);
-        };
-    }
-    // The event does not bubble. PixiJS loses contexts on purpose, but not those of canvases on the page.
-    addEventListener('webglcontextlost', () => shell.errors.push('the WebGL context is lost'), true);
-    if (globalThis.GPUAdapter) {
-        const { requestDevice } = GPUAdapter.prototype;
-        GPUAdapter.prototype.requestDevice = async function (...values) {
-            const device = await requestDevice.apply(this, values);
-            device.addEventListener('uncapturederror', ({ error }) => shell.errors.push(`WebGPU: ${error.message}`));
-            device.lost.then(({ reason, message }) => {
-                if (reason !== 'destroyed') shell.errors.push(`WebGPU: the device is lost: ${message}`);
-            });
-            return device;
-        };
     }
 })();

@@ -14,6 +14,11 @@ export const RPIXI_CELLS = ['r_gpu', 'r_gl', 'r_n'];
 export const COPIES = [1, 4, 16, 64, 256];
 /** The cells that the user agreed to leave out. Others need the same consent before they are added here. */
 const AGREED = ['dom-container_html_text-area r_n', 'html-source_interactive_form r_n'];
+/** What PixiJS draws wrong on WebGPU, and how to recognize the demos with it. */
+const WRONG_ON_WEBGPU = [
+    ['shadow', /\bDropShadowFilter\b/],
+    ['soft-light', /['"]soft-light['"]/],
+];
 const BACKENDS = { p_gpu: 'webgpu', p_gl: 'webgl2' };
 
 /** Where demos are, and which part of the website shows them. */
@@ -54,10 +59,11 @@ const OPTIONAL = {
     size: 'list',
     page: 'boolean',
     patched: 'boolean',
-    narrow_shadow: 'boolean',
+    wrong_on_webgpu: 'string',
     copies: 'number',
     copies_failed: 'list',
     cursors: 'list',
+    rasterized: 'list',
     origin: 'string',
     note: 'string',
     decision: 'string',
@@ -221,11 +227,15 @@ async function checkFiles(demo, manifest, report) {
     const { files, packages } = await sourceFiles(demo.source);
     const isPatched = manifest.patch.some(({ file }) => files.has(file));
     if (isPatched !== (demo.patched === true)) report(`patched has to be ${isPatched}`);
-    const hasShadow = [...files.values()].some((text) => /\bDropShadowFilter\b/.test(text));
-    if (hasShadow !== (demo.narrow_shadow === true)) report(`narrow_shadow has to be ${hasShadow}`);
+    const wrong = WRONG_ON_WEBGPU.find(([, pattern]) => [...files.values()].some((text) => pattern.test(text)))?.[0];
+    if (wrong !== demo.wrong_on_webgpu) report(`wrong_on_webgpu has to be ${wrong ?? 'left out'}`);
     const imported = [...packages].map((name) => name.split('/')[0]).filter((name) => name !== 'pixi.js');
     const expected = [...new Set(imported)].sort().join(' ');
     if ([...(demo.packages ?? [])].sort().join(' ') !== expected) report(`packages have to be: ${expected || 'none'}`);
+    const isGraphics = [...files.values()].some((text) => text.includes('parseAsGraphicsContext'));
+    const svgs = isGraphics ? [] : (demo.assets ?? []).filter((file) => file.endsWith('.svg'));
+    if ((demo.rasterized?.join(' ') ?? 'left out') !== (svgs.join(' ') || 'left out')) report(`rasterized has to be: ${svgs.join(' ') || 'left out'}`);
+    if (demo.rasterized && demo.r_n !== 'adapted') report('r_n has to be adapted, since resvg rasterizes the SVG files');
     if (demo.packages?.includes('gsap') !== (demo.gsap !== undefined)) report('gsap goes with the package gsap');
     for (const asset of demo.assets ?? []) {
         if (!isFile(join(REFERENCE, asset))) report(`${asset} does not exist`);

@@ -3,8 +3,8 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { blank, compare } from './compare.mjs';
-import { coverage, toTrueType } from './fonts.mjs';
+import { compare, impostors } from './compare.mjs';
+import { coverage } from './fonts.mjs';
 import { REFERENCE } from './paths.mjs';
 import { remoteFile } from './server.mjs';
 
@@ -32,7 +32,7 @@ export function picturesOf(demo, shot) {
 export async function inspect(manifest, demo, result) {
     const problems = [...result.errors];
     if (problems.length > 0) return problems;
-    const { report, remote, shots } = result;
+    const { report, remote, shots, svgs } = result;
 
     const missing = remote.filter(({ file }) => !file).map(({ url }) => url);
     if (missing.length > 0) problems.push(`files are missing: ${[...new Set(missing)].join(' ')}`);
@@ -44,6 +44,9 @@ export async function inspect(manifest, demo, result) {
         problems.push(`it loads ${loaded.join(' ') || 'nothing'}`);
     }
 
+    const rasterized = svgs?.map(({ file }) => file).sort().join(' ');
+    if (svgs && rasterized !== (demo.rasterized ?? []).join(' ')) problems.push(`it rasterizes ${rasterized || 'nothing'}`);
+
     const size = demo.size ?? [1280, 720];
     if (report.size.join() !== size.join()) problems.push(`the canvas has ${report.size.join(' × ')} pixels`);
     problems.push(...(await checkGlyphs(manifest, demo, report)));
@@ -52,17 +55,43 @@ export async function inspect(manifest, demo, result) {
         if (order !== demo.gsap) problems.push(`the order of updates is ${JSON.stringify(order)}`);
     }
 
+    return [...problems, ...inspectShots(demo, shots)];
+}
+
+/** Checks that the pictures pass for themselves, and that pictures with known mistakes do not. */
+function inspectShots(demo, shots, alternatives = []) {
+    const problems = [];
     shots.forEach((shot, i) => {
         for (const [name, picture] of picturesOf(demo, shot)) {
-            const passes = (candidate) => compare(picture, candidate).failures.length === 0;
-            if (passes(blank(picture))) problems.push(`step ${shot.step}: an empty ${name} would pass`);
+            const pick = (other) => (name === 'page' ? other?.page : other);
+            const problem = (text) => problems.push(`step ${shot.step}, ${name}: ${text}`);
+            const { failures } = compare(picture, picture, pick(alternatives[i]));
+            if (failures.length > 0) problem(failures.join('; '));
+            const wrong = impostors(picture);
             const previous = shots[i - 1];
-            if (previous && passes(name === 'page' ? previous.page : previous)) {
-                problems.push(`step ${shot.step}: the ${name} of step ${previous.step} would pass`);
+            if (previous) wrong.push([`the picture of step ${previous.step}`, pick(previous)]);
+            for (const [what, candidate] of wrong) {
+                const { failures } = compare(picture, candidate, pick(alternatives[i]));
+                if (failures.length === 0) problem(`${what} would pass`);
             }
         }
     });
     return problems;
+}
+
+/**
+ * Checks the range that R-GL is compared with, since a large difference between the backends could hide mistakes.
+ *
+ * @returns `problems`, and in `notes` where the backends themselves differ by more than rpixi may
+ */
+export function inspectPair(demo, onWebGl, onWebGpu) {
+    if (onWebGl.length !== onWebGpu.length) return { problems: [], notes: [] };
+    const problems = inspectShots(demo, onWebGl, onWebGpu).map((text) => `with both backends, ${text}`);
+    const notes = onWebGl.flatMap((shot, i) => picturesOf(demo, shot).flatMap(([name, picture]) => {
+        const { failures } = compare(picture, name === 'page' ? onWebGpu[i].page : onWebGpu[i]);
+        return failures.map((text) => `step ${shot.step}, ${name}: WebGPU differs from WebGL: ${text}`);
+    }));
+    return { problems, notes };
 }
 
 /** Characters without a glyph are drawn with a font of the system, which differs between machines. */
@@ -96,7 +125,7 @@ async function coverageOf(faces) {
     const lookups = await Promise.all(
         faces.map(async ({ file, range }) => {
             const data = await readFile(join(REFERENCE, file));
-            const has = coverage(/\.woff2?$/.test(file) ? toTrueType(data) : data);
+            const has = coverage(data);
             if (!range) return has;
             const [first, last] = range
                 .slice('U+'.length)

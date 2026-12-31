@@ -4,9 +4,10 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 
-import { referenceOf } from '../driver/compare.mjs';
+import { referencesOf } from '../driver/compare.mjs';
 import { recordCopies } from '../driver/copies.mjs';
 import { MANIFEST, RPIXI_CELLS, checkManifest, readManifest, upstreamDemos } from '../driver/inventory.mjs';
+import { pageOf } from '../driver/pages.mjs';
 import { parseToml } from '../driver/toml.mjs';
 
 /** Problems after a change to the first demo that `matches`. */
@@ -55,12 +56,27 @@ test('no cell is left out without the consent of the user', async () => {
     assert.equal(await problemsAfter(leaveOut('r_n'), isAgreed), '');
 });
 
-test('rpixi is compared with the backend of PixiJS that draws right', async () => {
+test('every cell of rpixi has pictures of PixiJS to be compared with', async () => {
     const { demo: demos } = await readManifest();
-    const pairsOf = (demo) => RPIXI_CELLS.map((cell) => referenceOf(demo, cell)).join(' ');
-    const { 'p_gpu p_gl p_gpu': usual, 'p_gl p_gl p_gl': onlyWebGl, ...others } = Object.groupBy(demos, pairsOf);
-    assert.deepEqual([usual.length, onlyWebGl.length, others], [115 - 8 - 16, 8 + 16, {}]);
-    for (const demo of onlyWebGl) assert.ok(demo.p_gpu === 'unsupported' || demo.narrow_shadow, demo.id);
+    const pairsOf = (demo) => RPIXI_CELLS.map((cell) => referencesOf(demo, cell).join('+')).join(' ');
+    const { 'p_gpu p_gl+p_gpu p_gpu': usual, 'p_gl p_gl p_gl': onlyWebGl, ...others } = Object.groupBy(demos, pairsOf);
+    assert.deepEqual([usual.length, onlyWebGl.length, others], [107, 8, {}]);
+    for (const demo of demos) {
+        for (const cell of RPIXI_CELLS) for (const reference of referencesOf(demo, cell)) assert.equal(demo[reference], 'run', demo.id);
+    }
+});
+
+test('the pictures of what PixiJS draws wrong are corrected, and nothing else is', async () => {
+    const { demo: demos } = await readManifest();
+    const count = (kind) => demos.filter((demo) => demo.wrong_on_webgpu === kind).length;
+    assert.deepEqual([count('shadow'), count('soft-light')], [16, 1]);
+    for (const demo of demos) {
+        const isCorrected = (job) => pageOf({ demo, backend: 'webgpu', ...job }).includes('corrected=1');
+        assert.equal(isCorrected({}), demo.wrong_on_webgpu !== undefined, demo.id);
+        // Above all not when the performance is measured.
+        const others = [{ measure: true }, { copies: 4 }, { verbatim: true }, { isUncorrected: true }, { backend: 'webgl2' }];
+        for (const job of others) assert.equal(isCorrected(job), false, demo.id);
+    }
 });
 
 test('numbers of copies that PixiJS does not finish are found', async () => {
@@ -92,10 +108,17 @@ test('entries that do not fit the source of the demo are found', async () => {
     assert.match(await problemsAfter((demo) => (demo.packages = ['three'])), /packages have to be: none/);
     assert.match(await problemsAfter((demo) => delete demo.patched, ({ patched }) => patched), /patched has to be true/);
     assert.match(await problemsAfter((demo) => (demo.patched = true), ({ patched }) => !patched), /patched has to be false/);
-    const isNarrow = ({ narrow_shadow }) => narrow_shadow;
-    assert.match(await problemsAfter((demo) => delete demo.narrow_shadow, isNarrow), /narrow_shadow has to be true/);
-    assert.match(await problemsAfter((demo) => (demo.narrow_shadow = true)), /narrow_shadow has to be false/);
+    for (const kind of ['shadow', 'soft-light']) {
+        const isWrong = (demo) => demo.wrong_on_webgpu === kind;
+        assert.match(await problemsAfter((demo) => delete demo.wrong_on_webgpu, isWrong), new RegExp(`wrong_on_webgpu has to be ${kind}`));
+    }
+    assert.match(await problemsAfter((demo) => (demo.wrong_on_webgpu = 'shadow')), /wrong_on_webgpu has to be left out/);
     assert.match(await problemsAfter((demo) => demo.assets.push('pixijs/none.png')), /none\.png does not exist/);
+    const isRasterized = ({ rasterized }) => rasterized;
+    assert.match(await problemsAfter((demo) => delete demo.rasterized, isRasterized), /rasterized has to be: \S+tiger\.svg/);
+    assert.match(await problemsAfter((demo) => (demo.r_n = 'full'), isRasterized), /r_n has to be adapted/);
+    assert.match(await problemsAfter((demo) => (demo.rasterized = [])), /rasterized has to be: left out/);
+    assert.match(await problemsAfter((demo) => (demo.rasterized = ['a.svg'])), /rasterized has to be: left out/);
     const unlicensed = await problemsAfter((demo, manifest) => (manifest.license = []), ({ assets }) => assets.length > 0);
     assert.match(unlicensed, /is in no \[\[license\]\] table/);
 });
