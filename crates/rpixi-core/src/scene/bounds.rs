@@ -370,7 +370,7 @@ impl Scene {
                 }
                 Step::EndLayered => {
                     let own = std::mem::replace(&mut bounds, open.pop().unwrap_or_default());
-                    bounds.add_bounds(&own, Some(&Matrix::IDENTITY));
+                    join(&mut bounds, &own);
                     known.insert(id, own);
                     continue;
                 }
@@ -381,7 +381,7 @@ impl Scene {
                 }
                 if node.is_layer() || node.has(Flags::LAYERED) && !node.children.is_empty() {
                     if let Some(own) = known.get(&id) {
-                        bounds.add_bounds(own, Some(&Matrix::IDENTITY));
+                        join(&mut bounds, own);
                         continue;
                     }
                     open.push(std::mem::take(&mut bounds));
@@ -578,5 +578,21 @@ impl Scene {
 
     pub fn bounds_area(&self, node: NodeId) -> Option<Rectangle> {
         self.nodes.get(node)?.extras.as_ref()?.bounds_area
+    }
+}
+
+/// Adds bounds in the same coordinates. A matrix would lose what is infinite.
+fn join(bounds: &mut Bounds, other: &Bounds) {
+    if other.min_x < bounds.min_x {
+        bounds.min_x = other.min_x;
+    }
+    if other.min_y < bounds.min_y {
+        bounds.min_y = other.min_y;
+    }
+    if other.max_x > bounds.max_x {
+        bounds.max_x = other.max_x;
+    }
+    if other.max_y > bounds.max_y {
+        bounds.max_y = other.max_y;
     }
 }

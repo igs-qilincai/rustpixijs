@@ -212,7 +212,8 @@ Every deviation is listed here and confirmed in review.
   The mask or the other layer draws them even if something around the layer is hidden (`collectRenderables` in
   `src/scene/layers/RenderLayer.ts` checks neither). Of what is in the same batch twice, such as a sprite, only the
   second can be seen, because `src/rendering/batcher/shared/Batcher.ts` remembers one place for each element. Render
-  groups, meshes and large graphics are not batched, and masks, filters and everything that is not batched end a batch.
+  groups, large graphics and meshes with more than 100 vertices or an own shader are not batched, and masks, filters and
+  everything that is not batched end a batch.
 - **rpixi:** draws them only in the mask or in the other layer, and not if something around the layer is hidden, as for
   any other node.
 - **Example:** a render group with the alpha 0.5 in a layer that is attached to another one looks as it does without
