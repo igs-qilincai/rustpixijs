@@ -1,6 +1,6 @@
 # rpixi：以 Rust 重寫 PixiJS 的實作計畫
 
-狀態：v12 草案（納入官網 demo，已套用複核意見），待最終確認
+狀態：v12，已通過子代理複核（2026-12-31）
 基準版本：PixiJS 8.24.0（tag `v8.24.0`，MIT）
 工具鏈：Rust 1.101.0，targets `aarch64-apple-darwin`、`wasm32-unknown-unknown`
 鎖定版本：wgpu 31.0.1、winit 0.30.13（不用 0.31 beta）、accesskit_winit 0.34.3、cosmic-text 0.19.0、earcut 0.4.13
@@ -194,14 +194,14 @@ PixiJS 端逐字執行上游原始檔，只在外層（`tests/demos/**`）接管
 比對：
 - 截圖：靜態 demo 一張；有動畫者至少三個時間點；有互動者每個步驟後一張。PixiJS 端每次即時產生，不提交截圖。
 - 配對：R-GPU 對 P-GPU，R-GL 對 P-GL，R-N 對 P-GPU。
-- 門檻：每通道容差 4。超出的像素數不得高於「PixiJS 截圖中與背景不同的像素數」的 0.6%，下限 20 px。例外由主 session 核可並附理由，不得依 rpixi 的輸出放寬。
+- 門檻：每通道容差 4。超出的像素數不得高於「PixiJS 截圖中與背景不同的像素數」的 0.6%，下限 20 px。另外，文字區域以外的任一 32×32 區塊內，超出容差的像素不得超過 25%，避免漏掉整個小物件。例外由主 session 核可並附理由，不得依 rpixi 的輸出放寬。
 - 自我檢查：以空白畫面代入必須不通過；內容有變化時，以前一張截圖代入也必須不通過。
 - 文字節點的 bounds 內另外判定：字串、字級、行數、顏色相同，位置差 ≤ 2 px，寬高差 ≤ 5%，非背景像素的總覆蓋量差 ≤ 25%。其餘區域照上面的門檻。文字占內容一半以上的 demo，由複核者逐張並排看圖。
 - 本機檢視頁：選一個 demo 即可並排、同步播放兩端，供人工檢查。
 
 素材與公開 repo：
 - `scripts/fetch-reference.sh` 另取得：官網 repo 的 demo 與 `static/assets/standard/`、`chew.gif`（鎖定上述 commit）、Snippet 與替代字型，以及上游 lock 檔中的 gsap 3.14.2、pixi-filters 6.1.5、three 0.182.0。沒有版本可鎖的檔案記錄 SHA-256。全部放在已忽略的目錄，不提交。
-- `mesh_shader-toy` 的 shader 取自 Shadertoy，沒有相容的授權，只在本機使用：WGSL 以資料檔載入，缺檔不影響建置。其餘 demo 逐檔查來源，規則同第 6 節。
+- `mesh_shader-toy` 的 shader 取自 Shadertoy，沒有相容的授權，只在本機使用：WGSL 以資料檔載入，缺檔不影響建置。官網 repo demo 中的長段文字，比照辦理，以本機資料檔載入，不提交。其餘 demo 逐檔查來源，規則同第 6 節。
 
 性能：見第 8 節「官網 demo」。
 
@@ -256,7 +256,7 @@ PixiJS 端逐字執行上游原始檔，只在外層（`tests/demos/**`）接管
 | W2.5 | 單一子代理：M1 整合與驗收，並記錄 sprite 場景的初步幀時間，供日後發現效能退步；另移植至少 3 個 demo 並通過驗證 | W2 |
 | W3 | (a) M2：`rpixi-render/src/graphics/**`、`rpixi-core/src/graphics/**`；(b) filter、混色、cacheAsTexture：`rpixi-render/src/{filter,render_group}/**`；(c) 排版與字型解析：`rpixi-text/**`；(d) 事件、Application、ticker：`rpixi/src/{events,app}/**`、`rpixi-core/src/hit_test/**` | W2.5 |
 | W3.5 | (a) mask 與 M3 驗收：`rpixi-render/src/{mask,filter,render_group}/**`；(b) 文字渲染與 M4 驗收：`rpixi-render/src/text/**`、`rpixi-text/**`；(c) 性能測試工具：`benchmarks/**`（可改根 `Cargo.toml` 的成員與 `scripts/check.sh`）；完成 harness，以及 sprite、巢狀樹、混色、Graphics、filter、hit test 場景的兩端實作，並預先建立其餘場景的目錄 | W3 |
-| W4 | (a) M6a 物件與工具：TilingSprite、NineSliceSprite、ParticleContainer、culling、prepare、GC、math-extras、SVG 匯出；(b) M6b Mesh 與材質：Mesh、Rope、Plane、PerspectiveMesh、自訂 Shader 的公開 API、MRT、3D／array／cube 貼圖；(c) M8；(d) M5 其餘與 M5 驗收：AnimatedSprite、壓縮貼圖、小遊戲，以及 demo 共用模組 `examples/demos/src/common/**`（easing、timeline、stagger、keyframe、yoyo、Physics2D、Inertia 與 DropShadowFilter）。各線在 `benchmarks/scenes/<名稱>/**` 補上兩端場景：(a) ParticleContainer、TilingSprite、NineSliceSprite；(b) Mesh；(c) Spine；(d) mask、Text、BitmapText | W3.5 |
+| W4 | (a) M6a 物件與工具：TilingSprite、NineSliceSprite、ParticleContainer、culling、prepare、GC、math-extras、SVG 匯出；(b) M6b Mesh 與材質：Mesh、Rope、Plane、PerspectiveMesh、自訂 Shader 的公開 API、MRT、3D／array／cube 貼圖；(c) M8；(d) M5 其餘與 M5 驗收：AnimatedSprite、壓縮貼圖、小遊戲，以及 demo 共用模組 `examples/demos/src/common/**`（easing、含標籤與 `call` 的 timeline、stagger、keyframe、yoyo、Physics2D、Inertia、DropShadowFilter、DustMotesFilter，以及 1280×720 設計尺寸的共用 `setup`；後兩者以 PixiJS repo 的 MIT 版本 `examples/shared/` 為準，不取官網 repo 的版本）。各線在 `benchmarks/scenes/<名稱>/**` 補上兩端場景：(a) ParticleContainer、TilingSprite、NineSliceSprite；(b) Mesh；(c) Spine；(d) mask、Text、BitmapText | W3.5 |
 | W4.5 | (a) M9：GIF、HTMLText、DOM 疊層、accessibility、VideoSource。官網 demo 三線，範圍為 `examples/demos/<分組>/**`：(b) gsap，以及其餘 graphics、container、sprite；(c) text、events、assets、文件頁與官網 repo 的 demo；(d) mesh、filters、rendering、misc，以及所有依賴 M9 的 demo。未列的類別由主 session 平衡數量。引擎缺陷由主 session 指派給其中一線修正，不另開第五線 | W4 |
 | W5 | MD 驗收（全部 demo 重跑一次），接著 M7 | W4.5 |
 | W6 | M10：由未參與調校的子代理單獨執行，期間不得有其他工作線在跑 | W5 |
@@ -281,6 +281,7 @@ Spine 相關介面依 `rpixi-spine/EVALUATION.md` 的需求凍結。
 W2-D 的完成條件：
 - 清單與功能缺口齊全，每個 demo 的每一格都有預定狀態。
 - PixiJS 端所有 `run` 的格子通過決定性驗收；並排檢視頁可用。
+- 記錄每一步中 GSAP 更新與 PixiJS 繪製的先後，供 rpixi 端照同樣順序執行。
 - `examples/demos` 為單一 crate，每個 demo 的空模組都已登記，之後各線不改登記檔。
 
 W4 與 W4.5 開工前，由主 session 依當時的程式碼補上各工作線的檔案範圍。
@@ -365,7 +366,7 @@ W1 (c) 的結論：選用 `spine2d` =0.7.1。以官方 4.3 素材比對 1,091 �
 官網 demo（第 4.2 節的 115 個，逐一比較）：
 - 前置：該格已通過畫面比對。未通過者退回修正後再量，不得以「不計」結案。
 - 「原樣」負載：內容與參數不變，量 CPU 幀時間與 draw call 數。
-- 「放大」負載：另加量吞吐量，總結以此為準。外層的 `Application` 讓 N 份 demo 共用 renderer 與時鐘，每份有自己的 stage 與相同的 `app.screen`；排成 √N×√N 格，每份縮為 1/√N，總像素大致不變。rpixi 端用相同排法，輸入只送第 1 份。
+- 「放大」負載：另加量吞吐量，總結以此為準。外層的 `Application` 讓 N 份 demo 共用 renderer 與時鐘，每份有自己的 stage 與相同的 `app.screen`，排格用的變換加在 stage 外層的節點；排成 √N×√N 格，每份縮為 1/√N，總像素大致不變。rpixi 端用相同排法，輸入只送第 1 份。
 - N 取 1、4、16、64、256 中第一個讓 P-GL 吞吐量達到每幀 4 ms 的值，五組相同。到 256 仍不足就用 256；記憶體不足則退回前一級。
 - 不適合複製者（DOM、影片、全螢幕 shader）改為放大畫布，方式記在 `tests/demos.toml`。
 - 步數固定：第 1–300 步暖機，量第 301–600 步，五組相同，不套用下方的穩定條件。動畫較早結束者另訂區間，五組仍相同。
@@ -381,7 +382,7 @@ W1 (c) 的結論：選用 `spine2d` =0.7.1。以官方 4.3 素材比對 1,091 �
 - 頁面以 COOP／COEP 標頭提供，取得較精細的 `performance.now()`。
 - 每次重複都重新載入頁面。暖機至少 5 秒，直到相鄰兩段 60 幀的中位數相差 ≤ 5%，最長 30 秒；再量 600 幀，重複 5 次，各組交錯。
 - 統計單位是每次重複的代表值（CPU 與 GPU 時間取中位數，吞吐量取平均），報告 5 次的中位數與最小至最大範圍；p95、p99 由合併的 3,000 幀計算。範圍重疊或差距小於 5% 時，記為「無明顯差異」。
-- 計時前先擷取一幀比對，容許差異像素為 0.6%（等於 128×128 的 100 px），並同時套用第 4 節每通道容差 4 的嚴格守門。BitmapText 使用同一份預製字型，照此比對；Text 使用同一字型檔，改查字串、字級、行數相同，且文字區塊寬高相差 ≤ 5%；測試字串避開連續全形標點，Chrome 會將其縮窄。不符者不計，並列入報告。
+- 計時前先擷取一幀比對（只適用上方場景，官網 demo 依第 4.2 節），容許差異像素為 0.6%（等於 128×128 的 100 px），並同時套用第 4 節每通道容差 4 的嚴格守門。BitmapText 使用同一份預製字型，照此比對；Text 使用同一字型檔，改查字串、字級、行數相同，且文字區塊寬高相差 ≤ 5%；測試字串避開連續全形標點，Chrome 會將其縮窄。不符者不計，並列入報告。
 - PixiJS 每批貼圖數由裝置上限決定，本機 WebGPU 與 WebGL2 實測皆為 16，與 rpixi 相同；報告記錄每次的實測值。兩邊使用相同的 GPU 偏好設定。
 
 產出與驗收：
