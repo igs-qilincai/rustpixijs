@@ -40,15 +40,11 @@ milestone = "M5"
 handling = "partial"
 platform = "both"
 cases = 15
-note = "Null fields after destroy become observable results: a second application can be created after the first is destroyed, child nodes stay valid or their NodeId lookups fail depending on the destroy option, and RenderStats shows no live textures or buffers instead of the GlobalResourceRegistry.release spy. The resizeTo cases use the window on the desktop and a container element on the web, counting resize notifications; canvas removal from the document and the CSS size under autoDensity are web only."
+note = "Null fields after destroy become observable results: a second application can be created after the first is destroyed, child nodes stay valid or their NodeId lookups fail depending on the destroy option, and RenderStats shows no live textures or buffers instead of the GlobalResourceRegistry.release spy. The resizeTo cases use the window on the desktop and a container element on the web, counting resize notifications; canvas removal from the document and the CSS size under autoDensity are web only, and so is the case with an OffscreenCanvas, which stays on the main thread."
 
 [[test.drop]]
 cases = ["Application > LifeCycle > register a new plugin, then destroy it"]
 reason = "Counts init and destroy calls on a mock plugin added through the global JS extensions registry, which rpixi does not have; ticker, resize and culling are built-in application options."
-
-[[test.drop]]
-cases = ["Application > Offscreen Canvas > should support OffscreenCanvas"]
-reason = "Creates the application on an OffscreenCanvas, which PLAN section 1 excludes for now."
 
 [[test]]
 path = "src/assets/__tests__/Assets.test.ts"
@@ -311,7 +307,7 @@ milestone = "M9"
 handling = "partial"
 platform = "web"
 cases = 18
-note = "From the default-values case keep the div element and the zero anchor, not renderPipeId and batched. The onViewUpdate spy for a changed element becomes: bounds follow the size of the new element."
+note = "From the default-values case keep the div element and the zero anchor, not renderPipeId and batched. The onViewUpdate spy for a changed element becomes: bounds follow the size of the new element. The case with an OffscreenCanvas needs one on the main thread only."
 
 [[test.drop]]
 cases = ["DOMContainer > anchor > should set anchor with PointData"]
@@ -328,10 +324,6 @@ reason = "Forces the private _element field to null, a state the public API cann
 [[test.drop]]
 cases = ["DOMContainer > destroy > should nullify properties"]
 reason = "Only checks that destroy() sets the JS fields element and _anchor to null."
-
-[[test.drop]]
-cases = ["DOMContainer > render > should not throw when the renderer draws to an OffscreenCanvas"]
-reason = "Renders to an OffscreenCanvas, which PLAN section 1 excludes for now."
 
 [[test]]
 path = "src/events/__tests__/EventBoundary.test.ts"
