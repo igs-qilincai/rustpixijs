@@ -1,0 +1,3030 @@
+# The demos of the PixiJS website, as of PixiJS 8.24.0: what each of them needs, how it is drawn and compared, and what
+# is planned for every backend. `node tests/demos/run.mjs check` compares the list with the upstream directories and
+# with what the demos import, and `run.mjs pixi` checks the steps, files, fonts and the order of updates by running them.
+# tests/demos/README.md explains how to port a demo.
+#
+# id            name upstream: the file, or the directory with index.ts or index.js
+# source        main file below `reference`. Demos in pixijs are MIT. Those in pixijs-site have no license, so nothing of
+#               them may be committed: they are written anew after the picture and the behavior
+# group         work line that ports it (W4.5): objects = (b), content = (c), effects = (d)
+# kind          static, animated or interactive
+# features      what rpixi needs for it, each with its milestone. `common` is examples/demos/src/common (W4 d)
+# packages      what it imports besides pixi.js
+# assets        files it loads, below `reference`. [[license]] has their licenses
+# fonts         families of [[font]] it draws with, besides font files among the assets
+# cursors       those of the assets that are only images of CSS cursors
+# origin        third-party code in it, to be handled as in section 6 of PLAN.md
+# size          size of the canvas, if it is not 1280 × 720
+# page          the picture also contains HTML. Web cells compare the page, the desktop compares the canvas
+# shots         steps after which the pictures are compared. A step is 1/60 s, and the first is 1
+# input         what happens at the beginning of a step, in this order. x and y are pixels of the page
+#                 move, down, up, tap (down and up). With `until` and `to`, one move per step on a straight line
+#                 set and click for the HTML element that `target` selects. The port offers the same by other means
+# gsap          the order of GSAP and PixiJS within a step, from the given step on
+# measure       first and last step of the performance measurement, if they are not 301 and 600
+# enlarge       how more load is made: `copies` side by side, or a larger `canvas` for the reason in enlarge_reason
+# p_gpu, p_gl   PixiJS with WebGPU and WebGL 2: run, or unsupported. `unsupported` begins with the upstream file that
+#               shows why. rpixi is compared with the other backend then
+# patched       on WebGPU, PixiJS does not run the original files. [[patch]] says why and what differs
+# r_gpu, r_gl   rpixi with WebGPU and WebGL 2 in the browser, and
+# r_n           on the desktop: full; adapted, with what was replaced in `adapted`; or n/a, with `not_applicable`
+# decision      settled by the main session
+# waiting       cannot be finished until this is there
+
+# System fonts and those of the website, replaced by fonts that may be distributed. Both sides use these files. The file
+# names are relative to `reference`. Weights outside the range of a file take the nearest one.
+
+[[font]]
+families = ["Arial", "Helvetica", "sans-serif", "system-ui"]
+license = "OFL-1.1"
+faces = [
+    { file = "fonts/arimo/Arimo[wght].ttf", weight = "400 700" },
+    { file = "fonts/arimo/Arimo-Italic[wght].ttf", weight = "400 700", style = "italic" },
+    { file = "fonts/noto-sans-tc/NotoSansTC-Regular.otf", weight = "400", range = "U+2500-257F" },
+]
+
+[[font]]
+families = ["Courier New", "monospace"]
+license = "OFL-1.1"
+faces = [
+    { file = "fonts/cousine/Cousine-Regular.ttf", weight = "400" },
+    { file = "fonts/cousine/Cousine-Bold.ttf", weight = "700" },
+    { file = "fonts/cousine/Cousine-Italic.ttf", weight = "400", style = "italic" },
+    { file = "fonts/cousine/Cousine-BoldItalic.ttf", weight = "700", style = "italic" },
+]
+
+[[font]]
+families = ["Roboto"]
+license = "OFL-1.1"
+faces = [
+    { file = "fonts/roboto/Roboto[wdth,wght].ttf", weight = "100 900" },
+    { file = "fonts/roboto/Roboto-Italic[wdth,wght].ttf", weight = "100 900", style = "italic" },
+]
+
+[[font]]
+families = ["short-stack"]
+license = "OFL-1.1"
+faces = [{ file = "fonts/shortstack/ShortStack-Regular.ttf", weight = "400" }]
+
+[[font]]
+families = ["Snippet"]
+license = "OFL-1.1"
+faces = [{ file = "fonts/snippet/Snippet.ttf", weight = "400" }]
+
+[[font]]
+families = ["Sono"]
+license = "OFL-1.1"
+faces = [{ file = "pixijs-site/static/assets/standard/sono.ttf", weight = "200 800" }]
+
+# For characters that no other font of a text has, in every text.
+[[font]]
+families = ["Noto Color Emoji"]
+license = "OFL-1.1"
+faces = [{ file = "fonts/noto-emoji/NotoColorEmoji.ttf", weight = "400", range = "U+1F000-1FAFF" }]
+
+# Licenses of the files below `reference`. The longest path counts. None of the files is committed.
+
+[[license]]
+path = "pixijs/examples/assets"
+license = "MIT"
+note = "The license of the repository. It does not say who drew the pictures."
+
+[[license]]
+path = "pixijs/examples/assets/webfont-loader"
+license = "OFL-1.1"
+note = "According to the name tables of the fonts."
+
+[[license]]
+path = "pixijs-site"
+license = "none"
+note = "The repository of the website declares no license. Local use only."
+
+# Demos that cannot work on WebGPU as they are, which goes unnoticed upstream because the website uses WebGL. For these,
+# PixiJS does NOT run the original files on WebGPU. The patches only rename things, and do not change any computation.
+# WebGL always runs the original. `run.mjs patches` shows that without the patch WebGPU reports `error`, and compares
+# the picture with that of WebGL. For DustMotesFilter only the drop shadow still differs, for another reason: see README.
+
+[[patch]]
+file = "pixijs/examples/shared/DustMotesFilter.ts"
+error = "No bind group set at group index 1"
+reason = "The WGSL variable has another name than the resource, so its bind group is never set and Chrome drops the frame."
+replace = [
+    { from = "var<uniform> dust:", to = "var<uniform> dustMotesUniforms:", count = 1 },
+    { from = "dust.u", to = "dustMotesUniforms.u", count = 6 },
+]
+
+[[patch]]
+file = "pixijs-site/blog/examples/shared/DustMotesFilter.js"
+error = "No bind group set at group index 1"
+reason = "The same as in the other DustMotesFilter."
+replace = [
+    { from = "var<uniform> dust:", to = "var<uniform> dustMotesUniforms:", count = 1 },
+    { from = "dust.u", to = "dustMotesUniforms.u", count = 6 },
+]
+
+[[patch]]
+file = "pixijs/examples/mesh_custom_shader_geometry/triangle.wgsl"
+error = "redeclaration of 'main'"
+reason = "The vertex and the fragment shader are in one module and both called `main`, so it does not compile."
+replace = [{ from = "fn main() ->", to = "fn mainFragment() ->", count = 1 }]
+
+[[patch]]
+file = "pixijs/examples/mesh_custom_shader_geometry/index.ts"
+error = "redeclaration of 'main'"
+reason = "Goes with the new name in triangle.wgsl."
+replace = [
+    { from = "fragment: {\n      entryPoint: 'main'", to = "fragment: {\n      entryPoint: 'mainFragment'", count = 1 },
+]
+
+[[demo]]
+id = "animated-sprite_animation"
+source = "pixijs/examples/animated-sprite_animation.ts"
+group = "objects"
+kind = "animated"
+features = [
+    "M5: AnimatedSprite with a duration per frame, spritesheet",
+]
+packages = []
+assets = [
+    "pixijs/examples/assets/spritesheet/0123456789.json",
+    "pixijs/examples/assets/spritesheet/0123456789.png",
+]
+fonts = []
+shots = [30, 70, 130]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "animated-sprite_particles"
+source = "pixijs/examples/animated-sprite_particles.ts"
+group = "objects"
+kind = "animated"
+features = [
+    "M5: AnimatedSprite, spritesheet",
+]
+packages = []
+assets = [
+    "pixijs/examples/assets/spritesheet/mc.json",
+    "pixijs/examples/assets/spritesheet/mc.png",
+]
+fonts = []
+shots = [1, 30, 60]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "animated-sprite_spritesheet"
+source = "pixijs/examples/animated-sprite_spritesheet.ts"
+group = "objects"
+kind = "animated"
+features = [
+    "M5: AnimatedSprite, spritesheet",
+]
+packages = []
+assets = [
+    "pixijs/examples/assets/spritesheet/fighter.json",
+    "pixijs/examples/assets/spritesheet/fighter.png",
+]
+fonts = []
+shots = [1, 30, 60]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "app_transparent-background"
+source = "pixijs/examples/app_transparent-background.ts"
+group = "content"
+kind = "animated"
+features = [
+    "M1: Sprite",
+    "M5: transparent canvas",
+]
+packages = []
+assets = ["pixijs/examples/assets/bunny.png"]
+fonts = []
+shots = [1, 60, 180]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "assets_async"
+source = "pixijs/examples/assets_async.ts"
+group = "content"
+kind = "static"
+features = [
+    "M1: Sprite",
+    "M5: loading images",
+]
+packages = []
+assets = ["pixijs/examples/assets/bunny.png"]
+fonts = []
+shots = [1]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "assets_background-loading"
+source = "pixijs/examples/assets_background-loading.ts"
+group = "content"
+kind = "interactive"
+features = [
+    "M1: Sprite",
+    "M5: background loading",
+    "M5: pointer events",
+]
+packages = []
+assets = [
+    "pixijs/examples/assets/eggHead.png",
+    "pixijs/examples/assets/flowerTop.png",
+]
+fonts = []
+shots = [1, 10]
+input = [
+    { step = 10, kind = "tap", x = 640, y = 360 },
+]
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "assets_manifest_bundles"
+source = "pixijs/examples/assets_manifest_bundles.ts"
+group = "content"
+kind = "interactive"
+features = [
+    "M1: Sprite",
+    "M5: manifest, bundles, background loading",
+    "M5: pointer events",
+]
+packages = []
+assets = [
+    "pixijs/examples/assets/eggHead.png",
+    "pixijs/examples/assets/flowerTop.png",
+]
+fonts = []
+shots = [1, 10, 20]
+input = [
+    { step = 10, kind = "tap", x = 640, y = 360 },
+    { step = 20, kind = "tap", x = 640, y = 360 },
+]
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "assets_multi-loading"
+source = "pixijs/examples/assets_multi-loading.ts"
+group = "content"
+kind = "static"
+features = [
+    "M1: Sprite",
+    "M5: loading several files by alias",
+]
+packages = []
+assets = [
+    "pixijs/examples/assets/eggHead.png",
+    "pixijs/examples/assets/flowerTop.png",
+]
+fonts = []
+shots = [1]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "assets_promises"
+source = "pixijs/examples/assets_promises.ts"
+group = "content"
+kind = "static"
+features = [
+    "M1: Sprite",
+    "M5: loading images",
+]
+packages = []
+assets = ["pixijs/examples/assets/bunny.png"]
+fonts = []
+shots = [1]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "container_alpha-channel-mask"
+source = "pixijs/examples/container_alpha-channel-mask.ts"
+group = "objects"
+kind = "static"
+features = [
+    "M2: Graphics",
+    "M4: Text",
+    "M3: sprite mask with a channel, nested alpha",
+    "M1: generateTexture",
+]
+packages = []
+assets = ["pixijs/examples/assets/bg_grass.jpg"]
+fonts = ["Arial"]
+shots = [1]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "container_blend-modes_comparison"
+source = "pixijs/examples/container_blend-modes_comparison.ts"
+group = "objects"
+kind = "animated"
+features = [
+    "M4: Text",
+    "M3: 21 advanced blend modes and 4 basic ones, back buffer",
+]
+packages = []
+assets = [
+    "pixijs/examples/assets/panda.png",
+    "pixijs/examples/assets/rainbow-gradient.png",
+]
+fonts = ["short-stack"]
+shots = [1, 60, 180]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+note = "The font of the website is not free. Short Stack replaces it."
+
+[[demo]]
+id = "container_cache-as-texture_optimization"
+source = "pixijs/examples/container_cache-as-texture_optimization.ts"
+group = "objects"
+kind = "interactive"
+features = [
+    "M3: cacheAsTexture, switched on and off",
+    "M5: spritesheet",
+    "M5: pointer events",
+]
+packages = []
+assets = [
+    "pixijs/examples/assets/spritesheet/monsters.json",
+    "pixijs/examples/assets/spritesheet/monsters.png",
+]
+fonts = []
+shots = [1, 60, 90, 150]
+input = [
+    { step = 61, kind = "tap", x = 640, y = 360 },
+]
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "container_inverse-mask"
+source = "pixijs/examples/container_inverse-mask.ts"
+group = "objects"
+kind = "static"
+features = [
+    "M2: Graphics",
+    "M3: inverse stencil mask",
+]
+packages = []
+assets = []
+fonts = []
+shots = [1]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "container_mask_filters_blur"
+source = "pixijs/examples/container_mask_filters_blur.ts"
+group = "objects"
+kind = "interactive"
+features = [
+    "M2: Graphics",
+    "M3: BlurFilter, sprite mask",
+    "M1: generateTexture with a frame, of a node with a filter",
+    "M5: pointer events",
+]
+packages = []
+assets = ["pixijs/examples/assets/bg_grass.jpg"]
+fonts = []
+shots = [1, 10, 20]
+input = [
+    { step = 10, kind = "move", x = 400, y = 300 },
+    { step = 20, kind = "move", x = 900, y = 500 },
+]
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "container_tinting"
+source = "pixijs/examples/container_tinting.ts"
+group = "objects"
+kind = "animated"
+features = [
+    "M1: Sprite",
+    "M1: tint",
+]
+packages = []
+assets = ["pixijs/examples/assets/eggHead.png"]
+fonts = []
+shots = [1, 60, 180]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "container_transform_origin"
+source = "pixijs/examples/container_transform_origin.ts"
+group = "objects"
+kind = "interactive"
+features = [
+    "M2: Graphics",
+    "M1: origin and pivot",
+]
+packages = []
+assets = []
+fonts = []
+page = true
+shots = [1, 60, 80, 100, 130, 160]
+input = [
+    { step = 61, kind = "set", target = "#originX", value = "0" },
+    { step = 81, kind = "set", target = "#originY", value = "0" },
+    { step = 101, kind = "click", target = "#modeToggle" },
+    { step = 131, kind = "click", target = "#resetOrigin" },
+]
+enlarge = "canvas"
+enlarge_reason = "HTML controls"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "adapted"
+adapted = "On the desktop, the HTML controls; the input script calls what they call."
+
+[[demo]]
+id = "container_transform_pivot_basic"
+source = "pixijs/examples/container_transform_pivot_basic.ts"
+group = "objects"
+kind = "animated"
+features = [
+    "M1: Sprite",
+    "M1: pivot",
+]
+packages = []
+assets = ["pixijs/examples/assets/bunny.png"]
+fonts = []
+shots = [1, 60, 180]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "dom-container_html_text-area"
+source = "pixijs/examples/dom-container_html_text-area.ts"
+group = "effects"
+kind = "interactive"
+features = [
+    "M9: DOMContainer",
+]
+packages = []
+assets = []
+fonts = []
+page = true
+shots = [1, 60, 120]
+input = [
+    { step = 61, kind = "set", target = "textarea", value = "Hello" },
+]
+enlarge = "canvas"
+enlarge_reason = "HTML element"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "n/a"
+not_applicable = "R-N: there is no HTML on the desktop. The user has to agree."
+
+[[demo]]
+id = "events_buttons"
+source = "pixijs/examples/events_buttons.ts"
+group = "content"
+kind = "interactive"
+features = [
+    "M1: Sprite",
+    "M5: pointer events that swap textures",
+]
+packages = []
+assets = [
+    "pixijs/examples/assets/bg_button.jpg",
+    "pixijs/examples/assets/button.png",
+    "pixijs/examples/assets/button_down.png",
+    "pixijs/examples/assets/button_over.png",
+]
+fonts = []
+shots = [1, 10, 20, 30, 40]
+input = [
+    { step = 10, kind = "move", x = 175, y = 75 },
+    { step = 20, kind = "down" },
+    { step = 30, kind = "up" },
+    { step = 40, kind = "move", x = 410, y = 325 },
+]
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "events_click"
+source = "pixijs/examples/events_click.ts"
+group = "content"
+kind = "interactive"
+features = [
+    "M1: Sprite",
+    "M5: pointer events",
+    "M1: nearest scaling",
+]
+packages = []
+assets = ["pixijs/examples/assets/bunny.png"]
+fonts = []
+shots = [1, 10, 20]
+input = [
+    { step = 10, kind = "tap", x = 640, y = 360 },
+    { step = 20, kind = "tap", x = 640, y = 360 },
+]
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "events_custom-hitarea"
+source = "pixijs/examples/events_custom-hitarea.ts"
+group = "content"
+kind = "interactive"
+features = [
+    "M1: Sprite",
+    "M4: Text",
+    "M5: hitArea, hit tests against masks",
+    "M3: stencil mask",
+]
+packages = []
+assets = ["pixijs/examples/assets/yellowstar.png"]
+fonts = ["Arial"]
+shots = [1, 10, 20, 30, 40, 50, 60, 80]
+input = [
+    { step = 10, kind = "move", x = 130, y = 280 },
+    { step = 20, kind = "down" },
+    { step = 20, kind = "up" },
+    { step = 30, kind = "move", x = 330, y = 280 },
+    { step = 40, kind = "move", x = 255, y = 205 },
+    { step = 50, kind = "move", x = 500, y = 280 },
+    { step = 60, kind = "move", x = 580, y = 280 },
+    { step = 70, kind = "move", x = 720, y = 280 },
+    { step = 80, kind = "move", x = 640, y = 280 },
+]
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+note = "A comment in the demo says that a hitArea ignores the mask. PixiJS does not hit the hidden part, though, as the move in step 70 shows."
+
+[[demo]]
+id = "events_custom-pointer"
+source = "pixijs/examples/events_custom-pointer.ts"
+group = "content"
+kind = "interactive"
+features = [
+    "M1: Sprite",
+    "M5: pointer events, cursors with images",
+]
+packages = []
+assets = [
+    "pixijs/examples/assets/bg_button.jpg",
+    "pixijs/examples/assets/bunny.png",
+    "pixijs/examples/assets/bunny_saturated.png",
+    "pixijs/examples/assets/button.png",
+    "pixijs/examples/assets/button_down.png",
+    "pixijs/examples/assets/button_over.png",
+]
+cursors = ["pixijs/examples/assets/bunny.png", "pixijs/examples/assets/bunny_saturated.png"]
+fonts = []
+shots = [1, 10, 20, 30, 40, 50]
+input = [
+    { step = 10, kind = "move", x = 175, y = 75 },
+    { step = 20, kind = "down" },
+    { step = 30, kind = "up" },
+    { step = 40, kind = "move", x = 410, y = 325 },
+    { step = 50, kind = "move", x = 1200, y = 650 },
+]
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+note = "Pictures do not show the cursor. The port also has to test which cursor is set."
+
+[[demo]]
+id = "events_dragging"
+source = "pixijs/examples/events_dragging.ts"
+group = "content"
+kind = "interactive"
+features = [
+    "M1: Sprite",
+    "M5: listeners added and removed while events run",
+    "M1: nearest scaling",
+]
+packages = []
+assets = ["pixijs/examples/assets/bunny.png"]
+fonts = []
+shots = [1, 10, 30, 40, 50]
+input = [
+    { step = 10, kind = "down", x = 237, y = 168 },
+    { step = 20, until = 40, kind = "move", x = 237, y = 168, to = [700, 600] },
+    { step = 50, kind = "up" },
+]
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "events_move"
+source = "pixijs/examples/events_move.ts"
+group = "content"
+kind = "interactive"
+features = [
+    "M2: Graphics",
+    "M5: pointer events",
+]
+packages = []
+assets = []
+fonts = []
+shots = [1, 20, 40]
+input = [
+    { step = 10, until = 40, kind = "move", x = 200, y = 200, to = [1000, 500] },
+]
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "events_order"
+source = "pixijs/examples/events_order.ts"
+group = "content"
+kind = "interactive"
+features = [
+    "M2: Graphics",
+    "M4: Text",
+    "M5: enter, leave, over and out in the order of the DOM",
+]
+packages = []
+assets = []
+fonts = ["Arial"]
+shots = [1, 10, 20, 30, 40]
+input = [
+    { step = 10, kind = "move", x = 450, y = 50 },
+    { step = 20, kind = "move", x = 600, y = 200 },
+    { step = 30, kind = "move", x = 450, y = 50 },
+    { step = 40, kind = "move", x = 100, y = 600 },
+]
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "events_slider"
+source = "pixijs/examples/events_slider.ts"
+group = "content"
+kind = "interactive"
+features = [
+    "M2: Graphics",
+    "M1: Sprite",
+    "M4: Text",
+    "M5: dragging, globalpointermove",
+]
+packages = []
+assets = ["pixijs/examples/assets/bunny.png"]
+fonts = ["Roboto"]
+shots = [1, 30, 40, 70]
+input = [
+    { step = 10, kind = "down", x = 640, y = 542 },
+    { step = 20, until = 40, kind = "move", x = 640, y = 542, to = [760, 560] },
+    { step = 41, kind = "up" },
+    { step = 50, kind = "down", x = 760, y = 542 },
+    { step = 51, until = 70, kind = "move", x = 760, y = 542, to = [520, 530] },
+    { step = 70, kind = "up" },
+]
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "filters_blur"
+source = "pixijs/examples/filters_blur.ts"
+group = "effects"
+kind = "animated"
+features = [
+    "M1: Sprite",
+    "M3: BlurFilter with a strength below 0",
+]
+packages = []
+assets = [
+    "pixijs/examples/assets/pixi-filters/bg_depth_blur.jpg",
+    "pixijs/examples/assets/pixi-filters/depth_blur_dudes.jpg",
+    "pixijs/examples/assets/pixi-filters/depth_blur_moby.jpg",
+]
+fonts = []
+shots = [1, 60, 180]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+decision = "A negative strength draws the same as upstream."
+
+[[demo]]
+id = "filters_color-matrix"
+source = "pixijs/examples/filters_color-matrix.ts"
+group = "effects"
+kind = "interactive"
+features = [
+    "M1: Sprite",
+    "M4: Text",
+    "M3: ColorMatrixFilter with a matrix that changes every frame",
+    "M5: pointer events",
+]
+packages = []
+assets = [
+    "pixijs/examples/assets/bg_rotate.jpg",
+    "pixijs/examples/assets/bg_scene_rotate.jpg",
+    "pixijs/examples/assets/light_rotate_1.png",
+    "pixijs/examples/assets/light_rotate_2.png",
+    "pixijs/examples/assets/panda.png",
+]
+fonts = ["Arial"]
+shots = [1, 60, 90, 150]
+input = [
+    { step = 61, kind = "tap", x = 640, y = 360 },
+    { step = 121, kind = "tap", x = 640, y = 360 },
+]
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "filters_custom-shader_glsl"
+source = "pixijs/examples/filters_custom-shader_glsl/index.ts"
+group = "effects"
+kind = "animated"
+features = [
+    "M3: custom filter",
+]
+packages = []
+assets = ["pixijs/examples/assets/bg_grass.jpg"]
+fonts = []
+shots = [1, 60, 180]
+input = []
+enlarge = "copies"
+p_gpu = "unsupported"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+unsupported = "examples/filters_custom-shader_glsl/index.ts: the filter only has a glProgram"
+note = "The WGSL version is a translation of the GLSL shader."
+
+[[demo]]
+id = "filters_custom_interactive_blending"
+source = "pixijs/examples/filters_custom_interactive_blending/index.ts"
+group = "effects"
+kind = "interactive"
+features = [
+    "M3: custom filter, filterArea",
+    "M5: pointer events",
+]
+packages = []
+assets = ["pixijs/examples/assets/bg_grass.jpg"]
+fonts = []
+shots = [1, 10, 20]
+input = [
+    { step = 10, kind = "move", x = 300, y = 200 },
+    { step = 20, kind = "move", x = 900, y = 500 },
+]
+enlarge = "copies"
+p_gpu = "unsupported"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+unsupported = "examples/filters_custom_interactive_blending/index.ts: the filter only has a glProgram"
+note = "The WGSL version is a translation of the GLSL shader."
+
+[[demo]]
+id = "filters_displacement"
+source = "pixijs/examples/filters_displacement.ts"
+group = "effects"
+kind = "animated"
+features = [
+    "M1: Sprite",
+    "M3: DisplacementFilter, padding, repeated texture",
+]
+packages = []
+assets = [
+    "pixijs/examples/assets/pixi-filters/displacement_map_repeat.jpg",
+    "pixijs/examples/assets/pixi-filters/flag.png",
+]
+fonts = []
+shots = [1, 60, 180]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "filters_displacement_interactive"
+source = "pixijs/examples/filters_displacement_interactive.ts"
+group = "effects"
+kind = "interactive"
+features = [
+    "M1: Sprite",
+    "M3: DisplacementFilter",
+    "M5: pointer events",
+]
+packages = []
+assets = [
+    "pixijs/examples/assets/bg_grass.jpg",
+    "pixijs/examples/assets/maggot.png",
+    "pixijs/examples/assets/pixi-filters/displace.png",
+    "pixijs/examples/assets/pixi-filters/ring.png",
+]
+fonts = []
+shots = [1, 30, 60, 120]
+input = [
+    { step = 10, until = 60, kind = "move", x = 200, y = 200, to = [900, 500] },
+]
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "graphics_basic_shapes"
+source = "pixijs/examples/graphics_basic_shapes.ts"
+group = "objects"
+kind = "static"
+features = [
+    "M2: rect, circle, ellipse, polygons, stars, rounded shapes",
+]
+packages = []
+assets = []
+fonts = []
+shots = [1]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "graphics_curves_arcs_holes_textures"
+source = "pixijs/examples/graphics_curves_arcs_holes_textures.ts"
+group = "objects"
+kind = "static"
+features = [
+    "M2: curves, arcs, cut, textured strokes",
+]
+packages = []
+assets = ["pixijs/examples/assets/bg_rotate.jpg"]
+fonts = []
+shots = [1]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "graphics_dynamic"
+source = "pixijs/examples/graphics_dynamic.ts"
+group = "objects"
+kind = "interactive"
+features = [
+    "M2: rebuilding a Graphics every frame",
+    "M5: pointer events",
+]
+packages = []
+assets = []
+fonts = []
+shots = [1, 30, 60, 120]
+input = [
+    { step = 30, kind = "tap", x = 640, y = 360 },
+    { step = 60, kind = "tap", x = 300, y = 500 },
+]
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "graphics_fill_stroke_gradient"
+source = "pixijs/examples/graphics_fill_stroke_gradient.ts"
+group = "objects"
+kind = "animated"
+features = [
+    "M2: FillGradient in fill and stroke, rebuilt every frame, stroke width below 0",
+]
+packages = []
+assets = []
+fonts = []
+shots = [1, 60, 180]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+decision = "A negative stroke width draws the same as upstream."
+
+[[demo]]
+id = "graphics_mask_animation"
+source = "pixijs/examples/graphics_mask_animation.ts"
+group = "objects"
+kind = "interactive"
+features = [
+    "M2: Graphics",
+    "M4: Text",
+    "M3: stencil mask that is rebuilt every frame",
+    "M5: pointer events",
+]
+packages = []
+assets = [
+    "pixijs/examples/assets/bg_rotate.jpg",
+    "pixijs/examples/assets/bg_scene_rotate.jpg",
+    "pixijs/examples/assets/light_rotate_1.png",
+    "pixijs/examples/assets/light_rotate_2.png",
+    "pixijs/examples/assets/panda.png",
+]
+fonts = ["Arial"]
+shots = [1, 60, 90, 150]
+input = [
+    { step = 61, kind = "tap", x = 640, y = 360 },
+    { step = 121, kind = "tap", x = 640, y = 360 },
+]
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "graphics_pixel-line_antialiasing"
+source = "pixijs/examples/graphics_pixel-line_antialiasing.ts"
+group = "objects"
+kind = "animated"
+features = [
+    "M2: pixelLine",
+    "M4: Text",
+]
+packages = []
+assets = []
+fonts = ["Arial"]
+shots = [1, 60, 180]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "graphics_smooth-comparison"
+source = "pixijs/examples/graphics_smooth-comparison/index.ts"
+group = "objects"
+kind = "animated"
+features = [
+    "common: setup, DustMotesFilter, DropShadowFilter",
+    "M3: filter pipeline with the resolution of the renderer",
+    "M2: SmoothGraphics, FillGradient",
+    "M4: Text",
+    "M1: RenderTexture drawn in a ticker callback, nearest scaling",
+    "M5: rendering from a ticker callback",
+    "common: timeline with yoyo and repeat",
+]
+packages = ["gsap", "pixi-filters"]
+assets = ["pixijs-site/static/assets/standard/bg-3.png"]
+fonts = ["Sono"]
+shots = [30, 90, 180]
+input = []
+gsap = "1 gsap draw"
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "adapted"
+r_gl = "adapted"
+r_n = "adapted"
+patched = true
+adapted = "GSAP; `common` has the same easing functions and timelines. DropShadowFilter of pixi-filters; `common` has a port of it."
+decision = "rpixi has no global defaults. The port sets them on each object. Event handlers and ticker callbacks get a context that renders and extracts at once (W2.5)."
+
+[[demo]]
+id = "graphics_smooth-dash-line"
+source = "pixijs/examples/graphics_smooth-dash-line/index.ts"
+group = "objects"
+kind = "animated"
+features = [
+    "common: setup, DustMotesFilter, DropShadowFilter",
+    "M3: filter pipeline with the resolution of the renderer",
+    "M2: SmoothGraphics, FillGradient",
+    "M4: Text",
+    "M2: custom shader of a GraphicsContext (DashLineShader)",
+    "common: tweens of uniforms",
+]
+packages = ["gsap", "pixi-filters"]
+assets = ["pixijs-site/static/assets/standard/bg-3.png"]
+fonts = ["Sono"]
+shots = [30, 90, 180]
+input = []
+gsap = "1 gsap draw"
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "adapted"
+r_gl = "adapted"
+r_n = "adapted"
+patched = true
+adapted = "GSAP; `common` has the same easing functions and timelines. DropShadowFilter of pixi-filters; `common` has a port of it."
+decision = "rpixi has no global defaults. The port sets them on each object."
+
+[[demo]]
+id = "graphics_smooth-pixel-line"
+source = "pixijs/examples/graphics_smooth-pixel-line/index.ts"
+group = "objects"
+kind = "animated"
+features = [
+    "common: setup, DustMotesFilter, DropShadowFilter",
+    "M3: filter pipeline with the resolution of the renderer",
+    "M2: SmoothGraphics, FillGradient",
+    "M4: Text",
+    "M2: pixelLine",
+    "M3: stencil mask",
+    "common: timeline with yoyo and repeat",
+]
+packages = ["gsap", "pixi-filters"]
+assets = ["pixijs-site/static/assets/standard/bg-3.png"]
+fonts = ["Sono"]
+shots = [30, 90, 180]
+input = []
+gsap = "1 gsap draw"
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "adapted"
+r_gl = "adapted"
+r_n = "adapted"
+patched = true
+adapted = "GSAP; `common` has the same easing functions and timelines. DropShadowFilter of pixi-filters; `common` has a port of it."
+decision = "rpixi has no global defaults. The port sets them on each object."
+
+[[demo]]
+id = "graphics_svg_export"
+source = "pixijs/examples/graphics_svg_export.ts"
+group = "objects"
+kind = "interactive"
+features = [
+    "M2: FillGradient, cut",
+    "M6a: graphicsContextToSvg",
+    "M5: resizeTo an element",
+]
+packages = []
+assets = []
+fonts = []
+size = [639, 720]
+page = true
+shots = [1, 10, 30]
+input = [
+    { step = 10, kind = "click", target = "button:nth-of-type(1)" },
+    { step = 20, kind = "click", target = "button:nth-of-type(2)" },
+    { step = 30, kind = "click", target = "button:nth-of-type(1)" },
+]
+enlarge = "canvas"
+enlarge_reason = "HTML controls"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "adapted"
+adapted = "On the desktop, the HTML controls, which the input script replaces, and the browser that shows the exported SVG: it is read back into a Graphics."
+note = "The buttons that copy and save the SVG are not pressed."
+
+[[demo]]
+id = "graphics_svg_file"
+source = "pixijs/examples/graphics_svg_file.ts"
+group = "objects"
+kind = "animated"
+features = [
+    "M2: SVG document as a GraphicsContext",
+    "M5: SVG file with parseAsGraphicsContext",
+]
+packages = []
+assets = ["pixijs/examples/assets/tiger.svg"]
+fonts = []
+shots = [1, 60, 180]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+decision = "As a GraphicsContext, an SVG ignores `transform`, as upstream."
+
+[[demo]]
+id = "graphics_svg_string-parsing"
+source = "pixijs/examples/graphics_svg_string-parsing.ts"
+group = "objects"
+kind = "static"
+features = [
+    "M2: SVG document as a GraphicsContext",
+]
+packages = []
+assets = []
+fonts = []
+shots = [1]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "graphics_texture-fill"
+source = "pixijs/examples/graphics_texture-fill.ts"
+group = "objects"
+kind = "static"
+features = [
+    "M2: textured fill, GraphicsContext shared by two nodes",
+]
+packages = []
+assets = ["pixijs/examples/assets/panda.png"]
+fonts = []
+shots = [1]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "gsap_animation_basic"
+source = "pixijs/examples/gsap_animation_basic.ts"
+group = "objects"
+kind = "animated"
+features = [
+    "M2: Graphics",
+    "M4: Text",
+    "M4: color emoji",
+    "common: DropShadowFilter",
+    "common: from, random strings, back.out, stagger, yoyo with repeatDelay",
+]
+packages = ["gsap", "pixi-filters"]
+assets = ["pixijs/examples/assets/webfont-loader/Grandstander-ExtraBold.ttf"]
+fonts = ["Noto Color Emoji"]
+shots = [1, 20, 60, 105]
+input = []
+gsap = "1 gsap draw"
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "adapted"
+r_gl = "adapted"
+r_n = "adapted"
+adapted = "GSAP; `common` has the same easing functions and timelines. DropShadowFilter of pixi-filters; `common` has a port of it."
+note = "The last word is an emoji (U+1F49A), which comes from Noto Color Emoji on both sides."
+
+[[demo]]
+id = "gsap_animation_confetti"
+source = "pixijs/examples/gsap_animation_confetti.ts"
+group = "objects"
+kind = "interactive"
+features = [
+    "M2: Graphics",
+    "M4: Text",
+    "common: DropShadowFilter",
+    "common: Physics2D, random, set, timeline that destroys its target",
+    "M5: pointer events",
+]
+packages = ["gsap", "pixi-filters"]
+assets = ["pixijs/examples/assets/webfont-loader/Grandstander-ExtraBold.ttf"]
+fonts = []
+shots = [1, 12, 40, 70]
+input = [
+    { step = 10, kind = "tap", x = 640, y = 360 },
+    { step = 40, kind = "tap", x = 300, y = 200 },
+]
+gsap = "1 gsap draw | 271 draw"
+measure = [31, 130]
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "adapted"
+r_gl = "adapted"
+r_n = "adapted"
+adapted = "GSAP; `common` has the same easing functions and timelines. DropShadowFilter of pixi-filters; `common` has a port of it."
+
+[[demo]]
+id = "gsap_animation_keyframe"
+source = "pixijs/examples/gsap_animation_keyframe.ts"
+group = "objects"
+kind = "animated"
+features = [
+    "M2: Graphics",
+    "common: DropShadowFilter",
+    "common: keyframes with easeEach, elastic, stagger, yoyo",
+]
+packages = ["gsap", "pixi-filters"]
+assets = []
+fonts = []
+shots = [30, 75, 150]
+input = []
+gsap = "1 gsap draw"
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "adapted"
+r_gl = "adapted"
+r_n = "adapted"
+adapted = "GSAP; `common` has the same easing functions and timelines. DropShadowFilter of pixi-filters; `common` has a port of it."
+
+[[demo]]
+id = "gsap_animation_physics_particles"
+source = "pixijs/examples/gsap_animation_physics_particles.ts"
+group = "objects"
+kind = "animated"
+features = [
+    "M2: Graphics",
+    "common: Physics2D, PixiPlugin properties, delay below 0, onComplete",
+]
+packages = ["gsap"]
+assets = []
+fonts = []
+origin = "https://codepen.io/natewiley/pen/VegBax"
+shots = [30, 90, 200]
+input = []
+gsap = "1 gsap draw"
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "adapted"
+r_gl = "adapted"
+r_n = "adapted"
+adapted = "GSAP; `common` has the same easing functions and timelines."
+
+[[demo]]
+id = "gsap_animation_timeline"
+source = "pixijs/examples/gsap_animation_timeline.ts"
+group = "objects"
+kind = "animated"
+features = [
+    "M2: Graphics",
+    "common: DropShadowFilter",
+    "common: timeline with elastic.out and expo.out, delay, repeatDelay, yoyo",
+]
+packages = ["gsap", "pixi-filters"]
+assets = []
+fonts = []
+shots = [150, 200, 300]
+input = []
+gsap = "1 gsap draw"
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "adapted"
+r_gl = "adapted"
+r_n = "adapted"
+adapted = "GSAP; `common` has the same easing functions and timelines. DropShadowFilter of pixi-filters; `common` has a port of it."
+
+[[demo]]
+id = "gsap_interaction_inertia"
+source = "pixijs/examples/gsap_interaction_inertia.ts"
+group = "objects"
+kind = "interactive"
+features = [
+    "M1: Sprite",
+    "M5: pointer events",
+    "common: Inertia, timeline, timeScale",
+]
+packages = ["gsap"]
+assets = ["pixijs/examples/assets/bunny.png"]
+fonts = []
+shots = [1, 20, 40, 60, 120]
+input = [
+    { step = 10, until = 30, kind = "move", x = 500, y = 360, to = [780, 360] },
+    { step = 50, until = 65, kind = "move", x = 600, y = 200, to = [640, 520] },
+]
+gsap = "1 gsap draw | 151 draw"
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "adapted"
+r_gl = "adapted"
+r_n = "adapted"
+adapted = "GSAP; `common` has the same easing functions and timelines."
+
+[[demo]]
+id = "gsap_interaction_moveTo"
+source = "pixijs/examples/gsap_interaction_moveTo.ts"
+group = "objects"
+kind = "interactive"
+features = [
+    "M1: Sprite",
+    "M5: globalpointermove",
+    "M1: nearest scaling",
+    "common: quickTo with power3",
+]
+packages = ["gsap"]
+assets = ["pixijs/examples/assets/bunny.png"]
+fonts = []
+shots = [1, 20, 50, 100]
+input = [
+    { step = 10, kind = "move", x = 200, y = 200 },
+    { step = 41, kind = "move", x = 1000, y = 500 },
+]
+gsap = "1 gsap draw | 151 draw"
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "adapted"
+r_gl = "adapted"
+r_n = "adapted"
+adapted = "GSAP; `common` has the same easing functions and timelines."
+decision = "rpixi has no global defaults. The port sets them on each object."
+
+[[demo]]
+id = "gsap_physics"
+source = "pixijs/examples/gsap_physics.ts"
+group = "objects"
+kind = "interactive"
+features = [
+    "M2: Graphics",
+    "M5: pointer events",
+    "common: DropShadowFilter",
+    "common: nested timelines, stagger amount, function values, getProperty, Physics2D, restart",
+]
+packages = ["gsap", "pixi-filters"]
+assets = []
+fonts = []
+shots = [60, 150, 240, 330]
+input = [
+    { step = 301, kind = "tap", x = 640, y = 360 },
+]
+gsap = "1 gsap draw"
+measure = [151, 450]
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "adapted"
+r_gl = "adapted"
+r_n = "adapted"
+adapted = "GSAP; `common` has the same easing functions and timelines. DropShadowFilter of pixi-filters; `common` has a port of it."
+
+[[demo]]
+id = "html-source_interactive_form"
+source = "pixijs/examples/html-source_interactive_form.ts"
+group = "effects"
+kind = "interactive"
+features = [
+    "M9: HTML element as a texture",
+    "M6b: PerspectiveMesh",
+    "M3: BlurFilter",
+    "M5: pointer events",
+]
+packages = []
+assets = []
+fonts = []
+shots = [1, 10, 20, 30, 40]
+input = [
+    { step = 10, kind = "move", x = 560, y = 300 },
+    { step = 20, kind = "move", x = 900, y = 600 },
+    { step = 30, kind = "set", target = "input[type=range]", value = "60" },
+    { step = 40, kind = "set", target = "input[type=text]", value = "rpixi" },
+]
+enlarge = "canvas"
+enlarge_reason = "HTML element"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "adapted"
+r_gl = "adapted"
+r_n = "n/a"
+adapted = "HTMLSource; an SVG foreignObject draws the form."
+not_applicable = "R-N: there is no HTML on the desktop. The user has to agree."
+
+[[demo]]
+id = "mesh_custom_color_attributes"
+source = "pixijs/examples/mesh_custom_color_attributes/index.ts"
+group = "effects"
+kind = "animated"
+features = [
+    "M6b: Mesh with a custom shader and vertex colors",
+]
+packages = []
+assets = []
+fonts = []
+shots = [1, 60, 180]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "mesh_custom_instanced_geometry"
+source = "pixijs/examples/mesh_custom_instanced_geometry/index.ts"
+group = "effects"
+kind = "animated"
+features = [
+    "M6b: instanced Mesh with a custom shader",
+]
+packages = []
+assets = ["pixijs/examples/assets/bg_scene_rotate.jpg"]
+fonts = []
+shots = [1, 60, 180]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "mesh_custom_shader_geometry"
+source = "pixijs/examples/mesh_custom_shader_geometry/index.ts"
+group = "effects"
+kind = "animated"
+features = [
+    "M6b: Mesh with a custom shader",
+]
+packages = []
+assets = []
+fonts = []
+shots = [1, 60, 180]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+patched = true
+
+[[demo]]
+id = "mesh_custom_texture_uv"
+source = "pixijs/examples/mesh_custom_texture_uv/index.ts"
+group = "effects"
+kind = "animated"
+features = [
+    "M6b: Mesh with a custom shader and a texture",
+]
+packages = []
+assets = ["pixijs/examples/assets/bg_scene_rotate.jpg"]
+fonts = []
+shots = [1, 60, 180]
+input = []
+enlarge = "copies"
+p_gpu = "unsupported"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+unsupported = "examples/mesh_custom_texture_uv/index.ts: the shader only has a gl version"
+note = "The WGSL version is a translation of the GLSL shader."
+
+[[demo]]
+id = "mesh_mouse-trail"
+source = "pixijs/examples/mesh_mouse-trail.ts"
+group = "effects"
+kind = "interactive"
+features = [
+    "M6b: MeshRope",
+    "M3: add blend mode",
+    "M5: pointer events",
+]
+packages = []
+assets = ["pixijs/examples/assets/trail.png"]
+fonts = []
+origin = "https://github.com/osuushi/Smooth.js"
+shots = [25, 40, 70]
+input = [
+    { step = 10, until = 40, kind = "move", x = 200, y = 200, to = [900, 500] },
+    { step = 41, until = 70, kind = "move", x = 900, y = 500, to = [400, 600] },
+]
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "mesh_multipass_shader_effects"
+source = "pixijs/examples/mesh_multipass_shader_effects/index.ts"
+group = "effects"
+kind = "animated"
+features = [
+    "M6b: Mesh with custom shaders",
+    "M1: RenderTexture",
+    "M5: rendering from a ticker callback",
+]
+packages = []
+assets = ["pixijs/examples/assets/perlin.jpg"]
+fonts = []
+shots = [1, 60, 180]
+input = []
+enlarge = "copies"
+p_gpu = "unsupported"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+unsupported = "examples/mesh_multipass_shader_effects/index.ts: the shaders only have a gl version"
+decision = "Event handlers and ticker callbacks get a context that renders and extracts at once (W2.5)."
+note = "The WGSL version is a translation of the GLSL shader. Upstream sets `phase` on the wrong object, so it stays 0, and the port must not move it either."
+
+[[demo]]
+id = "mesh_perspective_3d"
+source = "pixijs/examples/mesh_perspective_3d.ts"
+group = "effects"
+kind = "interactive"
+features = [
+    "M6b: PerspectiveMesh",
+    "M5: pointer events",
+]
+packages = []
+assets = ["pixijs/examples/assets/eggHead.png"]
+fonts = []
+shots = [1, 10, 20]
+input = [
+    { step = 10, kind = "move", x = 560, y = 300 },
+    { step = 20, kind = "move", x = 720, y = 420 },
+]
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "mesh_plane"
+source = "pixijs/examples/mesh_plane.ts"
+group = "effects"
+kind = "animated"
+features = [
+    "M6b: MeshPlane, vertices written in place",
+]
+packages = []
+assets = ["pixijs/examples/assets/bg_grass.jpg"]
+fonts = []
+shots = [1, 60, 180]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "mesh_rope_texture_vertices"
+source = "pixijs/examples/mesh_rope_texture_vertices.ts"
+group = "effects"
+kind = "animated"
+features = [
+    "M6b: MeshRope",
+    "M2: Graphics",
+]
+packages = []
+assets = ["pixijs/examples/assets/snake.png"]
+fonts = []
+shots = [1, 60, 180]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "mesh_rope_textured"
+source = "pixijs/examples/mesh_rope_textured.ts"
+group = "effects"
+kind = "animated"
+features = [
+    "M6b: MeshRope",
+]
+packages = []
+assets = ["pixijs/examples/assets/snake.png"]
+fonts = []
+shots = [1, 60, 180]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "mesh_shader-toy"
+source = "pixijs/examples/mesh_shader-toy/index.ts"
+group = "effects"
+kind = "animated"
+features = [
+    "M6b: Mesh with a custom shader",
+]
+packages = []
+assets = []
+fonts = []
+origin = "https://www.shadertoy.com/view/XcS3zK"
+shots = [1, 60, 180]
+input = []
+enlarge = "canvas"
+enlarge_reason = "shader that fills the screen"
+p_gpu = "unsupported"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+unsupported = "examples/mesh_shader-toy/index.ts: the shader only has a gl version"
+note = "The shader has no license that would allow a copy. The WGSL version stays on this machine, is loaded as a data file, and the build works without it."
+
+[[demo]]
+id = "mesh_shared-geometry"
+source = "pixijs/examples/mesh_shared-geometry/index.ts"
+group = "effects"
+kind = "animated"
+features = [
+    "M6b: Geometry shared by meshes with different shaders",
+]
+packages = []
+assets = [
+    "pixijs/examples/assets/bg_displacement.jpg",
+    "pixijs/examples/assets/bg_rotate.jpg",
+    "pixijs/examples/assets/bg_scene_rotate.jpg",
+]
+fonts = []
+shots = [1, 60, 180]
+input = []
+enlarge = "copies"
+p_gpu = "unsupported"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+unsupported = "examples/mesh_shared-geometry/index.ts: the shaders only have a gl version"
+note = "The WGSL version is a translation of the GLSL shader."
+
+[[demo]]
+id = "mesh_shared-shader"
+source = "pixijs/examples/mesh_shared-shader/index.ts"
+group = "effects"
+kind = "animated"
+features = [
+    "M6b: Shader shared by meshes with different geometry",
+]
+packages = []
+assets = ["pixijs/examples/assets/bg_rotate.jpg"]
+fonts = []
+shots = [1, 60, 180]
+input = []
+enlarge = "copies"
+p_gpu = "unsupported"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+unsupported = "examples/mesh_shared-shader/index.ts: the shader only has a gl version"
+note = "The WGSL version is a translation of the GLSL shader."
+
+[[demo]]
+id = "misc_physics_aabb"
+source = "pixijs/examples/misc_physics_aabb.ts"
+group = "effects"
+kind = "interactive"
+features = [
+    "M1: Sprite",
+    "M5: pointer events",
+    "M1: getBounds",
+]
+packages = []
+assets = []
+fonts = []
+shots = [1, 30, 60, 120]
+input = [
+    { step = 10, kind = "move", x = 400, y = 300 },
+    { step = 61, kind = "move", x = 900, y = 600 },
+]
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "misc_screen-shot"
+source = "pixijs/examples/misc_screen-shot.ts"
+group = "effects"
+kind = "interactive"
+features = [
+    "M1: Sprite",
+    "M4: Text",
+    "M5: extracting a picture as PNG from an event handler",
+]
+packages = []
+assets = ["pixijs/examples/assets/bunny.png"]
+fonts = ["Roboto"]
+page = true
+shots = [1, 30, 61, 120]
+input = [
+    { step = 60, kind = "tap", x = 640, y = 360 },
+]
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "adapted"
+adapted = "On the desktop, the HTML image; a sprite with the decoded PNG shows the result."
+decision = "Event handlers and ticker callbacks get a context that renders and extracts at once (W2.5)."
+note = "PixiJS does not draw in step 60, because the demo stops and starts the ticker."
+
+[[demo]]
+id = "misc_slots"
+source = "pixijs/examples/misc_slots.ts"
+group = "effects"
+kind = "interactive"
+features = [
+    "M1: Sprite",
+    "M2: Graphics",
+    "M4: Text",
+    "M3: BlurFilter in one direction",
+    "M4: gradient fill",
+    "M5: pointer events",
+]
+packages = []
+assets = [
+    "pixijs/examples/assets/eggHead.png",
+    "pixijs/examples/assets/flowerTop.png",
+    "pixijs/examples/assets/helmlok.png",
+    "pixijs/examples/assets/skully.png",
+]
+fonts = ["Arial"]
+origin = "https://github.com/CreateJS/TweenJS/blob/master/src/tweenjs/Ease.js"
+shots = [1, 20, 60, 200, 400]
+input = [
+    { step = 10, kind = "tap", x = 200, y = 650 },
+]
+measure = [31, 160]
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "misc_spinners"
+source = "pixijs/examples/misc_spinners/index.ts"
+group = "effects"
+kind = "animated"
+features = [
+    "M1: Sprite",
+    "M2: Graphics",
+    "M1: generateTexture",
+    "M3: sprite and stencil masks",
+]
+packages = []
+assets = [
+    "pixijs/examples/assets/bg_rotate.jpg",
+    "pixijs/examples/assets/bg_scene_rotate.jpg",
+    "pixijs/examples/assets/circle.png",
+]
+fonts = []
+origin = "http://paulbourke.net/geometry/pointlineplane/"
+shots = [1, 60, 180]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "misc_star-warp"
+source = "pixijs/examples/misc_star-warp.ts"
+group = "effects"
+kind = "animated"
+features = [
+    "M1: Sprite",
+    "M5: setInterval",
+]
+packages = []
+assets = ["pixijs/examples/assets/star.png"]
+fonts = []
+shots = [1, 150, 330, 420]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "nine-slice-sprite_basic"
+source = "pixijs/examples/nine-slice-sprite_basic.ts"
+group = "effects"
+kind = "animated"
+features = [
+    "M6a: NineSliceSprite",
+    "M4: Text",
+]
+packages = []
+assets = ["pixijs/examples/assets/nine-slice/panel-031.png"]
+fonts = ["Arial"]
+shots = [1, 60, 180]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "nine-slice-sprite_transform_anchor"
+source = "pixijs/examples/nine-slice-sprite_transform_anchor.ts"
+group = "effects"
+kind = "animated"
+features = [
+    "M6a: NineSliceSprite",
+]
+packages = []
+assets = ["pixijs/examples/assets/nine-slice/panel-031.png"]
+fonts = []
+shots = [1, 60, 180]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "offscreen-canvas"
+source = "pixijs/examples/offscreen-canvas.ts"
+group = "content"
+kind = "animated"
+features = [
+    "M1: Sprite",
+    "M5: OffscreenCanvas on the main thread",
+]
+packages = []
+assets = ["pixijs/examples/assets/bunny.png"]
+fonts = []
+shots = [1, 60, 180]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "adapted"
+adapted = "On the desktop, the OffscreenCanvas; a normal window takes its place."
+decision = "OffscreenCanvas on the main thread belongs to M5 (W3 d)."
+
+[[demo]]
+id = "particle-container_basic"
+source = "pixijs/examples/particle-container_basic.ts"
+group = "content"
+kind = "animated"
+features = [
+    "M1: Sprite",
+]
+packages = []
+assets = ["pixijs/examples/assets/maggot_tiny.png"]
+fonts = []
+shots = [1, 60, 180]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+note = "In spite of its name it uses a Container with 10,000 sprites."
+
+[[demo]]
+id = "rendering_canvas-renderer"
+source = "pixijs/examples/rendering_canvas-renderer.ts"
+group = "effects"
+kind = "animated"
+features = [
+    "M2: Graphics",
+    "M4: Text",
+]
+packages = []
+assets = []
+fonts = ["Arial"]
+shots = [1, 60, 180]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "adapted"
+r_gl = "adapted"
+r_n = "adapted"
+adapted = "The Canvas 2D renderer; the backend under test draws the scene."
+note = "The picture contains the name of the renderer, so the port has to write what PixiJS writes for the same cell."
+
+[[demo]]
+id = "rendering_render-group"
+source = "pixijs/examples/rendering_render-group.ts"
+group = "effects"
+kind = "interactive"
+features = [
+    "M1: render group with 100,000 sprites, setting the order of all children at once",
+]
+packages = []
+assets = ["pixijs/examples/assets/tree.png"]
+fonts = []
+shots = [1, 20, 60, 150]
+input = [
+    { step = 10, kind = "move", x = 1000, y = 600 },
+]
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+decision = "The scene gets a function that sets the order of all children at once (W2 a)."
+
+[[demo]]
+id = "rendering_render-layer"
+source = "pixijs/examples/rendering_render-layer/index.ts"
+group = "effects"
+kind = "animated"
+features = [
+    "M1: Sprite",
+    "M2: Graphics",
+    "M4: Text",
+    "M1: RenderLayer",
+    "M3: DisplacementFilter",
+    "M6a: TilingSprite",
+]
+packages = []
+assets = [
+    "pixijs/examples/assets/pond/displacement_BG.jpg",
+    "pixijs/examples/assets/pond/displacement_fish1.png",
+    "pixijs/examples/assets/pond/displacement_fish2.png",
+    "pixijs/examples/assets/pond/displacement_map.png",
+    "pixijs/examples/assets/pond/overlay.png",
+]
+fonts = ["Arial"]
+size = [630, 410]
+shots = [1, 60, 180]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "rendering_render-texture_basic"
+source = "pixijs/examples/rendering_render-texture_basic.ts"
+group = "effects"
+kind = "static"
+features = [
+    "M1: Sprite",
+    "M1: RenderTexture of a node that is on the stage as well",
+]
+packages = []
+assets = ["pixijs/examples/assets/bunny.png"]
+fonts = []
+shots = [1]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+decision = "Event handlers and ticker callbacks get a context that renders and extracts at once (W2.5)."
+
+[[demo]]
+id = "rendering_render-texture_buffer"
+source = "pixijs/examples/rendering_render-texture_buffer.ts"
+group = "effects"
+kind = "animated"
+features = [
+    "M1: Sprite",
+    "M1: RenderTexture that keeps its content",
+    "M5: rendering from a ticker callback",
+]
+packages = []
+assets = [
+    "pixijs/examples/assets/rt_object_01.png",
+    "pixijs/examples/assets/rt_object_02.png",
+    "pixijs/examples/assets/rt_object_03.png",
+    "pixijs/examples/assets/rt_object_04.png",
+    "pixijs/examples/assets/rt_object_05.png",
+    "pixijs/examples/assets/rt_object_06.png",
+    "pixijs/examples/assets/rt_object_07.png",
+    "pixijs/examples/assets/rt_object_08.png",
+]
+fonts = []
+shots = [1, 60, 180]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+decision = "Event handlers and ticker callbacks get a context that renders and extracts at once (W2.5)."
+
+[[demo]]
+id = "rendering_render-texture_scratch-card"
+source = "pixijs/examples/rendering_render-texture_scratch-card.ts"
+group = "effects"
+kind = "interactive"
+features = [
+    "M2: Graphics",
+    "M1: Sprite",
+    "M3: sprite mask",
+    "M5: rendering from an event handler",
+]
+packages = []
+assets = [
+    "pixijs/examples/assets/bg_grass.jpg",
+    "pixijs/examples/assets/bg_rotate.jpg",
+]
+fonts = []
+shots = [1, 25, 40]
+input = [
+    { step = 10, kind = "down", x = 300, y = 200 },
+    { step = 11, until = 40, kind = "move", x = 300, y = 200, to = [900, 500] },
+    { step = 40, kind = "up" },
+]
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+decision = "Event handlers and ticker callbacks get a context that renders and extracts at once (W2.5)."
+
+[[demo]]
+id = "rendering_texture_rotation"
+source = "pixijs/examples/rendering_texture_rotation.ts"
+group = "effects"
+kind = "static"
+features = [
+    "M1: Sprite",
+    "M4: Text",
+    "M1: the 16 rotations of a texture (groupD8)",
+]
+packages = []
+assets = ["pixijs/examples/assets/flowerTop.png"]
+fonts = ["Courier New"]
+shots = [1]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "sprite_gif_animation_loading"
+source = "pixijs/examples/sprite_gif_animation_loading.ts"
+group = "effects"
+kind = "animated"
+features = [
+    "M9: GIF",
+]
+packages = []
+assets = ["pixijs-site/static/assets/chew.gif"]
+fonts = []
+shots = [1, 30, 60]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "sprite_mask_animation"
+source = "pixijs/examples/sprite_mask_animation.ts"
+group = "objects"
+kind = "animated"
+features = [
+    "M1: Sprite",
+    "M3: sprite mask that moves",
+]
+packages = []
+assets = [
+    "pixijs/examples/assets/bg_plane.jpg",
+    "pixijs/examples/assets/cells.png",
+    "pixijs/examples/assets/flowerTop.png",
+]
+fonts = []
+shots = [1, 60, 180]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "sprite_svg"
+source = "pixijs/examples/sprite_svg.ts"
+group = "objects"
+kind = "animated"
+features = [
+    "M1: Sprite",
+    "M5: SVG file as a texture",
+]
+packages = []
+assets = ["pixijs/examples/assets/tiger.svg"]
+fonts = []
+shots = [1, 60, 180]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+decision = "As a texture, an SVG honors `transform` and `viewBox`, as in browsers."
+
+[[demo]]
+id = "sprite_svg_custom-data"
+source = "pixijs/examples/sprite_svg_custom-data.ts"
+group = "objects"
+kind = "animated"
+features = [
+    "M1: Sprite",
+    "M5: SVG file as a texture with a resolution of 4",
+]
+packages = []
+assets = ["pixijs/examples/assets/tiger.svg"]
+fonts = []
+shots = [1, 60, 180]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+decision = "As a texture, an SVG honors `transform` and `viewBox`, as in browsers."
+
+[[demo]]
+id = "sprite_texture-swap"
+source = "pixijs/examples/sprite_texture-swap.ts"
+group = "objects"
+kind = "interactive"
+features = [
+    "M1: Sprite",
+    "M5: pointer events",
+]
+packages = []
+assets = [
+    "pixijs/examples/assets/eggHead.png",
+    "pixijs/examples/assets/flowerTop.png",
+]
+fonts = []
+shots = [1, 59, 60, 120]
+input = [
+    { step = 60, kind = "tap", x = 640, y = 360 },
+]
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "sprite_transform_rotation"
+source = "pixijs/examples/sprite_transform_rotation.ts"
+group = "objects"
+kind = "animated"
+features = [
+    "M1: Sprite",
+]
+packages = []
+assets = ["pixijs/examples/assets/bunny.png"]
+fonts = []
+shots = [1, 60, 180]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "sprite_video_texture"
+source = "pixijs/examples/sprite_video_texture.ts"
+group = "effects"
+kind = "interactive"
+features = [
+    "M2: Graphics",
+    "M9: VideoSource",
+    "M5: pointer events",
+]
+packages = []
+assets = ["pixijs/examples/assets/video.mp4"]
+fonts = []
+shots = [1, 10, 60, 120]
+input = [
+    { step = 10, kind = "tap", x = 640, y = 360 },
+]
+enlarge = "canvas"
+enlarge_reason = "video"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "adapted"
+adapted = "On the desktop, the video decoder; the frames are extracted beforehand."
+
+[[demo]]
+id = "text_bitmap_split-text"
+source = "pixijs/examples/text_bitmap_split-text.ts"
+group = "content"
+kind = "animated"
+features = [
+    "M4: SplitBitmapText, XML bitmap font",
+    "common: stagger each with yoyo",
+]
+packages = ["gsap"]
+assets = [
+    "pixijs/examples/assets/bitmap-font/desyrel.png",
+    "pixijs/examples/assets/bitmap-font/desyrel.xml",
+]
+fonts = []
+shots = [1, 30, 90]
+input = []
+gsap = "1 gsap draw"
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "adapted"
+r_gl = "adapted"
+r_n = "adapted"
+adapted = "GSAP; `common` has the same easing functions and timelines."
+
+[[demo]]
+id = "text_bitmap_web-font_loading"
+source = "pixijs/examples/text_bitmap_web-font_loading.ts"
+group = "content"
+kind = "static"
+features = [
+    "M4: BitmapText from font files",
+    "M5: TTF and OTF fonts",
+]
+packages = []
+assets = [
+    "pixijs/examples/assets/webfont-loader/ChaChicle.ttf",
+    "pixijs/examples/assets/webfont-loader/Crosterian.woff2",
+    "pixijs/examples/assets/webfont-loader/Dotrice-Regular.woff",
+    "pixijs/examples/assets/webfont-loader/Lineal.otf",
+]
+fonts = []
+shots = [1]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+note = "Both sides use TTF versions of the WOFF and WOFF2 files, made by `run.mjs fonts`."
+
+[[demo]]
+id = "text_bitmap_word-wrap_break-words"
+source = "pixijs/examples/text_bitmap_word-wrap_break-words.ts"
+group = "content"
+kind = "static"
+features = [
+    "M4: BitmapText, breakWords",
+]
+packages = []
+assets = [
+    "pixijs/examples/assets/bitmap-font/desyrel.png",
+    "pixijs/examples/assets/bitmap-font/desyrel.xml",
+]
+fonts = []
+shots = [1]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "text_bitmap_xml"
+source = "pixijs/examples/text_bitmap_xml.ts"
+group = "content"
+kind = "static"
+features = [
+    "M4: BitmapText, XML bitmap font",
+]
+packages = []
+assets = [
+    "pixijs/examples/assets/bitmap-font/desyrel.png",
+    "pixijs/examples/assets/bitmap-font/desyrel.xml",
+]
+fonts = []
+shots = [1]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "text_fill_gradient"
+source = "pixijs/examples/text_fill_gradient.ts"
+group = "content"
+kind = "static"
+features = [
+    "M4: gradient fill, stroke, drop shadow, skewed text",
+]
+packages = []
+assets = []
+fonts = ["Arial"]
+shots = [1]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "text_filters_cartoon"
+source = "pixijs/examples/text_filters_cartoon/index.ts"
+group = "content"
+kind = "static"
+features = [
+    "M4: style.filters, synthetic bold",
+    "M3: custom filter in GLSL and WGSL",
+]
+packages = []
+assets = ["pixijs/examples/assets/webfont-loader/Grandstander-ExtraBold.ttf"]
+fonts = []
+shots = [1]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "text_split-text"
+source = "pixijs/examples/text_split-text.ts"
+group = "content"
+kind = "animated"
+features = [
+    "M4: SplitText",
+    "common: stagger each with yoyo",
+]
+packages = ["gsap"]
+assets = []
+fonts = ["Arial"]
+shots = [1, 30, 90]
+input = []
+gsap = "1 gsap draw"
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "adapted"
+r_gl = "adapted"
+r_n = "adapted"
+adapted = "GSAP; `common` has the same easing functions and timelines."
+
+[[demo]]
+id = "text_tagged-text"
+source = "pixijs/examples/text_tagged-text.ts"
+group = "content"
+kind = "static"
+features = [
+    "M4: tagStyles",
+]
+packages = []
+assets = []
+fonts = ["Arial"]
+shots = [1]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "text_texture-style_scale-mode"
+source = "pixijs/examples/text_texture-style_scale-mode.ts"
+group = "content"
+kind = "static"
+features = [
+    "M4: BitmapFont.install, scale mode of a text",
+]
+packages = []
+assets = ["pixijs/examples/assets/webfont-loader/PixelifySans.ttf"]
+fonts = []
+shots = [1]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "text_trim_bounds"
+source = "pixijs/examples/text_trim_bounds.ts"
+group = "content"
+kind = "static"
+features = [
+    "M4: trim",
+    "M2: Graphics",
+]
+packages = []
+assets = []
+fonts = ["Arial"]
+shots = [1]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "text_web-font_google"
+source = "pixijs/examples/text_web-font_google.ts"
+group = "content"
+kind = "static"
+features = [
+    "M4: Text",
+    "M5: TTF fonts",
+]
+packages = []
+assets = []
+fonts = ["Snippet"]
+shots = [1]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "adapted"
+r_gl = "adapted"
+r_n = "adapted"
+adapted = "The script that loads web fonts; the port loads the same font file itself."
+decision = "page/webfont.js answers the request for webfont.js, which is not downloaded."
+
+[[demo]]
+id = "three_basic-integration"
+source = "pixijs/examples/three_basic-integration.ts"
+group = "effects"
+kind = "animated"
+features = [
+    "M2: Graphics",
+    "M4: Text",
+    "M6b: Mesh with a custom shader and depth",
+]
+packages = ["three"]
+assets = []
+fonts = ["Arial"]
+shots = [1, 60, 180]
+input = []
+enlarge = "canvas"
+enlarge_reason = "three.js owns the canvas and the frames"
+p_gpu = "unsupported"
+p_gl = "run"
+r_gpu = "adapted"
+r_gl = "adapted"
+r_n = "adapted"
+unsupported = "examples/three_basic-integration.ts: three.js and PixiJS share one WebGL context, through WebGLRenderer"
+adapted = "Three.js; a mesh draws the same cube."
+
+[[demo]]
+id = "tiling-sprite_transform_animation"
+source = "pixijs/examples/tiling-sprite_transform_animation.ts"
+group = "effects"
+kind = "animated"
+features = [
+    "M6a: TilingSprite",
+]
+packages = []
+assets = ["pixijs/examples/assets/p2.jpeg"]
+fonts = []
+shots = [1, 60, 180]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "pixelLine"
+source = "pixijs/src/scene/__docs__/examples/pixelLine.ts"
+group = "content"
+kind = "animated"
+features = [
+    "M2: pixelLine",
+    "M4: Text",
+]
+packages = []
+assets = []
+fonts = ["Arial"]
+shots = [1, 60, 180]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "scene-graph-order"
+source = "pixijs/src/__docs__/examples/scene-graph-order.ts"
+group = "content"
+kind = "animated"
+features = [
+    "M1: Sprite",
+    "M4: Text",
+]
+packages = []
+assets = []
+fonts = ["sans-serif"]
+size = [800, 600]
+shots = [30, 90, 150, 210]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "adapted"
+r_gl = "adapted"
+r_n = "adapted"
+adapted = "The Canvas 2D renderer; the backend under test draws the scene."
+note = "Noto Sans TC draws the box-drawing characters, which Arimo lacks."
+
+[[demo]]
+id = "scene-graph-parent"
+source = "pixijs/src/__docs__/examples/scene-graph-parent.ts"
+group = "content"
+kind = "animated"
+features = [
+    "M1: Sprite",
+]
+packages = []
+assets = ["pixijs/examples/assets/bunny.png"]
+fonts = []
+shots = [1, 60, 180]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "smoothGraphics"
+source = "pixijs/src/scene/__docs__/examples/smoothGraphics.ts"
+group = "content"
+kind = "animated"
+features = [
+    "M2: SmoothGraphics without MSAA",
+    "M4: Text",
+    "M5: transparent canvas",
+]
+packages = []
+assets = []
+fonts = ["Sono"]
+shots = [1, 60, 180]
+input = []
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "full"
+r_gl = "full"
+r_n = "full"
+
+[[demo]]
+id = "events_visible-changed"
+source = "pixijs-site/blog/examples/events_visible-changed/index.js"
+group = "content"
+kind = "animated"
+features = [
+    "common: setup, DustMotesFilter, DropShadowFilter",
+    "M3: filter pipeline with the resolution of the renderer",
+    "M4: Text",
+    "M2: Graphics",
+    "M1: Sprite",
+    "M1: visibleChanged",
+    "common: timeline with labels, relative positions and call",
+]
+packages = ["gsap", "pixi-filters"]
+assets = [
+    "pixijs-site/static/assets/standard/bg-3.png",
+    "pixijs-site/static/assets/standard/circle/circle-blue-fill.png",
+    "pixijs-site/static/assets/standard/circle/circle-green-fill.png",
+    "pixijs-site/static/assets/standard/pentagon/pentagon-green-fill.png",
+    "pixijs-site/static/assets/standard/pentagon/pentagon-purple-fill.png",
+    "pixijs-site/static/assets/standard/square/square-orange-fill.png",
+    "pixijs-site/static/assets/standard/square/square-pink-fill.png",
+    "pixijs-site/static/assets/standard/star/star-blue-fill.png",
+    "pixijs-site/static/assets/standard/star/star-purple-fill.png",
+    "pixijs-site/static/assets/standard/triangle/triangle-orange-fill.png",
+    "pixijs-site/static/assets/standard/triangle/triangle-pink-fill.png",
+]
+fonts = ["Sono"]
+shots = [30, 60, 200, 260]
+input = []
+gsap = "1 gsap draw | 271 draw"
+measure = [31, 230]
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "adapted"
+r_gl = "adapted"
+r_n = "adapted"
+patched = true
+adapted = "GSAP; `common` has the same easing functions and timelines. DropShadowFilter of pixi-filters; `common` has a port of it."
+decision = "rpixi has no global defaults. The port sets them on each object."
+
+[[demo]]
+id = "filters_blur-legacy"
+source = "pixijs-site/blog/examples/filters_blur-legacy/index.js"
+group = "content"
+kind = "animated"
+features = [
+    "common: setup, DustMotesFilter, DropShadowFilter",
+    "M3: filter pipeline with the resolution of the renderer",
+    "M4: Text",
+    "M1: Sprite",
+    "M3: BlurFilter, optimized and legacy",
+    "common: repeating tween with onUpdate",
+]
+packages = ["gsap", "pixi-filters"]
+assets = [
+    "pixijs-site/static/assets/standard/bg-3.png",
+    "pixijs-site/static/assets/standard/circle/circle-blue-fill.png",
+    "pixijs-site/static/assets/standard/circle/circle-pink-stroke.png",
+    "pixijs-site/static/assets/standard/pentagon/pentagon-green-fill.png",
+    "pixijs-site/static/assets/standard/ring.png",
+    "pixijs-site/static/assets/standard/square/square-pink-fill.png",
+    "pixijs-site/static/assets/standard/star/star-blue-stroke.png",
+    "pixijs-site/static/assets/standard/star/star-purple-fill.png",
+    "pixijs-site/static/assets/standard/triangle/triangle-green-stroke.png",
+    "pixijs-site/static/assets/standard/triangle/triangle-orange-fill.png",
+]
+fonts = ["Sono"]
+shots = [30, 120, 240]
+input = []
+gsap = "1 gsap draw"
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "adapted"
+r_gl = "adapted"
+r_n = "adapted"
+patched = true
+adapted = "GSAP; `common` has the same easing functions and timelines. DropShadowFilter of pixi-filters; `common` has a port of it."
+decision = "rpixi has no global defaults. The port sets them on each object."
+
+[[demo]]
+id = "graphics_fill-pattern-space"
+source = "pixijs-site/blog/examples/graphics_fill-pattern-space/index.js"
+group = "content"
+kind = "animated"
+features = [
+    "common: setup, DustMotesFilter, DropShadowFilter",
+    "M3: filter pipeline with the resolution of the renderer",
+    "M4: Text",
+    "M2: FillPattern, textureSpace, setTransform every frame",
+    "common: repeating tween with onUpdate",
+]
+packages = ["gsap", "pixi-filters"]
+assets = [
+    "pixijs-site/static/assets/standard/bg-3.png",
+    "pixijs-site/static/assets/standard/star/star-pink-fill.png",
+]
+fonts = ["Sono"]
+shots = [30, 120, 240]
+input = []
+gsap = "1 gsap draw"
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "adapted"
+r_gl = "adapted"
+r_n = "adapted"
+patched = true
+adapted = "GSAP; `common` has the same easing functions and timelines. DropShadowFilter of pixi-filters; `common` has a port of it."
+decision = "rpixi has no global defaults. The port sets them on each object."
+
+[[demo]]
+id = "graphics_svg-export"
+source = "pixijs-site/blog/examples/graphics_svg-export/index.js"
+group = "content"
+kind = "animated"
+features = [
+    "common: setup, DustMotesFilter, DropShadowFilter",
+    "M3: filter pipeline with the resolution of the renderer",
+    "M4: Text",
+    "M2: Graphics",
+    "M6a: graphicsContextToSvg with a precision",
+    "M2: SVG document as a GraphicsContext",
+    "common: repeating tween with onUpdate",
+]
+packages = ["gsap", "pixi-filters"]
+assets = ["pixijs-site/static/assets/standard/bg-3.png"]
+fonts = ["Sono"]
+shots = [30, 120, 240]
+input = []
+gsap = "1 gsap draw"
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "adapted"
+r_gl = "adapted"
+r_n = "adapted"
+patched = true
+adapted = "GSAP; `common` has the same easing functions and timelines. DropShadowFilter of pixi-filters; `common` has a port of it."
+decision = "rpixi has no global defaults. The port sets them on each object."
+
+[[demo]]
+id = "particle-container_blend-mode"
+source = "pixijs-site/blog/examples/particle-container_blend-mode/index.js"
+group = "content"
+kind = "animated"
+features = [
+    "common: setup, DustMotesFilter, DropShadowFilter",
+    "M3: filter pipeline with the resolution of the renderer",
+    "M4: Text",
+    "M6a: ParticleContainer that inherits the blend mode",
+    "M1: generateTexture",
+    "common: timeline with call",
+]
+packages = ["gsap", "pixi-filters"]
+assets = ["pixijs-site/static/assets/standard/bg-3.png"]
+fonts = ["Sono"]
+shots = [30, 120, 240]
+input = []
+gsap = "1 gsap draw"
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "adapted"
+r_gl = "adapted"
+r_n = "adapted"
+patched = true
+adapted = "GSAP; `common` has the same easing functions and timelines. DropShadowFilter of pixi-filters; `common` has a port of it."
+decision = "rpixi has no global defaults. The port sets them on each object."
+
+[[demo]]
+id = "sprite_mask-channel"
+source = "pixijs-site/blog/examples/sprite_mask-channel/index.js"
+group = "content"
+kind = "animated"
+features = [
+    "common: setup, DustMotesFilter, DropShadowFilter",
+    "M3: filter pipeline with the resolution of the renderer",
+    "M4: Text",
+    "M1: Sprite",
+    "M3: sprite mask with a channel",
+    "M1: generateTexture",
+    "common: repeating tween",
+]
+packages = ["gsap", "pixi-filters"]
+assets = [
+    "pixijs-site/static/assets/standard/bg-3.png",
+    "pixijs-site/static/assets/standard/circle/circle-blue-fill.png",
+    "pixijs-site/static/assets/standard/circle/circle-pink-stroke.png",
+    "pixijs-site/static/assets/standard/pentagon/pentagon-green-fill.png",
+    "pixijs-site/static/assets/standard/square/square-pink-fill.png",
+    "pixijs-site/static/assets/standard/star/star-blue-stroke.png",
+    "pixijs-site/static/assets/standard/star/star-purple-fill.png",
+    "pixijs-site/static/assets/standard/triangle/triangle-green-stroke.png",
+    "pixijs-site/static/assets/standard/triangle/triangle-orange-fill.png",
+]
+fonts = ["Sono"]
+shots = [30, 120, 240]
+input = []
+gsap = "1 gsap draw"
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "adapted"
+r_gl = "adapted"
+r_n = "adapted"
+patched = true
+adapted = "GSAP; `common` has the same easing functions and timelines. DropShadowFilter of pixi-filters; `common` has a port of it."
+decision = "rpixi has no global defaults. The port sets them on each object."
+
+[[demo]]
+id = "text_alignment"
+source = "pixijs-site/blog/examples/text_alignment/index.js"
+group = "content"
+kind = "animated"
+features = [
+    "common: setup, DustMotesFilter, DropShadowFilter",
+    "M3: filter pipeline with the resolution of the renderer",
+    "M4: Text",
+    "M4: justify, line widths of a measured text",
+    "M2: Graphics",
+    "common: timeline with call",
+]
+packages = ["gsap", "pixi-filters"]
+assets = ["pixijs-site/static/assets/standard/bg-3.png"]
+fonts = ["Sono"]
+shots = [30, 150, 270, 390]
+input = []
+gsap = "1 gsap draw"
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "adapted"
+r_gl = "adapted"
+r_n = "adapted"
+patched = true
+adapted = "GSAP; `common` has the same easing functions and timelines. DropShadowFilter of pixi-filters; `common` has a port of it."
+decision = "rpixi has no global defaults. The port sets them on each object."
+note = "The long text comes from the website without a license. The port loads it from a local data file."
+
+[[demo]]
+id = "text_split-text-tags"
+source = "pixijs-site/blog/examples/text_split-text-tags/index.js"
+group = "content"
+kind = "animated"
+features = [
+    "common: setup, DustMotesFilter, DropShadowFilter",
+    "M3: filter pipeline with the resolution of the renderer",
+    "M4: Text",
+    "M4: SplitText with tagStyles and charAnchor",
+    "common: stagger, back.out",
+]
+packages = ["gsap", "pixi-filters"]
+assets = ["pixijs-site/static/assets/standard/bg-3.png"]
+fonts = ["Sono"]
+shots = [20, 60, 110]
+input = []
+gsap = "1 gsap draw | 151 draw"
+measure = [31, 120]
+enlarge = "copies"
+p_gpu = "run"
+p_gl = "run"
+r_gpu = "adapted"
+r_gl = "adapted"
+r_n = "adapted"
+patched = true
+adapted = "GSAP; `common` has the same easing functions and timelines. DropShadowFilter of pixi-filters; `common` has a port of it."
+decision = "rpixi has no global defaults. The port sets them on each object."

@@ -1,0 +1,84 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Demos: PixiJS and rpixi</title>
+<style>
+    body {
+        margin: 0;
+        padding: 12px;
+        background: #20242c;
+        color: #e6e6e6;
+        font: 14px system-ui, sans-serif;
+    }
+    header {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: center;
+    }
+    main {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px;
+        margin: 12px 0;
+    }
+    section > div {
+        position: relative;
+        aspect-ratio: 16 / 9;
+        overflow: hidden;
+        background: repeating-conic-gradient(#3a3f4a 0% 25%, #30343e 0% 50%) 0 0 / 24px 24px;
+    }
+    iframe {
+        width: 1280px;
+        height: 720px;
+        border: 0;
+        transform-origin: 0 0;
+    }
+    .message {
+        position: absolute;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        padding: 24px;
+        font-size: 28px;
+        white-space: pre-wrap;
+    }
+    .message:empty {
+        display: none;
+    }
+    canvas {
+        max-width: 100%;
+    }
+    dl {
+        display: grid;
+        grid-template-columns: max-content 1fr;
+        gap: 4px 16px;
+    }
+    dd {
+        margin: 0;
+    }
+</style>
+<header>
+    <select id="demo"></select>
+    <select id="cell">
+        <option value="r_gpu">WebGPU</option>
+        <option value="r_gl">WebGL 2</option>
+    </select>
+    <button id="restart">Restart</button>
+    <button id="play">Play</button>
+    <button id="step">Step</button>
+    <button id="next">Next shot</button>
+    <button id="compare">Compare now</button>
+    <span id="status"></span>
+</header>
+<main>
+    <section>
+        <h3 id="pixi-title">PixiJS</h3>
+        <div><iframe id="pixi"></iframe><p class="message" id="pixi-message"></p></div>
+    </section>
+    <section>
+        <h3>rpixi</h3>
+        <div><iframe id="rpixi"></iframe><p class="message" id="rpixi-message"></p></div>
+    </section>
+</main>
+<dl id="facts"></dl>
+<script type="module" src="/harness/viewer.js"></script>

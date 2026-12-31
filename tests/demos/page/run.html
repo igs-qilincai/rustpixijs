@@ -1,0 +1,31 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>PixiJS demo</title>
+<style>
+    body {
+        margin: 0;
+        overflow: hidden;
+    }
+    canvas {
+        display: block;
+    }
+</style>
+<link rel="stylesheet" href="/fonts.css" />
+<script src="/harness/takeover.js"></script>
+<script type="importmap">
+    {
+        "imports": {
+            "pixi.js": "/harness/pixi.js",
+            "pixi.js/advanced-blend-modes": "/harness/addons/advanced-blend-modes.js",
+            "pixi.js/gif": "/harness/addons/gif.js",
+            "pixi.js/html-source": "/harness/addons/html-source.js",
+            "pixi-filters": "/reference/npm/pixi-filters/dist/pixi-filters.mjs",
+            "gsap": "/harness/gsap.js",
+            "gsap/": "/reference/npm/gsap/",
+            "three": "/reference/npm/three/build/three.module.js"
+        }
+    }
+</script>
+<body>
+    <script type="module" src="/harness/runner.js"></script>
+</body>
