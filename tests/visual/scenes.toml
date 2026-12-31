@@ -1,0 +1,2996 @@
+# Acceptance list of the visual tests: every upstream scene except text, text-html and text-split.
+# Reference: PixiJS v8.24.0, tests/visual/scenes and tests/visual/snapshots.
+#
+# milestone  The first milestone that has every feature the scene needs.
+# backends   Metal and WebGPU are compared with the webgpu picture, WebGL2 with the webgl2 picture.
+# baseline   upstream: the upstream picture. self: a picture of our own with a bundled font, in
+#            scenes/<milestone>/baselines. excluded: not run. The last two need a reason, and so does
+#            leaving out a backend that has an upstream picture.
+# max_diff   Accepted number of different pixels, as in the upstream scene.
+# guard      Extra check where an empty or moved picture would stay within max_diff, see README.md.
+#
+# `node tests/visual/run.mjs check` compares the list with the upstream files.
+
+[[scene]]
+id = "svg-decimal-resolution"
+source = "assets/svg-decimal-resolution.scene.ts"
+milestone = "M5"
+needs = "Graphics rect/stroke, SVG file (data URI) loaded as a texture through Assets with data.resolution"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "Upstream rasterizes the SVG with the browser at ceil(size * resolution); rpixi can parse it into Graphics and render to a texture. The 128x128 frame clips the picture: only the resolution 1 sprite is visible, the resolution 1.0125 sprite at x=200 is off-screen, so the decimal case (issue #11625) needs its own assertion on texture size."
+
+[[scene]]
+id = "astc-resolution"
+source = "compressed-textures/astc-resolution.scene.ts"
+milestone = "M5"
+needs = "Sprite, raw .astc loader with data.resolution, ASTC 12x12 compressed texture"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "File is built in memory (66x66 image, 12x12 blocks, void-extent blocks); loaded from a blob URL with an explicit parser. Needs TEXTURE_COMPRESSION_ASTC on the test machine."
+
+[[scene]]
+id = "astc"
+source = "compressed-textures/astc.scene.ts"
+milestone = "M5"
+needs = "Sprite, raw .astc loader, ASTC 4x4/5x5/12x12 compressed textures with partial edge blocks"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "Renderer size 198x66. Files are built in memory (void-extent blocks), loaded from blob URLs with an explicit parser. Needs TEXTURE_COMPRESSION_ASTC on the test machine."
+
+[[scene]]
+id = "dds"
+source = "compressed-textures/dds.scene.ts"
+milestone = "M5"
+needs = "Sprite sizing, .dds loader, BC3 (DXT5) compressed texture with mipmaps"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "Asset explosion_dxt5_mip.dds, 256x256 drawn at 128x128. Needs TEXTURE_COMPRESSION_BC."
+
+[[scene]]
+id = "ktx-uncompressed-mipmap"
+source = "compressed-textures/ktx-uncompressed-mipmap.scene.ts"
+milestone = "M5"
+needs = "Sprite sizing, uploaded mip levels, KTX1 loader with uncompressed RGBA8 data"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "Renderer size 128x160. KTX1 file is built in memory with one solid colour per mip level; loaded from a blob URL with an explicit parser. No compression feature needed."
+
+[[scene]]
+id = "ktx"
+source = "compressed-textures/ktx.scene.ts"
+milestone = "M5"
+needs = "Sprite sizing, KTX1 loader, BC3 compressed texture with mipmaps"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "Asset test.bc3.mipmap.ktx, 128x128. Needs TEXTURE_COMPRESSION_BC."
+
+[[scene]]
+id = "restore-context"
+source = "compressed-textures/restore-context.scene.ts"
+milestone = "M5"
+needs = "Sprite, .dds loader, BC3 compressed texture, device/context loss and restore"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "Upstream forces a context loss only on WebGL (before loading); on WebGPU the scene is the same as dds. In rpixi force the loss on each backend and rebuild the renderer; on WebGL2 trigger it with WEBGL_lose_context on the canvas (PLAN 4.1 allows a known limitation if wgpu cannot report it)."
+
+[[scene]]
+id = "alpha-tint"
+source = "container/alpha-tint.scene.ts"
+milestone = "M2"
+needs = "RenderGroup nested alpha, shared GraphicsContext with batchMode no-batch"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+guard = { kind = "strict", tolerance = 8, max_diff = 100 }
+note = "Reference is (nearly) indistinguishable from the plain background within the match threshold: add an extra assertion."
+
+[[scene]]
+id = "cache-as-texture-scale-mode"
+source = "container/cache-as-texture-scale-mode.scene.ts"
+milestone = "M3"
+needs = "Sprite, cacheAsTexture with scaleMode linear/nearest"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "cache-as-texture"
+source = "container/cache-as-texture.scene.ts"
+milestone = "M4"
+needs = "nested cacheAsTexture (antialias, resolution 2), Text"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+reason = "All visible content is Text in the default Arial system font rasterized by the browser."
+note = "The outermost cached container uses antialias: true and resolution: 2."
+
+[[scene]]
+id = "container-origin"
+source = "container/container-origin.scene.ts"
+milestone = "M2"
+needs = "Container.origin, tint on a container, Graphics stroke and Graphics.clone(true)"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "Renderer size 256x256."
+
+[[scene]]
+id = "container-swap"
+source = "container/container-swap.scene.ts"
+milestone = "M1"
+needs = "Sprite with Texture.WHITE, nested children, swapChildren after a first render"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "Two passes: renders the scene once, then swaps children at two levels."
+
+[[scene]]
+id = "container-visibility"
+source = "container/container-visibility.scene.ts"
+milestone = "M1"
+needs = "Sprite with Texture.WHITE, visible, renderable, alpha 0, nested tint"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "custom-render"
+source = "container/custom-render.scene.ts"
+milestone = "M1"
+needs = "Sprite, png loading, RenderContainer custom render callback clearing the target"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "The callback clears the current target to green in the middle of the frame, so it must be able to end the pass and restart it with a clear; the background drawn earlier disappears."
+
+[[scene]]
+id = "display-status-visual"
+source = "container/display-status-visual.scene.ts"
+milestone = "M4"
+needs = "visible/alpha/RenderGroup, Graphics roundRect, Text"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+reason = "The visible quadrant contains a two-line Text label in the default Arial system font."
+note = "Laid out for about 330x330 but rendered at 128x128: only the first quadrant is visible. A larger self baseline would cover the invisible, alpha 0 and render group cases."
+
+[[scene]]
+id = "invisible-stage-test"
+source = "container/invisible-stage-test.scene.ts"
+milestone = "M4"
+needs = "root visible=false, Graphics, Text (with stroke)"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+guard = { kind = "control", min_diff = 10000 }
+note = "Nothing is drawn, so the font does not matter. Reference is (nearly) indistinguishable from the plain background within the match threshold: add an extra assertion."
+
+[[scene]]
+id = "nested-container"
+source = "container/nested-container.scene.ts"
+milestone = "M3"
+needs = "nested Sprite transforms/pivot/tint/alpha, Graphics stencil mask, Sprite alpha mask, AlphaFilter"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "The 32x32 red canvas texture can be uploaded as raw RGBA. The masks are never added to the scene graph."
+
+[[scene]]
+id = "render-filter-layer"
+source = "container/render-filter-layer.scene.ts"
+milestone = "M3"
+needs = "Graphics, RenderLayer, ColorMatrixFilter"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "render-group-tint"
+source = "container/render-group-tint.scene.ts"
+milestone = "M2"
+needs = "RenderGroup nested tint, shared GraphicsContext"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "render-group"
+source = "container/render-group.scene.ts"
+milestone = "M2"
+needs = "RenderGroup on a container and on a Graphics itself, Graphics"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "isRenderGroup is switched on after the children were added."
+
+[[scene]]
+id = "render-layer"
+source = "container/render-layer.scene.ts"
+milestone = "M2"
+needs = "RenderLayer, Graphics"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "root-container-visibility-control"
+source = "container/root-container-visibility-control.scene.ts"
+milestone = "M1"
+needs = "Sprite, png loading, anchor, visible=true"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "root-container-visibility"
+source = "container/root-container-visibility.scene.ts"
+milestone = "M1"
+needs = "Sprite, png loading, root visible=false"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+guard = { kind = "control", min_diff = 300 }
+note = "Reference is (nearly) indistinguishable from the plain background within the match threshold: add an extra assertion."
+
+[[scene]]
+id = "skip-filter"
+source = "container/skip-filter.scene.ts"
+milestone = "M3"
+needs = "Graphics, disabled NoiseFilter, empty filters array, ColorMatrixFilter hue"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+guard = { kind = "strict", tolerance = 8, max_diff = 100 }
+note = "NoiseFilter is disabled, so its random seed has no effect. Reference is (nearly) indistinguishable from the plain background within the match threshold: add an extra assertion."
+
+[[scene]]
+id = "transform"
+source = "container/transform.scene.ts"
+milestone = "M1"
+needs = "Sprite, png loading, enableRenderGroup, reparenting, scale and rotation"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "Uses the uniform scalar form of scale (group.scale = 0.5)."
+
+[[scene]]
+id = "visible-stage-control"
+source = "container/visible-stage-control.scene.ts"
+milestone = "M4"
+needs = "Graphics shapes with alpha, Text"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+reason = "The visible part is dominated by two Text lines in the default Arial system font (bold with letterSpacing, italic)."
+note = "Laid out for 400x300 but rendered at 128x128. The title starts with a check mark (U+2713) that needs a fallback glyph."
+
+[[scene]]
+id = "alpha-filter"
+source = "filters/alpha-filter.scene.ts"
+milestone = "M3"
+needs = "Graphics, AlphaFilter"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "anitalias-filter"
+source = "filters/anitalias-filter.scene.ts"
+milestone = "M3"
+needs = "Graphics, BlurFilter + ColorMatrixFilter + AlphaFilter chain with antialias filter textures"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+guard = { kind = "strict", tolerance = 16, max_diff = 100 }
+
+[[scene]]
+id = "blend-mode-add-erase-alpha"
+source = "filters/blend-modes/blend-mode-add-erase-alpha.scene.ts"
+milestone = "M2"
+needs = "RenderTexture with transparent clear, add and erase blend modes, Graphics"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "Two passes: renders into a RenderTexture, then shows it with a Sprite. Checks the resulting alpha."
+
+[[scene]]
+id = "blend-mode-max"
+source = "filters/blend-modes/blend-mode-max.scene.ts"
+milestone = "M2"
+needs = "max blend mode, Graphics"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "blend-mode-min"
+source = "filters/blend-modes/blend-mode-min.scene.ts"
+milestone = "M2"
+needs = "min blend mode, Graphics"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "blend-mode-render-texture"
+source = "filters/blend-modes/blend-mode-render-texture.scene.ts"
+milestone = "M3"
+needs = "Graphics, generateTexture, OverlayBlend used as a filter"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "Renderer option useBackBuffer: true. The blend filter runs while rendering into a transparent texture."
+
+[[scene]]
+id = "blend-mode-skipped-parent-filter"
+source = "filters/blend-modes/blend-mode-skipped-parent-filter.scene.ts"
+milestone = "M3"
+needs = "Graphics, disabled AlphaFilter on the parent, difference blend mode"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "Renderer option useBackBuffer: true."
+
+[[scene]]
+id = "cached-containers-advanced-blend-modes"
+source = "filters/blend-modes/render-groups/cached-containers-advanced-blend-modes.scene.ts"
+milestone = "M3"
+needs = "Sprite, RenderGroup, Graphics, overlay/screen/exclusion blend modes"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "Renderer option useBackBuffer: true. Despite its name the scene uses isRenderGroup, not cacheAsTexture. It does not import advanced-blend-modes itself, but the reference has them active."
+
+[[scene]]
+id = "cached-multiple-blend-modes"
+source = "filters/blend-modes/render-groups/cached-multiple-blend-modes.scene.ts"
+milestone = "M3"
+needs = "Sprite, Graphics, cacheAsTexture, overlay/multiply/screen blend modes"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "Renderer option useBackBuffer: true. Advanced blend modes are active in the reference although the scene does not import them."
+
+[[scene]]
+id = "deeply-nested-cached-containers"
+source = "filters/blend-modes/render-groups/deeply-nested-cached-containers.scene.ts"
+milestone = "M3"
+needs = "Sprite, Graphics, nested cacheAsTexture, overlay/add inside and exclusion on the cached root"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "Renderer size 64x64, antialias: false. Renderer option useBackBuffer: true. Advanced blend modes are active in the reference although the scene does not import them."
+
+[[scene]]
+id = "blur-filter-legacy"
+source = "filters/blur-filter-legacy.scene.ts"
+milestone = "M3"
+needs = "Graphics, BlurFilter legacy mode (strength 15, quality 3)"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+guard = { kind = "strict", tolerance = 16, max_diff = 100 }
+
+[[scene]]
+id = "blur-filter"
+source = "filters/blur-filter.scene.ts"
+milestone = "M3"
+needs = "Graphics, BlurFilter (strength 15, quality 3)"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+guard = { kind = "strict", tolerance = 16, max_diff = 100 }
+
+[[scene]]
+id = "clip-to-viewport"
+source = "filters/clip-top-viewport/clip-to-viewport.scene.ts"
+milestone = "M3"
+needs = "Sprite, webp loading, custom filter (vertex + fragment) with resolution 2 and viewport clipping"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "webp asset (chessboard.webp). Shader source in circle.wgsl next to the scene. The filter centre depends on the clipped frame."
+
+[[scene]]
+id = "do-not-clip-to-viewport"
+source = "filters/clip-top-viewport/do-not-clip-to-viewport.scene.ts"
+milestone = "M3"
+needs = "Sprite, webp loading, custom filter (vertex + fragment) with clipToViewport: false"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "webp asset (chessboard.webp). Shader source in circle.wgsl next to the scene. The filter frame extends beyond the left edge of the viewport."
+
+[[scene]]
+id = "disabled-filters"
+source = "filters/disabled-filters.scene.ts"
+milestone = "M3"
+needs = "Sprite, png loading, BlurFilter and ColorMatrixFilter with enabled toggled"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "filter-area"
+source = "filters/filter-area.scene.ts"
+milestone = "M3"
+needs = "Graphics, filterArea, ColorMatrixFilter hue"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "filter-render-textures"
+source = "filters/filter-render-textures.scene.ts"
+milestone = "M3"
+needs = "Graphics, rendering into a texture frame at an offset, ColorMatrixFilter hue"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "Two passes. The extract.log call is only a debug aid; drop it."
+
+[[scene]]
+id = "nested-filters-2"
+source = "filters/nested-filters-2.scene.ts"
+milestone = "M3"
+needs = "Sprite, container pivot from measured size, nested ColorMatrixFilter"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "nested-filters"
+source = "filters/nested-filters.scene.ts"
+milestone = "M3"
+needs = "Sprite, one ColorMatrixFilter instance shared by a child and its parent"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "screen-edge-blur"
+source = "filters/screen-edge-blur.scene.ts"
+milestone = "M3"
+needs = "Graphics, BlurFilter with repeatEdgePixels on a screen-filling object"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "Renderer size 100x100 (not a power of two): the pooled filter texture must be exactly screen sized, otherwise the right and bottom edges fade."
+
+[[scene]]
+id = "rebind-repointed-bindgroup"
+source = "gpu/rebind-repointed-bindgroup.scene.ts"
+milestone = "M6b"
+needs = "RenderContainer (custom render), encoder.draw, custom Shader/UniformGroup/Geometry/State, swapping a shader resource between two draws of one pass"
+backends = ["metal", "webgpu"]
+baseline = "upstream"
+max_diff = 100
+note = "Observable behaviour to keep: left triangle red, right triangle green although both draws use the same shader object. BindGroup.setResource maps to replacing the shader's group-0 resource. Raw clip-space vertices."
+
+[[scene]]
+id = "render-bundle"
+source = "gpu/render-bundle.scene.ts"
+milestone = "M6b"
+needs = "custom Shader/Geometry, encoder.draw, render bundles (beginBundle/endBundle/executeBundle)"
+backends = []
+baseline = "excluded"
+max_diff = 100
+reason = "Only tests recording and replaying WebGPU render bundles, which rpixi does not expose; the picture itself is one plain clip-space triangle that the other custom-shader scenes already cover."
+
+[[scene]]
+id = "shared-bindgroup-cross-program"
+source = "gpu/shared-bindgroup-cross-program.scene.ts"
+milestone = "M6b"
+needs = "RenderContainer (custom render), encoder.draw, custom Shader/UniformGroup/Geometry/State, one resource group shared by two shaders with different group-0 layouts"
+backends = ["metal", "webgpu"]
+baseline = "upstream"
+max_diff = 100
+note = "Observable behaviour to keep: both orange triangles appear. In rpixi a bind group must be built per shader layout from the shared resource set. Raw clip-space vertices."
+
+[[scene]]
+id = "shared-buffer-second-renderer"
+source = "gpu/shared-buffer-second-renderer.scene.ts"
+milestone = "M6b"
+needs = "no-batch Mesh with MeshGeometry, Texture.WHITE, ranged vertex-buffer update after the first render"
+backends = ["metal", "webgpu"]
+baseline = "upstream"
+max_diff = 100
+note = "Creates a second WebGPU renderer that draws the same mesh first and is destroyed before the final render: port it with a second rpixi renderer/registry on the same scene data; if the API has no such setup, keep the ranged update (byte offset 32, size 32) with one renderer. Two-pass update. No raw GPU object is shared."
+
+[[scene]]
+id = "skip-bind-groups"
+source = "gpu/skip-bind-groups.scene.ts"
+milestone = "M6b"
+needs = "custom Shader/UniformGroup/Geometry, encoder.setBindGroup, skipBindGroups, drawIndirect"
+backends = []
+baseline = "excluded"
+max_diff = 100
+reason = "Only tests the raw encoder options setBindGroup/skipBindGroups and drawIndirect from a raw GPUBuffer; rpixi exposes neither, and indirect draws are outside the WebGL2 limits."
+
+[[scene]]
+id = "smooth-basic-shapes"
+source = "graphics-smooth/smooth-basic-shapes.scene.ts"
+milestone = "M2"
+needs = "SmoothGraphics: rect, circle, ellipse, roundRect, poly, star, fill, stroke"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "smooth-cap-types"
+source = "graphics-smooth/smooth-cap-types.scene.ts"
+milestone = "M2"
+needs = "SmoothGraphics: stroke caps butt/square/round"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "smooth-dashed-line"
+source = "graphics-smooth/smooth-dashed-line.scene.ts"
+milestone = "M2"
+needs = "SmoothGraphics, context.customShader, DashLineShader"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "DashLineShader is a built-in graphics-smooth shader using an extra uniform group (dash, gap) and the non-batched path, not a user-defined M6b shader; it hides fills"
+
+[[scene]]
+id = "smooth-fill-aa"
+source = "graphics-smooth/smooth-fill-aa.scene.ts"
+milestone = "M2"
+needs = "SmoothGraphics: convex and concave fills with analytic edge AA"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "smooth-holes"
+source = "graphics-smooth/smooth-holes.scene.ts"
+milestone = "M2"
+needs = "SmoothGraphics: cut on fills and strokes, stroked holes"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "after fill + stroke the first cut() applies to the stroke, the second to the fill"
+
+[[scene]]
+id = "smooth-join-types"
+source = "graphics-smooth/smooth-join-types.scene.ts"
+milestone = "M2"
+needs = "SmoothGraphics: stroke joins bevel/miter/round, miter limit fallback"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "smooth-magnified"
+source = "graphics-smooth/smooth-magnified.scene.ts"
+milestone = "M2"
+needs = "RenderTexture, nearest scale mode, Sprite, Graphics, SmoothGraphics"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "two renderer.render calls into one 64x32 RenderTexture: the first clears to opaque black, the second uses clear: false; no MSAA"
+
+[[scene]]
+id = "smooth-no-batch"
+source = "graphics-smooth/smooth-no-batch.scene.ts"
+milestone = "M2"
+needs = "image loading, texture fill, tint, nested alpha, batchMode no-batch, SmoothGraphics"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "batched (left) and non-batched (right) paths must look the same"
+
+[[scene]]
+id = "smooth-scale"
+source = "graphics-smooth/smooth-scale.scene.ts"
+milestone = "M2"
+needs = "SmoothGraphics: strokes under non-uniform scale, pixelLine"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "SmoothGraphics pixelLine is computed in the shader, not with line-list topology"
+
+[[scene]]
+id = "smooth-stroke-alignment"
+source = "graphics-smooth/smooth-stroke-alignment.scene.ts"
+milestone = "M2"
+needs = "SmoothGraphics: stroke alignment 1/0.5/0 for both windings"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "smooth-texture-fill"
+source = "graphics-smooth/smooth-texture-fill.scene.ts"
+milestone = "M2"
+needs = "image loading, texture fill, FillGradient, FillPattern, Graphics.texture, SmoothGraphics"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "gradient is a 256-px colour ramp upstream (Canvas 2D); generate it on the CPU"
+
+[[scene]]
+id = "graphics-arc-counterclockwise"
+source = "graphics/graphics-arc-counterclockwise.scene.ts"
+milestone = "M2"
+needs = "Graphics: arc with clockwise and counterclockwise sweep"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "moveTo the centre before arc adds a visible radius line; reference differs from the plain background by only 378 px"
+
+[[scene]]
+id = "graphics-arctosvg"
+source = "graphics/graphics-arcToSvg.scene.ts"
+milestone = "M2"
+needs = "Graphics: arcToSvg elliptical arcs"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-beginpath"
+source = "graphics/graphics-beginPath.scene.ts"
+milestone = "M2"
+needs = "Graphics: beginPath, closePath, fill"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-bezier"
+source = "graphics/graphics-bezier.scene.ts"
+milestone = "M2"
+needs = "Graphics: fillStyle, quadraticCurveTo, bezierCurveTo with smoothness, stroke alignment"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-blend"
+source = "graphics/graphics-blend.scene.ts"
+milestone = "M2"
+needs = "Graphics, batchMode no-batch, erase blend mode on a non-batched Graphics"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "the erased 100x100 area is transparent (alpha 0) in the reference image, so the capture must keep alpha"
+
+[[scene]]
+id = "graphics-chamferrect-transform"
+source = "graphics/graphics-chamferRect-transform.scene.ts"
+milestone = "M2"
+needs = "Graphics: chamferRect with a shape matrix"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-circle-black"
+source = "graphics/graphics-circle-black.scene.ts"
+milestone = "M2"
+needs = "Graphics: circle, black fill, stroke given as a bare colour"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-circle-clone"
+source = "graphics/graphics-circle-clone.scene.ts"
+milestone = "M2"
+needs = "Graphics: shared-context clone and deep clone"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "clone() shares the context, so the stroke added to circle2 also appears on circle1"
+
+[[scene]]
+id = "graphics-circle"
+source = "graphics/graphics-circle.scene.ts"
+milestone = "M2"
+needs = "Graphics: circle, cut, adaptive segment count under scale"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-closepath-curves"
+source = "graphics/graphics-closePath-curves.scene.ts"
+milestone = "M2"
+needs = "Graphics: bezierCurveTo, quadraticCurveTo, arc, closePath"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-color-alpha"
+source = "graphics/graphics-color-alpha.scene.ts"
+milestone = "M2"
+needs = "Graphics: fill with a Color parsed from hsl() and carrying alpha"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-complex-path"
+source = "graphics/graphics-complex-path.scene.ts"
+milestone = "M2"
+needs = "Graphics: mixed line/bezier/arc path, fill, stroke"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-context-rotate"
+source = "graphics/graphics-context-rotate.scene.ts"
+milestone = "M2"
+needs = "Graphics: translateTransform, rotateTransform"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "upstream applies rotate after the existing translation (Matrix.rotate), so the square ends up at the left edge, unlike Canvas 2D"
+
+[[scene]]
+id = "graphics-context-save-restore-nested"
+source = "graphics/graphics-context-save-restore-nested.scene.ts"
+milestone = "M2"
+needs = "Graphics: nested save/restore, translateTransform"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-context-save-restore"
+source = "graphics/graphics-context-save-restore.scene.ts"
+milestone = "M2"
+needs = "Graphics: save/restore, translateTransform"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-context-scale"
+source = "graphics/graphics-context-scale.scene.ts"
+milestone = "M2"
+needs = "Graphics: translateTransform, scaleTransform"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "upstream applies scale after the existing translation (Matrix.scale), so the rect starts at 28,28, unlike Canvas 2D"
+
+[[scene]]
+id = "graphics-context-translate"
+source = "graphics/graphics-context-translate.scene.ts"
+milestone = "M2"
+needs = "Graphics: translateTransform"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-earcut"
+source = "graphics/graphics-earcut.scene.ts"
+milestone = "M2"
+needs = "Graphics: polygon with collinear and overlapping points, earcut triangulation, stroke"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-ellipse-stroke"
+source = "graphics/graphics-ellipse-stroke.scene.ts"
+milestone = "M2"
+needs = "Graphics: ellipse fill and stroke"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-ellipse"
+source = "graphics/graphics-ellipse.scene.ts"
+milestone = "M2"
+needs = "Graphics: ellipse fill"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-extras"
+source = "graphics/graphics-extras.scene.ts"
+milestone = "M2"
+needs = "Graphics: roundPoly, regularPoly, filletRect, chamferRect"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-fill-alpha"
+source = "graphics/graphics-fill-alpha.scene.ts"
+milestone = "M2"
+needs = "Graphics: fill alpha"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-fill-cut-fill-cut"
+source = "graphics/graphics-fill-cut-fill-cut.scene.ts"
+milestone = "M2"
+needs = "Graphics: alternating fill and cut"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-fill-pattern-global-multi"
+source = "graphics/graphics-fill-pattern-global-multi.scene.ts"
+milestone = "M2"
+needs = "image loading, Graphics, FillPattern in global texture space"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-fill-pattern-local-stroke"
+source = "graphics/graphics-fill-pattern-local-stroke.scene.ts"
+milestone = "M2"
+needs = "image loading, Graphics stroke, FillPattern in local texture space"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "local space for strokes maps to the shape bounds padded by the stroke width on every side"
+
+[[scene]]
+id = "graphics-fill-pattern-local"
+source = "graphics/graphics-fill-pattern-local.scene.ts"
+milestone = "M2"
+needs = "image loading, Graphics, FillPattern in local and global texture space, pattern matrix"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "renderer size 280x220"
+
+[[scene]]
+id = "graphics-fill-pattern-no-repeat"
+source = "graphics/graphics-fill-pattern-no-repeat.scene.ts"
+milestone = "M2"
+needs = "image loading, Graphics, FillPattern no-repeat"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "despite its name the reference image tiles in both axes, identical to graphics-fill-pattern-repeat; upstream switches both address modes to repeat when addressModeU is clamp-to-edge"
+
+[[scene]]
+id = "graphics-fill-pattern-rect-vs-circle"
+source = "graphics/graphics-fill-pattern-rect-vs-circle.scene.ts"
+milestone = "M2"
+needs = "image loading, Graphics, FillPattern in local texture space on rect and circle"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-fill-pattern-repeat-x"
+source = "graphics/graphics-fill-pattern-repeat-x.scene.ts"
+milestone = "M2"
+needs = "image loading, Graphics, FillPattern repeat-x"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "U repeats and V clamps, so the bottom pixel row is smeared downwards"
+
+[[scene]]
+id = "graphics-fill-pattern-repeat-y"
+source = "graphics/graphics-fill-pattern-repeat-y.scene.ts"
+milestone = "M2"
+needs = "image loading, Graphics, FillPattern repeat-y"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "the reference image tiles in both axes, identical to graphics-fill-pattern-repeat; upstream switches both address modes to repeat when addressModeU is clamp-to-edge"
+
+[[scene]]
+id = "graphics-fill-pattern-repeat"
+source = "graphics/graphics-fill-pattern-repeat.scene.ts"
+milestone = "M2"
+needs = "image loading, Graphics, FillPattern repeat"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-fill-pattern-rotate"
+source = "graphics/graphics-fill-pattern-rotate.scene.ts"
+milestone = "M2"
+needs = "image loading, Graphics, FillPattern with a rotation matrix"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-fill-pattern-scale"
+source = "graphics/graphics-fill-pattern-scale.scene.ts"
+milestone = "M2"
+needs = "image loading, Graphics, FillPattern with a scale matrix"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-fill-pattern-skew"
+source = "graphics/graphics-fill-pattern-skew.scene.ts"
+milestone = "M2"
+needs = "image loading, Graphics, FillPattern with a skew matrix"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-fill-pattern-translate"
+source = "graphics/graphics-fill-pattern-translate.scene.ts"
+milestone = "M2"
+needs = "image loading, Graphics, FillPattern with a translation matrix"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-fill-texture-frame"
+source = "graphics/graphics-fill-texture-frame.scene.ts"
+milestone = "M2"
+needs = "texture frame, Graphics texture fill in local space with a matrix"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "128x128 test texture is drawn with Canvas 2D: rects plus one 45-degree antialiased 4-px line, magnified 2.5x; reproduce as raw RGBA. Local space maps the whole source, not the frame"
+
+[[scene]]
+id = "graphics-fill-texture-global"
+source = "graphics/graphics-fill-texture-global.scene.ts"
+milestone = "M2"
+needs = "image loading, Graphics texture fill in global space"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-fill-texture-local-shapes"
+source = "graphics/graphics-fill-texture-local-shapes.scene.ts"
+milestone = "M2"
+needs = "image loading, Graphics texture fill in local space on rect, circle and polygon"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-fill-texture-local"
+source = "graphics/graphics-fill-texture-local.scene.ts"
+milestone = "M2"
+needs = "image loading, Graphics texture fill in local space"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-fill-texture-rotated-frame"
+source = "graphics/graphics-fill-texture-rotated-frame.scene.ts"
+milestone = "M2"
+needs = "texture frame with orig and groupD8 rotate 2, Sprite, Graphics texture fill in global space"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "test textures are drawn with Canvas 2D: rects plus one antialiased diagonal 3-px line, and a 90-degree rotated copy; reproduce as raw RGBA. All three images must look the same"
+
+[[scene]]
+id = "graphics-filletrect-negative"
+source = "graphics/graphics-filletRect-negative.scene.ts"
+milestone = "M2"
+needs = "Graphics: filletRect with a negative radius"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-fills"
+source = "graphics/graphics-fills.scene.ts"
+milestone = "M2"
+needs = "image loading, Graphics texture fill, FillGradient linear in local and global space with repeat wrap"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "JPEG asset bg_scene_rotate.jpg (750x750) minified without mipmaps; uses the deprecated positional FillGradient constructor; gradient is a 256-px colour ramp upstream (Canvas 2D); generate it on the CPU"
+
+[[scene]]
+id = "graphics-gradient-linear-diagonal"
+source = "graphics/graphics-gradient-linear-diagonal.scene.ts"
+milestone = "M2"
+needs = "Graphics, FillGradient linear in local space"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "gradient is a 256-px colour ramp upstream (Canvas 2D); generate it on the CPU"
+
+[[scene]]
+id = "graphics-gradient-linear-global-multi"
+source = "graphics/graphics-gradient-linear-global-multi.scene.ts"
+milestone = "M2"
+needs = "Graphics, FillGradient linear in global space across shapes"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "gradient is a 256-px colour ramp upstream (Canvas 2D); generate it on the CPU"
+
+[[scene]]
+id = "graphics-gradient-linear-local-multi"
+source = "graphics/graphics-gradient-linear-local-multi.scene.ts"
+milestone = "M2"
+needs = "Graphics, FillGradient linear in local space per shape"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "gradient is a 256-px colour ramp upstream (Canvas 2D); generate it on the CPU"
+
+[[scene]]
+id = "graphics-gradient-mirror-repeat"
+source = "graphics/graphics-gradient-mirror-repeat.scene.ts"
+milestone = "M2"
+needs = "Graphics, FillGradient linear with mirror-repeat wrap"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+guard = { kind = "strict", tolerance = 16, max_diff = 100 }
+note = "gradient is a 256-px colour ramp upstream (Canvas 2D); generate it on the CPU"
+
+[[scene]]
+id = "graphics-gradient-multi-stop-local"
+source = "graphics/graphics-gradient-multi-stop-local.scene.ts"
+milestone = "M2"
+needs = "Graphics, FillGradient linear with five colour stops"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "gradient is a 256-px colour ramp upstream (Canvas 2D); generate it on the CPU"
+
+[[scene]]
+id = "graphics-gradient-radial-donut"
+source = "graphics/graphics-gradient-radial-donut.scene.ts"
+milestone = "M2"
+needs = "Graphics, FillGradient radial with inner radius and transparent stops"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "upstream draws the gradient into a 256x256 texture with Canvas 2D createRadialGradient; generate the two-circle gradient on the CPU, interpolating stops as Canvas 2D does with alpha"
+
+[[scene]]
+id = "graphics-gradient-radial-elliptical"
+source = "graphics/graphics-gradient-radial-elliptical.scene.ts"
+milestone = "M2"
+needs = "Graphics, FillGradient radial with scale"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "upstream draws the gradient into a 256x256 texture with Canvas 2D createRadialGradient; generate the two-circle gradient on the CPU"
+
+[[scene]]
+id = "graphics-gradient-radial-global-multi"
+source = "graphics/graphics-gradient-radial-global-multi.scene.ts"
+milestone = "M2"
+needs = "Graphics, FillGradient radial in global space across shapes"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "upstream draws the gradient into a 256x256 texture with Canvas 2D createRadialGradient; generate the two-circle gradient on the CPU"
+
+[[scene]]
+id = "graphics-gradient-radial-large-radius"
+source = "graphics/graphics-gradient-radial-large-radius.scene.ts"
+milestone = "M2"
+needs = "Graphics, FillGradient radial with outerRadius 0.7"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "upstream draws the gradient into a 256x256 texture with Canvas 2D createRadialGradient; generate the two-circle gradient on the CPU"
+
+[[scene]]
+id = "graphics-gradient-radial-offset-global"
+source = "graphics/graphics-gradient-radial-offset-global.scene.ts"
+milestone = "M2"
+needs = "Graphics, FillGradient radial with offset centre in global space"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "upstream draws the gradient into a 256x256 texture with Canvas 2D createRadialGradient; generate the two-circle gradient on the CPU; outside the gradient texture the last colour is clamped"
+
+[[scene]]
+id = "graphics-gradient-radial-offset"
+source = "graphics/graphics-gradient-radial-offset.scene.ts"
+milestone = "M2"
+needs = "Graphics, FillGradient radial with offset centre in local space"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "upstream draws the gradient into a 256x256 texture with Canvas 2D createRadialGradient; generate the two-circle gradient on the CPU"
+
+[[scene]]
+id = "graphics-gradient-radial-rotation"
+source = "graphics/graphics-gradient-radial-rotation.scene.ts"
+milestone = "M2"
+needs = "Graphics, FillGradient radial with scale and rotation"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "upstream draws the gradient into a 256x256 texture with Canvas 2D createRadialGradient; generate the two-circle gradient on the CPU"
+
+[[scene]]
+id = "graphics-gradient-radial"
+source = "graphics/graphics-gradient-radial.scene.ts"
+milestone = "M2"
+needs = "Graphics, FillGradient radial in local space"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "upstream draws the gradient into a 256x256 texture with Canvas 2D createRadialGradient; generate the two-circle gradient on the CPU"
+
+[[scene]]
+id = "graphics-gradient-stroke-path"
+source = "graphics/graphics-gradient-stroke-path.scene.ts"
+milestone = "M2"
+needs = "Graphics stroke, FillGradient linear in local space"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "gradient is a 256-px colour ramp upstream (Canvas 2D); generate it on the CPU"
+
+[[scene]]
+id = "graphics-gradients"
+source = "graphics/graphics-gradients.scene.ts"
+milestone = "M2"
+needs = "Graphics, FillGradient linear to transparent, container bounds and size"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "gradient is a 256-px colour ramp upstream (Canvas 2D); generate it on the CPU; sizes the container through getBounds, width and height"
+
+[[scene]]
+id = "graphics-holes"
+source = "graphics/graphics-holes.scene.ts"
+milestone = "M2"
+needs = "Graphics: consecutive cuts, two shapes in one cut"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-lines-arc"
+source = "graphics/graphics-lines-arc.scene.ts"
+milestone = "M2"
+needs = "Graphics: arc, arcTo, path continuing after stroke and fill"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "after stroke() or fill() the next lineTo continues from the last point"
+
+[[scene]]
+id = "graphics-oddsize-polygon"
+source = "graphics/graphics-oddsize-polygon.scene.ts"
+milestone = "M2"
+needs = "Graphics: clear and redraw between two renders, index buffer size not a multiple of 4"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "calls renderer.render(container) once before the captured frame; rpixi needs an off-screen first pass"
+
+[[scene]]
+id = "graphics-path-reuse"
+source = "graphics/graphics-path-reuse.scene.ts"
+milestone = "M2"
+needs = "Graphics, GraphicsPath reused under translateTransform"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-pixel-line"
+source = "graphics/graphics-pixel-line.scene.ts"
+milestone = "M2"
+needs = "Graphics: pixelLine strokes, batched and no-batch"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "upstream draws pixelLine with line-list topology, so hardware line rasterization decides the pixels; graphics is added twice (no effect)"
+
+[[scene]]
+id = "graphics-poly"
+source = "graphics/graphics-poly.scene.ts"
+milestone = "M2"
+needs = "Graphics: poly from point objects"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-rect-fills-compare-gradients"
+source = "graphics/graphics-rect-fills-compare-gradients.scene.ts"
+milestone = "M2"
+needs = "Graphics fill and stroke, FillGradient linear in local and global space with repeat wrap"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "gradient is a 256-px colour ramp upstream (Canvas 2D); generate it on the CPU"
+
+[[scene]]
+id = "graphics-rect-fills-compare"
+source = "graphics/graphics-rect-fills-compare.scene.ts"
+milestone = "M2"
+needs = "image loading, Graphics texture fill in local and global space"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "assets come from tests/utils/assets/textures (bunny.png, piece-newt-single.png), not tests/visual/assets"
+
+[[scene]]
+id = "graphics-rect-fills"
+source = "graphics/graphics-rect-fills.scene.ts"
+milestone = "M2"
+needs = "image loading with explicit source size, FillGradient, texture strokes, Graphics texture fill with a matrix"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "assets come from tests/utils/assets/textures; bunny.png (26x37) is loaded with width 13, height 19, which crops it to the top-left corner instead of scaling; lineTo without moveTo starts at 0,0"
+
+[[scene]]
+id = "graphics-rect-stroke-alignment"
+source = "graphics/graphics-rect-stroke-alignment.scene.ts"
+milestone = "M2"
+needs = "Graphics: stroke alignment -1 and 1, stroke before fill"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "no text in spite of the scene title"
+
+[[scene]]
+id = "graphics-rect-stroke"
+source = "graphics/graphics-rect-stroke.scene.ts"
+milestone = "M2"
+needs = "Graphics: rect fill and stroke in both orders"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "no text in spite of the scene title"
+
+[[scene]]
+id = "graphics-rect"
+source = "graphics/graphics-rect.scene.ts"
+milestone = "M2"
+needs = "Graphics: rect fill"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-regular-poly"
+source = "graphics/graphics-regular-poly.scene.ts"
+milestone = "M2"
+needs = "Graphics: regularPoly stroke then fill"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-regularpoly-rotation"
+source = "graphics/graphics-regularPoly-rotation.scene.ts"
+milestone = "M2"
+needs = "Graphics: regularPoly with rotation and a shape matrix"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-roundrect"
+source = "graphics/graphics-roundRect.scene.ts"
+milestone = "M2"
+needs = "Graphics: roundRect"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+guard = { kind = "strict", tolerance = 8, max_diff = 100 }
+note = "reference image differs from the plain background by 0 px at threshold 0.2, so an extra assertion is required (PLAN section 4)"
+
+[[scene]]
+id = "graphics-roundshape"
+source = "graphics/graphics-roundShape.scene.ts"
+milestone = "M2"
+needs = "Graphics: roundShape with arc and quadratic corners, per-point radius"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "PLAN section 6 requires rewriting roundShape instead of porting it"
+
+[[scene]]
+id = "graphics-shared-context"
+source = "graphics/graphics-shared-context.scene.ts"
+milestone = "M2"
+needs = "Graphics, GraphicsContext shared by three Graphics, tint"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "the context is modified after the Graphics are added; blue stroke and red fill turn black under the green tint"
+
+[[scene]]
+id = "graphics-star"
+source = "graphics/graphics-star.scene.ts"
+milestone = "M2"
+needs = "Graphics: star fill"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-stroke-alignment-extreme"
+source = "graphics/graphics-stroke-alignment-extreme.scene.ts"
+milestone = "M2"
+needs = "Graphics: stroke alignment outside 0..1"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-stroke-alpha"
+source = "graphics/graphics-stroke-alpha.scene.ts"
+milestone = "M2"
+needs = "Graphics: stroke alpha"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-stroke-cap"
+source = "graphics/graphics-stroke-cap.scene.ts"
+milestone = "M2"
+needs = "Graphics: stroke caps butt/round/square"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-stroke-default-width"
+source = "graphics/graphics-stroke-default-width.scene.ts"
+milestone = "M2"
+needs = "Graphics: default stroke width of 1"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "reference differs from the plain background by only 368 px"
+
+[[scene]]
+id = "graphics-stroke-gradient-global"
+source = "graphics/graphics-stroke-gradient-global.scene.ts"
+milestone = "M2"
+needs = "Graphics stroke, FillGradient linear in global space"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "gradient is a 256-px colour ramp upstream (Canvas 2D); generate it on the CPU"
+
+[[scene]]
+id = "graphics-stroke-gradient-radial-global"
+source = "graphics/graphics-stroke-gradient-radial-global.scene.ts"
+milestone = "M2"
+needs = "Graphics stroke, FillGradient radial in global space"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "upstream draws the gradient into a 256x256 texture with Canvas 2D createRadialGradient; generate the two-circle gradient on the CPU"
+
+[[scene]]
+id = "graphics-stroke-gradient-radial-local"
+source = "graphics/graphics-stroke-gradient-radial-local.scene.ts"
+milestone = "M2"
+needs = "Graphics stroke, FillGradient radial in local space"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "upstream draws the gradient into a 256x256 texture with Canvas 2D createRadialGradient; generate the two-circle gradient on the CPU"
+
+[[scene]]
+id = "graphics-stroke-gradient"
+source = "graphics/graphics-stroke-gradient.scene.ts"
+milestone = "M2"
+needs = "Graphics stroke, FillGradient linear in local space"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "gradient is a 256-px colour ramp upstream (Canvas 2D); generate it on the CPU"
+
+[[scene]]
+id = "graphics-stroke-join"
+source = "graphics/graphics-stroke-join.scene.ts"
+milestone = "M2"
+needs = "Graphics: stroke joins miter/round/bevel"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-stroke-miter-limit"
+source = "graphics/graphics-stroke-miter-limit.scene.ts"
+milestone = "M2"
+needs = "Graphics: stroke miterLimit"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-stroke-pattern-global-multi"
+source = "graphics/graphics-stroke-pattern-global-multi.scene.ts"
+milestone = "M2"
+needs = "image loading, Graphics stroke, FillPattern in global texture space"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-stroke-pattern"
+source = "graphics/graphics-stroke-pattern.scene.ts"
+milestone = "M2"
+needs = "image loading, Graphics stroke, FillPattern repeat"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-stroke-pixel-line-alignment"
+source = "graphics/graphics-stroke-pixel-line-alignment.scene.ts"
+milestone = "M2"
+needs = "Graphics: pixelLine strokes with alignment"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "upstream draws pixelLine with line-list topology, so hardware line rasterization decides the pixels"
+
+[[scene]]
+id = "graphics-stroke-texture-global"
+source = "graphics/graphics-stroke-texture-global.scene.ts"
+milestone = "M2"
+needs = "image loading, Graphics texture stroke in global space"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-stroke-texture-local"
+source = "graphics/graphics-stroke-texture-local.scene.ts"
+milestone = "M2"
+needs = "image loading, Graphics texture stroke in local space"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "local space for strokes maps to the shape bounds padded by the stroke width on every side"
+
+[[scene]]
+id = "graphics-stroke-texture"
+source = "graphics/graphics-stroke-texture.scene.ts"
+milestone = "M2"
+needs = "image loading, Graphics texture stroke"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "default texture space is local"
+
+[[scene]]
+id = "graphics-texture-default-args"
+source = "graphics/graphics-texture-default-args.scene.ts"
+milestone = "M2"
+needs = "image loading, Graphics.texture with default arguments"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-texture-method"
+source = "graphics/graphics-texture-method.scene.ts"
+milestone = "M2"
+needs = "image loading, Graphics.texture with tint and size"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-texture-natural-size"
+source = "graphics/graphics-texture-natural-size.scene.ts"
+milestone = "M2"
+needs = "image loading, Graphics.texture with offset"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-texture"
+source = "graphics/graphics-texture.scene.ts"
+milestone = "M2"
+needs = "image loading, Graphics.texture with tint and size"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "a tint of 0 draws the first image black"
+
+[[scene]]
+id = "graphics-tile"
+source = "graphics/graphics-tile.scene.ts"
+milestone = "M2"
+needs = "generateTexture from Graphics, Graphics texture fill in global space with repeat"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-tint"
+source = "graphics/graphics-tint.scene.ts"
+milestone = "M2"
+needs = "Graphics: tint on a black fill"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "black stays black; the tint has no visible effect"
+
+[[scene]]
+id = "graphics-two-circles"
+source = "graphics/graphics-two-circles.scene.ts"
+milestone = "M2"
+needs = "Graphics, empty Sprite between two Graphics"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "title mentions non-batched circles and bind groups, but it checks real output: an empty texture must not break the batches around it"
+
+[[scene]]
+id = "graphics-v7-compatibility-complex"
+source = "graphics/graphics-v7-compatibility-complex.scene.ts"
+milestone = "M2"
+needs = "deprecated v7 Graphics API: beginFill, lineStyle, endFill, drawRect, drawCircle"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "if rpixi has no v7 API, write the equivalent v8 calls; the rect is never closed with endFill, so it is filled together with the circle and its blue outline is not drawn; scene is scaled by 0.15"
+
+[[scene]]
+id = "graphics-v7-compatibility-simple"
+source = "graphics/graphics-v7-compatibility-simple.scene.ts"
+milestone = "M2"
+needs = "deprecated v7 Graphics API: beginFill, lineStyle, endFill, draw* shapes"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "if rpixi has no v7 API, write the equivalent v8 calls; endFill strokes only when the line style differs from the default, so lineStyle(0) means no stroke; scene is scaled by 0.15"
+
+[[scene]]
+id = "graphics-svg-export-roundtrip"
+source = "graphics/svg/graphics-svg-export-roundtrip.scene.ts"
+milestone = "M6a"
+needs = "Graphics, SVG parsing, SVG export (graphicsContextToSvg)"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "exported holes come back as evenodd subpaths, so the parser needs them as well"
+
+[[scene]]
+id = "graphics-svg-fill-rule-comparison"
+source = "graphics/svg/graphics-svg-fill-rule-comparison.scene.ts"
+milestone = "M2"
+needs = "SVG asset as GraphicsContext, evenodd and nonzero fill rules"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "the default 128x128 canvas cuts the grid: row 3 (stars) is outside, column 2 is partly visible; fill-rule is not a real winding rule: upstream sorts evenodd subpaths by area, then uses fill + cut"
+
+[[scene]]
+id = "graphics-svg-fill-rule-evenodd-basic"
+source = "graphics/svg/graphics-svg-fill-rule-evenodd-basic.scene.ts"
+milestone = "M2"
+needs = "SVG asset as GraphicsContext, evenodd hole with the inner path first"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "fill-rule is not a real winding rule: upstream sorts evenodd subpaths by area, then uses fill + cut"
+
+[[scene]]
+id = "graphics-svg-fill-rule-multiple-holes"
+source = "graphics/svg/graphics-svg-fill-rule-multiple-holes.scene.ts"
+milestone = "M2"
+needs = "SVG asset as GraphicsContext, evenodd with multiple holes"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "fill-rule is not a real winding rule: upstream sorts evenodd subpaths by area, then uses fill + cut"
+
+[[scene]]
+id = "graphics-svg-fill-rule-nested-holes"
+source = "graphics/svg/graphics-svg-fill-rule-nested-holes.scene.ts"
+milestone = "M2"
+needs = "SVG asset as GraphicsContext, evenodd with nested holes"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "fill-rule is not a real winding rule: upstream sorts evenodd subpaths by area, then uses fill + cut (alternating for nested subpaths)"
+
+[[scene]]
+id = "graphics-svg-fill-rule-nonzero-basic"
+source = "graphics/svg/graphics-svg-fill-rule-nonzero-basic.scene.ts"
+milestone = "M2"
+needs = "SVG asset as GraphicsContext, nonzero fill rule"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-svg-fill-rule-star-evenodd"
+source = "graphics/svg/graphics-svg-fill-rule-star-evenodd.scene.ts"
+milestone = "M2"
+needs = "SVG asset as GraphicsContext, evenodd on a single subpath"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "single non-intersecting subpath, so the star is solid in spite of the title"
+
+[[scene]]
+id = "graphics-svg-fill-rule-star-nonzero"
+source = "graphics/svg/graphics-svg-fill-rule-star-nonzero.scene.ts"
+milestone = "M2"
+needs = "SVG asset as GraphicsContext, nonzero on a single subpath"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-svg-gradient-bug"
+source = "graphics/svg/graphics-svg-gradient-bug.scene.ts"
+milestone = "M2"
+needs = "SVG string parsing, linearGradient with userSpaceOnUse"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "fill attributes contain &quot; entities inside url(); upstream parses the string with innerHTML (lenient HTML parser)"
+
+[[scene]]
+id = "graphics-svg-gradient"
+source = "graphics/svg/graphics-svg-gradient.scene.ts"
+milestone = "M2"
+needs = "SVG string parsing, linearGradient fills and strokes, style attribute"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-svg-graphics-context"
+source = "graphics/svg/graphics-svg-graphics-context.scene.ts"
+milestone = "M2"
+needs = "SVG asset (logo.svg) as GraphicsContext"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "graphics-svg-polygon-polyline"
+source = "graphics/svg/graphics-svg-polygon-polyline.scene.ts"
+milestone = "M2"
+needs = "SVG string parsing, polygon and polyline"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "upstream never fills a polyline, unlike the SVG default of black"
+
+[[scene]]
+id = "graphics-svg-radial-gradient"
+source = "graphics/svg/graphics-svg-radial-gradient.scene.ts"
+milestone = "M2"
+needs = "SVG string parsing, radialGradient with percentages, focal point and userSpaceOnUse"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "upstream draws the gradient into a 256x256 texture with Canvas 2D createRadialGradient; generate the two-circle gradient on the CPU"
+
+[[scene]]
+id = "graphics-svg-texture"
+source = "graphics/svg/graphics-svg-texture.scene.ts"
+milestone = "M2"
+needs = "Sprite, SVG asset (logo.svg) rasterized to a texture"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "upstream lets the browser rasterize the SVG at 512x512; parsing it to Graphics and rendering that to a RenderTexture is enough, as the reference differs from graphics-svg-graphics-context by 1 px"
+
+[[scene]]
+id = "graphics-svg"
+source = "graphics/svg/graphics-svg.scene.ts"
+milestone = "M2"
+needs = "SVG string parsing, path data and group style"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "the source contains malformed comments (<-- dot -->) that a strict XML parser rejects; upstream parses the string with innerHTML (lenient HTML parser)"
+
+[[scene]]
+id = "alpha-channel-mask"
+source = "mask/alpha-channel-mask.scene.ts"
+milestone = "M3"
+needs = "Graphics, generateTexture, alpha mask with channel: alpha"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "alpha-inverse-mask"
+source = "mask/alpha-inverse-mask.scene.ts"
+milestone = "M3"
+needs = "Graphics, png loading, inverse sprite alpha mask"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "alpha-mask-cache-as-texture"
+source = "mask/alpha-mask-cache-as-texture.scene.ts"
+milestone = "M3"
+needs = "Sprite, sprite alpha mask inside cacheAsTexture"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "The mask is assigned after cacheAsTexture is enabled."
+
+[[scene]]
+id = "alpha-mask-multiple-render-to-texture"
+source = "mask/alpha-mask-multiple-render-to-texture.scene.ts"
+milestone = "M3"
+needs = "Graphics, two Graphics masks of different sizes"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+guard = { kind = "strict", tolerance = 8, max_diff = 100 }
+note = "The scene comment speaks of AlphaMask, but AlphaMask only accepts Sprites, so upstream uses stencil masks here. Reference is (nearly) indistinguishable from the plain background within the match threshold: add an extra assertion."
+
+[[scene]]
+id = "alpha-mask"
+source = "mask/alpha-mask.scene.ts"
+milestone = "M3"
+needs = "Graphics, sprite alpha mask with Texture.WHITE"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "circle-mask"
+source = "mask/circle-mask.scene.ts"
+milestone = "M3"
+needs = "Graphics stroke with alignment 1, circle stencil mask"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "layer-mask"
+source = "mask/layer-mask.scene.ts"
+milestone = "M3"
+needs = "Graphics roundRect, stencil mask made of several fills, mask being a child of the masked container"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "mask-out-of-viewport"
+source = "mask/mask-out-of-viewport.scene.ts"
+milestone = "M3"
+needs = "Sprite, png loading, sprite alpha mask outside the viewport"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+guard = { kind = "control", min_diff = 300 }
+note = "Reference is (nearly) indistinguishable from the plain background within the match threshold: add an extra assertion."
+
+[[scene]]
+id = "nested-mask"
+source = "mask/nested-mask.scene.ts"
+milestone = "M3"
+needs = "Sprite, jpg loading, nested Graphics stencil masks"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "The file is called profile-abel@0.5x.jpg (64x64 pixels shown at 128x128). The resolver that reads @0.5x is due in M5, so pass the resolution 0.5 explicitly."
+
+[[scene]]
+id = "stencil-inverse-mask"
+source = "mask/stencil-inverse-mask.scene.ts"
+milestone = "M3"
+needs = "Graphics star, inverse stencil mask on a container"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "stencil-mask"
+source = "mask/stencil-mask.scene.ts"
+milestone = "M3"
+needs = "Graphics star with width/height scaling, stencil mask"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "stencil-nested-render-group"
+source = "mask/stencil-nested-render-group.scene.ts"
+milestone = "M3"
+needs = "Graphics, render group enabled on the masked object, stencil mask being its own child, AlphaFilter"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "Sets eventMode = static, which has no effect on the picture; leave it out."
+
+[[scene]]
+id = "stroke-mask"
+source = "mask/stroke-mask.scene.ts"
+milestone = "M3"
+needs = "stroke-only Graphics as stencil mask"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "trimed-sprite-mask"
+source = "mask/trimed-sprite-mask.scene.ts"
+milestone = "M3"
+needs = "Graphics, trimmed Texture (frame/orig/trim), inverse sprite alpha mask"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "The trimmed texture is built in code, no spritesheet needed."
+
+[[scene]]
+id = "culling-flipy-rebind"
+source = "mesh/culling-flipy-rebind.scene.ts"
+milestone = "M6b"
+needs = "render into a texture with the flipY option, MeshGeometry, Mesh with State face culling"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "Multi-pass: renders the same target twice with opposite flipY; the winding must follow the last one."
+
+[[scene]]
+id = "culling-flipy"
+source = "mesh/culling-flipy.scene.ts"
+milestone = "M6b"
+needs = "render into a texture with the flipY option, MeshGeometry, Mesh with State face culling"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "Multi-pass: one capture per flipY value, shown with Sprites."
+
+[[scene]]
+id = "culling-texture"
+source = "mesh/culling-texture.scene.ts"
+milestone = "M6b"
+needs = "ColorMatrixFilter, MeshGeometry, Mesh with State face culling"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "Culling must agree between drawing to the main target and into the filter texture."
+
+[[scene]]
+id = "custom-mesh-instanced"
+source = "mesh/custom-mesh-instanced.scene.ts"
+milestone = "M6b"
+needs = "jpg loading, custom Shader with UniformGroup, instanced Geometry (9 instances, no index buffer)"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "WGSL source is in the scene. aUV holds 4 vertices while aPosition holds 3; the vertex count must come from the position data. The time uniform is a constant 1."
+
+[[scene]]
+id = "custom-mesh"
+source = "mesh/custom-mesh.scene.ts"
+milestone = "M6b"
+needs = "jpg loading, custom Geometry, custom Shader with UniformGroup"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "WGSL source is in the scene. The time uniform is a constant 1."
+
+[[scene]]
+id = "front-facing-winding"
+source = "mesh/front-facing-winding.scene.ts"
+milestone = "M6b"
+needs = "custom Shader reading front_facing, State culling and clockwiseFrontFace"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "Expected cells: green, background (culled), red, green."
+
+[[scene]]
+id = "fully-custom-mesh"
+source = "mesh/fully-custom-mesh.scene.ts"
+milestone = "M6b"
+needs = "Mesh with a custom Shader that writes clip space directly, UniformGroup"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+guard = { kind = "strict", tolerance = 8, max_diff = 100 }
+note = "Uses no Pixi transform uniforms and fills the whole target, so the WebGL/WebGPU Y flip is not visible."
+
+[[scene]]
+id = "geometry-from-path"
+source = "mesh/geometry-from-path.scene.ts"
+milestone = "M6b"
+needs = "GraphicsPath, buildGeometryFromPath, Mesh with Texture.WHITE"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "mesh-textures"
+source = "mesh/mesh-textures.scene.ts"
+milestone = "M6b"
+needs = "text rendered to a texture, MeshRope"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+reason = "Both rope textures are text rasterized by the browser in Arial."
+note = "Uses renderer.canvasText.getTexture; rpixi needs a text-to-texture function. The first text uses fontWeight 100."
+
+[[scene]]
+id = "meshplane"
+source = "mesh/meshplane.scene.ts"
+milestone = "M6b"
+needs = "png loading, MeshPlane with 100x100 vertices and a texture change after the first render"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "Two passes: renders once with bunny.png, then swaps the texture to texture.png, which must resize the geometry. Assets are in tests/utils/assets/textures."
+
+[[scene]]
+id = "meshrope"
+source = "mesh/meshrope.scene.ts"
+milestone = "M6b"
+needs = "png loading, MeshRope with points changed after construction"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "Loads https://pixijs.com/assets/snake.png over the network; use the copy in reference/pixijs/examples/assets/snake.png (918x117, looks the same, not compared byte for byte)."
+
+[[scene]]
+id = "perspective-mesh"
+source = "mesh/perspective-mesh.scene.ts"
+milestone = "M6b"
+needs = "jpg loading, PerspectiveMesh"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "shared-bind-group-layout"
+source = "mesh/shared-bind-group-layout.scene.ts"
+milestone = "M6b"
+needs = "custom Shader and Geometry, shader resources bound by name, one resource set shared by two shaders with different binding numbers"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "Not a pure cache test: the visible result depends on matching resources by name. If rpixi has no shareable BindGroup, give both shaders the same UniformGroups and texture. The left quad samples past u=1 with clamp."
+
+[[scene]]
+id = "sprite-sheet-mesh"
+source = "mesh/sprite-sheet-mesh.scene.ts"
+milestone = "M6b"
+needs = "spritesheet JSON with a rotated and trimmed frame, MeshPlane, MeshRope"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "Atlas building1.json has meta.scale 0.5; the star1.png frame is rotated and trimmed."
+
+[[scene]]
+id = "triangle"
+source = "mesh/triangle.scene.ts"
+milestone = "M6b"
+needs = "custom Shader, non-indexed custom Geometry, Mesh"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "WGSL source is in the scene."
+
+[[scene]]
+id = "particle-filter"
+source = "particle-container/particle-filter.scene.ts"
+milestone = "M6a"
+needs = "png loading, ColorMatrixFilter with filterArea, ParticleContainer"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "particle"
+source = "particle-container/particle.scene.ts"
+milestone = "M6a"
+needs = "png/jpg loading, @2x resolution suffix, ParticleContainer with per-particle rotation, alpha, tint, anchor, scale"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "profile-abel@2x.jpg is loaded without an override, so it has resolution 2 (128x128 logical)."
+
+[[scene]]
+id = "nine-slice-full-border"
+source = "sprite/nine-slice-full-border.scene.ts"
+milestone = "M6a"
+needs = "Graphics rendered into a RenderTexture, NineSliceSprite"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "Renderer size 320x160. Two passes. The borders cover the whole texture, so the centre source span is 0 but must still be drawn."
+
+[[scene]]
+id = "nine-slice-trim"
+source = "sprite/nine-slice-trim.scene.ts"
+milestone = "M6a"
+needs = "RenderTexture as atlas, trimmed Texture frame, NineSliceSprite"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "Two passes: the atlas is rendered first."
+
+[[scene]]
+id = "nine-slice"
+source = "sprite/nine-slice.scene.ts"
+milestone = "M6a"
+needs = "png loading, NineSliceSprite with anchor and with a size smaller than its borders"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "sprite-asset-sheet-texture-options"
+source = "sprite/sprite-asset-sheet-texture-options.scene.ts"
+milestone = "M5"
+needs = "Sprite, spritesheet JSON with textureOptions scaleMode nearest"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "Assets are in tests/utils/assets/spritesheet."
+
+[[scene]]
+id = "sprite-asset-sheet"
+source = "sprite/sprite-asset-sheet.scene.ts"
+milestone = "M5"
+needs = "Sprite, spritesheet JSON"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "Assets are in tests/utils/assets/spritesheet."
+
+[[scene]]
+id = "sprite-reparent"
+source = "sprite/sprite-reparent.scene.ts"
+milestone = "M1"
+needs = "png loading, Sprite, reparentChild and reparentChildAt keeping the world transform"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "Two passes: renders once, then reparents. Sprite.from(name) looks up the loaded asset; passing the texture is enough."
+
+[[scene]]
+id = "sprite-sizing"
+source = "sprite/sprite-sizing.scene.ts"
+milestone = "M1"
+needs = "png loading, Sprite width/height kept when the texture changes"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "sprite-trim"
+source = "sprite/sprite-trim.scene.ts"
+milestone = "M5"
+needs = "Sprite, Graphics pixelLine stroke, spritesheet JSON with a trimmed frame"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "Sprite.from(paws_1) resolves a frame name registered by the loaded spritesheet. The outline is drawn from getBounds of the trimmed sprite."
+
+[[scene]]
+id = "sprite"
+source = "sprite/sprite.scene.ts"
+milestone = "M3"
+needs = "png/jpg loading, Sprite anchor/skew/pivot/tint/alpha, scaleMode nearest, AlphaFilter"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "profile-abel@2x.jpg is loaded with an explicit resolution 1, which overrides the suffix."
+
+[[scene]]
+id = "spritesheet-mutli"
+source = "sprite/spritesheet-mutli.scene.ts"
+milestone = "M5"
+needs = "Sprite, spritesheet JSON with related_multi_packs and textureOptions scaleMode nearest"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "multi-pack-0.json pulls in multi-pack-1.json, which holds the frame used; textureOptions must reach the related sheet. Assets are in tests/utils/assets/spritesheet."
+
+[[scene]]
+id = "tiling-sprite-clamp-offset"
+source = "sprite/tiling-sprite-clamp-offset.scene.ts"
+milestone = "M6a"
+needs = "generateTexture at resolution 1 and 2, TextureMatrix.clampOffset, TilingSprite"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "Sets textureMatrix.clampOffset by hand and calls update(); rpixi needs an equivalent setting."
+
+[[scene]]
+id = "tiling-sprite-rotation"
+source = "sprite/tiling-sprite-rotation.scene.ts"
+milestone = "M6a"
+needs = "png loading, TilingSprite tileRotation"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "Renderer size 310x120."
+
+[[scene]]
+id = "tiling-sprite-tile-position-resolution"
+source = "sprite/tiling-sprite-tile-position-resolution.scene.ts"
+milestone = "M6a"
+needs = "Graphics, generateTexture at resolution 2, TilingSprite tilePosition"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "tiling-sprite-translucent"
+source = "sprite/tiling-sprite-translucent.scene.ts"
+milestone = "M6a"
+needs = "translucent texture with a sub-frame and nearest scaling, TilingSprite tileScale/tilePosition"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "The canvas source is made of plain rectangles; replace it with raw RGBA. Alpha 0.5 must be premultiplied as in the canvas."
+
+[[scene]]
+id = "tiling-sprite-uvs"
+source = "sprite/tiling-sprite-uvs.scene.ts"
+milestone = "M6a"
+needs = "Graphics pixelLine stroke, TilingSprite uvRespectAnchor"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "Renderer size 256x128."
+
+[[scene]]
+id = "tiling-sprite"
+source = "sprite/tiling-sprite.scene.ts"
+milestone = "M6a"
+needs = "png loading, screen blend mode, TilingSprite"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "bitmap-install-fill"
+source = "text-bitmap/bitmap-install-fill.scene.ts"
+milestone = "M4"
+needs = "BitmapFont.install, dynamic BitmapText, FillGradient, stroke, tinted fill"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+reason = "Glyphs are rasterized by the browser from the web font outfit.woff2 into installed bitmap fonts."
+note = "The gradient font must ignore the BitmapText fill; the white font must be tintable (blue)."
+
+[[scene]]
+id = "bitmap-install-layout-text"
+source = "text-bitmap/bitmap-install-layout-text.scene.ts"
+milestone = "M4"
+needs = "BitmapFont.install, dynamic BitmapText, stroke, letterSpacing, multi-line, anchor"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+reason = "Glyphs are rasterized by the browser from the web font outfit.woff2 into an installed bitmap font."
+
+[[scene]]
+id = "bitmap-install-text"
+source = "text-bitmap/bitmap-install-text.scene.ts"
+milestone = "M4"
+needs = "BitmapFont.install at three sizes, dynamic BitmapText, stroke, letterSpacing, lineHeight"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+reason = "Glyphs are rasterized by the browser from the web font outfit.woff2 into installed bitmap fonts."
+
+[[scene]]
+id = "bitmap-text-alignment"
+source = "text-bitmap/bitmap-text-alignment.scene.ts"
+milestone = "M4"
+needs = "Graphics stroke, dynamic BitmapText, wordWrap, align left/center/right/justify"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+reason = "Glyphs are rasterized by the browser from the web font outfit.woff2."
+note = "Renderer size 800x128."
+
+[[scene]]
+id = "bitmap-text-basic"
+source = "text-bitmap/bitmap-text-basic.scene.ts"
+milestone = "M4"
+needs = "dynamic BitmapText, stroke, blurred dropShadow, letterSpacing, lineHeight, wordWrap, style change after creation, emoji"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+reason = "Text uses the default system font Arial plus the system colour emoji font."
+note = "Needs a fixed colour emoji font for the fire emoji."
+
+[[scene]]
+id = "bitmap-text-bounds"
+source = "text-bitmap/bitmap-text-bounds.scene.ts"
+milestone = "M4"
+needs = "Graphics stroke, dynamic BitmapText, getBounds, letterSpacing, italic, anchor"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+reason = "Glyphs are rasterized by the browser from PinyonScript-Regular.ttf, and the second text uses the default system font Arial (italic)."
+note = "Loads the .ttf, not the prebuilt Pinyon .fnt next to it. Renderer size 128x64; upstream pixelMatch 258."
+
+[[scene]]
+id = "bitmap-text-break-all"
+source = "text-bitmap/bitmap-text-break-all.scene.ts"
+milestone = "M4"
+needs = "dynamic BitmapText, wordWrap, breakWords"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+reason = "Glyphs are rasterized by the browser from the web font outfit.woff2."
+
+[[scene]]
+id = "bitmap-text-break-word-at-start"
+source = "text-bitmap/bitmap-text-break-word-at-start.scene.ts"
+milestone = "M4"
+needs = "dynamic BitmapText, wordWrap, breakWords, italic, weight 900, letterSpacing"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+reason = "Text uses the system font Arial (weight 900, italic)."
+note = "Renderer size 250x300."
+
+[[scene]]
+id = "bitmap-text-break-word"
+source = "text-bitmap/bitmap-text-break-word.scene.ts"
+milestone = "M4"
+needs = "dynamic BitmapText, wordWrap without breakWords, break after hyphen"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+reason = "Glyphs are rasterized by the browser from the web font outfit.woff2."
+
+[[scene]]
+id = "bitmap-text-drop-shadow-word-wrap"
+source = "text-bitmap/bitmap-text-drop-shadow-word-wrap.scene.ts"
+milestone = "M4"
+needs = "dynamic BitmapText, dropShadow with and without blur, wordWrap"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+reason = "Glyphs are rasterized by the browser from the web font outfit.woff2."
+note = "Renderer size 300x400."
+
+[[scene]]
+id = "bitmap-text-drop-shadow"
+source = "text-bitmap/bitmap-text-drop-shadow.scene.ts"
+milestone = "M4"
+needs = "dynamic BitmapText, dropShadow, nested style mutation"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+reason = "Text uses the system font Arial (bold)."
+note = "Two-pass update: rendered once, then dropShadow.color changes. Angle is 45 radians, not degrees."
+
+[[scene]]
+id = "bitmap-text-dynamic-destroy"
+source = "text-bitmap/bitmap-text-dynamic-destroy.scene.ts"
+milestone = "M4"
+needs = "dynamic BitmapText, destroying text and recreating it with the same style"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+reason = "Text uses the system font Arial (bold)."
+note = "Two-pass update: rendered once, container destroyed with children, new texts added."
+
+[[scene]]
+id = "bitmap-text-dynamic-scaling"
+source = "text-bitmap/bitmap-text-dynamic-scaling.scene.ts"
+milestone = "M4"
+needs = "Text, dynamic BitmapText, one dynamic font reused at 13 font sizes"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+reason = "Text uses the system font Verdana for both Text and BitmapText."
+note = "Renderer size 300x300."
+
+[[scene]]
+id = "bitmap-text-dynamic-update"
+source = "text-bitmap/bitmap-text-dynamic-update.scene.ts"
+milestone = "M4"
+needs = "dynamic BitmapText, shared TextStyle, text change after render"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+reason = "Text uses the system font Arial (bold)."
+note = "Two-pass update: rendered once, then text2.text changes. Picture differs from the plain background by only about 220 px."
+
+[[scene]]
+id = "bitmap-text-dynamic"
+source = "text-bitmap/bitmap-text-dynamic.scene.ts"
+milestone = "M4"
+needs = "dynamic BitmapText, shared style, leading whitespace"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+reason = "Text uses the system font Arial."
+note = "The scene loads outfit.woff2 but never uses it."
+
+[[scene]]
+id = "bitmap-text-emoji"
+source = "text-bitmap/bitmap-text-emoji.scene.ts"
+milestone = "M4"
+needs = "BitmapFont.install, dynamic BitmapText, colour emoji, grapheme clusters (ZWJ, skin tone, flag)"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+reason = "Emoji glyphs come from the system colour emoji font."
+note = "Needs a fixed colour emoji font that has the ZWJ handshake, health worker and Taiwan flag sequences."
+
+[[scene]]
+id = "bitmap-text-fill"
+source = "text-bitmap/bitmap-text-fill.scene.ts"
+milestone = "M4"
+needs = "dynamic BitmapText, fill 0x0, null, undefined and red"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+reason = "Glyphs are rasterized by the browser from the web font outfit.woff2, and the null-fill text uses the default system font Arial."
+
+[[scene]]
+id = "bitmap-text-font-styles"
+source = "text-bitmap/bitmap-text-font-styles.scene.ts"
+milestone = "M4"
+needs = "dynamic BitmapText, fontStyle italic/oblique, fontVariant small-caps"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+reason = "Glyphs are rasterized by the browser from the web font outfit.woff2, with italic and small-caps synthesized by the browser."
+note = "Renderer size 440x200. The self baseline needs synthesized slant and small-caps."
+
+[[scene]]
+id = "bitmap-text-font-weights"
+source = "text-bitmap/bitmap-text-font-weights.scene.ts"
+milestone = "M4"
+needs = "dynamic BitmapText, fontWeight 100 to 900"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+reason = "Text uses the system monospace font."
+note = "Renderer size 200x256. Needs a fixed monospace font with several weights or a variable axis."
+
+[[scene]]
+id = "bitmap-text-glyphless-wordbreak"
+source = "text-bitmap/bitmap-text-glyphless-wordbreak.scene.ts"
+milestone = "M4"
+needs = "XML .fnt loading with 5 pages, BitmapText, MSDF font, missing-glyph (NBSP) advance"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "Prebuilt bitmap font: msdf/Roboto-Regular.fnt with atlas.0-4.png. The string holds U+00A0 before the X, which has no glyph in the font. Picture differs from the plain background by about 400 px."
+
+[[scene]]
+id = "bitmap-text-install"
+source = "text-bitmap/bitmap-text-install.scene.ts"
+milestone = "M4"
+needs = "BitmapFont.install with chars NUMERIC and nearest textureStyle, dynamic BitmapText, round-join stroke, numeric text, anchor"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+reason = "The installed font has no fontFamily, so glyphs come from the default system font Arial."
+note = "The scene loads outfit.woff2 but never uses it."
+
+[[scene]]
+id = "bitmap-text-italics-large"
+source = "text-bitmap/bitmap-text-italics-large.scene.ts"
+milestone = "M4"
+needs = "dynamic BitmapText, bold italic"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+reason = "Text uses the default system font Arial (bold italic)."
+note = "Renderer size 256x128."
+
+[[scene]]
+id = "bitmap-text-italics"
+source = "text-bitmap/bitmap-text-italics.scene.ts"
+milestone = "M4"
+needs = "dynamic BitmapText, italic"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+reason = "Text uses the default system font Arial (italic)."
+
+[[scene]]
+id = "bitmap-text-letter-spacing"
+source = "text-bitmap/bitmap-text-letter-spacing.scene.ts"
+milestone = "M4"
+needs = "dynamic BitmapText, letterSpacing including negative"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+reason = "Glyphs are rasterized by the browser from the web font outfit.woff2."
+note = "Renderer size 450x50."
+
+[[scene]]
+id = "bitmap-text-line-height"
+source = "text-bitmap/bitmap-text-line-height.scene.ts"
+milestone = "M4"
+needs = "dynamic BitmapText, lineHeight"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+reason = "Glyphs are rasterized by the browser from the web font outfit.woff2."
+note = "Renderer size 350x100."
+
+[[scene]]
+id = "bitmap-text-lineheight"
+source = "text-bitmap/bitmap-text-lineheight.scene.ts"
+milestone = "M4"
+needs = "Graphics stroke, Text, BitmapFont.install, dynamic BitmapText, lineHeight, width/height"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+reason = "Text uses the system font Arial for Text and both BitmapTexts."
+
+[[scene]]
+id = "bitmap-text-load-ttf-font"
+source = "text-bitmap/bitmap-text-load-ttf-font.scene.ts"
+milestone = "M4"
+needs = "TTF loading, dynamic BitmapText, fontWeight, italic"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+reason = "Glyphs are rasterized by the browser from Herborn.ttf, with bold and italic synthesized."
+note = "Single-weight TTF: the self baseline needs synthesized bold and slant."
+
+[[scene]]
+id = "bitmap-text-no-base-xml"
+source = "text-bitmap/bitmap-text-no-base-xml.scene.ts"
+milestone = "M4"
+needs = "XML .fnt loading, BitmapText, base value missing"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "Prebuilt bitmap font: font-xml-no-base.fnt with font-text-no-base.png."
+
+[[scene]]
+id = "bitmap-text-no-base"
+source = "text-bitmap/bitmap-text-no-base.scene.ts"
+milestone = "M4"
+needs = "text-format .fnt loading, BitmapText, base value missing"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "Prebuilt bitmap font: font-text-no-base.fnt and .png."
+
+[[scene]]
+id = "bitmap-text-orient-texture"
+source = "text-bitmap/bitmap-text-orient-texture.scene.ts"
+milestone = "M5"
+needs = "BitmapFont built from data, SDF font, BitmapText, spritesheet JSON with a rotated and trimmed frame"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+guard = { kind = "strict", tolerance = 32, max_diff = 60 }
+note = "Prebuilt bitmap font: glyph A is cut from fonts/font-spritesheet.json/.png with inline font data, no .fnt file. The atlas JSON alone puts it in M5; the rest is M4. Picture differs from the plain background by only 135 px."
+
+[[scene]]
+id = "bitmap-text-stroke-alpha"
+source = "text-bitmap/bitmap-text-stroke-alpha.scene.ts"
+milestone = "M4"
+needs = "dynamic BitmapText, stroke, fill with alpha"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+reason = "Text uses the default system font Arial."
+
+[[scene]]
+id = "bitmap-text-stroke-anchor"
+source = "text-bitmap/bitmap-text-stroke-anchor.scene.ts"
+milestone = "M4"
+needs = "dynamic BitmapText, stroke, anchor, wordWrap, breakWords"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+reason = "Text uses the system font Arial (bold)."
+
+[[scene]]
+id = "bitmap-text-stroke-linejoin"
+source = "text-bitmap/bitmap-text-stroke-linejoin.scene.ts"
+milestone = "M4"
+needs = "dynamic BitmapText, stroke join miter/round/bevel"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+reason = "Glyphs are rasterized by the browser from the web font outfit.woff2."
+note = "Renderer size 200x300."
+
+[[scene]]
+id = "bitmap-text-stroke-shadow"
+source = "text-bitmap/bitmap-text-stroke-shadow.scene.ts"
+milestone = "M4"
+needs = "dynamic BitmapText, stroke, dropShadow"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+reason = "Text uses the system font Arial (bold)."
+note = "Rendered once before the final capture, with no change in between. Angle is 45 radians."
+
+[[scene]]
+id = "bitmap-text-stroke"
+source = "text-bitmap/bitmap-text-stroke.scene.ts"
+milestone = "M4"
+needs = "Text, dynamic BitmapText, stroke, letterSpacing, lineHeight"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+reason = "Glyphs are rasterized by the browser from the web font outfit.woff2 for both Text and BitmapText."
+
+[[scene]]
+id = "bitmap-text-whitespace"
+source = "text-bitmap/bitmap-text-whitespace.scene.ts"
+milestone = "M4"
+needs = "dynamic BitmapText, whiteSpace normal/pre/pre-line, wordWrap, breakWords, letterSpacing, Unicode spaces"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+reason = "Glyphs are rasterized by the browser from the web font outfit.woff2."
+note = "Renderer size 700x850. Uses U+2003, U+2000, U+3000 and U+2665: check that the fixed font covers them or define the fallback."
+
+[[scene]]
+id = "bitmap-text-word-wrap-long"
+source = "text-bitmap/bitmap-text-word-wrap-long.scene.ts"
+milestone = "M4"
+needs = "Graphics, dynamic BitmapText, bold, wordWrap with overlong words, align center, anchor"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+reason = "Glyphs are rasterized by the browser from the web font outfit.woff2."
+note = "Renderer size 200x420."
+
+[[scene]]
+id = "bitmap-text-word-wrap"
+source = "text-bitmap/bitmap-text-word-wrap.scene.ts"
+milestone = "M4"
+needs = "dynamic BitmapText, wordWrap, breakWords on and off"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+reason = "Glyphs are rasterized by the browser from the web font outfit.woff2."
+note = "Renderer size 300x350."
+
+[[scene]]
+id = "bitmap-text-wrap"
+source = "text-bitmap/bitmap-text-wrap.scene.ts"
+milestone = "M4"
+needs = "dynamic BitmapText, wordWrap, breakWords on and off, height"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+reason = "Glyphs are rasterized by the browser from the web font outfit.woff2."
+note = "The second text is placed from the first one's measured height."
+
+[[scene]]
+id = "bitmap-text"
+source = "text-bitmap/bitmap-text.scene.ts"
+milestone = "M4"
+needs = "AlphaFilter, tint, Text, dynamic BitmapText, letterSpacing, emoji"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+reason = "Glyphs are rasterized by the browser from the web font outfit.woff2, and the fire emoji from the system colour emoji font."
+note = "Needs a fixed colour emoji font."
+
+[[scene]]
+id = "dynamic-bitmap-text"
+source = "text-bitmap/dynamic-bitmap-text.scene.ts"
+milestone = "M4"
+needs = "dynamic BitmapText, fill, stroke"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+reason = "Glyphs are rasterized by the browser from the web font outfit.woff2."
+
+[[scene]]
+id = "msdf-text"
+source = "text-bitmap/msdf-text.scene.ts"
+milestone = "M4"
+needs = "XML .fnt loading with 5 pages, BitmapText, rotation, anchor, MSDF font"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "Prebuilt bitmap font: msdf/Roboto-Regular.fnt with atlas.0-4.png."
+
+[[scene]]
+id = "sdf-text"
+source = "text-bitmap/sdf-text.scene.ts"
+milestone = "M4"
+needs = "XML .fnt loading, BitmapText, SDF font"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "Prebuilt bitmap font: sdf/comicsdf.fnt with fontsdf.png."
+
+[[scene]]
+id = "canvas-texture"
+source = "textures/canvas-texture.scene.ts"
+milestone = "M2"
+needs = "texture resize and re-upload, Graphics rect, texture fill with textureSpace global"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "Canvas content is a red 16x16 square on a transparent 32x32 canvas, resized from 16x16 after Texture.from: use raw RGBA uploads."
+
+[[scene]]
+id = "color-read"
+source = "textures/color-read.scene.ts"
+milestone = "M6b"
+needs = "RenderTarget with explicit attachments, Mesh, custom Shader, textureLoad from a previously rendered colour texture"
+backends = ["metal", "webgpu"]
+baseline = "upstream"
+max_diff = 100
+note = "Upstream only has WGSL. Draws raw clip-space quads into two render targets, then shows the result as a Sprite."
+
+[[scene]]
+id = "compute-3d-texture"
+source = "textures/compute-3d-texture.scene.ts"
+milestone = "M6b"
+needs = "Mesh, custom Shader, 3D texture, compute shader writing a storage texture"
+backends = []
+baseline = "excluded"
+max_diff = 100
+reason = "The volume is filled by a compute shader through a storage texture; the sampling half is the same as texture-3d."
+
+[[scene]]
+id = "copy-depth-canvas-region-msaa"
+source = "textures/copy-depth-canvas-region-msaa.scene.ts"
+milestone = "M6b"
+needs = "Mesh, custom Shader, State depth test, depth on the root target, copyDepthTexture of a region from an antialiased root target"
+backends = ["metal", "webgpu"]
+baseline = "upstream"
+max_diff = 100
+reason = "wgpu cannot get multisampled depth out on WebGL2: multisampled textures cannot be sampled there, and it exposes no depth resolve or depth blit."
+note = "Renderer option antialias: true. The canvas maps to the renderer's own root target. WebGPU only copies whole depth textures, so the region copy must be drawn (frag_depth). Multisampled source: read sample 0. The scene throws on a validation error: use a wgpu error scope."
+
+[[scene]]
+id = "copy-depth-canvas-region"
+source = "textures/copy-depth-canvas-region.scene.ts"
+milestone = "M6b"
+needs = "Mesh, custom Shader, State depth test, depth on the root target, copyDepthTexture of a region"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "The canvas maps to the renderer's own root target. WebGPU only copies whole depth textures, so the region copy must be drawn (frag_depth). The scene throws on a validation error: use a wgpu error scope."
+
+[[scene]]
+id = "copy-depth-texture-msaa"
+source = "textures/copy-depth-texture-msaa.scene.ts"
+milestone = "M6b"
+needs = "Mesh, custom Shader, State depth test, antialiased RenderTarget with depth, copyDepthTexture of a region"
+backends = ["metal", "webgpu"]
+baseline = "upstream"
+max_diff = 100
+reason = "wgpu cannot get multisampled depth out on WebGL2: multisampled textures cannot be sampled there, and it exposes no depth resolve or depth blit."
+note = "WebGPU only copies whole depth textures, so the region copy must be drawn (frag_depth). Multisampled source: read sample 0. The scene throws on a validation error: use a wgpu error scope."
+
+[[scene]]
+id = "copy-depth-texture-region"
+source = "textures/copy-depth-texture-region.scene.ts"
+milestone = "M6b"
+needs = "Mesh, custom Shader, State depth test, RenderTarget with depth, copyDepthTexture of a region"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "WebGPU only copies whole depth textures, so the region copy must be drawn (frag_depth). The scene throws on a validation error: use a wgpu error scope."
+
+[[scene]]
+id = "copy-depth-texture"
+source = "textures/copy-depth-texture.scene.ts"
+milestone = "M6b"
+needs = "Mesh, custom Shader, State depth test, RenderTarget with depth texture, whole copyDepthTexture, clear colour only"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "The second pass must clear colour but keep the copied depth."
+
+[[scene]]
+id = "cube-texture-rg11b10ufloat"
+source = "textures/cube-texture-rg11b10ufloat.scene.ts"
+milestone = "M6b"
+needs = "Mesh, custom Shader, rg11b10ufloat upload with explicit mip levels, cube texture"
+backends = ["metal", "webgpu"]
+baseline = "upstream"
+max_diff = 100
+note = "Upstream packs the faces as CompressedSource, but rg11b10ufloat is an ordinary uncompressed format: M5 compressed textures are not needed."
+
+[[scene]]
+id = "cube-texture"
+source = "textures/cube-texture.scene.ts"
+milestone = "M6b"
+needs = "Mesh, custom Shader with mat4 uniform, 3D Geometry, State depth test and culling, cube texture"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 650
+note = "Renderer option depth: true. The two references show different pictures, and the webgpu one does not follow from the scene source: +X is blue and -Z is cyan where the source gives red and yellow (4392 pixels). The webgl2 one matches the source."
+
+[[scene]]
+id = "depth-read-only"
+source = "textures/depth-read-only.scene.ts"
+milestone = "M6b"
+needs = "RenderTarget with depth texture, Mesh, custom Shader, State depth test, sampling a depth texture attached read-only"
+backends = ["metal", "webgpu"]
+baseline = "upstream"
+max_diff = 100
+note = "Upstream only has WGSL. Needs a depth-only view of a depth-stencil texture. The second pass loads colour (clear: false)."
+
+[[scene]]
+id = "dynamic-texture"
+source = "textures/dynamic-texture.scene.ts"
+milestone = "M1"
+needs = "image loading, Sprite, dynamic Texture frame change, addressMode repeat with a frame larger than the source"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "Two-pass update: rendered once, then the frame grows from 16x16 to 128x128."
+
+[[scene]]
+id = "external-source-texture-update"
+source = "textures/external-source-texture-update.scene.ts"
+milestone = "M1"
+needs = "embedded image decoding, Sprite, ExternalSource wrapping a raw GPU texture, updateGPUTexture"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "Wrap an existing wgpu::Texture from the same renderer. Two-pass update: rendered once, then swapped for a texture of another size. The bunny base64 data is a JPEG despite its image/png label."
+
+[[scene]]
+id = "external-source-texture"
+source = "textures/external-source-texture.scene.ts"
+milestone = "M1"
+needs = "embedded image decoding, Sprite, ExternalSource wrapping a raw GPU texture"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "Wrap an existing wgpu::Texture from the same renderer."
+
+[[scene]]
+id = "extract"
+source = "textures/extract.scene.ts"
+milestone = "M1"
+needs = "jpg loading, Sprite, extract as pixels, image, canvas and texture"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "The file is called profile-abel@0.5x.jpg (64x64 pixels shown at 128x128). The resolver that reads @0.5x is due in M5, so pass the resolution 0.5 explicitly. The canvas and image outputs map to raw RGBA and to a PNG encode/decode round trip."
+
+[[scene]]
+id = "image-source-texture"
+source = "textures/image-source-texture.scene.ts"
+milestone = "M1"
+needs = "embedded PNG decoding, Sprite"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "HTMLImageElement from a base64 PNG: decode the embedded bytes."
+
+[[scene]]
+id = "mipmap-render-texture"
+source = "textures/mipmap-render-texture.scene.ts"
+milestone = "M2"
+needs = "RenderTexture with autoGenerateMipmaps, updateMipmaps, Sprite, Graphics star fill"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "Mipmaps must be regenerated after rendering to the texture."
+
+[[scene]]
+id = "mipmap"
+source = "textures/mipmap.scene.ts"
+milestone = "M1"
+needs = "image loading, Sprite, autoGenerateMipmaps enabled after load"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+guard = { kind = "strict", tolerance = 32, max_diff = 60 }
+note = "Picture differs from the plain background by only 136 px."
+
+[[scene]]
+id = "mrt-render-to-mip-level"
+source = "textures/mrt-render-to-mip-level.scene.ts"
+milestone = "M6b"
+needs = "RenderTarget, Mesh, custom Shader, Sprite with mipmapFilter, MRT, rendering into a mip level"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "The webgl2 reference is vertically mirrored where the webgpu one is not (GL framebuffer origin). wgpu hides that origin, so rpixi on WebGL2 should follow the webgpu picture: mirror aUV.y of the gradient quad in the WebGL2 variant (the references are 2754 px apart)."
+
+[[scene]]
+id = "msaa-reopen-clear-false"
+source = "textures/msaa-reopen-clear-false.scene.ts"
+milestone = "M2"
+needs = "antialiased RenderTexture, render with clear: false, Graphics star/circle/poly with alpha"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "renderAsTileBased only forces a Pixi-internal MSAA restore path: render normally. Earlier content must survive reopening the target."
+
+[[scene]]
+id = "msaa-reopen-filter"
+source = "textures/msaa-reopen-filter.scene.ts"
+milestone = "M3"
+needs = "antialiased RenderTexture, Graphics, BlurFilter"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "renderAsTileBased only forces a Pixi-internal MSAA restore path: render normally."
+
+[[scene]]
+id = "msaa-reopen-stencil-filter"
+source = "textures/msaa-reopen-stencil-filter.scene.ts"
+milestone = "M3"
+needs = "antialiased RenderTexture, Graphics, AlphaFilter inside a stencil mask"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "renderAsTileBased only forces a Pixi-internal MSAA restore path: render normally. The stencil must survive the filter's pop-back."
+
+[[scene]]
+id = "multiple-render-targets"
+source = "textures/multiple-render-targets.scene.ts"
+milestone = "M6b"
+needs = "Mesh, custom Shader, Sprite, RenderTarget with 3 colour textures (MRT)"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 500
+note = "The webgl2 reference is vertically mirrored where the webgpu one is not (GL framebuffer origin). wgpu hides that origin, so rpixi on WebGL2 should follow the webgpu picture: mirror aUV.y in the WebGL2 variant (the references are 3074 px apart). Upstream pixelMatch 500."
+
+[[scene]]
+id = "non-premultiplied-alpha"
+source = "textures/non-premultiplied-alpha.scene.ts"
+milestone = "M1"
+needs = "image loading, Sprite, alphaMode no-premultiply-alpha"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "Needs the non-premultiplied variant of the normal blend mode."
+
+[[scene]]
+id = "premultiplied-alpha"
+source = "textures/premultiplied-alpha.scene.ts"
+milestone = "M1"
+needs = "image loading, Sprite, alphaMode premultiplied-alpha"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "The PNG already holds premultiplied data: do not premultiply on upload."
+
+[[scene]]
+id = "render-texture"
+source = "textures/render-texture.scene.ts"
+milestone = "M2"
+needs = "image loading, Sprite, RenderTexture, Graphics circle"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "profile-abel@0.5x.jpg has a resolution suffix, but the sprite gets an explicit width and height, so the resolver does not affect the picture."
+
+[[scene]]
+id = "render-to-3d-slice"
+source = "textures/render-to-3d-slice.scene.ts"
+milestone = "M6b"
+needs = "Mesh, custom Shader/UniformGroup, 3D texture, rendering into depth slices"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "One uniform value changes between four renders: each must see its own value."
+
+[[scene]]
+id = "render-to-array-layer"
+source = "textures/render-to-array-layer.scene.ts"
+milestone = "M6b"
+needs = "RenderTarget, Mesh, custom Shader, 2D array texture, rendering into array layers"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "render-to-cube-face-depth"
+source = "textures/render-to-cube-face-depth.scene.ts"
+milestone = "M6b"
+needs = "RenderTarget with depth, Mesh, custom Shader, State depth test, cube texture, rendering into cube faces"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "The webgl2 reference is vertically mirrored where the webgpu one is not (GL framebuffer origin). wgpu hides that origin, so rpixi on WebGL2 should follow the webgpu picture: mirror aUV.y of the sampling quad in the WebGL2 variant (the references are 11316 px apart, 0 after a vertical flip)."
+
+[[scene]]
+id = "render-to-cube-face"
+source = "textures/render-to-cube-face.scene.ts"
+milestone = "M6b"
+needs = "RenderTarget, Mesh, custom Shader, cube texture, rendering into cube faces"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "render-to-mip-level-with-frame"
+source = "textures/render-to-mip-level-with-frame.scene.ts"
+milestone = "M6b"
+needs = "RenderTexture with mipLevelCount, Texture frame as target, Graphics, Sprite, rendering into a mip level"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "The frame is in mip-0 pixels and must be scaled to mip 2. Mip levels other than 2 are never written."
+
+[[scene]]
+id = "render-to-mip-level"
+source = "textures/render-to-mip-level.scene.ts"
+milestone = "M6b"
+needs = "RenderTexture with mipLevelCount, Graphics, Sprite with mipmapFilter, rendering into a mip level"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "texture-2d-array"
+source = "textures/texture-2d-array.scene.ts"
+milestone = "M6b"
+needs = "Mesh, custom Shader, raw RGBA upload, 2D array texture"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "texture-3d-mipmaps"
+source = "textures/texture-3d-mipmaps.scene.ts"
+milestone = "M6b"
+needs = "Mesh, custom Shader, raw RGBA upload, 3D texture, 3D mipmap generation"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+guard = { kind = "strict", tolerance = 8, max_diff = 100 }
+note = "Upstream WebGPU builds 3D mips with compute and storage, but the behaviour does not need them: average pairs of slices by rendering into the depth slices of the next mip."
+
+[[scene]]
+id = "texture-3d"
+source = "textures/texture-3d.scene.ts"
+milestone = "M6b"
+needs = "Mesh, custom Shader, raw RGBA upload, 3D texture"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+
+[[scene]]
+id = "texture-ranged-update"
+source = "textures/texture-ranged-update.scene.ts"
+milestone = "M6b"
+needs = "Mesh, custom Shader with textureLoad, 2D array and 3D textures, ranged texture upload"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "upstream"
+max_diff = 100
+note = "Two-pass update: initial white upload, then source.update(3, 30) uploads texels 3 to 29 only. The first three and last two texels must stay white."

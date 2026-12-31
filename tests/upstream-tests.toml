@@ -1,0 +1,3520 @@
+# What happens to every upstream unit test file.
+# Reference: PixiJS v8.24.0, all *.test.ts files below src and tests.
+#
+# owner      Work line (PLAN 6.1) that ports the file, or answers for leaving it out.
+# milestone  When the ported cases have to pass.
+# handling   port: every case. partial: all but the cases under test.drop. n/a: none, with a reason.
+# platform   Where the ported cases run: native, web (in Chrome) or both.
+# cases      Number of cases upstream.
+# deferred   Cases that a later milestone or another work line ports.
+#
+# Porting a case means testing the same behaviour, not the same private fields.
+# `node tests/visual/run.mjs check` compares the list with the upstream files.
+
+[[test]]
+path = "src/accessibility/__tests__/AccessibilitySystem.test.ts"
+owner = "W4.5"
+milestone = "M9"
+handling = "partial"
+platform = "both"
+cases = 14
+note = "Activation options, role, title, hint, text and tab order apply to the web DOM mirror and to AccessKit on the desktop, so those cases run on both; the touch hook, keydown listener, element tag and debug HTML cases are web only. Drive them with a real render and real Tab or mouse-move events instead of _addChild, _onKeyDown and _onMouseMove; check listener registration by whether Tab still activates the layer (also after a deactivate, and not after destroy); ignore which pooled element is reused and assert only that no metadata is carried over."
+
+[[test.drop]]
+cases = ["AccessibilitySystem > should be plugin for renderer"]
+reason = "Only an instanceof check that the JS extension put its system object on the renderer."
+
+[[test]]
+path = "src/accessibility/__tests__/accessibleTarget.test.ts"
+owner = "W4.5"
+milestone = "M9"
+handling = "port"
+platform = "native"
+cases = 1
+note = "Checks the default accessibility values of a new node (not accessible, no title, role button, no hint, tab index 0), which is plain node data on every platform."
+
+[[test]]
+path = "src/app/__tests__/Application.test.ts"
+owner = "W3d"
+milestone = "M5"
+handling = "partial"
+platform = "both"
+cases = 15
+note = "Null fields after destroy become observable results: a second application can be created after the first is destroyed, child nodes stay valid or their NodeId lookups fail depending on the destroy option, and RenderStats shows no live textures or buffers instead of the GlobalResourceRegistry.release spy. The resizeTo cases use the window on the desktop and a container element on the web, counting resize notifications; canvas removal from the document and the CSS size under autoDensity are web only."
+
+[[test.drop]]
+cases = ["Application > LifeCycle > register a new plugin, then destroy it"]
+reason = "Counts init and destroy calls on a mock plugin added through the global JS extensions registry, which rpixi does not have; ticker, resize and culling are built-in application options."
+
+[[test.drop]]
+cases = ["Application > Offscreen Canvas > should support OffscreenCanvas"]
+reason = "Creates the application on an OffscreenCanvas, which PLAN section 1 excludes for now."
+
+[[test]]
+path = "src/assets/__tests__/Assets.test.ts"
+owner = "W2d"
+milestone = "M5"
+handling = "partial"
+platform = "both"
+cases = 30
+note = "Private reads are rephrased: _sourceOrigin becomes the resolved path of the loaded texture, promiseCache becomes 'a later load issues no new fetch', and the console.warn spy becomes 'concurrent loads of one asset fetch once and return the same handle'. 'should set load options when passed directly' passes upstream only because reset() keeps the options of the previous case, so port it as 'options passed to load() apply to that call'. The PNG data URL really holds JPEG bytes, so the decoder must sniff the content."
+
+[[test.drop]]
+cases = ["Assets > should support preferences settings"]
+reason = "toggles the preferWorkers flag in the texture loader config, and Web Worker loading is excluded by PLAN 1"
+
+[[test.deferred]]
+cases = [
+    "Assets > should add sprite textures to the cache",
+    "Assets > should unload and remove from the cache correctly",
+]
+owner = "W4d"
+milestone = "M5"
+reason = "loads a spritesheet JSON and checks its frame textures in the cache before and after unload, which needs the spritesheet parser"
+
+[[test]]
+path = "src/assets/__tests__/BackgroundLoader.test.ts"
+owner = "W2d"
+milestone = "M5"
+handling = "port"
+platform = "both"
+cases = 1
+note = "Uses a stub loader whose first item fails; assert the list of loaded sources, not the mock call count."
+
+[[test]]
+path = "src/assets/__tests__/bundle.test.ts"
+owner = "W2d"
+milestone = "M5"
+handling = "port"
+platform = "both"
+cases = 18
+note = "Nine other cases also list a spritesheet as one bundle entry; W2d ports their bundle, progress and unload logic with a stand-in entry, and W4d switches that entry to the real Spritesheet once the parser exists. The retry case needs an injectable delay."
+
+[[test.deferred]]
+cases = ["Assets bundles > should background load bundles"]
+owner = "W4d"
+milestone = "M5"
+reason = "checks that background loading also fetched the image linked from the spritesheet JSON, which is done by the spritesheet parser (observe it as no further fetch on a later load)"
+
+[[test]]
+path = "src/assets/__tests__/detections.test.ts"
+owner = "W2d"
+milestone = "M5"
+handling = "port"
+platform = "both"
+cases = 2
+note = "Calls the private _detectFormats; test it as the ordered format preference list built from injected detection results, because the formats really supported differ between desktop and browser."
+
+[[test]]
+path = "src/assets/__tests__/loadSVG.test.ts"
+owner = "W2d"
+milestone = "M5"
+handling = "port"
+platform = "both"
+cases = 2
+note = "Checks the resolution and the rounded-up pixel size of a rasterized SVG texture, so the loader needs an SVG rasterizer besides the GraphicsContext SVG path; the <text> element in the input does not affect the assertions."
+
+[[test]]
+path = "src/assets/__tests__/loadSource.test.ts"
+owner = "W2d"
+milestone = "M5"
+handling = "port"
+platform = "both"
+cases = 2
+note = "Assert the returned error and the source and data that a custom test parser receives."
+
+[[test]]
+path = "src/assets/__tests__/loadVideo.test.ts"
+owner = "W4.5"
+milestone = "M9"
+handling = "port"
+platform = "web"
+cases = 5
+note = "Needs VideoSource on an HTMLVideoElement, which PLAN 1 puts in M9 and on the Web only, so it does not belong to the M5 asset tests."
+
+[[test]]
+path = "src/assets/__tests__/unresolved.test.ts"
+owner = "W2d"
+milestone = "M5"
+handling = "port"
+platform = "both"
+cases = 2
+note = "The parser mock becomes a custom test parser that records the data it receives; loadParser is the deprecated name of parser."
+
+[[test]]
+path = "src/assets/cache/__tests__/Cache.test.ts"
+owner = "W2d"
+milestone = "M5"
+handling = "port"
+platform = "native"
+cases = 4
+note = "Pure key and value logic; the custom cache parser is registered through the public API instead of pushing into the private _parsers array."
+
+[[test]]
+path = "src/assets/loader/__tests__/Loader.test.ts"
+owner = "W2d"
+milestone = "M5"
+handling = "port"
+platform = "both"
+cases = 18
+note = "document.fonts becomes the rpixi font registry (family, style and weight after load, absent after unload) and the font fixture is WOFF2, so a decoder is needed. The two warning cases are kept as a logged or returned diagnostic plus the fallback load that still succeeds. preferCreateImageBitmap selects a browser decode path and is left out, which reduces that case to 'a missing file returns an error'. The retry case needs an injectable delay."
+
+[[test]]
+path = "src/assets/loader/__tests__/WorkerManager.test.ts"
+owner = "W2d"
+milestone = "M5"
+handling = "n/a"
+cases = 3
+reason = "All cases test whether a Web Worker can decode ImageBitmaps and how loading falls back when CSP or a revoked blob URL blocks the worker; Web Worker loading is excluded by PLAN 1."
+
+[[test]]
+path = "src/assets/loader/parsers/__tests__/loadWebFont.test.ts"
+owner = "W2d"
+milestone = "M5"
+handling = "partial"
+platform = "native"
+cases = 2
+
+[[test.drop]]
+cases = ["loadWebFont > should escape font family name that is not valid CSS ident-token"]
+reason = "expects the family name to be wrapped in quotes when it is not a valid CSS identifier; rpixi looks fonts up by plain family name and emits no CSS"
+
+[[test]]
+path = "src/assets/resolver/__tests__/Resolver.test.ts"
+owner = "W2d"
+milestone = "M5"
+handling = "port"
+platform = "native"
+cases = 31
+note = "Pure string and preference logic. 'should resolve asset' runs only the first of its five preference tables upstream (the loop returns for i !== 0), so the other four are not a specification. Expected objects are compared without the undefined loadParser and parser fields."
+
+[[test.deferred]]
+cases = ["Resolver > should parse using the spritesheet parser"]
+owner = "W4d"
+milestone = "M5"
+reason = "registers the resolver part of the spritesheet asset extension, which parses format and resolution from names such as src@2x.webp.json"
+
+[[test]]
+path = "src/assets/utils/__tests__/createStringVariations.test.ts"
+owner = "W2d"
+milestone = "M5"
+handling = "port"
+platform = "native"
+cases = 1
+
+[[test]]
+path = "src/color/__tests__/Color.test.ts"
+owner = "W0"
+milestone = "W0"
+handling = "partial"
+platform = "native"
+cases = 20
+
+[[test.drop]]
+cases = ["Color > should return false from isColorLike for null and undefined"]
+reason = "Tests a runtime type guard for null and undefined, which the Rust color source type cannot represent."
+
+[[test.drop]]
+cases = ["Color > should support objects that extends Number"]
+reason = "Passes a subclass of the JavaScript Number object."
+
+[[test.drop]]
+cases = [
+    "Color > should set preserve value when original Array mutes",
+    "Color > should set preserve value when original typed array mutes",
+    "Color > should set preserve value when original object mutes",
+]
+reason = "Mutates the source after the color was made from it; the color owns its source in Rust."
+
+[[test]]
+path = "src/compressed-textures/__tests__/CompressedTextures.test.ts"
+owner = "W4d"
+milestone = "M5"
+handling = "port"
+platform = "both"
+cases = 7
+note = "The DDS case downloads from pixijs.io and must use a local or served fixture; the two format detection cases read the private _preferredOrder and become resolver results for an injected set of supported formats, with and without BC support."
+
+[[test]]
+path = "src/compressed-textures/__tests__/ParseASTC.test.ts"
+owner = "W4d"
+milestone = "M5"
+handling = "port"
+platform = "native"
+cases = 9
+note = "'Without copying the payload' becomes a level that borrows or slices the input at offset 16 with the expected byte length."
+
+[[test]]
+path = "src/compressed-textures/__tests__/ParseDDS.test.ts"
+owner = "W4d"
+milestone = "M5"
+handling = "port"
+platform = "native"
+cases = 14
+note = "Reads the .dds fixtures next to the upstream test, taken from the fetched reference checkout."
+
+[[test]]
+path = "src/compressed-textures/__tests__/ParseKTX.test.ts"
+owner = "W4d"
+milestone = "M5"
+handling = "port"
+platform = "native"
+cases = 12
+note = "Reads the .ktx fixtures next to the upstream test, taken from the fetched reference checkout; the last two cases build their input in code."
+
+[[test]]
+path = "src/compressed-textures/__tests__/TranscoderCleanup.test.ts"
+owner = "W4d"
+milestone = "M5"
+handling = "partial"
+platform = "native"
+cases = 4
+note = "PLAN 4.1 suggests n/a, but the two failure cases also assert that a failed transcode raises an error; port that part by feeding corrupt KTX2 and Basis payloads and expecting an error, without the delete() counts on the fake module."
+
+[[test.drop]]
+cases = [
+    "Transcoder cleanup > should delete the KTX2 texture from the transcoder heap once its levels are read",
+    "Transcoder cleanup > should close and delete the Basis file once its levels are transcoded",
+]
+reason = "counts delete() and close() calls on a fake WASM transcoder object; the only other assertions read back the width and level count supplied by the fake"
+
+[[test]]
+path = "src/culling/__tests__/Culler.test.ts"
+owner = "W4a"
+milestone = "M6a"
+handling = "port"
+platform = "both"
+cases = 21
+note = "The Culler cases compare the culled flag and can also be checked with the RenderStats element count. The three CullerPlugin cases spy on cull(); port them by moving a cullable node between frames: by default culling uses the transforms of the previous render, with updateTransform enabled it uses the current ones. The padded-filter case asserts that padding does not keep a node visible (its title suggests otherwise); port the assertion, not the title."
+
+[[test]]
+path = "src/dom/__tests__/CanvasObserver.test.ts"
+owner = "W4.5"
+milestone = "M9"
+handling = "partial"
+platform = "web"
+cases = 4
+note = "The kept cases state that the DOM overlay leaves no ticker listener behind; compare the public listener count before and after, with and without a DOM node, without deleting ResizeObserver and without the intermediate +1 that belongs to the fallback."
+
+[[test.drop]]
+cases = ["CanvasObserver > removes the fallback ticker listener on destroy"]
+reason = "Builds the internal observer on a stub renderer to test the fallback for browsers without ResizeObserver, which rpixi does not need; the leak itself is covered by the kept renderer-destroy case."
+
+[[test.drop]]
+cases = ["CanvasObserver > does not measure a canvas that has no getBoundingClientRect"]
+reason = "Passes a duck-typed object without getBoundingClientRect as the canvas, which a typed HtmlCanvasElement rules out."
+
+[[test]]
+path = "src/dom/__tests__/DOMContainer.test.ts"
+owner = "W4.5"
+milestone = "M9"
+handling = "partial"
+platform = "web"
+cases = 18
+note = "From the default-values case keep the div element and the zero anchor, not renderPipeId and batched. The onViewUpdate spy for a changed element becomes: bounds follow the size of the new element."
+
+[[test.drop]]
+cases = ["DOMContainer > anchor > should set anchor with PointData"]
+reason = "Repeats the Point case with a plain object literal, a TypeScript-only distinction because Rust has one point type."
+
+[[test.drop]]
+cases = ["DOMContainer > element > should not update if setting same element"]
+reason = "Asserts that a spy on the protected onViewUpdate method is not called; bounds and overlay are identical either way."
+
+[[test.drop]]
+cases = ["DOMContainer > updateBounds > should set zero bounds when element is null"]
+reason = "Forces the private _element field to null, a state the public API cannot reach and a non-optional Rust field rules out."
+
+[[test.drop]]
+cases = ["DOMContainer > destroy > should nullify properties"]
+reason = "Only checks that destroy() sets the JS fields element and _anchor to null."
+
+[[test.drop]]
+cases = ["DOMContainer > render > should not throw when the renderer draws to an OffscreenCanvas"]
+reason = "Renders to an OffscreenCanvas, which PLAN section 1 excludes for now."
+
+[[test]]
+path = "src/events/__tests__/EventBoundary.test.ts"
+owner = "W3d"
+milestone = "M5"
+handling = "partial"
+platform = "both"
+cases = 22
+note = "Handler properties (onclick, onglobalmousemove) and handleEvent objects become ordinary registered handlers with the same order and count. Private state is observed through delivered events: the notifyTarget case records eventPhase inside capture, target and bubble handlers, and the prune case checks that nothing is hit while each interactive node still gets exactly one globalpointermove in the order c, b, a, stage (the prune call count is not checked)."
+
+[[test.drop]]
+cases = ["EventBoundary > should expose a persistentDeviceId property defaulting to 0"]
+reason = "Reads and writes a field that exists only to satisfy the TypeScript PointerEvent interface; EventSystem never fills it from the native event."
+
+[[test]]
+path = "src/events/__tests__/EventSystem.test.ts"
+owner = "W3d"
+milestone = "M5"
+handling = "partial"
+platform = "both"
+cases = 34
+note = "Inject events through the winit translation layer on the desktop and as real DOM events on the web instead of calling private handlers. The shadow DOM variant, the native contextmenu default action and setTargetElement are web only. The click-count case uses an injectable clock instead of an 800 ms wait. The resolution cases also check that pointer coordinates map correctly after the change. The default event mode is read from newly created nodes. The two AbortController cases become removal by handler id, once from outside and once from inside the running handler."
+
+[[test.drop]]
+cases = ["EventSystem > should dispatch contextmenu when pointer events are not supported"]
+reason = "Flips a private flag to emulate a browser without PointerEvent; rpixi only has the PointerEvent path because browsers that can run wgpu support it."
+
+[[test]]
+path = "src/extensions/__tests__/extensions.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "n/a"
+cases = 13
+reason = "Tests the global registry that sorts untyped JS objects by a string type into maps and lists, plus prototype mixins; rpixi registers render pipes and asset parsers through typed APIs on their owners and has no such registry."
+
+[[test]]
+path = "src/filters/__tests__/FilterEffect.test.ts"
+owner = "W3b"
+milestone = "M3"
+handling = "partial"
+platform = "native"
+cases = 5
+note = "undefined, null and [] collapse into one empty state, and the frozen array is replaced by a shared borrow. The addEffect and removeEffect spies become 'the instruction set is rebuilt when filters go on or off, but not when a non-empty list is replaced by another'."
+
+[[test.drop]]
+cases = ["FilterEffect > should copy the filters user input"]
+reason = "mutates the source array after assigning it to check for a defensive copy; ownership of the filter list in Rust rules out that aliasing"
+
+[[test]]
+path = "src/filters/__tests__/FilterSystemBlend.test.ts"
+owner = "W3b"
+milestone = "M3"
+handling = "port"
+platform = "both"
+cases = 4
+note = "Upstream runs the suite on WebGL and WebGPU; the screen format case becomes rendering to rgba8unorm and bgra8unorm targets without a wgpu validation error."
+
+[[test]]
+path = "src/filters/__tests__/FilterSystemResize.test.ts"
+owner = "W3b"
+milestone = "M3"
+handling = "partial"
+platform = "both"
+cases = 17
+note = "'No destroyed while still bound warning' is observed as no wgpu validation error on the next render, and 'input destroyed' as the live texture count in RenderStats going down. The cases with a second renderer rely on upstream's process-wide TexturePool; port them as 'resizing or destroying one renderer leaves the other rendering correctly'. Three itLocalOnly WebGPU variants (lines 159, 167, 360) are missing from the index and are covered by running on all backends."
+
+[[test.drop]]
+cases = ["FilterSystem resize > should keep the last pass textures bound until the pool prunes them"]
+reason = "compares the slots of the private _globalFilterBindGroup before and after a resize; that the pruned input is freed is covered by the prune cases"
+
+[[test.drop]]
+cases = ["FilterSystem resize > should bind the pass textures and uniforms without listening to them"]
+reason = "reads change listener counts of the resources in the private filter bind group"
+
+[[test.drop]]
+cases = ["FilterSystem resize > should add one pool evict listener per renderer and remove it on destroy"]
+reason = "counts 'evict' listeners on the global TexturePool"
+
+[[test.drop]]
+cases = ["FilterSystem resize > should not keep listeners on the empty texture after the renderer is destroyed"]
+reason = "compares 'change' listener counts on Texture.EMPTY after renderers are destroyed"
+
+[[test.deferred]]
+cases = [
+    "FilterSystem resize > should not warn about destroyed bound textures when filtered text is rendered after a resize",
+    "FilterSystem resize > should not warn about destroyed bound textures when filtered text is rendered after a resize on WebGPU",
+]
+owner = "W3.5b"
+milestone = "M4"
+reason = "renders Text whose style has filters, which needs text rendering"
+
+[[test]]
+path = "src/filters/__tests__/FilterSystemResolution.test.ts"
+owner = "W3b"
+milestone = "M3"
+handling = "port"
+platform = "both"
+cases = 5
+note = "Upstream runs the suite on WebGL and WebGPU, and most cases read back the canvas, so they depend on the surface as well as the backend. The last case spies on TexturePool.getAlignedTexture; observe it as a 7500 px wide target with a backdrop filter rendering without exceeding an 8192 px texture limit."
+
+[[test]]
+path = "src/filters/__tests__/FilterSystemStack.test.ts"
+owner = "W3b"
+milestone = "M3"
+handling = "port"
+platform = "native"
+cases = 13
+note = "The frames recorded from the private _filterGlobalUniforms are the uOutputFrame and uGlobalFrame values a filter shader receives; read them with a custom WGSL probe filter that writes them out as colour. The _filterStackIndex checks become 'the input texture is returned unchanged and the next filtered render is correct'."
+
+[[test.deferred]]
+cases = [
+    "FilterSystem stack > should render a filter that follows filtered text after the renderer is resized",
+    "FilterSystem stack > should give a filter that follows filtered text the root resolution",
+    "FilterSystem stack > should place the output frame of trimmed filtered text at the texture origin",
+    "FilterSystem stack > should give a text style filter the resolution of the text",
+]
+owner = "W3.5b"
+milestone = "M4"
+reason = "uses Text with filters in its style (after a resize, at resolution 2, or trimmed), which needs text rendering"
+
+[[test]]
+path = "src/filters/defaults/alpha/__tests__/AlphaFilter.test.ts"
+owner = "W3b"
+milestone = "M3"
+handling = "port"
+platform = "native"
+cases = 2
+
+[[test]]
+path = "src/filters/defaults/blur/__tests__/BlurFilter.test.ts"
+owner = "W3b"
+milestone = "M3"
+handling = "port"
+platform = "native"
+cases = 5
+note = "The deprecated blur, blurX and blurY aliases are left out; reading strength while X and Y differ returns an error or None instead of throwing; the destroy case spies on both passes and is observed as the live buffer count in RenderStats returning to its earlier value once a used filter is released."
+
+[[test]]
+path = "src/filters/defaults/blur/__tests__/BlurFilterRendering.test.ts"
+owner = "W3b"
+milestone = "M3"
+handling = "port"
+platform = "native"
+cases = 2
+note = "The index lists only the repeat-edge case; the it.each<...> case at line 10, 'should not sample pooled pixels with WebGL %i and quality %i', must be ported too, without its WebGL1 rows."
+
+[[test]]
+path = "src/filters/defaults/color-matrix/__tests__/ColorMatrixFilter.test.ts"
+owner = "W3b"
+milestone = "M3"
+handling = "port"
+platform = "native"
+cases = 4
+note = "The two cases that count _multiply calls are observed through the public matrix: with multiply=false each operation replaces the matrix, with multiply=true it equals the 5x4 product of the previous matrix and the operation."
+
+[[test]]
+path = "src/filters/defaults/displacement/__tests__/DisplacementFilter.test.ts"
+owner = "W3b"
+milestone = "M3"
+handling = "port"
+platform = "native"
+cases = 1
+
+[[test]]
+path = "src/gif/__tests__/GifAsset.test.ts"
+owner = "W4.5"
+milestone = "M9"
+handling = "partial"
+platform = "both"
+cases = 4
+note = "After unload, check that the frame textures are released (RenderStats live textures, use of the source returns an error) instead of null fields. The fps option case only checks the type upstream; also assert that frames without a delay last 1000/15 ms."
+
+[[test.drop]]
+cases = ["GifSpriteLoader > should have a loader"]
+reason = "Only checks that typeof GifAsset is object."
+
+[[test]]
+path = "src/gif/__tests__/GifSource.test.ts"
+owner = "W4.5"
+milestone = "M9"
+handling = "port"
+platform = "native"
+cases = 3
+note = "Decoding from bytes is the same CPU code on both platforms. The missing-argument half of the error case is a compile error in Rust; the empty buffer must return an error. Null fields after destroy become released textures."
+
+[[test]]
+path = "src/gif/__tests__/GifSprite.test.ts"
+owner = "W4.5"
+milestone = "M9"
+handling = "port"
+platform = "native"
+cases = 14
+note = "An out-of-range frame returns an error instead of throwing. Observe the dirty flag through the displayed texture and the frame-change callback, cloned callbacks by calling them (closures cannot be compared), and stop on destroy through the ticker listener count."
+
+[[test]]
+path = "src/html-source/__tests__/HTMLSource.test.ts"
+owner = "W4.5"
+milestone = "M9"
+handling = "n/a"
+cases = 4
+reason = "Tests the experimental browser API that draws live HTML elements placed inside a canvas; PLAN section 1 excludes html-source."
+
+[[test]]
+path = "src/math-extras/__tests__/Point.test.ts"
+owner = "W4a"
+milestone = "M6a"
+handling = "partial"
+platform = "native"
+cases = 35
+note = "PLAN 4.1 suggests port, but most of the dropped cases only vary the JS calling convention. The ObservablePoint halves repeat the same values and fold into the Point assertions; the in-place rotation case becomes p = p.rotate(r)."
+
+[[test.drop]]
+cases = [
+    "Point > add > should return the same reference given",
+    "Point > subtract > should return the same reference given",
+    "Point > multiply > should return the same reference given",
+    "Point > multiplyScalar > should return the same reference given",
+    "Point > normalize > should return the same reference given",
+    "Point > project > should return the same reference given",
+    "Point > reflect > should return the same reference given",
+    "Point > rotate > should return the same reference given",
+]
+reason = "passes an out-parameter and checks that the same object comes back; the Rust methods return Copy values, so reference identity has no counterpart"
+
+[[test.drop]]
+cases = [
+    "Point > add > can output into any IPointData given",
+    "Point > subtract > can output into any IPointData given",
+    "Point > multiply > can output into any IPointData given",
+    "Point > multiplyScalar > can output into any IPointData given",
+    "Point > normalize > can output into any IPointData given",
+    "Point > project > can output into any IPointData given",
+    "Point > reflect > can output into any IPointData given",
+    "Point > rotate > can output into any IPointData given",
+    "Point > rotate > can take any IPointData as other input",
+]
+reason = "writes the result into a duck-typed { x, y } out-parameter; the Rust methods return Point by value and the values are covered by the plain case"
+
+[[test.drop]]
+cases = [
+    "Point > add > can take any IPointData as other input",
+    "Point > subtract > can take any IPointData as other input",
+    "Point > multiply > can take any IPointData as other input",
+    "Point > project > can take any IPointData as other input",
+    "Point > reflect > can take any IPointData as other input",
+]
+reason = "passes a duck-typed { x, y } object instead of a Point, which the Rust signature rules out"
+
+[[test]]
+path = "src/math-extras/__tests__/Rectangle.test.ts"
+owner = "W4a"
+milestone = "M6a"
+handling = "partial"
+platform = "native"
+cases = 7
+
+[[test.drop]]
+cases = [
+    "Rectangle > intersection > should return the same reference given",
+    "Rectangle > union > should return the same reference given",
+]
+reason = "passes an out-parameter and checks that the same object comes back; the Rust methods return Copy values, so reference identity has no counterpart"
+
+[[test]]
+path = "src/math-extras/__tests__/floatEqual.test.ts"
+owner = "W4a"
+milestone = "M6a"
+handling = "port"
+platform = "native"
+cases = 1
+
+[[test]]
+path = "src/math-extras/__tests__/lineIntersection.test.ts"
+owner = "W4a"
+milestone = "M6a"
+handling = "partial"
+platform = "native"
+cases = 5
+note = "A NaN point for parallel lines may become None."
+
+[[test.drop]]
+cases = ["lineIntersection > should return the same reference given"]
+reason = "passes an out-parameter and checks that the same object comes back; the Rust methods return Copy values, so reference identity has no counterpart"
+
+[[test.drop]]
+cases = ["lineIntersection > can output into any IPointData given"]
+reason = "writes the result into an out-parameter; the Rust function returns the point and the same values are asserted by the first case"
+
+[[test.drop]]
+cases = ["lineIntersection > can take any IPointData as input"]
+reason = "passes a duck-typed { x, y } object instead of a Point, which the Rust signature rules out"
+
+[[test]]
+path = "src/math-extras/__tests__/segmentIntersection.test.ts"
+owner = "W4a"
+milestone = "M6a"
+handling = "partial"
+platform = "native"
+cases = 6
+note = "A NaN point for parallel or non-crossing segments may become None."
+
+[[test.drop]]
+cases = ["segmentIntersection > should return the same reference given"]
+reason = "passes an out-parameter and checks that the same object comes back; the Rust methods return Copy values, so reference identity has no counterpart"
+
+[[test.drop]]
+cases = ["segmentIntersection > can output into any IPointData given"]
+reason = "writes the result into an out-parameter; the Rust function returns the point and the same values are asserted by the first case"
+
+[[test.drop]]
+cases = ["segmentIntersection > can take any IPointData as input"]
+reason = "passes a duck-typed { x, y } object instead of a Point, which the Rust signature rules out"
+
+[[test]]
+path = "src/maths/__tests__/Circle.test.ts"
+owner = "W0"
+milestone = "W0"
+handling = "partial"
+platform = "native"
+cases = 6
+
+[[test.drop]]
+cases = ["Circle > should clone a new circle"]
+reason = "Copy is derived, so there is no code to test."
+
+[[test]]
+path = "src/maths/__tests__/Ellipse.test.ts"
+owner = "W0"
+milestone = "W0"
+handling = "partial"
+platform = "native"
+cases = 10
+
+[[test.drop]]
+cases = ["Ellipse > should clone a new ellipse"]
+reason = "Copy is derived, so there is no code to test."
+
+[[test]]
+path = "src/maths/__tests__/Matrix.test.ts"
+owner = "W0"
+milestone = "W0"
+handling = "port"
+platform = "native"
+cases = 13
+
+[[test]]
+path = "src/maths/__tests__/ObservablePoint.test.ts"
+owner = "W2a"
+milestone = "M1"
+handling = "port"
+platform = "native"
+cases = 3
+note = "W0 has no observable point. Setters on the node replace the observer: check that only a changed value marks the transform as dirty. The debug string becomes the Debug output."
+
+[[test]]
+path = "src/maths/__tests__/Point.test.ts"
+owner = "W0"
+milestone = "W0"
+handling = "port"
+platform = "native"
+cases = 4
+
+[[test]]
+path = "src/maths/__tests__/Polygon.test.ts"
+owner = "W0"
+milestone = "W0"
+handling = "port"
+platform = "native"
+cases = 23
+note = "The reused output rectangle becomes a polygon that is cleared between two calls."
+
+[[test]]
+path = "src/maths/__tests__/Rectangle.test.ts"
+owner = "W0"
+milestone = "W0"
+handling = "partial"
+platform = "native"
+cases = 28
+
+[[test.drop]]
+cases = ["Rectangle > should cast quantities to number types"]
+reason = "Passes strings as numbers."
+
+[[test.drop]]
+cases = [
+    "Rectangle > should clone a new rectangle",
+    "Rectangle > should copy from one rectangle to another",
+]
+reason = "Copy is derived, so there is no code to test."
+
+[[test]]
+path = "src/maths/__tests__/RoundedRectangle.test.ts"
+owner = "W0"
+milestone = "W0"
+handling = "partial"
+platform = "native"
+cases = 8
+
+[[test.drop]]
+cases = [
+    "RoundedRectangle > should clone a new rounded rectangle",
+    "RoundedRectangle > should copy from another rounded rectangle",
+]
+reason = "Copy is derived, so there is no code to test."
+
+[[test]]
+path = "src/maths/__tests__/Transform.test.ts"
+owner = "W0"
+milestone = "W0"
+handling = "port"
+platform = "native"
+cases = 4
+
+[[test.deferred]]
+cases = ["Transform > setFromMatrix > should update when rotation changes"]
+owner = "W2a"
+milestone = "M1"
+reason = "Needs the node that is told about changes."
+
+[[test]]
+path = "src/maths/__tests__/Triangle.test.ts"
+owner = "W0"
+milestone = "W0"
+handling = "port"
+platform = "native"
+cases = 2
+
+[[test]]
+path = "src/maths/__tests__/groupD8.test.ts"
+owner = "W0"
+milestone = "W0"
+handling = "partial"
+platform = "native"
+cases = 13
+
+[[test.drop]]
+cases = ["groupD8 > transformRectCoords > should reuse the provided output rectangle"]
+reason = "Checks that the out-parameter comes back; the Rust function returns the rectangle by value."
+
+[[test]]
+path = "src/prepare/__tests__/PrepareSystem.test.ts"
+owner = "W4a"
+milestone = "M6a"
+handling = "port"
+platform = "both"
+cases = 14
+note = "getQueue() is public, so queue contents and dedupe port directly. The spies on uploadGraphicsContext, uploadTextureSource, uploadText and _tick become RenderStats checks: at most uploadsPerFrame uploads per tick, three ticks for 12 sources, and no texture upload, triangulation or glyph rasterization on the first render afterwards. Promises become a completion signal of any async form."
+
+[[test]]
+path = "src/rendering/batcher/__tests__/Batcher.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "port"
+platform = "native"
+cases = 5
+note = "The two buffer cases assert exact capacities and buffer identity; port them as: a batch that outgrows the initial attribute and index buffers, including more than 65535 indices, still draws every element, and a slightly larger next frame creates no new GPU buffer (RenderStats)."
+
+[[test]]
+path = "src/rendering/batcher/__tests__/BatcherPipe.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "port"
+platform = "native"
+cases = 1
+note = "Reads the private per-instruction-set batcher cache; observe it as the live buffer count in RenderStats dropping after the render group container is destroyed."
+
+[[test]]
+path = "src/rendering/batcher/__tests__/checkCanUseTexture.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "port"
+platform = "native"
+cases = 2
+note = "The upstream titles are swapped relative to the assertions: a texture already in the batch is accepted, one that is not is refused; also observable as whether a texture swap rebuilds the instruction set."
+
+[[test]]
+path = "src/rendering/mask/alpha/__tests__/AlphaMaskPipe.test.ts"
+owner = "W3.5a"
+milestone = "M3"
+handling = "partial"
+platform = "native"
+cases = 9
+note = "Pooled effects are observed from outside: two sibling sprite masks of different size each clip to their own size in one frame, repeated frames do not raise the live resource counts, and a released mask texture leaves the live texture count. Rendering while the mask texture is destroyed must still succeed, without a panic or a wgpu validation error."
+
+[[test.drop]]
+cases = ["AlphaMaskPipe > sibling sprite masks > should not return mask effects to the pool until postrender"]
+reason = "checks when mask effects are returned to BigPool relative to the renderEnd runner; the visible consequence is covered by the sibling mask case"
+
+[[test.drop]]
+cases = ["AlphaMaskPipe > should not leave listeners on Texture.EMPTY after pooled effects are destroyed"]
+reason = "compares 'update' listener counts on Texture.EMPTY after the renderer is destroyed"
+
+[[test]]
+path = "src/rendering/mask/stencil/__tests__/StencilMaskPipe.test.ts"
+owner = "W3.5a"
+milestone = "M3"
+handling = "port"
+platform = "both"
+cases = 6
+note = "Upstream runs the suite on WebGL and WebGPU. The setStencilMode spies and the backend target fields are replaced by pixels: alternating masked and unmasked renders into two targets keep each result correct, and a new target created after another was destroyed starts unmasked, with the live resource count back down."
+
+[[test.deferred]]
+cases = ["should track the state on the rebuilt backend object after the context is restored"]
+owner = "W4d"
+milestone = "M5"
+reason = "needs device or context loss and renderer rebuild, which PLAN 4.1 schedules for M5"
+
+[[test.deferred]]
+cases = ["should mask on the first successful bind after the target rejects a mip level"]
+owner = "W4b"
+milestone = "M6b"
+reason = "needs the option to render into a mip level, which belongs with the M6b render target features"
+
+[[test]]
+path = "src/rendering/renderers/__tests__/BindGroup.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "partial"
+platform = "native"
+cases = 31
+note = "Kept cases that compare bind group keys become draws: change, unload or destroy the resource, draw again and check the pixels (or the returned error); same-size versus resized data is checked with the RenderStats buffer counters, and the _touch cases with the last-used time in the resource registry."
+
+[[test.drop]]
+cases = ["BindGroup > should let a bufferResource know if it has changed correctly"]
+reason = "Compares only the private _resourceId of a BufferResource; the visible effect is kept through the case that binds that resource in a group."
+
+[[test.drop]]
+cases = [
+    "BindGroup > should key a group by the resources it holds and the bindings they are at",
+    "BindGroup > should stay in step with a group built from scratch through every kind of change",
+    "BindGroup > should give every distinct set of resources its own key",
+    "BindGroup layout > should key the group the same whether keyed by name or by number",
+]
+reason = "Compares only the two halves of the bind group cache key between groups, including its hash distribution."
+
+[[test.drop]]
+cases = [
+    "BindGroup > should drop its resolved entry whenever the key moves",
+    "BindGroup > keeps its key and cached GPU bind group when a binding moves to a resource with the same id",
+]
+reason = "Checks only when the private _gpuEntry cache slot and the cache key are kept or cleared."
+
+[[test.drop]]
+cases = [
+    "BindGroup > should key an unwatched resource without listening to it",
+    "BindGroup > should re-key an unwatched resource whose id moved when it is set again",
+]
+reason = "Checks listener counts and key refresh of the internal unwatched-resource path."
+
+[[test.drop]]
+cases = [
+    "BindGroup > should track each binding number once, gaps included",
+    "BindGroup > lists the uniform groups a draw syncs, and follows bindings that change type",
+]
+reason = "Checks only the private _resourceKeys and _syncKeys index lists."
+
+[[test.drop]]
+cases = ["BindGroup layout > should read and write a group keyed by number through a shader built from a group map"]
+reason = "Maps numbered bindings to GLSL uniform names through groupMap, and rpixi shaders are WGSL only."
+
+[[test]]
+path = "src/rendering/renderers/__tests__/BufferResourceRange.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "partial"
+platform = "both"
+cases = 23
+note = "The swatch cases are pixel tests to run on every backend; the misaligned-offset warning becomes a returned error, and the two-renderer case means two renderers drawing the same CPU-side buffer."
+
+[[test.drop]]
+cases = [
+    "ranged updates > should listen for updates only while the buffer lives on the GPU",
+    "BufferResource > should stop listening to its buffer when destroyed",
+    "BufferResource > should not listen to its buffer or follow its changes when unwatched",
+]
+reason = "Asserts listener counts and change events between a Buffer and its GPU copy or BufferResource, which are internal wiring."
+
+[[test.drop]]
+cases = ["BufferResource ranges on WebGL > should upload another geometry's buffers without disturbing the bound vertex array"]
+reason = "Guards the GL vertex array and ELEMENT_ARRAY_BUFFER binding state, which wgpu manages."
+
+[[test.drop]]
+cases = [
+    "Index buffer updates on WebGL1 > should run on a WebGL1 context",
+    "Index buffer updates on WebGL1 > should land every ranged index update made between two draws",
+    "Index buffer updates on WebGL1 > should upload another geometry's indices without changing the bound vertex array's",
+]
+reason = "Runs on a WebGL1 context, a backend rpixi does not have; the ranged index update is kept in the shared group."
+
+[[test]]
+path = "src/rendering/renderers/__tests__/BufferWriteCopy.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "partial"
+platform = "both"
+cases = 6
+note = "Buffer contents are read back through a copy to a mappable buffer, or through the pixels they draw where a backend cannot map."
+
+[[test.drop]]
+cases = ["Buffer write and copy on WebGL > should leave the bound vertex array's index buffer alone when writing an index buffer"]
+reason = "Reads ELEMENT_ARRAY_BUFFER_BINDING to check GL vertex array state, which wgpu manages."
+
+[[test.drop]]
+cases = ["Buffer write and copy on WebGL > should throw when copying on WebGL1"]
+reason = "Checks the error for buffer copies on WebGL1, a backend rpixi does not have."
+
+[[test.deferred]]
+cases = ["should not garbage collect a buffer with no data"]
+owner = "W4a"
+milestone = "M6a"
+reason = "Needs the GC policy: a buffer without CPU data must survive a collection that frees an equally idle buffer with data."
+
+[[test]]
+path = "src/rendering/renderers/__tests__/Extract.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "partial"
+platform = "both"
+cases = 23
+note = "Graphics rectangles in the pixel cases are replaced by tinted white sprites so the cases run in M1; base64 output is ported as an encoded PNG that decodes to the extracted pixels, and the canvas/image assertions inside mixed cases are left out."
+
+[[test.drop]]
+cases = [
+    "GenerateTexture > Container as source > should generate canvas from Container",
+    "GenerateTexture > Container as source > should generate image from Container",
+    "GenerateTexture > Texture as source > should generate canvas from Texture",
+    "GenerateTexture > Texture as source > should generate image from Container",
+]
+reason = "Asserts only that the result is an HTMLCanvasElement or HTMLImageElement; the pixels cases cover the same inputs."
+
+[[test.drop]]
+cases = [
+    "GenerateTexture > should extract canvas from renderer correctly",
+    "GenerateTexture > should extract canvas from render texture correctly",
+    "GenerateTexture > should extract canvas with resolution !== 1",
+]
+reason = "Reads the extracted HTMLCanvasElement back through a 2D context and repeats the expected values of the matching pixels case."
+
+[[test.drop]]
+cases = ["GenerateTexture > should access extract on renderer"]
+reason = "Checks with instanceof that renderer.extract exists, which the Rust compiler guarantees."
+
+[[test]]
+path = "src/rendering/renderers/__tests__/Geometry.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "partial"
+platform = "native"
+cases = 24
+note = "Dirty-flag assertions become re-reading bounds or vertex_count after the change (for the added attribute: add the first non-instanced one to a geometry whose count was 0); the destroy cases are checked by whether the buffers stay usable and by the RenderStats live buffer count."
+
+[[test.drop]]
+cases = ["Geometry > should destroyed"]
+reason = "Asserts only that destroy() sets the buffers field to null."
+
+[[test.drop]]
+cases = [
+    "Geometry > should delete its VAOs and leave the managed hash when destroyed",
+    "Geometry > should reset the geometry system when the bound geometry is destroyed",
+    "Geometry > should keep the bound geometry when another geometry is destroyed",
+    "Geometry > should dispose all on the GeometrySystem",
+    "Geometry > should preserve VAO cache when binding same geometry with multiple programs",
+]
+reason = "Checks the WebGL vertex array cache and the active VAO, which wgpu manages."
+
+[[test.drop]]
+cases = ["Geometry > should emit unload after destroy when destroyed"]
+reason = "Checks the order of the internal destroy and unload events."
+
+[[test.drop]]
+cases = [
+    "Geometry > should set a cast data correctly",
+    "Geometry > should allow attribute typed array to be passed into constructor",
+]
+reason = "Checks how plain and typed JavaScript arrays are cast or kept by reference, a distinction Rust slices do not have."
+
+[[test]]
+path = "src/rendering/renderers/__tests__/GeometryIndexCount.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "port"
+platform = "both"
+cases = 11
+note = "PLAN 4.1 suggests partial, but every case has a visible result: the captured drawElements and drawIndexed arguments become how many of the two quads are drawn, and the WebGL and WebGPU groups become one test run per backend."
+
+[[test]]
+path = "src/rendering/renderers/__tests__/GlBackBufferSystem.test.ts"
+owner = "W3b"
+milestone = "M3"
+handling = "n/a"
+cases = 2
+reason = "Asserts the private _useBackBufferThisRender flag and the antialias attribute of the GL context; blending that reads the backdrop is verified by the M3 blend scenes."
+
+[[test]]
+path = "src/rendering/renderers/__tests__/GlRenderTargetAdaptor.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "n/a"
+cases = 1
+reason = "Counts gl.deleteFramebuffer and gl.deleteRenderbuffer calls when the internal adaptor frees the same GL framebuffer object twice; wgpu owns those objects."
+
+[[test]]
+path = "src/rendering/renderers/__tests__/GlobalUniformSystem.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "port"
+platform = "native"
+cases = 5
+note = "Assert the resolved projection, world transform and colour of the uniform stack; the second-start case, which reads private pool lengths upstream, becomes: after a reset the stack is empty and a second frame yields the same values without more live buffers."
+
+[[test]]
+path = "src/rendering/renderers/__tests__/RenderTarget.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "partial"
+platform = "native"
+cases = 23
+note = "Size and resolution cases use a texture target instead of a canvas element; the GPU counterpart cases are observed through the RenderStats live texture count, and the teardown case by drawing into the same target description with a second renderer."
+
+[[test.drop]]
+cases = [
+    "isRenderingToScreen > returns true for a canvas attached to the dom",
+    "isRenderingToScreen > returns false for canvas not attached to the dom",
+    "isRenderingToScreen > returns false if the texture is not a canvas",
+    "Depth-only RenderTarget > should report isRenderingToScreen as false",
+]
+reason = "Asks whether the colour texture is a canvas element attached to the DOM; rpixi tells a window surface from a texture by type."
+
+[[test.drop]]
+cases = ["caller-owned RenderTarget lifecycle > should emit destroy once, before its attachments are released"]
+reason = "Checks the timing of the internal destroy event relative to nulling the attachments."
+
+[[test.drop]]
+cases = ["caller-owned RenderTarget lifecycle > should delete the framebuffers of a destroyed target in WebGL"]
+reason = "Asserts that gl.deleteFramebuffer was called; the freed resources are kept in the backend counterpart case."
+
+[[test.deferred]]
+cases = [
+    "Depth-only RenderTarget > should create a depth-only target with colorTextures: 0",
+    "Depth-only RenderTarget > should throw when colorTextures: 0 and no depth texture provided",
+    "Depth-only RenderTarget > should accept a custom depth texture source",
+    "Depth-only RenderTarget > should resize via depth texture for depth-only targets",
+    "Depth-only RenderTarget > should destroy cleanly",
+    "Depth-only RenderTarget > should bind a depth-only target in WebGL",
+]
+owner = "W4b"
+milestone = "M6b"
+reason = "Depth-only render targets come with depth textures."
+
+[[test.deferred]]
+cases = [
+    "RenderTarget depth-stencil texture ownership > should destroy a depth-stencil texture it created",
+    "RenderTarget depth-stencil texture ownership > should not destroy a depth-stencil texture the caller passed in",
+    "RenderTarget depth-stencil texture ownership > should keep a copyDepthTexture destination alive when the renderer that copied into it is destroyed",
+]
+owner = "W4b"
+milestone = "M6b"
+reason = "User-visible depth-stencil textures and copyDepthTexture come with depth textures."
+
+[[test]]
+path = "src/rendering/renderers/__tests__/RenderTargetSystem.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "partial"
+platform = "both"
+cases = 40
+note = "Cases that spy on beginRenderPass or startRenderPass become pixel tests of the same bind sequence: a requested clear erases, a rebind, reopen, pop or restored binding without clear keeps earlier draws."
+
+[[test.drop]]
+cases = ["RenderTargetSystem > should return a render target for canvas elements"]
+reason = "Passes an HTMLCanvasElement as the render surface; rpixi targets are a window surface or a texture."
+
+[[test.drop]]
+cases = ["RenderTargetSystem idempotent bind (WebGPU) > reuses the open pass when binding the same target with no clear"]
+reason = "Only counts beginRenderPass and setViewport calls for a redundant bind; kept content is covered by the reopen and push/pop cases."
+
+[[test.drop]]
+cases = ["RenderTargetSystem idempotent bind (WebGPU) > does not flush the encoder state cache on a reused bind"]
+reason = "Checks a sentinel in the private _boundPipeline cache of the encoder."
+
+[[test.drop]]
+cases = [
+    "RenderTargetSystem idempotent bind (WebGL) > skips a redundant glBindFramebuffer when re-binding the same target",
+    "RenderTargetSystem idempotent bind (WebGL) > binds the framebuffer when switching to a different target",
+]
+reason = "Counts gl.bindFramebuffer calls, GL state caching that wgpu does."
+
+[[test.drop]]
+cases = [
+    "RenderTargetSystem flipY orientation toggle (WebGL) > inverts the WebGL front face only when flipY is true (welded to the projection flip)",
+    "RenderTargetSystem flipY orientation toggle (WebGL) > exposes isFrontFaceInverted() matching the baked winding inversion (welded to flipY and isRoot)",
+    "RenderTargetSystem flipY orientation toggle (WebGL) > re-emits the WebGL front face when the same target is rebound with the other flipY",
+    "RenderTargetSystem flipY orientation toggle (WebGL) > answers isFrontFaceInverted(target, flipY) for a target that is not bound",
+]
+reason = "Checks the inherent front-face inversion of WebGL framebuffers through a private flag; wgpu hides that flip, and the WebGPU cases define the behaviour rpixi keeps."
+
+[[test.drop]]
+cases = [
+    "RenderTargetSystem flipY orientation toggle (WebGL) > keeps the deprecated frontFaceInverted getter as an alias of isFrontFaceInverted()",
+    "RenderTargetSystem object-form bind > deprecates the positional form: warns once and matches the object form exactly",
+    "RenderTargetSystem push/pop replay > never hits the deprecated positional path from internal engine code",
+]
+reason = "Tests deprecated accessors and positional arguments and their deprecation warnings."
+
+[[test.drop]]
+cases = [
+    "RenderTargetSystem push/pop replay > snapshots the pushed frame so caller rect reuse cannot leak into pop",
+    "RenderTargetSystem getBindState > deep-copies the frame: captures are independent of the caller, each other, and later binds",
+    "RenderTargetSystem getBindState > fills and returns the provided out object, overwriting every stale field",
+    "RenderTargetSystem getBindState > reuses the out frame rectangle across captures that carry frames",
+    "copyDepthTexture argument safety > should not mutate the caller-supplied rect objects when clamping",
+]
+reason = "Checks aliasing, reuse or mutation of caller-owned JavaScript rect and options objects, which Rust value types and shared borrows rule out."
+
+[[test.deferred]]
+cases = [
+    "RenderTargetSystem > should bound the layer of a 3D target by the depth of the bound mip level",
+    "RenderTargetSystem idempotent bind (WebGPU) > forces a real begin when the mip level changes",
+    "RenderTargetSystem idempotent bind (WebGPU) > forces a real begin when the array layer changes",
+    "RenderTargetSystem getBindState (WebGPU) > round-trips mip level and array layer",
+]
+owner = "W4b"
+milestone = "M6b"
+reason = "Binds a mip level, array layer or 3D slice, checked by which subresource receives the draw or by the out-of-bounds error."
+
+[[test.deferred]]
+cases = [
+    "RenderTargetSystem idempotent bind (WebGPU) > forces a real begin for a partial clear (cannot flip loadOp mid-pass)",
+    "RenderTargetSystem idempotent bind (WebGPU) > shares a single-layer depth texture across every face of a cube target",
+]
+owner = "W4b"
+milestone = "M6b"
+reason = "Needs depth: a depth-only clear must keep the colour, and one depth texture must serve all six cube faces."
+
+[[test.deferred]]
+cases = [
+    "RenderTargetSystem flipY orientation toggle (WebGL) > is a no-op by default / when false, and toggles the projection only when true",
+    "RenderTargetSystem flipY orientation toggle (WebGL) > restores flipY when popping back to a target pushed with flipY:true",
+    "RenderTargetSystem flipY orientation toggle (WebGPU) > bakes an inverted front face into the pipeline only when flipY is true",
+    "RenderTargetSystem flipY orientation toggle (WebGPU) > exposes isFrontFaceInverted() as the raw flipY (WebGPU has no inherent Y-flip)",
+    "RenderTargetSystem flipY orientation toggle (WebGPU) > answers isFrontFaceInverted(target, flipY) for a target that is not bound",
+    "RenderTargetSystem flipY orientation toggle (WebGPU) > bakes the new winding when the same target is rebound with the other flipY and no clear",
+]
+owner = "W4b"
+milestone = "M6b"
+reason = "flipY is only visible with custom meshes: check the orientation and that back-face culling still keeps the front faces; front-face inversion follows flipY on every backend, as on WebGPU."
+
+[[test]]
+path = "src/rendering/renderers/__tests__/Renderer.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "partial"
+platform = "both"
+cases = 3
+note = "The resize case checks the callback arguments together with the new logical size, resolution and pixel size."
+
+[[test.drop]]
+cases = ["Renderer > should remove all event listeners when destroyed"]
+reason = "Checks that destroy() clears an EventEmitter; in Rust the callbacks are owned by the renderer and dropped with it."
+
+[[test.drop]]
+cases = ["Renderer > should init when Array.prototype has an enumerable property"]
+reason = "Patches Array.prototype, which has no Rust counterpart."
+
+[[test]]
+path = "src/rendering/renderers/__tests__/RendererLoader.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "n/a"
+cases = 3
+reason = "Tests dynamically registered loader and system extensions per renderer type; rpixi has no runtime extension registry."
+
+[[test]]
+path = "src/rendering/renderers/__tests__/Shader.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "partial"
+platform = "native"
+cases = 3
+note = "The kept case checks that a shader without any resources can be created from WGSL."
+
+[[test.drop]]
+cases = [
+    "Shader > should destroyed",
+    "Shader > should destroy programs if specified",
+]
+reason = "Asserts only that destroy() nulls the program and its attribute data."
+
+[[test]]
+path = "src/rendering/renderers/__tests__/SharedMsaaRenderTargets.test.ts"
+owner = "W4b"
+milestone = "M6b"
+handling = "partial"
+platform = "both"
+cases = 14
+note = "Pixel tests with depth textures and custom meshes; the tile-based and non-tile-based variants collapse into one run per backend, and freed multisample buffers are read from the RenderStats live texture count."
+
+[[test.drop]]
+cases = ["render targets sharing an antialiased texture on ${name} > should free the samples when the renderer is destroyed with the textures still alive"]
+reason = "Counts destroy calls on multisample buffers during renderer teardown; in Rust dropping the renderer drops its registry and every GPU texture in it."
+
+[[test]]
+path = "src/rendering/renderers/__tests__/UniformBatch.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "n/a"
+cases = 2
+reason = "Checks which private buffer and byte offset the internal uniform batch pipe hands out for each array. The last case counts queue.submit calls, which wgpu does not report."
+
+[[test]]
+path = "src/rendering/renderers/__tests__/copyDepthTexture.test.ts"
+owner = "W4b"
+milestone = "M6b"
+handling = "port"
+platform = "both"
+cases = 1
+note = "Runs for antialias off and on; PLAN 5 expects that copying multisampled depth may not be possible on the wgpu WebGL2 backend, which W4b must confirm."
+
+[[test]]
+path = "src/rendering/renderers/gl/renderTarget/__tests__/GlRenderTargetColorAttachments.test.ts"
+owner = "W4b"
+milestone = "M6b"
+handling = "partial"
+platform = "both"
+cases = 14
+note = "Differs from the n/a suggested for renderers/gl: these are pixel results of multiple render targets that rpixi must have. GL error checks become absence of validation errors; per-attachment write masks need INDEPENDENT_BLEND, which wgpu 31 may not report on WebGL2, so W4b has to confirm that backend."
+
+[[test.drop]]
+cases = ["GlRenderTargetAdaptor with several color attachments > only reads a program's outputs once it draws into a target with several attachments"]
+reason = "Checks when the private _fragmentOutputMask of a GLSL program is filled in."
+
+[[test.drop]]
+cases = ["GlRenderTargetAdaptor with several color attachments > clearing a target that is not bound leaves the bound target's draw buffers alone"]
+reason = "Reads gl.DRAW_BUFFER1 and a private mask to check GL draw buffer state, which wgpu manages."
+
+[[test]]
+path = "src/rendering/renderers/gl/renderTarget/__tests__/GlRenderTargetDepthClear.test.ts"
+owner = "W4b"
+milestone = "M6b"
+handling = "port"
+platform = "both"
+cases = 3
+note = "Differs from the n/a suggested for renderers/gl: depth clearing, antialiased depth testing and depth copies are visible in pixels; framebuffer status and GL error checks become absence of validation errors."
+
+[[test]]
+path = "src/rendering/renderers/gl/shader/__tests__/GenerateShaderSyncCode.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "n/a"
+cases = 3
+reason = "Compares the source text of JavaScript generated for GL uniform uploads; binding by name and ignoring undeclared resources is kept in BindGroupSystem.test.ts."
+
+[[test]]
+path = "src/rendering/renderers/gl/shader/program/__tests__/extractFragmentOutputMaskFromGlProgram.test.ts"
+owner = "W4b"
+milestone = "M6b"
+handling = "n/a"
+cases = 6
+reason = "Parses fragment outputs out of GLSL source, and rpixi shaders are WGSL only; the WGSL counterpart is kept."
+
+[[test]]
+path = "src/rendering/renderers/gl/shader/program/__tests__/glEnsureAttributes.test.ts"
+owner = "W4b"
+milestone = "M6b"
+handling = "port"
+platform = "native"
+cases = 4
+note = "Differs from the n/a suggested for renderers/gl: the WebGPU pipeline uses the same function to fill in missing attribute format, offset and stride from the shader; port with WGSL programs and observe the console warning as a log record or returned error."
+
+[[test]]
+path = "src/rendering/renderers/gl/shader/program/__tests__/logProgramError.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "n/a"
+cases = 1
+reason = "Checks that the GLSL link error logger tolerates null shader sources on a lost WebGL context; wgpu compiles and reports shaders."
+
+[[test]]
+path = "src/rendering/renderers/gl/shader/program/preprocessors/__tests__/ensurePrecision.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "n/a"
+cases = 6
+reason = "Checks precision statements inserted into GLSL source; naga writes the GLSL for the WebGL2 backend."
+
+[[test]]
+path = "src/rendering/renderers/gl/shader/utils/__tests__/createUboElementsSTD40.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "n/a"
+cases = 1
+reason = "Computes std140 offsets for hand-written GLSL blocks; rpixi lays uniforms out by the WGSL rules covered by createUboElementsWGSL.test.ts and naga translates them for WebGL2."
+
+[[test]]
+path = "src/rendering/renderers/gl/shader/utils/__tests__/createUboSyncSTD40.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "port"
+platform = "native"
+cases = 1
+note = "Port against the WGSL uniform packer, whose layout is identical for u32 plus vec2<u32>: it is the only case that checks that large u32 uniform values keep their exact bits."
+
+[[test]]
+path = "src/rendering/renderers/gl/texture/__tests__/GlIntegerTexture.test.ts"
+owner = "W4b"
+milestone = "M6b"
+handling = "partial"
+platform = "both"
+cases = 9
+note = "Integer textures are only readable from custom shaders; the premultiply case is observed by reading rgba8uint texels with alpha below 255 back unchanged instead of the GL unpack flag."
+
+[[test.drop]]
+cases = [
+    "GlTextureSystem integer formats > should not fail a %s batch when an integer texture is left on a unit the batch does not use",
+    "GlTextureSystem integer formats > should not fail a sprite batch when a %s texture is bound over an integer texture, or unbound again",
+    "GlTextureSystem integer formats > should not fail a sprite batch after resetState with an integer texture left on a unit",
+    "GlTextureSystem integer formats > should not fail a sprite batch after resetState with an integer texture another library left on a unit",
+]
+reason = "Guards draws against integer textures left bound on unused GL texture units, state that wgpu manages."
+
+[[test.drop]]
+cases = ["GlTextureSystem integer formats > should track which units hold integer textures"]
+reason = "Checks the private _boundTextures and _integerUnits tables of the GL texture system."
+
+[[test]]
+path = "src/rendering/renderers/gl/texture/__tests__/GlTextureSystem.test.ts"
+owner = "W4b"
+milestone = "M6b"
+handling = "partial"
+platform = "native"
+cases = 2
+note = "The mip level count of a 3D texture is plain arithmetic on its dimensions."
+
+[[test.drop]]
+cases = ["GlTextureSystem > should leave no GL error when creating or restyling a texture on WebGL1"]
+reason = "Checks for GL errors on WebGL1, a backend rpixi does not have."
+
+[[test]]
+path = "src/rendering/renderers/gl/texture/__tests__/glUploadVideoResource.test.ts"
+owner = "W4.5"
+milestone = "M9"
+handling = "n/a"
+cases = 3
+reason = "Checks module import side effects and counts texImage2D versus texSubImage2D calls chosen by a Safari user-agent test; wgpu performs the video frame upload."
+
+[[test]]
+path = "src/rendering/renderers/gpu/__tests__/BindGroupSystem.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "partial"
+platform = "native"
+cases = 16
+note = "Binding by name is observed through the drawn colour, and the shared-device case by creating two renderers on one wgpu device and dropping one."
+
+[[test.drop]]
+cases = [
+    "BindGroupSystem cache sweep > re-stamps entries on a cache hit instead of growing the cache",
+    "BindGroupSystem cache sweep > sweeps the entries a texture unload strands and keeps the ones still in use",
+    "BindGroupSystem cache sweep > starts a fresh cache after a device loss and keeps sweeping it",
+    "BindGroupSystem cache sweep > compacts swept slots out of the hash on the GC clean pass",
+    "BindGroupSystem lookup > does not answer from an entry the GC has swept",
+    "BindGroupSystem lookup > does not carry a group's entry across a device loss",
+]
+reason = "Checks entries, timestamps and hash compaction of the private bind group cache across GC sweeps and device loss."
+
+[[test.drop]]
+cases = [
+    "BindGroupSystem lookup > shares one native group between groups holding the same resources",
+    "BindGroupSystem lookup > returns the original native group when a binding is re-pointed and pointed back",
+    "BindGroupSystem lookup > builds a new native group once a resource has been unloaded",
+    "BindGroupSystem lookup > answers from the group itself while it has not changed",
+    "BindGroupSystem lookup > builds its own native group when another renderer on the same device resolved the group first",
+    "BindGroupSystem lookup > keeps two keys that land on one cache slot apart",
+]
+reason = "Compares the identity of cached GPUBindGroup objects and private cache slots."
+
+[[test.deferred]]
+cases = ["BindGroupSystem cache sweep > renders again after a sweep, rebuilding only what the frame needs"]
+owner = "W4a"
+milestone = "M6a"
+reason = "Needs the GC policy: after a sweep frees every idle resource, rendering again must give the same picture."
+
+[[test]]
+path = "src/rendering/renderers/gpu/__tests__/GpuDeviceSystem.test.ts"
+owner = "W4d"
+milestone = "M5"
+handling = "partial"
+platform = "both"
+cases = 7
+note = "Covers the device loss condition of PLAN 4.1; the intentional destroy case checks that dropping a renderer neither reports a loss nor triggers a rebuild."
+
+[[test.drop]]
+cases = [
+    "GpuDeviceSystem > tileBased > should be true only for tile-based GPU vendors",
+    "GpuDeviceSystem > tileBased > should take the tileBasedGpu option over the vendor",
+    "GpuDeviceSystem > tileBased > should keep the tileBasedGpu option after the device is lost",
+]
+reason = "Checks the GPU vendor table and option that choose between storing and discarding multisample memory, a bandwidth heuristic that does not change the picture."
+
+[[test.drop]]
+cases = ["GpuDeviceSystem > transientAttachment > should use the bit when the browser exposes it, except on WebKit from Safari 27.1 until 28"]
+reason = "Checks user-agent sniffing for a WebKit bug before using the TRANSIENT_ATTACHMENT bit."
+
+[[test]]
+path = "src/rendering/renderers/gpu/__tests__/GpuEncoderSystem.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "n/a"
+cases = 10
+reason = "Every case records or validates WebGPU render bundles through state keys and a stand-in pass encoder; rpixi does not expose render bundles."
+
+[[test]]
+path = "src/rendering/renderers/gpu/pipeline/__tests__/PipelineSystem.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "partial"
+platform = "native"
+cases = 17
+note = "Cases that compare pipeline cache buckets become draws of the same geometry, shader and state into targets that differ in one property, back and forth, with correct pixels and no validation error."
+
+[[test.drop]]
+cases = [
+    "PipelineSystem color target count cache > must not alias a 4-attachment MRT target with a depth-only read-only target",
+    "PipelineSystem color attachments with different formats > keeps flipped and unflipped winding apart however many format lists have been seen",
+    "PipelineSystem winding cache > keeps flipped and unflipped winding apart however many color formats have been seen",
+]
+reason = "Regression tests for overflow in the bit-packed pipeline cache key, which a hashed Rust struct key cannot have."
+
+[[test.drop]]
+cases = [
+    "PipelineSystem bundle descriptor > mirrors a read-only depth attachment onto the bundle descriptor",
+    "PipelineSystem bundle descriptor > keeps stencil writable when the target asks for a read-only depth aspect only",
+    "PipelineSystem bundle descriptor > tracks a read-only stencil aspect independently of depth",
+    "PipelineSystem bundle descriptor > never marks an aspect the format does not have as read-only",
+    "PipelineSystem color attachments with different formats > gives a bundle the format of every attachment",
+]
+reason = "Checks the GPURenderBundleEncoder descriptor and bundle state key; rpixi does not expose render bundles."
+
+[[test.drop]]
+cases = ["PipelineSystem pipeline cache > should give draws the same pipeline key only when they can share a pipeline"]
+reason = "Compares pipeline cache key values only; the matching draws are kept in the previous case."
+
+[[test.deferred]]
+cases = ["PipelineSystem depth-read-only cache > switches to a separate pipeline cache bucket when the depth attachment is read-only"]
+owner = "W4b"
+milestone = "M6b"
+reason = "Read-only depth attachments come with depth textures."
+
+[[test.deferred]]
+cases = [
+    "PipelineSystem color attachments with different formats > builds each target with its own format, writes only what the shader outputs, never blends integers",
+    "PipelineSystem color attachments with different formats > gives each format list its own cache bucket, and one attachment its single-format bucket",
+    "PipelineSystem color attachments with different formats > gives a shader with no color output a zero write mask on a single attachment too",
+]
+owner = "W4b"
+milestone = "M6b"
+reason = "Needs several colour attachments, integer formats or a shader without colour output."
+
+[[test.deferred]]
+cases = ["PipelineSystem pipeline cache > should give the same draw the same pipeline, and a draw that differs in any part of its key its own"]
+owner = "W4b"
+milestone = "M6b"
+reason = "Needs the public Shader, Geometry and State API: each of the seven draws, including line topology and override constants, must show its own result."
+
+[[test]]
+path = "src/rendering/renderers/gpu/pipeline/__tests__/bakeOverridesIntoSource.test.ts"
+owner = "W4b"
+milestone = "M6b"
+handling = "n/a"
+cases = 4
+reason = "Checks text substitution of override declarations for browsers without pipeline constants; wgpu resolves overrides, and their effect is kept in PipelineSystem.test.ts."
+
+[[test]]
+path = "src/rendering/renderers/gpu/renderTarget/__tests__/GpuRenderTargetAdaptor.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "partial"
+platform = "both"
+cases = 21
+note = "Load and store ops, clear values and restore slots become pixels: draw into an antialiased target, switch away, reopen it without clearing, and check that the earlier draw is still there."
+
+[[test.drop]]
+cases = ["GpuRenderTargetAdaptor labels > should plumb the RenderTarget label through to the render pass descriptor"]
+reason = "Checks only that a debug label reaches the render pass descriptor."
+
+[[test.drop]]
+cases = [
+    "GpuRenderTargetAdaptor transient msaa colour > should discard the canvas msaa depth/stencil only when the renderer is created transient",
+    "GpuRenderTargetAdaptor transient msaa colour > should store and load msaa colour on a GPU that is not tile-based",
+    "GpuRenderTargetAdaptor transient msaa colour > should discard and restore msaa colour on a GPU that is not tile-based when marked transient",
+]
+reason = "Checks which store and load ops are chosen from the transient option and the GPU vendor, a memory strategy with the same picture."
+
+[[test.drop]]
+cases = ["GpuRenderTargetAdaptor canvas format > should take the fallback canvas format from DOMAdapter when there is no global navigator"]
+reason = "Deletes the global navigator to test where the fallback canvas format is read from."
+
+[[test.deferred]]
+cases = [
+    "GpuRenderTargetAdaptor transient msaa colour > should keep storing msaa depth/stencil unless the colour texture is marked transient",
+    "GpuRenderTargetAdaptor transient msaa colour > should set up a depth/stencil texture added after the target was built",
+]
+owner = "W3.5a"
+milestone = "M3"
+reason = "Observed with stencil masks: the stencil survives reopening an antialiased target, and a first mask can add stencil to a target already rendered without it."
+
+[[test.deferred]]
+cases = ["GpuRenderTargetAdaptor transient msaa colour > should restore an antialiased canvas when a filter reopens it"]
+owner = "W3b"
+milestone = "M3"
+reason = "Needs a filter that returns to an antialiased root target."
+
+[[test.deferred]]
+cases = ["GpuRenderTargetAdaptor transient msaa colour > should let the GC free an idle back texture and re-create it on the next restore"]
+owner = "W4a"
+milestone = "M6a"
+reason = "Needs the GC policy: a freed idle multisample helper texture is rebuilt with the same picture."
+
+[[test.deferred]]
+cases = [
+    "GpuRenderTargetAdaptor copies > should close an open render pass before recording copyDepthTexture mid-frame",
+    "GpuRenderTargetAdaptor transient msaa colour > should restore msaa colour on a depth-only clear outside a frame",
+]
+owner = "W4b"
+milestone = "M6b"
+reason = "Needs depth: a depth copy in the middle of a frame, and a depth-only clear that keeps the antialiased colour."
+
+[[test.deferred]]
+cases = [
+    "GpuRenderTargetAdaptor transient msaa colour > should restore every colour attachment of a reopened msaa target with depth/stencil",
+    "GpuRenderTargetAdaptor clear values > clears an attachment to its own clearValue, and the rest to the bind's colour, then the default",
+    "GpuRenderTargetAdaptor clear values > the bind decides whether anything clears, and loadOp: load opts an attachment out, on clear() too",
+    "GpuRenderTargetAdaptor clear values > a filter handing back to a target with loadOp: clear attachments keeps what was drawn",
+]
+owner = "W4b"
+milestone = "M6b"
+reason = "Needs several colour attachments or per-attachment loadOp and clearValue."
+
+[[test]]
+path = "src/rendering/renderers/gpu/shader/utils/__tests__/createUboElementsWGSL.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "port"
+platform = "native"
+cases = 1
+note = "Pure layout arithmetic for uniform groups, which rpixi packs itself."
+
+[[test]]
+path = "src/rendering/renderers/gpu/shader/utils/__tests__/createUboSyncFunctionWGSL.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "port"
+platform = "native"
+cases = 4
+note = "Check the packed bytes and that nothing is written past the block; the read counter (a JavaScript Proxy) and the unsafe-eval variant of the parameterised suite are left out."
+
+[[test]]
+path = "src/rendering/renderers/gpu/shader/utils/__tests__/extractAttributesFromGpuProgram.test.ts"
+owner = "W4b"
+milestone = "M6b"
+handling = "port"
+platform = "native"
+cases = 8
+note = "Differs from the mostly n/a suggested for renderers/gpu: custom geometry is matched to WGSL inputs by name, so rpixi needs the same name, location and format reflection, built on naga; an unknown entry point may be an error instead of an empty map."
+
+[[test]]
+path = "src/rendering/renderers/gpu/shader/utils/__tests__/extractFragmentOutputMaskFromGpuProgram.test.ts"
+owner = "W4b"
+milestone = "M6b"
+handling = "partial"
+platform = "native"
+cases = 6
+note = "rpixi needs the written locations to mask attachments a shader does not output; reflect them with naga."
+
+[[test.drop]]
+cases = ["extractFragmentOutputMaskFromGpuProgram > returns null when the outputs can't be read, so every target stays written"]
+reason = "Checks the null fallback of the regex parser for source it cannot read; naga parses every valid module and reports invalid ones."
+
+[[test]]
+path = "src/rendering/renderers/gpu/shader/utils/__tests__/extractStructAndGroups.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "partial"
+platform = "native"
+cases = 4
+note = "Shader resources are set by their WGSL variable name, so group, binding and struct members must be reflected, built on naga; use uniform and texture bindings instead of the storage binding."
+
+[[test.drop]]
+cases = [
+    "extractStructAndGroups > should handle generic types with angle brackets in resource bindings",
+    "extractStructAndGroups > should handle nested generic types",
+]
+reason = "Regression tests for a regex that cut off generic type names of storage bindings; naga returns structured types and storage buffers are out of scope."
+
+[[test]]
+path = "src/rendering/renderers/gpu/shader/utils/__tests__/generateGpuLayoutGroups.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "n/a"
+cases = 2
+reason = "Checks generated WebGPU bind group layout entries, which wgpu derives; sampling integer and 3D textures is verified by GpuIntegerTexture.test.ts and the texture-3d scene."
+
+[[test]]
+path = "src/rendering/renderers/gpu/state/__tests__/GpuStateSystem.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "partial"
+platform = "native"
+cases = 5
+note = "Port as a pure function from State and attachment formats to colour target states."
+
+[[test.drop]]
+cases = ["GpuStateSystem.getColorTargets > emits one fresh GPUColorTargetState per slot (no shared object refs)"]
+reason = "Checks that two slots do not share one JavaScript object reference."
+
+[[test.deferred]]
+cases = [
+    "GpuStateSystem.getColorTargets > gives each target its own attachment format",
+    "GpuStateSystem.getColorTargets > never blends an integer attachment",
+]
+owner = "W4b"
+milestone = "M6b"
+reason = "Needs several colour attachments and integer formats."
+
+[[test]]
+path = "src/rendering/renderers/gpu/texture/__tests__/GpuIntegerTexture.test.ts"
+owner = "W4b"
+milestone = "M6b"
+handling = "port"
+platform = "both"
+cases = 1
+note = "Same expectation as the first case of GlIntegerTexture.test.ts, so one test run on every backend covers both."
+
+[[test]]
+path = "src/rendering/renderers/gpu/texture/__tests__/GpuTextureSystem.test.ts"
+owner = "W4b"
+milestone = "M6b"
+handling = "partial"
+platform = "both"
+cases = 10
+note = "View cases are observed by sampling: a view of mip 1 shows mip 1, and an sRGB view decodes gamma (Metal and WebGPU only, wgpu WebGL2 has no VIEW_FORMATS); the refusal case keeps only the format that cannot be filtered, because 3D mipmaps must work without storage textures."
+
+[[test.drop]]
+cases = [
+    "GpuTextureSystem > should cache texture views correctly",
+    "GpuTextureSystem > should generate different keys for different layers",
+]
+reason = "Compares the identity of cached render target views; drawing into separate mips and layers is kept in RenderTargetSystem.test.ts."
+
+[[test.drop]]
+cases = ["GpuTextureSystem sRGB view format > should leave viewFormats unset for formats without an sRGB version and for MSAA"]
+reason = "Checks only the viewFormats field passed to createTexture."
+
+[[test.drop]]
+cases = ["GpuTextureSystem 3D textures > should drop the 3D mipmap generator when the device changes"]
+reason = "Checks that the private _mipmap3dGenerator field is cleared on a device change."
+
+[[test.drop]]
+cases = ["GpuTextureSystem 3D textures > storage > should add STORAGE_BINDING only to textures marked storage"]
+reason = "Checks the STORAGE_BINDING usage bit; storage textures are out of scope."
+
+[[test]]
+path = "src/rendering/renderers/gpu/texture/utils/__tests__/Gpu3dMipmapGenerator.test.ts"
+owner = "W4b"
+milestone = "M6b"
+handling = "partial"
+platform = "both"
+cases = 3
+note = "The box-filtered values must be reproduced without the compute shader upstream uses, because WebGL2 has none."
+
+[[test.drop]]
+cases = ["Gpu3dMipmapGenerator > should refuse a 3D texture that is not storage"]
+reason = "Checks the error for textures without storage usage, a requirement of the compute path that rpixi does not have."
+
+[[test]]
+path = "src/rendering/renderers/shared/__tests__/GCSystem.test.ts"
+owner = "W4a"
+milestone = "M6a"
+handling = "partial"
+platform = "both"
+cases = 68
+note = "Run with the injectable clock of the resource registry; replace unload spies and private indices with which resources are still live (RenderStats live texture/buffer counts) and are rebuilt on next use. The two scheduler cases become 'collects after gcFrequency elapses' and 'never collects while disabled'; the _onTouch case becomes 'a Graphics or BitmapText in use keeps its dependent GPU data alive'; the runOnHash cases run on per-node cached GPU data."
+
+[[test.drop]]
+cases = ["GCSystem > constructor > should create a new instance"]
+reason = "Only checks instanceof on a freshly constructed object."
+
+[[test.drop]]
+cases = ["GCSystem > enabled > should return false when not initialized"]
+reason = "Reads enabled between construction and init(); the Rust system is constructed with its options, so there is no uninitialised state."
+
+[[test.drop]]
+cases = [
+    "GCSystem > enabled > should not double-enable if already enabled",
+    "GCSystem > enabled > should not double-disable if already disabled",
+]
+reason = "Asserts only how many times a mock scheduler's repeat or cancel was called when enabled is set to its current value."
+
+[[test.drop]]
+cases = [
+    "GCSystem > addResource > should add a resource and set up GC data",
+    "GCSystem > addResource > should track multiple resources with correct indices",
+    "GCSystem > removeResource > should perform O(1) removal by swapping with last element",
+    "GCSystem > removeResource > should handle removing last element correctly",
+]
+reason = "Asserts the private _gcData type and array index, including the swap-with-last index update after a removal."
+
+[[test.drop]]
+cases = [
+    "GCSystem > addResource > should register unload listener",
+    "GCSystem > run > should remove unload listener when garbage collecting",
+]
+reason = "Asserts once/off calls on a mock emitter; untracking a manually unloaded resource and re-registering a collected one are covered by the kept mid-sweep cases."
+
+[[test.drop]]
+cases = ["GCSystem > touch > should update lastUsed timestamp"]
+reason = "Assigns the private _gcLastUsed field and reads the same value back without running any engine code."
+
+[[test.drop]]
+cases = ["GCSystem > run with resources that emit unload > should compact removals and allow another sweep after an unload listener throws"]
+reason = "Tests recovery after a JavaScript unload listener throws in the middle of a sweep; releasing a resource cannot throw in Rust."
+
+[[test.drop]]
+cases = ["GCSystem > run with resources that emit unload > should unload a resource while it is still tracked, then clear both sentinels"]
+reason = "Asserts the private _gcData and _gcLastUsed sentinels during and after unload; re-registration after collection is covered by two kept cases."
+
+[[test.drop]]
+cases = ["GCSystem > addResourceHash > should add a resource hash entry"]
+reason = "Contains no real assertion (expect(true).toBe(true)) after running over an empty hash."
+
+[[test.drop]]
+cases = ["GCSystem > addResourceHash > should sort hash entries by priority"]
+reason = "Asserts the sort order of the private _managedResourceHashes array for three empty hashes."
+
+[[test.drop]]
+cases = [
+    "GCSystem > addCollection > should add a hash collection entry",
+    "GCSystem > addCollection > should add an array collection entry",
+    "GCSystem > addCollection > should track multiple collections",
+    "GCSystem > addCollection > should clear managed collections on destroy",
+    "GCSystem > addCollection > should cancel collections scheduler when GC is disabled",
+]
+reason = "Asserts the length and fields of the private _managedCollections array or a mock scheduler cancel call."
+
+[[test.drop]]
+cases = [
+    "GCSystem > addCollection > should clean hash collections when scheduler triggers",
+    "GCSystem > addCollection > should clean array collections when scheduler triggers",
+    "GCSystem > addCollection > should clean multiple collections of different types",
+    "GCSystem > addCollection > should not modify hash if no null/undefined values exist",
+]
+reason = "Tests compacting null and undefined holes out of upstream's JavaScript hash and array caches, which the Rust resource registry does not have."
+
+[[test.drop]]
+cases = ["GCSystem > runOnHash > should call unload() before nulling the hash entry so listeners can still access the resource"]
+reason = "Asserts that the upstream hash slot still points to the resource while its mock unload runs, an ordering internal to that JavaScript hash."
+
+[[test.drop]]
+cases = [
+    "GCSystem > runOnHash > should skip null entries in hash",
+    "GCSystem > runOnHash > should not replace hash if nothing changed",
+    "GCSystem > runOnHash > should set entry to null when resource is garbage collected (lazy cleanup)",
+]
+reason = "Asserts null slots in, or object identity of, the JavaScript hash after a sweep."
+
+[[test.drop]]
+cases = ["GCSystem > destroy > should disable GC"]
+reason = "Reads enabled after destroy(); a dropped Rust system cannot be queried."
+
+[[test.drop]]
+cases = [
+    "GCSystem > destroy > should remove all event listeners from resources",
+    "GCSystem > destroy > should clear managed resources array",
+    "GCSystem > destroy > should clear managed resource hashes array",
+]
+reason = "Asserts mock off calls or the length of private arrays after destroy()."
+
+[[test.drop]]
+cases = [
+    "GCSystem > lazy hash replacement > should set GC'd entry to null instead of replacing hash (below threshold)",
+    "GCSystem > lazy hash replacement > should not replace hash when GC'd resources are below 10,000 threshold",
+    "GCSystem > lazy hash replacement > should replace hash when existing null entries reach 10,000 threshold",
+    "GCSystem > lazy hash replacement > should replace hash when GC'd resources cause null count to reach threshold",
+    "GCSystem > lazy hash replacement > should accumulate null count from both existing nulls and GC'd resources",
+    "GCSystem > lazy hash replacement > should not replace hash when total nulls stay below threshold",
+]
+reason = "Tests the 10,000-null threshold at which upstream replaces its JavaScript hash object, a workaround for slow property deletion."
+
+[[test.drop]]
+cases = ["GCSystem > static properties > should have correct extension configuration"]
+reason = "Asserts the static extension name and renderer types; rpixi has no extension registry."
+
+[[test]]
+path = "src/rendering/renderers/shared/background/__tests__/BackgroundSystem.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "port"
+platform = "native"
+cases = 1
+
+[[test]]
+path = "src/rendering/renderers/shared/buffer/__tests__/Buffer.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "partial"
+platform = "native"
+cases = 16
+note = "Observe 'change' as a reallocation and 'update' as an in-place write through RenderStats (buffer uploads, live buffers), and check update ranges and source offsets by reading the GPU buffer back."
+
+[[test.drop]]
+cases = ["Buffer > should destroyed"]
+reason = "Asserts that destroy() nulls the JavaScript data field."
+
+[[test.drop]]
+cases = ["Buffer > should set a cast data correctly"]
+reason = "Tests converting an untyped number array to Float32Array; Rust buffer data is already typed."
+
+[[test.drop]]
+cases = ["Buffer > should set static correctly"]
+reason = "Tests a usage flag that only selects the STATIC_DRAW or DYNAMIC_DRAW hint in GL, which wgpu does not expose."
+
+[[test.drop]]
+cases = ["Buffer > destroy should only emit a single change event"]
+reason = "Asserts only how many internal change events destroy() emits."
+
+[[test.drop]]
+cases = [
+    "Buffer > should re-add listeners when a buffer is used again after unload",
+    "Buffer > should only add add listeners to buffer on first gpu init",
+]
+reason = "Asserts only listener counts between a buffer and its GPU copy, which are internal wiring."
+
+[[test]]
+path = "src/rendering/renderers/shared/buffer/utils/__tests__/fastCopy.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "n/a"
+cases = 11
+reason = "Tests an ArrayBuffer copy helper that picks Float64Array, Float32Array or Uint8Array views by alignment; Rust copies slices with copy_from_slice and needs no such helper."
+
+[[test]]
+path = "src/rendering/renderers/shared/extract/__tests__/ExtractSystem.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "port"
+platform = "both"
+cases = 3
+note = "Unreadable formats return an error that names the format instead of throwing, for both the pixel and the image output. Use a tinted white sprite instead of Graphics, which only arrives in M2."
+
+[[test]]
+path = "src/rendering/renderers/shared/geometry/utils/__tests__/getGeometryBounds.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "port"
+platform = "native"
+cases = 2
+note = "The spy on bounds.clear is not carried over; the returned bounds values are, including zero bounds for a missing attribute."
+
+[[test]]
+path = "src/rendering/renderers/shared/shader/__tests__/UniformGroup.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "partial"
+platform = "native"
+cases = 7
+note = "The two buffer cases are observed by drawing: after the group's buffer is unloaded the next draw still shows the right uniform values, and after the buffer is replaced, unloading the old one changes nothing."
+
+[[test.drop]]
+cases = [
+    "UniformGroup > should provide helpful error message for array syntax",
+    "UniformGroup > should provide helpful error message for array syntax with f32",
+]
+reason = "Tests the error text for a type string such as 'array<i32, 3>'; the Rust uniform type is an enum with a separate size, so this input cannot be written."
+
+[[test]]
+path = "src/rendering/renderers/shared/shader/utils/__tests__/stripShaderComments.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "n/a"
+cases = 3
+reason = "Tests a helper that removes comments before upstream scans shader source with regular expressions for attributes and fragment outputs; rpixi reads these from naga's parsed WGSL module."
+
+[[test]]
+path = "src/rendering/renderers/shared/state/__tests__/State.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "partial"
+platform = "native"
+cases = 2
+note = "Observe the fallback by drawing: a State set to an advanced blend mode gives the same pixels as 'normal', while 'add' differs."
+
+[[test.drop]]
+cases = ["State > should check the blend mode only while blending is on, without resizing its checks"]
+reason = "Asserts the length and identity of the private checks array and setBlendMode call counts, which is GL state caching that wgpu does."
+
+[[test]]
+path = "src/rendering/renderers/shared/system/__tests__/SystemRunner.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "n/a"
+cases = 6
+reason = "Tests a dispatcher that calls a method looked up by its string name on arbitrary objects; Rust renderer systems are called directly, with no dynamic runner."
+
+[[test]]
+path = "src/rendering/renderers/shared/texture/__tests__/BufferImageSource.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "port"
+platform = "both"
+cases = 10
+note = "Read the texture back after a ranged update. The bare 'update' emit becomes a full update issued after a ranged one. The WebGL1 run of the shared cases is not carried over."
+
+[[test.deferred]]
+cases = [
+    "BufferImageSource with depth > should allocate a buffer for every slice or layer when none is given",
+    "BufferImageSource with depth > should default 3D and array textures to no-premultiply-alpha",
+    "BufferImageSource with depth > ranged update > should upload only the texels in the range of %j on WebGL2",
+    "BufferImageSource with depth > ranged update > WebGPU > should upload only the texels in the range of %j",
+    "BufferImageSource with depth > should upload and update the slices of %j on WebGL2",
+]
+owner = "W4b"
+milestone = "M6b"
+reason = "Needs 3D and 2D-array textures (depth or arrayLayerCount), which arrive in M6b."
+
+[[test]]
+path = "src/rendering/renderers/shared/texture/__tests__/CanvasPool.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "n/a"
+cases = 12
+reason = "Tests a pool of HTML 2D canvases used for text, gradient and Canvas filter drawing, which rpixi does not use; the same size and bucket rules are kept through TexturePool.test.ts."
+
+[[test]]
+path = "src/rendering/renderers/shared/texture/__tests__/CanvasSource.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "port"
+platform = "native"
+cases = 4
+note = "Differs from PLAN 4.1 (canvas files n/a): the cases check logical size, pixel size, resolution, resize and release, not canvas drawing. Rephrase on a texture source allocated by size; release is observed as a lower live texture count."
+
+[[test]]
+path = "src/rendering/renderers/shared/texture/__tests__/CubeTextureSource.test.ts"
+owner = "W4b"
+milestone = "M6b"
+handling = "port"
+platform = "native"
+cases = 1
+note = "The internal uploadMethodId check becomes 'an empty cube is allocated without any texture upload' (RenderStats)."
+
+[[test]]
+path = "src/rendering/renderers/shared/texture/__tests__/ExternalSource.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "partial"
+platform = "both"
+cases = 13
+note = "External means a wgpu texture created outside the engine; two upstream scenes also use it. Placeholder sharing is observed through the live texture count, 'update' as the next frame showing the new texture, and the view and bind key case as correct pixels after the swap."
+
+[[test.drop]]
+cases = ["ExternalSource > should initialize WebGL placeholder with 1x1 pixel texture"]
+reason = "Spies on bindTexture and texImage2D calls; the 1x1 placeholder size is covered by a kept case."
+
+[[test.drop]]
+cases = ["ExternalSource > static test() should identify WebGLTexture"]
+reason = "Tests duck typing of arbitrary JavaScript values against WebGLTexture."
+
+[[test.drop]]
+cases = ["ExternalSource > should throw when using wrong texture type for renderer"]
+reason = "Tests passing a GPUTexture to a WebGL renderer through prototype patching; in Rust both backends share the single wgpu::Texture type."
+
+[[test]]
+path = "src/rendering/renderers/shared/texture/__tests__/GLTextureSystem.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "partial"
+platform = "native"
+cases = 3
+note = "generateCanvas is rephrased as extracting a texture to an RGBA image with the texture's width and height."
+
+[[test.drop]]
+cases = ["GLTextureSystem > should reset premultiply alpha state when resetState is called"]
+reason = "Asserts the private _premultiplyAlpha flag and the GL unpack state after resetState, which is GL state handling inside wgpu."
+
+[[test]]
+path = "src/rendering/renderers/shared/texture/__tests__/GenerateTexture.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "port"
+platform = "native"
+cases = 3
+note = "instanceof checks become a returned texture of at least 1x1 pixel for an empty container."
+
+[[test]]
+path = "src/rendering/renderers/shared/texture/__tests__/TexturePool.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "partial"
+platform = "native"
+cases = 51
+note = "The 'Pool Key' and 'Bit Shift' cases only assert which requests share a texture, so they stay, with TextureId equality for object identity. A mutated global mipmap default becomes a pool-level option. The console warning for a foreign or forgotten texture becomes an error or ignored return, and it must never be handed out again. The evict event stays as a notification sent before textures are destroyed, which the filter system needs to release them."
+
+[[test.drop]]
+cases = [
+    "TexturePool > Deprecated API > should support positional arguments on getOptimalTexture",
+    "TexturePool > Deprecated API > should apply the old defaults when optional positional arguments are omitted",
+    "TexturePool > Deprecated API > should support positional arguments on createTexture",
+    "TexturePool > Deprecated API > should keep textureStyle as a deprecated accessor",
+    "TexturePool > Deprecated API > should keep enableFullScreen as a deprecated accessor",
+]
+reason = "Tests deprecated positional-argument overloads and deprecated accessors, with their console warnings."
+
+[[test]]
+path = "src/rendering/renderers/shared/texture/__tests__/TextureSource.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "partial"
+platform = "native"
+cases = 14
+note = "Emit spies become effects: a changed address mode shows in the next draw, a source whose image changed size gets a new GPU texture of that size, and unloading then drawing leaves the live texture count unchanged. The shared style case is observed by still sampling correctly through the second source."
+
+[[test.drop]]
+cases = ["TextureSource > calling unload on a texture should increment the resourceId to be the next unique id"]
+reason = "Asserts exact values of the private _resourceId counter; upload after unload is covered by the kept 'should not re add listeners' case."
+
+[[test.drop]]
+cases = ["TextureSource > should destroy the style it created itself"]
+reason = "Asserts the destroyed flag of a JavaScript style object owned by the source; Rust ownership frees it."
+
+[[test.drop]]
+cases = ["TextureSource > shape > should not apply a global antialias default to a 3D texture"]
+reason = "Mutates the static TextureSource.defaultOptions; Rust has no mutable global defaults, and 3D textures refusing antialias is covered by a deferred case."
+
+[[test.drop]]
+cases = ["TextureSource > shape > should reject a depth-buffer boolean passed as depth"]
+reason = "Tests passing a boolean where the depth number is expected."
+
+[[test.drop]]
+cases = ["TextureSource > shape > should reject a dimensions option that disagrees with the view"]
+reason = "Tests the deprecated and redundant dimensions option, which the Rust API does not offer."
+
+[[test.deferred]]
+cases = [
+    "TextureSource > shape > should derive the dimensions from %j",
+    "TextureSource > shape > should reject depth combined with array layers",
+    "TextureSource > shape > should reject array layers on a 3D view",
+    "TextureSource > shape > should reject antialias on a 3D texture",
+]
+owner = "W4b"
+milestone = "M6b"
+reason = "Shape rules for 3D, 2D-array and cube textures, which arrive in M6b; invalid combinations return an error unless the shape type already rules them out."
+
+[[test]]
+path = "src/rendering/renderers/shared/texture/__tests__/TextureView.test.ts"
+owner = "W4b"
+milestone = "M6b"
+handling = "port"
+platform = "native"
+cases = 3
+note = "Texture views are only used to bind one aspect (depth or stencil) to a custom shader, hence M6b. Observe by drawing: after the source is reallocated the view samples the new texture, and using a view of a destroyed source returns an error."
+
+[[test]]
+path = "src/rendering/renderers/shared/texture/__tests__/Textures.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "partial"
+platform = "native"
+cases = 5
+note = "The update event is observed as a sprite that redraws after its texture's frame changes and update is called."
+
+[[test.drop]]
+cases = [
+    "Texture > should return the same texture if the resource is the same",
+    "Texture > should return the same texture when resource is the same",
+]
+reason = "Tests a cache keyed by the object identity of video, img, canvas and Uint8Array instances; Rust has no object identity, and caching by asset key is covered by the asset tests."
+
+[[test]]
+path = "src/rendering/renderers/shared/texture/__tests__/VideoSource.test.ts"
+owner = "W4.5"
+milestone = "M9"
+handling = "port"
+platform = "web"
+cases = 10
+note = "Rephrase the private-field checks: with autoUpdate off a playing video causes no texture uploads, preload resolves load() at once when the element is already ready, and a play event before the video has a size neither recurses nor marks the source valid."
+
+[[test]]
+path = "src/rendering/renderers/shared/texture/utils/__tests__/ScreenSizeRegistry.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "port"
+platform = "native"
+cases = 14
+note = "Pure logic behind the TexturePool size cap; port it as a small helper with the same return values."
+
+[[test]]
+path = "src/rendering/renderers/shared/texture/utils/__tests__/getCanvasTexture.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "n/a"
+cases = 3
+reason = "Tests a cache from HTML canvas object identity to texture; rpixi does not wrap canvases in cached textures, and the resolution option is covered by the CanvasSource cases."
+
+[[test]]
+path = "src/rendering/renderers/shared/texture/utils/__tests__/getTexelRangeBoxes.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "port"
+platform = "native"
+cases = 15
+note = "Pure function that splits a texel range into write_texture boxes; port the layered cases at the same time. A negative start cannot be written with unsigned types, so only the upper clamps of that case remain."
+
+[[test]]
+path = "src/rendering/renderers/shared/view/__tests__/ViewSystem.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "port"
+platform = "both"
+cases = 8
+note = "Keep the TexturePool half of each case (the renderer registers, updates and removes its screen size) and leave out the CanvasPool half, as rpixi has no canvas pool."
+
+[[test]]
+path = "src/scene/__tests__/allowChildren.test.ts"
+owner = "W2a"
+milestone = "M1"
+handling = "port"
+platform = "native"
+cases = 1
+note = "The rule is that a node carrying a View does not allow children, so M1 asserts it for Container, Sprite and a custom test View, and the Graphics, Text, TilingSprite, NineSliceSprite and Mesh lines repeat the assertion for their own node type."
+
+[[test]]
+path = "src/scene/__tests__/roundPixels.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "partial"
+platform = "native"
+cases = 10
+note = "PLAN 4.1 puts all ten cases in M1, but only the renderer option and the sprite flag can be tested there; the other cases need node types of later milestones."
+
+[[test.drop]]
+cases = ["Round Pixels > round pixels should round anchor offset (dx, dy) passed to canvas drawImage"]
+reason = "Spies on the drawImage arguments of the excluded Canvas 2D renderer; the GPU counterpart belongs to the M1 roundPixels baseline, which should include a sprite with a fractional anchor."
+
+[[test.deferred]]
+cases = ["Round Pixels > Round pixels should set correctly when passed as an option"]
+owner = "W3d"
+milestone = "M5"
+reason = "Passes roundPixels through Application.init to the renderer."
+
+[[test.deferred]]
+cases = ["Round Pixels > Round pixels correctly on a sprite"]
+owner = "W2a"
+milestone = "M1"
+reason = "Checks the default and the setter of the roundPixels flag on the Sprite node in rpixi-core."
+
+[[test.deferred]]
+cases = ["Round Pixels > Round pixels correctly on a mesh"]
+owner = "W4b"
+milestone = "M6b"
+reason = "Checks the roundPixels flag on the Mesh node."
+
+[[test.deferred]]
+cases = ["Round Pixels > Round pixels correctly on a graphics"]
+owner = "W3a"
+milestone = "M2"
+reason = "Checks the roundPixels flag on the Graphics node."
+
+[[test.deferred]]
+cases = ["Round Pixels > Round pixels correctly on a TilingSprite"]
+owner = "W4a"
+milestone = "M6a"
+reason = "Checks the roundPixels flag on the TilingSprite node."
+
+[[test.deferred]]
+cases = ["Round Pixels > renderer round pixels should override batched items round pixels if false"]
+owner = "W4b"
+milestone = "M6b"
+reason = "Renders a sprite, graphics, tiling sprite and mesh with only the renderer option set, so it is complete once Mesh exists; observe pixel-aligned edges at fractional positions, and let earlier lines check their own node type."
+
+[[test.deferred]]
+cases = ["Round Pixels > renderer round pixels should override text items round pixels if false"]
+owner = "W4.5"
+milestone = "M9"
+reason = "Checks both Text and HTMLText with only the renderer option set, so it is complete once HTMLText exists; W3.5b checks the Text half in M4."
+
+[[test.deferred]]
+cases = ["Round Pixels > renderer round pixels should override non batched items round pixels if false"]
+owner = "W4a"
+milestone = "M6a"
+reason = "Reads the uRound uniform of a non-batched graphics and tiling sprite; observe pixel-aligned edges at fractional positions instead."
+
+[[test]]
+path = "src/scene/__tests__/secondRenderer.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "port"
+platform = "native"
+cases = 4
+note = "Render the same Scene with two renderers in turn and compare the extracted pixels."
+
+[[test.deferred]]
+cases = ["rendering a container with a second renderer > should render a text"]
+owner = "W3.5b"
+milestone = "M4"
+reason = "Needs Text rendering."
+
+[[test.deferred]]
+cases = ["rendering a container with a second renderer > should render a graphics"]
+owner = "W3a"
+milestone = "M2"
+reason = "Needs Graphics rendering."
+
+[[test.deferred]]
+cases = ["rendering a container with a second renderer > should render an html text"]
+owner = "W4.5"
+milestone = "M9"
+reason = "Needs HTMLText; the wait for the asynchronously generated texture has no counterpart in rpixi's own layout engine."
+
+[[test]]
+path = "src/scene/container/__tests__/Container.Culling.test.ts"
+owner = "W4a"
+milestone = "M6a"
+handling = "n/a"
+cases = 1
+reason = "The only live case is a placeholder asserting expect(true); the v7 culling cases are commented out, and real culling behaviour is specified by src/culling/__tests__/Culler.test.ts."
+
+[[test]]
+path = "src/scene/container/__tests__/Container.Events.test.ts"
+owner = "W2a"
+milestone = "M1"
+handling = "port"
+platform = "native"
+cases = 8
+note = "These are scene-graph lifecycle notifications (added, removed, childAdded, childRemoved, destroyed), not pointer events, so W2a owns them; the checks made inside a destroyed listener become \"the NodeId is no longer valid and has no parent\"."
+
+[[test]]
+path = "src/scene/container/__tests__/Container.Hierarchy.test.ts"
+owner = "W2a"
+milestone = "M1"
+handling = "port"
+platform = "native"
+cases = 35
+note = "Thrown errors become Err values and negative indices are ruled out by usize; the didChange, updateLocalTransform and setFromMatrix cases are observed through the transform computed by the next update pass and through the new child's position, rotation and scale after replacing a child that was never updated."
+
+[[test]]
+path = "src/scene/container/__tests__/Container.Sort.test.ts"
+owner = "W2a"
+milestone = "M1"
+handling = "port"
+platform = "native"
+cases = 10
+note = "The two cases spying on Array.sort are observed through the child order and through sort_dirty staying false when no child has a zIndex."
+
+[[test]]
+path = "src/scene/container/__tests__/Container.Visual.test.ts"
+owner = "W2a"
+milestone = "M1"
+handling = "partial"
+platform = "native"
+cases = 10
+
+[[test.drop]]
+cases = ["Container Visual > mask > should set isMask and renderable properties correctly even if the same mask is used by multiple objects"]
+reason = "skipped upstream"
+
+[[test]]
+path = "src/scene/container/__tests__/Container.test.ts"
+owner = "W2a"
+milestone = "M1"
+handling = "partial"
+platform = "native"
+cases = 62
+note = "Spies on emit, _onUpdate and RenderGroup.destroy are replaced by received notifications, by the transform changing on the next update pass, and by the render groups being gone from the scene; position becoming null after destroy is replaced by an error when a removed node is used."
+
+[[test.drop]]
+cases = ["Container > origin > getter > should create new ObservablePoint when accessed"]
+reason = "Asserts that two containers hold different ObservablePoint objects, while in Rust the origin is a plain value stored per node."
+
+[[test.drop]]
+cases = ["Container > origin > setter > should initialize ObservablePoint on first set"]
+reason = "Asserts that the private _origin field stops pointing at a shared default object on first write."
+
+[[test.drop]]
+cases = [
+    "Container > origin > debug warnings > should warn when setting origin after pivot is already set",
+    "Container > origin > debug warnings > should warn when setting pivot after origin is already set",
+    "Container > origin > debug warnings > should not warn when only origin is set",
+    "Container > origin > debug warnings > should not warn when only pivot is set",
+]
+reason = "Asserts whether a debug-only console.warn usage hint about combining pivot and origin is printed, which has no effect on engine state."
+
+[[test.drop]]
+cases = ["Container > origin > cleanup > should nullify origin on destroy"]
+reason = "Asserts that destroy() sets the private _origin field to null."
+
+[[test]]
+path = "src/scene/container/__tests__/RenderGroup.test.ts"
+owner = "W2a"
+milestone = "M1"
+handling = "partial"
+platform = "native"
+cases = 20
+note = "Cases reading childrenToUpdate, _updateFlags or _onRenderContainers are observed through the group transforms after the next update pass and through how often each on_render callback runs per render; structureDidChange maps to whether the instructions are rebuilt."
+
+[[test.drop]]
+cases = ["RenderGroup > should update isSimple when enabling the layer"]
+reason = "Reads only the internal isSimple flag that selects a fast path while collecting renderables."
+
+[[test.drop]]
+cases = ["RenderGroup > should remove references to items in the update children list if no longer used"]
+reason = "Asserts that stale entries of the internal update arrays are overwritten with null so the JS garbage collector can free removed nodes, while NodeId lists keep nothing alive."
+
+[[test]]
+path = "src/scene/container/__tests__/RenderGroupSystem.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "port"
+platform = "both"
+cases = 5
+note = "The childrenRenderablesToUpdate index case is rephrased with a Sprite and RenderStats: the frame after a changed frame does no further element updates."
+
+[[test.deferred]]
+cases = [
+    "should draw a cached container at its new position after it moves",
+    "RenderGroupSystem > should correctly set scaleMode for render group texture source during rendering",
+]
+owner = "W3b"
+milestone = "M3"
+reason = "Needs cacheAsTexture; the move case checks a ranged vertex upload per backend, so run it on Metal, WebGPU and WebGL2 (the WebGL1 variant is excluded), and check the nearest scaleMode through the pixels of a scaled cached container."
+
+[[test]]
+path = "src/scene/container/__tests__/depthSorting.test.ts"
+owner = "W2a"
+milestone = "M1"
+handling = "port"
+platform = "native"
+cases = 3
+
+[[test]]
+path = "src/scene/container/__tests__/display-status.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "port"
+platform = "native"
+cases = 10
+note = "Application is only a wrapper here, so use an offscreen renderer; spies on the render runner and on enableRenderGroup become: an invisible root leaves the target untouched (not even cleared) and draws nothing, while a visible root with alpha 0 is still processed and cleared."
+
+[[test.deferred]]
+cases = [
+    "Container Display Status > should update display status correctly for root containers",
+    "Container Display Status > should show render group isRenderable works correctly",
+    "Container Display Status > should demonstrate the actual bug: Application stage visibility",
+]
+owner = "W2a"
+milestone = "M1"
+reason = "Checks only visible, the display status bits and the render group's is_renderable state, which are pure scene-graph state."
+
+[[test]]
+path = "src/scene/container/__tests__/getChildByLabel.test.ts"
+owner = "W2a"
+milestone = "M1"
+handling = "partial"
+platform = "native"
+cases = 6
+
+[[test.drop]]
+cases = ["Container#getChildByLabel > should exist"]
+reason = "Asserts that the method exists and is a Function, which the Rust compiler guarantees."
+
+[[test]]
+path = "src/scene/container/__tests__/getChildByName.test.ts"
+owner = "W2a"
+milestone = "M1"
+handling = "n/a"
+cases = 6
+reason = "getChildByName is a deprecated v7 alias that only forwards to getChildByLabel, and the same cases are kept in getChildByLabel.test.ts."
+
+[[test]]
+path = "src/scene/container/__tests__/getGlobalAlpha.test.ts"
+owner = "W2a"
+milestone = "M1"
+handling = "port"
+platform = "native"
+cases = 9
+
+[[test]]
+path = "src/scene/container/__tests__/getGlobalBounds.test.ts"
+owner = "W2a"
+milestone = "M1"
+handling = "port"
+platform = "native"
+cases = 14
+note = "Mask bounds are computed in rpixi-core from the Effect description, so they stay in M1; the case with empty Graphics is rephrased with a test View whose bounds are empty."
+
+[[test]]
+path = "src/scene/container/__tests__/getGlobalFastBounds.test.ts"
+owner = "W2a"
+milestone = "M1"
+handling = "port"
+platform = "native"
+cases = 14
+note = "\"should measure correctly multiple children\" expects x 200 to 300 for a nested render group placed at x 100, because upstream applies that group's transform twice when the group itself is queried; the main session should decide whether to copy or correct this value."
+
+[[test]]
+path = "src/scene/container/__tests__/getGlobalPosition.test.ts"
+owner = "W2a"
+milestone = "M1"
+handling = "partial"
+platform = "native"
+cases = 2
+
+[[test.drop]]
+cases = ["Container#getGlobalPosition > should exist"]
+reason = "Asserts that the method exists and is a Function, which the Rust compiler guarantees."
+
+[[test]]
+path = "src/scene/container/__tests__/getGlobalTint.test.ts"
+owner = "W2a"
+milestone = "M1"
+handling = "port"
+platform = "native"
+cases = 10
+note = "Cases that assign the parent field or a fake renderGroup object are rephrased with add_child and a real tinted render group after an update pass."
+
+[[test]]
+path = "src/scene/container/__tests__/getGlobalTransform.test.ts"
+owner = "W2a"
+milestone = "M1"
+handling = "partial"
+platform = "native"
+cases = 12
+note = "Rust returns the matrix by value, so the object identity checks inside the kept cases disappear; the cached value is produced by an update pass instead of writing to worldTransform."
+
+[[test.drop]]
+cases = ["getGlobalTransform > with no arguments > should return a new Matrix instance even if the first arugmnet is undefined"]
+reason = "Passes undefined for the optional output matrix, which has no Rust counterpart and otherwise repeats the no-argument case."
+
+[[test.drop]]
+cases = ["getGlobalTransform > with skipUpdate = true > should copy to provided matrix"]
+reason = "Asserts that the JS output object passed in is the one returned; its value check repeats \"should return worldTransform directly\"."
+
+[[test]]
+path = "src/scene/container/__tests__/getLocalBounds.test.ts"
+owner = "W2a"
+milestone = "M1"
+handling = "port"
+platform = "native"
+cases = 21
+note = "Checks of the private _localBoundsCacheData.didChange flag are observed through the returned bounds after each change and by counting bounds() calls on a test View; Graphics and StencilMask are replaced by test Views and the mask Effect description."
+
+[[test]]
+path = "src/scene/container/__tests__/mask.test.ts"
+owner = "W2a"
+milestone = "M1"
+handling = "port"
+platform = "native"
+cases = 3
+note = "Only the mask property of the node is checked, not its rendering, so it belongs to the scene graph in M1 rather than to the mask line in M3; any View can act as the mask."
+
+[[test]]
+path = "src/scene/container/__tests__/renderable.test.ts"
+owner = "W2a"
+milestone = "M1"
+handling = "port"
+platform = "native"
+cases = 2
+note = "The internal childrenRenderablesToUpdate list is observed by counting View::update calls per update pass, which must be exactly one even after two view changes."
+
+[[test]]
+path = "src/scene/container/__tests__/root-visibility.test.ts"
+owner = "W2a"
+milestone = "M1"
+handling = "port"
+platform = "native"
+cases = 6
+
+[[test]]
+path = "src/scene/container/__tests__/scene.test.ts"
+owner = "W2a"
+milestone = "M1"
+handling = "port"
+platform = "native"
+cases = 5
+
+[[test]]
+path = "src/scene/container/__tests__/toGlobal.test.ts"
+owner = "W2a"
+milestone = "M1"
+handling = "port"
+platform = "native"
+cases = 12
+note = "The nested-transform and skew cases only assert that the result is defined, so the port must assert the actual coordinates."
+
+[[test]]
+path = "src/scene/container/__tests__/toLocal.test.ts"
+owner = "W2a"
+milestone = "M1"
+handling = "port"
+platform = "native"
+cases = 4
+
+[[test]]
+path = "src/scene/container/__tests__/transform-alpha.test.ts"
+owner = "W2a"
+milestone = "M1"
+handling = "port"
+platform = "native"
+cases = 1
+
+[[test]]
+path = "src/scene/container/__tests__/transform-blend.test.ts"
+owner = "W2a"
+milestone = "M1"
+handling = "port"
+platform = "native"
+cases = 4
+note = "structureDidChange is observed as whether the next render rebuilds the instructions."
+
+[[test]]
+path = "src/scene/container/__tests__/transform-tint.test.ts"
+owner = "W2a"
+milestone = "M1"
+handling = "port"
+platform = "native"
+cases = 10
+note = "The _onUpdate call counts are observed as: setting an equal alpha or tint does not mark the node dirty again."
+
+[[test]]
+path = "src/scene/container/__tests__/transform-visibility.test.ts"
+owner = "W2a"
+milestone = "M1"
+handling = "port"
+platform = "native"
+cases = 7
+note = "structureDidChange is observed as whether the next render rebuilds the instructions; the culled bit is only a flag here, culling itself is M6a."
+
+[[test]]
+path = "src/scene/container/__tests__/transform.test.ts"
+owner = "W2a"
+milestone = "M1"
+handling = "port"
+platform = "native"
+cases = 8
+note = "The fake render pipe is replaced by counting View::update calls on an invisible node, and the matrix identity checks by comparing values."
+
+[[test]]
+path = "src/scene/container/utils/__tests__/assignWithIgnore.test.ts"
+owner = "W2a"
+milestone = "M1"
+handling = "n/a"
+cases = 3
+reason = "Tests a helper that copies arbitrary JS object properties while skipping ignored and undefined keys, which typed Rust option structs do not need."
+
+[[test]]
+path = "src/scene/container/utils/__tests__/checkChildrenDidChange.test.ts"
+owner = "W2a"
+milestone = "M1"
+handling = "n/a"
+cases = 1
+reason = "Asserts the packed uid and change-tick numbers stored in an internal cache array; the effect, local bounds being recomputed after a child changes, is kept in getLocalBounds.test.ts."
+
+[[test]]
+path = "src/scene/container/utils/__tests__/definedProps.test.ts"
+owner = "W2a"
+milestone = "M1"
+handling = "n/a"
+cases = 1
+reason = "Tests a helper that strips undefined properties from a JS object, which has no Rust counterpart."
+
+[[test]]
+path = "src/scene/container/utils/__tests__/multiplyColors.test.ts"
+owner = "W2a"
+milestone = "M1"
+handling = "port"
+platform = "native"
+cases = 2
+note = "This is the packed-integer product used to propagate tint through the scene graph; keep its truncating result (0x11304a), which a rounding float multiply would not give."
+
+[[test]]
+path = "src/scene/graphics-smooth/__tests__/SmoothGraphics.test.ts"
+owner = "W3a"
+milestone = "M2"
+handling = "partial"
+platform = "both"
+cases = 11
+note = "Pixel cases run offscreen and in the browser because upstream asserts them on both WebGL and WebGPU and the antialiasing is computed in the shader from its own vertex format; the instanceof/renderPipeId case becomes \"a smooth graphics node offers the Graphics drawing API, keeps default and custom labels, and is routed to the smooth pipeline\", and clone cases compare shared versus separate context handles."
+
+[[test.drop]]
+cases = ["SmoothGraphics > should draw like a Graphics on the canvas renderer"]
+reason = "Checks the fallback pipe of the Canvas 2D renderer, a backend PLAN 1 excludes."
+
+[[test]]
+path = "src/scene/graphics/__tests__/Graphics.Bounds.test.ts"
+owner = "W2c"
+milestone = "M2"
+handling = "partial"
+platform = "native"
+cases = 20
+note = "Pure CPU bounds and hit testing on GraphicsContext; the empty and cleared cases read the bounds of a Graphics node."
+
+[[test.drop]]
+cases = [
+    "Graphics Bounds > containsPoint > should return true when point inside just lines",
+    "Graphics Bounds > containsPoint > should handle extra shapes in holes",
+]
+reason = "skipped upstream"
+
+[[test]]
+path = "src/scene/graphics/__tests__/Graphics.Canvas.test.ts"
+owner = "W3a"
+milestone = "M2"
+handling = "port"
+platform = "native"
+cases = 2
+note = "Upstream uses the excluded Canvas 2D renderer, but the asserted pixels (translucent linear/radial gradient and sub-frame texture fill keep their unpremultiplied colour) must hold for any renderer, so render the same shapes offscreen through wgpu; the it.each gradient case at line 11 is missing from tests.json and is ported as well."
+
+[[test]]
+path = "src/scene/graphics/__tests__/Graphics.Destroy.test.ts"
+owner = "W3a"
+milestone = "M2"
+handling = "port"
+platform = "native"
+cases = 11
+note = "Context ownership is observed by whether the context handle is still valid and whether remaining Graphics nodes are still marked dirty (instead of listener counts and nulled fields), and GPU cleanup by the live texture and buffer counts in RenderStats; one line owns the file because destroying needs scene, context and resource registry together."
+
+[[test]]
+path = "src/scene/graphics/__tests__/Graphics.Drawing.test.ts"
+owner = "W2c"
+milestone = "M2"
+handling = "partial"
+platform = "native"
+cases = 24
+note = "Instruction cases compare the recorded path commands and their numbers through the Rust GraphicsContext instruction list; colour-string styles go through the W0 ColorSource."
+
+[[test.drop]]
+cases = [
+    "Graphics Drawing > lineTo > should return correct bounds - south",
+    "Graphics Drawing > lineTo > should return correct bounds - east",
+    "Graphics Drawing > lineTo > should return correct bounds - west",
+    "Graphics Drawing > lineTo > should return correct bounds when square",
+    "Graphics Drawing > lineTo > should not have miter join on 180 degree corner",
+    "Graphics Drawing > lineTo > should not have bevel join on 180 degree corner",
+    "Graphics Drawing > lineTo > should have round join on 180 degree corner",
+]
+reason = "skipped upstream"
+
+[[test]]
+path = "src/scene/graphics/__tests__/Graphics.test.ts"
+owner = "W2c"
+milestone = "M2"
+handling = "port"
+platform = "native"
+cases = 13
+note = "The clear case is observed through an empty instruction list, empty bounds and the next shape being untransformed; the itLocalOnly case at line 234 (non-batched graphics still render on a second WebGPU renderer after the first is destroyed) is missing from tests.json and goes to W3a with the other renderer cases."
+
+[[test.deferred]]
+cases = [
+    "Graphics > chaining > should destroy correctly if there are no batches",
+    "Graphics > chaining > should destroy the graphics after the renderer has been destroyed",
+    "Graphics > chaining > should  calculate the buffer sizes for large graphics correctly",
+    "Graphics > chaining > should render non-batched graphics with a WebGPU renderer after another one was destroyed",
+]
+owner = "W3a"
+milestone = "M2"
+reason = "These need a renderer; the buffer-size case is rephrased to 18 indices and 12 vertices uploaded for three non-batched rects, without the upstream floats-per-vertex layout."
+
+[[test]]
+path = "src/scene/graphics/shared/__tests__/Graphics.AdaptiveBezierSmoothing.test.ts"
+owner = "W2c"
+milestone = "M2"
+handling = "port"
+platform = "native"
+cases = 3
+note = "Segment counts are read from the flattened polygon of the path instead of the private _activePath."
+
+[[test.deferred]]
+cases = ["Graphics Adaptive Bezier Smoothing > should update default value from app options"]
+owner = "W3d"
+milestone = "M5"
+reason = "Needs Application options; observe that an application configured with bezier smoothness 0.75 flattens a default curve into more points than one with 0.5, instead of reading a mutable global."
+
+[[test]]
+path = "src/scene/graphics/shared/__tests__/GraphicsContextSystem.test.ts"
+owner = "W3a"
+milestone = "M2"
+handling = "port"
+platform = "native"
+cases = 4
+note = "Batch and vertex counts are observed as emitted elements and vertices, batchability as draw calls or element kind per batch mode, and the pooled-batch case as rendering without error after a texture used by an earlier, larger non-batched graphics was destroyed."
+
+[[test]]
+path = "src/scene/graphics/shared/__tests__/GraphicsPath.transform.test.ts"
+owner = "W2c"
+milestone = "M2"
+handling = "partial"
+platform = "native"
+cases = 5
+note = "The regularPoly and chamferRect cases are observed through the translated bounds of the built shape instead of a Matrix instance in data[5]."
+
+[[test.drop]]
+cases = ["GraphicsPath.transform > should not warn for closePath action"]
+reason = "Spies on console.warn from the default branch of a string switch, which an exhaustive Rust enum match cannot reach; transforming a path with closePath is covered by the next case."
+
+[[test]]
+path = "src/scene/graphics/shared/__tests__/SVGExporter.test.ts"
+owner = "W4a"
+milestone = "M6a"
+handling = "port"
+platform = "native"
+cases = 19
+note = "All inputs are solid or gradient fills and strokes, so they stay inside the PLAN 4.1 limits for SVG export; keep the attribute-order and gradient-id normalisation."
+
+[[test]]
+path = "src/scene/graphics/shared/__tests__/SVGParser.test.ts"
+owner = "W2c"
+milestone = "M2"
+handling = "port"
+platform = "native"
+cases = 13
+note = "The checkForHoles flag is observed by whether the inner subpath is a hole (contains_point or fill area), and DOM parsing is replaced by a Rust XML parser."
+
+[[test]]
+path = "src/scene/graphics/shared/__tests__/bounds.test.ts"
+owner = "W2c"
+milestone = "M2"
+handling = "port"
+platform = "native"
+cases = 1
+
+[[test]]
+path = "src/scene/graphics/shared/__tests__/fillOperations.test.ts"
+owner = "W2c"
+milestone = "M2"
+handling = "partial"
+platform = "native"
+cases = 11
+note = "The nested-versus-multiple-holes heuristic decides how evenodd SVG paths are filled and is kept; the getFillInstructionData errors become an Err or None from the instruction accessor."
+
+[[test.drop]]
+cases = ["fillOperations > getFillInstructionData > should use default index 0 when no index provided"]
+reason = "Checks a JavaScript default parameter value; Rust has no optional arguments and reading index 0 explicitly is covered by the preceding case."
+
+[[test]]
+path = "src/scene/graphics/shared/__tests__/parseSVGDefinitions.test.ts"
+owner = "W2c"
+milestone = "M2"
+handling = "port"
+platform = "native"
+cases = 6
+note = "Definitions are parsed from an SVG string with a Rust XML parser instead of a DOM element, and stop colours compare as Color values instead of hex strings."
+
+[[test]]
+path = "src/scene/graphics/shared/__tests__/pathOperations.test.ts"
+owner = "W2c"
+milestone = "M2"
+handling = "port"
+platform = "native"
+cases = 12
+
+[[test]]
+path = "src/scene/graphics/shared/utils/__tests__/convertStrokeInputToStrokeStyle.test.ts"
+owner = "W2c"
+milestone = "M2"
+handling = "partial"
+platform = "native"
+cases = 12
+note = "The build-once case is observed by the gradient keeping the same texture id after a second conversion."
+
+[[test.drop]]
+cases = [
+    "convertStrokeInputToStrokeStyle > should return null when value is undefined",
+    "convertStrokeInputToStrokeStyle > should return null when value is null",
+]
+reason = "Passes undefined or null as the stroke input, which the Rust StrokeInput type cannot represent."
+
+[[test]]
+path = "src/scene/graphics/shared/utils/__tests__/toFillStyle.test.ts"
+owner = "W2c"
+milestone = "M2"
+handling = "partial"
+platform = "native"
+cases = 8
+
+[[test.drop]]
+cases = ["toFillStyle > should handle null/undefined values"]
+reason = "Passes null and undefined as the fill input, which the Rust FillInput type cannot represent."
+
+[[test]]
+path = "src/scene/layers/__tests__/RenderLayer.test.ts"
+owner = "W2a"
+milestone = "M1"
+handling = "port"
+platform = "native"
+cases = 12
+note = "The typeof check on the default sortFunction is replaced by checking that the default order is by zIndex."
+
+[[test]]
+path = "src/scene/mesh/__tests__/Mesh.test.ts"
+owner = "W4b"
+milestone = "M6b"
+handling = "port"
+platform = "native"
+cases = 6
+note = "Emptied _gpuData is observed as RenderStats live buffers returning to the previous count, and the normal-npm state through the blended pixels of a non-premultiplied texture; tests.json lacks the itLocalOnly case \"should render a non-batched mesh with a WebGPU renderer after another one was destroyed\", which should be ported too."
+
+[[test]]
+path = "src/scene/particle-container/shared/__tests__/Particle.test.ts"
+owner = "W4a"
+milestone = "M6a"
+handling = "partial"
+platform = "native"
+cases = 7
+note = "The packed color is compared as u32, so upstream's -1 becomes 0xffffffff."
+
+[[test.drop]]
+cases = ["Particle > constructor > should fall back to defaults for options passed as undefined"]
+reason = "Passes undefined for individual options, which a Rust options struct with defaults cannot express; the default values are covered by the first case."
+
+[[test.drop]]
+cases = ["Particle > constructor > should respect Particle.defaultOptions overrides"]
+reason = "Mutates the static Particle.defaultOptions object at runtime, a global mutable class field without Rust counterpart."
+
+[[test]]
+path = "src/scene/particle-container/shared/__tests__/ParticleContainer.test.ts"
+owner = "W4a"
+milestone = "M6a"
+handling = "port"
+platform = "native"
+cases = 10
+note = "_childrenDirty is observed as whether RenderStats counts an upload of the static particle buffer on the next render, and the emptied _gpuData as live buffers returning to the previous count; the duplicate-removal case needs particles addressed by handle."
+
+[[test]]
+path = "src/scene/particle-container/shared/__tests__/ParticleContainerWorldColor.test.ts"
+owner = "W4a"
+milestone = "M6a"
+handling = "port"
+platform = "native"
+cases = 3
+note = "Read the rendered pixel of a white particle instead of the uColor uniform."
+
+[[test]]
+path = "src/scene/particle-container/shared/__tests__/generateParticleUpdateFunction.test.ts"
+owner = "W4a"
+milestone = "M6a"
+handling = "partial"
+platform = "native"
+cases = 3
+note = "The kept case is asserted on the quad vertices rpixi writes for a particle."
+
+[[test.drop]]
+cases = ["generateParticleUpdateFunction > should not create globals when uploading (%s properties)"]
+reason = "Asserts that functions generated from strings do not leak variables onto globalThis."
+
+[[test.drop]]
+cases = ["generateParticleUpdateFunction > should run custom property code that assigns an undeclared name"]
+reason = "Asserts that custom property code, given as a JS source string, may assign an undeclared name in sloppy mode."
+
+[[test]]
+path = "src/scene/sprite-animated/__tests__/AnimatedSprite.test.ts"
+owner = "W4d"
+milestone = "M5"
+handling = "port"
+platform = "native"
+cases = 28
+note = "Cases that wait for the shared ticker in real time are driven by fixed time steps from an injected clock, and private _autoUpdate and _playing are read through public getters."
+
+[[test]]
+path = "src/scene/sprite-nine-slice/__tests__/CanvasNineSliceSpritePipe.test.ts"
+owner = "W4a"
+milestone = "M6a"
+handling = "port"
+platform = "native"
+cases = 3
+note = "Upstream runs these on the excluded Canvas 2D renderer, but they assert only output pixels that a GPU nine-slice must also give, so render them offscreen through wgpu; a negative size draws mirrored outside the view, so only the sampled pixels must be clear."
+
+[[test]]
+path = "src/scene/sprite-nine-slice/__tests__/NineSliceSprite.test.ts"
+owner = "W4a"
+milestone = "M6a"
+handling = "port"
+platform = "native"
+cases = 16
+note = "The onViewUpdate spy of the anchor case is replaced by checking that the bounds move after the anchor changes."
+
+[[test]]
+path = "src/scene/sprite-tiling/__tests__/TilingSprite.test.ts"
+owner = "W4a"
+milestone = "M6a"
+handling = "port"
+platform = "native"
+cases = 16
+note = "The two Canvas rendering cases assert only output pixels, so they run offscreen through wgpu with a small rounding tolerance for translucent colours; the _gpuData case is observed through RenderStats live resources, and the anchor spy through the bounds."
+
+[[test]]
+path = "src/scene/sprite/__tests__/Sprite.test.ts"
+owner = "W2a"
+milestone = "M1"
+handling = "port"
+platform = "native"
+cases = 26
+note = "Sprite node logic is pure CPU work; the cases that need a renderer or another node type are deferred."
+
+[[test.deferred]]
+cases = [
+    "Sprite > destroy > should not throw when destroyed (nineslice)",
+    "Sprite > destroy > should not throw when destroying it context (nineslice)",
+]
+owner = "W4a"
+milestone = "M6a"
+reason = "Destroys a NineSliceSprite."
+
+[[test.deferred]]
+cases = ["Sprite > destroy > should clean up correctly on the pipe and system when destroyed"]
+owner = "W2b"
+milestone = "M1"
+reason = "Checks that a destroyed sprite leaves nothing behind in the renderer; observe zero elements and unchanged live resource counts in RenderStats."
+
+[[test.deferred]]
+cases = ["Sprite > texture > should be updated in the batch"]
+owner = "W2b"
+milestone = "M1"
+reason = "Swaps the source of a dynamic texture and expects the batch to be rebuilt; observe the new source in the pixels of the next render."
+
+[[test.deferred]]
+cases = ["Sprite > Canvas rendering > should preserve translucent colors of a rotated frame"]
+owner = "W2b"
+milestone = "M1"
+reason = "Upstream uses the excluded Canvas 2D renderer, but the pixels of a rotated translucent frame are also valid for wgpu; use nearest sampling so neighbouring texels do not bleed in."
+
+[[test]]
+path = "src/scene/text-bitmap/__tests__/BitmapFont.test.ts"
+owner = "W3.5b"
+milestone = "M4"
+handling = "port"
+platform = "native"
+cases = 11
+note = "Cache keys are replaced by lookups in the font registry, Arial by fixed font files (one with emoji glyphs), and thrown errors by Err results; W3.5b rather than W3c because most cases rasterise glyphs into font textures."
+
+[[test]]
+path = "src/scene/text-bitmap/__tests__/BitmapFontLoader.test.ts"
+owner = "W3.5b"
+milestone = "M4"
+handling = "partial"
+platform = "both"
+cases = 13
+note = "Loads .fnt/.xml/.txt files and their page images through the asset loader (file on desktop, fetch on Web), and M4 needs this for the upstream-comparable prebuilt-font scenes, so it is not left to the M5 asset tests; unloading is observed by the page textures being released."
+
+[[test.drop]]
+cases = [
+    "BitmapFontLoader > should properly register SCALED bitmap font",
+    "BitmapFontLoader > should set the texture to NPM on SDF fonts",
+]
+reason = "skipped upstream"
+
+[[test]]
+path = "src/scene/text-bitmap/__tests__/BitmapFontManager.test.ts"
+owner = "W3.5b"
+milestone = "M4"
+handling = "port"
+platform = "native"
+cases = 6
+note = "Cache lookups become font registry lookups; the TextStyle update-event case is observed by the style revision (and so the layout of a text using it) staying unchanged after a font lookup."
+
+[[test]]
+path = "src/scene/text-bitmap/__tests__/BitmapText.test.ts"
+owner = "W3.5b"
+milestone = "M4"
+handling = "partial"
+platform = "native"
+cases = 15
+note = "Fixed font files replace Arial and Courier; onViewUpdate spies become changed bounds or re-emitted glyphs after a text or style change, and the shader-reuse case checks that live GPU resources stay constant while the text changes and drop after destroy."
+
+[[test.drop]]
+cases = ["BitmapText > should not crash if text is undefined"]
+reason = "Passes undefined as the text, which a Rust string parameter cannot represent."
+
+[[test.deferred]]
+cases = [
+    "BitmapText > should not crash when text contains characters missing from the font",
+    "BitmapText > should keep chars and charPositions in sync when a glyph-less word-break char is present",
+    "BitmapText > should render trailing glyph after a glyph-less word-break char to the right of the previous glyph",
+]
+owner = "W3c"
+milestone = "M4"
+reason = "Pure bitmap text layout on hand-built font data without a renderer, which is part of the text layout line."
+
+[[test]]
+path = "src/scene/text-bitmap/asset/__tests__/bitmapFontTextParser.test.ts"
+owner = "W3c"
+milestone = "M4"
+handling = "partial"
+platform = "native"
+cases = 5
+
+[[test.drop]]
+cases = ["bitmapFontTextParser > should parse when Array.prototype has an enumerable property"]
+reason = "Patches Array.prototype to test for-in iteration, which has no Rust counterpart."
+
+[[test]]
+path = "src/scene/text-bitmap/asset/__tests__/bitmapFontXMLStringParser.test.ts"
+owner = "W3c"
+milestone = "M4"
+handling = "port"
+platform = "native"
+cases = 3
+
+[[test]]
+path = "src/scene/text-html/__tests__/HTMLText.test.ts"
+owner = "W4.5"
+milestone = "M9"
+handling = "partial"
+platform = "both"
+cases = 20
+note = "Width limits are recomputed with the fixed test font, texture scale mode and mipmaps are observed through sampled pixels instead of the pooled texture object, and the destroy and resize cases through the live texture count in RenderStats returning to its earlier value."
+
+[[test.drop]]
+cases = ["HTMLText > texture generation > should not error when destroyed while its texture is generating"]
+reason = "Destroys the text while its SVG image is still loading asynchronously; the rpixi layout engine rasterises synchronously, so there is no in-flight state."
+
+[[test]]
+path = "src/scene/text-html/__tests__/HTMLTextStyle.test.ts"
+owner = "W4.5"
+milestone = "M9"
+handling = "partial"
+platform = "native"
+cases = 13
+
+[[test.drop]]
+cases = ["HTMLTextStyle > should create an instance"]
+reason = "Only asserts that the constructor returns a truthy object, which the Rust type system guarantees."
+
+[[test.drop]]
+cases = [
+    "HTMLTextStyle > addOverride > should add override",
+    "HTMLTextStyle > addOverride > should add override once",
+    "HTMLTextStyle > addOverride > should remove override",
+    "HTMLTextStyle > addOverride > should remove override once",
+    "HTMLTextStyle > clone > should clone css overrides",
+]
+reason = "Manages cssOverrides, a list of raw CSS strings; the rpixi layout engine takes no CSS (PLAN 1 limits HTMLText to a fixed tag and attribute set)."
+
+[[test.drop]]
+cases = [
+    "HTMLTextStyle > toCSS > should convert to CSS",
+    "HTMLTextStyle > toCSS > should insert overrides",
+    "HTMLTextStyle > toCSS > should respect scale",
+]
+reason = "Snapshots the generated CSS text of cssStyle, which rpixi never produces."
+
+[[test]]
+path = "src/scene/text-html/__tests__/extractFontFamilies.test.ts"
+owner = "W4.5"
+milestone = "M9"
+handling = "partial"
+platform = "native"
+cases = 5
+note = "Upstream collects this list for embedding fonts in the SVG; the kept cases are rephrased to assert which font families the parsed runs carry, with the custom tag replaced by a supported tag that has a tag style."
+
+[[test.drop]]
+cases = ["extractFontFamilies > should not return duplicate fonts"]
+reason = "Checks that the font embedding list has no duplicates, and rpixi builds no such list because fonts are loaded as assets."
+
+[[test]]
+path = "src/scene/text-html/__tests__/getFontCss.test.ts"
+owner = "W4.5"
+milestone = "M9"
+handling = "n/a"
+cases = 1
+reason = "Asserts that a loaded font is turned into an @font-face CSS rule with a data URL for the SVG; rpixi loads fonts directly into its font database."
+
+[[test]]
+path = "src/scene/text-html/__tests__/loadFontCss.test.ts"
+owner = "W4.5"
+milestone = "M9"
+handling = "n/a"
+cases = 2
+reason = "Asserts the text of the @font-face CSS rule built from a fetched font file, which exists only to embed fonts in the SVG."
+
+[[test]]
+path = "src/scene/text-html/__tests__/loadSVGImage.test.ts"
+owner = "W4.5"
+milestone = "M9"
+handling = "n/a"
+cases = 5
+reason = "Times the wait before an SVG image is loaded and reads the safariFontDelay option, a workaround for Safari drawing SVG text before its font is ready; rpixi creates no SVG image."
+
+[[test]]
+path = "src/scene/text-html/__tests__/measureHtmlText.test.ts"
+owner = "W4.5"
+milestone = "M9"
+handling = "port"
+platform = "native"
+cases = 2
+note = "Measured by the rpixi rich text layout with the fixed test font instead of a DOM element."
+
+[[test]]
+path = "src/scene/text-html/__tests__/sanitiseText.test.ts"
+owner = "W4.5"
+milestone = "M9"
+handling = "partial"
+platform = "native"
+cases = 21
+note = "The private methods return an XHTML string; the kept cases are rephrased to assert the visible text, line breaks and run styles the rpixi parser yields for the same input, with div, hr and img replaced by tags PLAN 1 supports."
+
+[[test.drop]]
+cases = ["HTMLText > text sanitization > _sanitiseText > should replace <hr> tags with self-closing <hr/> tags"]
+reason = "Rewrites hr to a self-closing tag, and hr is outside the tag set PLAN 1 supports."
+
+[[test.drop]]
+cases = [
+    "HTMLText > text sanitization > integration with text setter > should handle number input",
+    "HTMLText > text sanitization > integration with text setter > should handle object with toString method",
+]
+reason = "Assigns a number and an object with toString to the text property, which the Rust string type rules out."
+
+[[test]]
+path = "src/scene/text-html/__tests__/textStyleToCSS.test.ts"
+owner = "W4.5"
+milestone = "M9"
+handling = "n/a"
+cases = 2
+reason = "Compares the complete CSS text generated from a style, which rpixi never produces."
+
+[[test]]
+path = "src/scene/text-split/__tests__/SegmentedText.test.ts"
+owner = "W3.5b"
+milestone = "M4"
+handling = "port"
+platform = "native"
+cases = 18
+note = "The destroy cases are observed by the char, word and line nodes being removed from the scene and by a style kept by the caller staying usable, instead of emptied arrays and a null style."
+
+[[test]]
+path = "src/scene/text/__tests__/Text.test.ts"
+owner = "W3.5b"
+milestone = "M4"
+handling = "partial"
+platform = "both"
+cases = 45
+note = "Destroy cases are observed through the live resource counts in RenderStats and the texture of the child, listener counts through a changed shared style no longer affecting a removed or restyled text, scale mode and mipmaps through sampled pixels, and the null fill assertion of the textStyle destroy case is left out."
+
+[[test.drop]]
+cases = [
+    "Text > destroy > should call through to Sprite.destroy",
+    "Text > destroy > should set context to null",
+]
+reason = "Asserts that anchor and style are null after destroy, which only describes JavaScript fields."
+
+[[test.drop]]
+cases = [
+    "Text > text > should convert numbers into strings",
+    "Text > text > should not change 0 to ''",
+    "Text > text > should prevent setting null via text options",
+    "Text > text > should prevent setting null",
+]
+reason = "Passes a number or null as text, which the Rust string type rules out."
+
+[[test.drop]]
+cases = ["Text > textureStyle > should warn once when the texture style carries more than scaleMode"]
+reason = "Counts console warnings for texture style fields that are ignored; the Rust option only accepts a scale mode, so there is nothing to warn about."
+
+[[test.deferred]]
+cases = [
+    "Text > context loss > should render the text again after the WebGL context is lost and restored",
+    "Text > context loss > should render the text again after the WebGPU device is lost",
+]
+owner = "W4d"
+milestone = "M5"
+reason = "Needs the device and context loss recovery that PLAN 4.1 schedules in M5."
+
+[[test]]
+path = "src/scene/text/__tests__/TextMetrics.test.ts"
+owner = "W3c"
+milestone = "M4"
+handling = "partial"
+platform = "native"
+cases = 54
+note = "Unlike the port suggested by PLAN 4.1 some cases only pass wrong types; widths and line starts are recomputed with the fixed test font, and the overridable split and break functions become closures passed to the layout."
+
+[[test.drop]]
+cases = [
+    "CanvasTextMetrics > trimRight > non-string input",
+    "CanvasTextMetrics > isNewline > non string",
+    "CanvasTextMetrics > isBreakingSpace > non string",
+    "CanvasTextMetrics > tokenize > non string",
+    "CanvasTextMetrics > collapseSpaces > non string",
+    "CanvasTextMetrics > collapseNewlines > non string",
+]
+reason = "Passes an object where a string is expected, which the Rust type system rules out."
+
+[[test.drop]]
+cases = [
+    "CanvasTextMetrics > collapseSpaces > non matching string",
+    "CanvasTextMetrics > collapseNewlines > non matching string",
+]
+reason = "Passes an unknown whiteSpace string, which a Rust enum rules out."
+
+[[test.drop]]
+cases = ["CanvasTextMetrics > isBreakingSpace > overridable breaking spaces"]
+reason = "Reassigns the static isBreakingSpace function and calls the replacement directly; upstream line wrapping does not use the override, so nothing observable changes."
+
+[[test.drop]]
+cases = [
+    "CanvasTextMetrics > measurement cache > returns the exact same cached object on repeated measureText calls",
+    "CanvasTextMetrics > measurement cache > evicts least recently used entry when capacity is exceeded",
+]
+reason = "Checks object identity and key strings of the private measurement cache."
+
+[[test]]
+path = "src/scene/text/__tests__/TextStyle.test.ts"
+owner = "W3c"
+milestone = "M4"
+handling = "partial"
+platform = "native"
+cases = 43
+note = "Cases that read cssStyle are rephrased to assert the parsed font family list and the pixel size used by the layout, the protected _toObject is observed through clone, and strokeThickness becomes the width of the stroke style."
+
+[[test.drop]]
+cases = [
+    "TextStyle > should convert dropShadow properties",
+    "TextStyle > should convert strokeThickness property for colors",
+    "TextStyle > should convert fillGradientStops array to FillGradient",
+]
+reason = "Converts the PixiJS v7 options dropShadowAlpha, strokeThickness and fillGradientStops, a JavaScript compatibility layer PLAN 1 excludes."
+
+[[test.deferred]]
+cases = [
+    "TextStyle > stroke proxy and clone > should preserve stroke width when setting style on Text",
+    "TextStyle > stroke proxy and clone > should preserve stroke width when assigning style to existing Text",
+    "TextStyle > stroke proxy and clone > should update stroke on SplitText chars when style.stroke changes",
+    "TextStyle > fill proxy and clone > should preserve fill when setting style on Text",
+    "TextStyle > fill proxy and clone > should preserve fill when assigning style to existing Text",
+    "TextStyle > fill proxy and clone > should update fill on SplitText chars when style.fill changes",
+]
+owner = "W3.5b"
+milestone = "M4"
+reason = "Needs the Text and SplitText nodes, which come with text rendering."
+
+[[test]]
+path = "src/scene/text/canvas/__tests__/CanvasTextGenerator.test.ts"
+owner = "W3.5b"
+milestone = "M4"
+handling = "port"
+platform = "native"
+cases = 1
+note = "The defect comes from the Canvas 2D shadow technique, but the outcome is checked on extracted pixels: stroked text with a drop shadow shows the shadow colour and no black, plain and tagged, at resolutions 0.25 and 2."
+
+[[test]]
+path = "src/scene/text/canvas/__tests__/CanvasTextMetrics.tagged.test.ts"
+owner = "W3c"
+milestone = "M4"
+handling = "partial"
+platform = "native"
+cases = 45
+note = "Widths are recomputed with fixed test fonts, and the two cases about different cache keys are rephrased to assert that a changed tag style or text gives a fresh result."
+
+[[test.drop]]
+cases = ["CanvasTextMetrics tagged text > caching with tagStyles > should cache tagged text measurements"]
+reason = "Checks that two measurements return the same cached object, with no observable effect."
+
+[[test]]
+path = "src/scene/text/canvas/__tests__/CanvasTextMetrics.test.ts"
+owner = "W3c"
+milestone = "M4"
+handling = "partial"
+platform = "native"
+cases = 90
+note = "Widths are recomputed with fixed test fonts, and the cases comparing cached objects for different texts or fonts are rephrased to assert that each result belongs to its own text or font."
+
+[[test.drop]]
+cases = [
+    "CanvasTextMetrics > constructor > should create instance with all provided values",
+    "CanvasTextMetrics > constructor > should handle tagged data when provided",
+    "CanvasTextMetrics > constructor > should not set tagged properties when taggedData is not provided",
+]
+reason = "Asserts that the constructor copies its arguments into fields, which a Rust struct literal guarantees."
+
+[[test.drop]]
+cases = [
+    "CanvasTextMetrics > experimentalLetterSpacingSupported > should return a boolean on first call",
+    "CanvasTextMetrics > experimentalLetterSpacingSupported > should return cached value on subsequent calls",
+]
+reason = "Detects whether the browser canvas context supports native letter spacing."
+
+[[test.drop]]
+cases = [
+    "CanvasTextMetrics > measureText > should cache measurement results",
+    "CanvasTextMetrics > measureFont > should cache font metrics",
+]
+reason = "Checks that a repeated measurement returns the same cached object."
+
+[[test.drop]]
+cases = [
+    "CanvasTextMetrics > clearMetrics > should clear all cached font metrics",
+    "CanvasTextMetrics > clearMetrics > should clear specific font when font name provided",
+]
+reason = "Checks that clearing the font metrics cache produces a new object; rpixi reads the metrics from the font file."
+
+[[test.drop]]
+cases = ["CanvasTextMetrics > isBreakingSpace > should return false for non-string input"]
+reason = "Passes null, undefined and a number as a character, which the Rust type system rules out."
+
+[[test.drop]]
+cases = [
+    "CanvasTextMetrics > _canvas > should return a canvas element",
+    "CanvasTextMetrics > _canvas > should return the same canvas on multiple accesses",
+    "CanvasTextMetrics > _canvas > choosing the measuring canvas > should use an OffscreenCanvas when it can measure text",
+    "CanvasTextMetrics > _canvas > choosing the measuring canvas > should still measure text when OffscreenCanvas measureText %s",
+    "CanvasTextMetrics > _context > should return a 2d rendering context",
+    "CanvasTextMetrics > _context > should return the same context on multiple accesses",
+]
+reason = "Checks the choice and reuse of the canvas and 2D context used for measuring, which rpixi does not have."
+
+[[test.drop]]
+cases = [
+    "CanvasTextMetrics > static properties > should have METRICS_STRING defined",
+    "CanvasTextMetrics > static properties > should have BASELINE_SYMBOL defined",
+    "CanvasTextMetrics > static properties > should have BASELINE_MULTIPLIER defined",
+    "CanvasTextMetrics > static properties > should have HEIGHT_MULTIPLIER defined",
+    "CanvasTextMetrics > static properties > should have experimentalLetterSpacing property",
+]
+reason = "Checks only the JavaScript type of constants and a flag used for measuring fonts with a canvas."
+
+[[test]]
+path = "src/scene/text/canvas/__tests__/fontStringFromTextStyle.test.ts"
+owner = "W3c"
+milestone = "M4"
+handling = "partial"
+platform = "native"
+cases = 3
+note = "The CSS font string is not needed; the kept cases are rephrased to assert the ordered family list parsed from an array and from a comma separated string, with sans-serif recognised as a generic family."
+
+[[test.drop]]
+cases = ["fontStringFromTextStyle > should not change the fontFamily array the style was given"]
+reason = "Checks that the caller array is not mutated, which Rust ownership guarantees."
+
+[[test]]
+path = "src/scene/text/canvas/__tests__/parseTaggedText.test.ts"
+owner = "W3c"
+milestone = "M4"
+handling = "port"
+platform = "native"
+cases = 21
+
+[[test]]
+path = "src/scene/text/utils/__tests__/getPo2TextureFromSource.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "port"
+platform = "native"
+cases = 7
+note = "The function only sets a frame on a texture from TexturePool, so the cases move to the pool in rpixi-render, with the canvas replaced by a pixel size; rpixi text draws from a glyph atlas."
+
+[[test]]
+path = "src/spritesheet/__tests__/Spritesheet.test.ts"
+owner = "W4d"
+milestone = "M5"
+handling = "partial"
+platform = "native"
+cases = 16
+note = "Frame, trim, anchor, animation and scale parsing is pure CPU logic; loading by file or fetch is covered by spritesheetAsset.test.ts. If rpixi has a single parse function, each parse and parseSync pair maps to one Rust test. Null fields after destroy become released textures."
+
+[[test.drop]]
+cases = ["Spritesheet > should exist on PIXI"]
+reason = "Only checks that the class is exported and that BATCH_SIZE is a number."
+
+[[test]]
+path = "src/spritesheet/__tests__/spritesheetAsset.test.ts"
+owner = "W4d"
+milestone = "M5"
+handling = "port"
+platform = "both"
+cases = 12
+note = "Cache keys built from cachePrefix and the frame name are the public lookup names, so they stay. The non-JSON case returns an error instead of null. The SVG case needs SVG images rasterized to a texture by the W2d loader. After unload, check that the textures are released."
+
+[[test]]
+path = "src/ticker/__tests__/Ticker.test.ts"
+owner = "W3d"
+milestone = "M5"
+handling = "partial"
+platform = "native"
+cases = 26
+note = "Drive every case with an injected time and count listeners with the public count instead of walking _head. Handlers are registered by id, so the counting case adds the same handler twice (count 2) and removes both ids (count 0). The two protected-ticker cases hold if user code cannot destroy the shared or system ticker."
+
+[[test.drop]]
+cases = ["Ticker > should be available"]
+reason = "Only instanceof checks on the class and its two static instances."
+
+[[test.drop]]
+cases = [
+    "Ticker > should update a listener twice and remove once",
+    "Ticker > should remove once listener in a stack",
+    "Ticker > should remove itself before, still calling new item",
+]
+reason = "skipped upstream"
+
+[[test]]
+path = "src/ticker/__tests__/TickerPlugin.test.ts"
+owner = "W3d"
+milestone = "M5"
+handling = "port"
+platform = "both"
+cases = 4
+note = "Replace the mock tickers with real ones: after assigning a new ticker only the new one renders the application, at LOW priority after other listeners; after assigning none, no ticker renders it. The autoStart case also runs the platform frame loop."
+
+[[test]]
+path = "src/unsafe-eval/shader/__tests__/generateShaderSyncPolyfill.test.ts"
+owner = "W4b"
+milestone = "M6b"
+handling = "n/a"
+cases = 2
+reason = "Tests the GL uniform sync function that replaces generated JavaScript when eval is forbidden; Rust generates no code at runtime. Binding by name across differently numbered shaders is also tested in BindGroupSystem.test.ts."
+
+[[test]]
+path = "src/unsafe-eval/ubo/__tests__/generateUboSyncPolyfill.test.ts"
+owner = "W4b"
+milestone = "M6b"
+handling = "n/a"
+cases = 2
+reason = "Tests the uniform buffer writer that replaces generated JavaScript when eval is forbidden, including enumerable Array.prototype patching; Rust generates no code at runtime."
+
+[[test]]
+path = "src/utils/__tests__/detectVideoAlphaMode.test.ts"
+owner = "W4.5"
+milestone = "M9"
+handling = "n/a"
+cases = 1
+reason = "The only case is skipped upstream because its pixel readback returns zeros."
+
+[[test]]
+path = "src/utils/__tests__/getCanvasBoundingBox.test.ts"
+owner = "W3.5b"
+milestone = "M4"
+handling = "n/a"
+cases = 2
+reason = "Scans the pixels of a Canvas 2D element for its non-transparent box, a helper upstream needs only to trim text drawn on a canvas; rpixi draws text from a glyph atlas, and trimmed text is covered by the text-trim scenes."
+
+[[test]]
+path = "src/utils/__tests__/path.test.ts"
+owner = "W2d"
+milestone = "M5"
+handling = "port"
+platform = "native"
+cases = 17
+note = "Pure string logic. The page URL is passed in as a base instead of mocking getBaseUrl; the case that must not read the page URL becomes: an absolute URL resolves even when no base is available."
+
+[[test]]
+path = "src/utils/__tests__/updateQuadBounds.test.ts"
+owner = "W2a"
+milestone = "M1"
+handling = "port"
+platform = "native"
+cases = 4
+
+[[test]]
+path = "src/utils/__tests__/utils.test.ts"
+owner = "W2a"
+milestone = "M1"
+handling = "n/a"
+cases = 14
+reason = "Ten cases only check that a JS export exists or has a type, and the four removeItems cases test an in-place array splice helper that Vec::drain replaces; the visible effect, removing a range of children, is covered by the container tests."
+
+[[test]]
+path = "src/utils/browser/__tests__/isWebKit.test.ts"
+owner = "W2b"
+milestone = "M1"
+handling = "n/a"
+cases = 4
+reason = "Parses user-agent strings to detect Safari versions, used only to turn off transient WebGPU attachments on Safari 27.1 to 27.x; rpixi leaves browser differences to wgpu and has no such check."
+
+[[test]]
+path = "src/utils/pool/__tests__/Pool.test.ts"
+owner = "W2a"
+milestone = "M1"
+handling = "n/a"
+cases = 13
+reason = "Tests the counters, private array and TypeScript inference of a generic object pool that exists to avoid JS garbage collection; rpixi keeps nodes in a slotmap arena and has no such type."
+
+[[test]]
+path = "tests/visual/visuals.test.ts"
+owner = "W1b"
+milestone = "M0"
+handling = "port"
+platform = "both"
+cases = 1
+note = "This one template case is the scene harness itself: it becomes the runner that compares every scenes.toml entry with its baseline on Metal, Chrome WebGPU and Chrome WebGL2, without the webgl1 and canvas renderers."
