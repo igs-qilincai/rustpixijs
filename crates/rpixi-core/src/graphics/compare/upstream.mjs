@@ -19,6 +19,18 @@ PIXI.DOMAdapter.set({
     createCanvas: (width, height) => ({ width, height, getContext: () => canvasContext }),
 });
 console.warn = () => {};
+// Copies in PixiJS share numbers and paths with the original, so transforming one changes the other. See "Paths inside of
+// paths" in docs/DEVIATIONS.md.
+PIXI.GraphicsPath.prototype.clone = function clone() {
+    const copy = (value) => {
+        if (value instanceof PIXI.GraphicsPath || value instanceof PIXI.Matrix) return value.clone();
+        return Array.isArray(value) ? value.map(copy) : value;
+    };
+    const path = new PIXI.GraphicsPath();
+    path.checkForHoles = this.checkForHoles;
+    path.instructions = this.instructions.map(({ action, data }) => ({ action, data: copy(data) }));
+    return path;
+};
 
 let state = Number(seed) >>> 0;
 const random = () => {
@@ -112,7 +124,7 @@ function fill(images) {
 
 function stroke(images) {
     const [words, style] = fill(images);
-    const width = chance(0.1) ? number(-20, 0) : Math.fround(random() * 30);
+    const width = chance(0.15) ? pick([0, number(-20, 0)]) : Math.fround(random() * 30);
     const alignment = chance(0.6) ? 0.5 : pick([0, 1, 0.25]);
     const cap = pick(['butt', 'round', 'square']);
     const join = pick(['miter', 'round', 'bevel']);
@@ -157,18 +169,31 @@ const shapes = {
     circle: () => [at(), at(), size()],
     ellipse: () => [at(), at(), size(), size()],
     poly: () => [flag(chance(0.6)), ...[...Array(integer(1, 8))].flatMap(() => [at(), at()])],
-    regularPoly: () => [at(), at(), size(), integer(1, 9), angle()],
+    regularPoly: () => [at(), at(), size(), integer(1, 9), angle(), ...optionalMatrix()],
     roundPoly: () => [at(), at(), size(), integer(3, 9), size() / 8, angle()],
     roundShape: () => [
         size() / 4, flag(chance(0.5)), smoothness(),
         ...[...Array(integer(3, 7))].flatMap(() => [at(), at(), chance(0.5) ? undefined : size() / 4]),
     ],
     filletRect: () => [at(), at(), size(), size(), number(-60, 60)],
-    chamferRect: () => [at(), at(), size(), size(), number(-10, 100)],
+    chamferRect: () => [at(), at(), size(), size(), number(-10, 100), ...optionalMatrix()],
     star: () => [at(), at(), integer(2, 9), size(), chance(0.3) ? 0 : size(), angle()],
 };
+const optionalMatrix = () => (chance(0.3) ? matrix() : []);
 const lines = ['moveTo', 'lineTo', 'lineTo', 'lineTo', 'quadraticCurveTo', 'bezierCurveTo', 'arc', 'arcTo', 'arcToSvg', 'closePath'];
 const names = Object.keys(shapes);
+const namesInPaths = ['moveTo', 'lineTo', 'lineTo', 'closePath', 'rect', 'circle', 'ellipse', 'poly', 'star'];
+
+const transforms = {
+    setTransform: () => matrix(),
+    transform: () => matrix(),
+    resetTransform: () => [],
+    translate: () => [at(), at()],
+    scale: () => [pick([1, 2, -1, 0.5]), pick([1, 2, -1, 0.5])],
+    rotate: () => [angle()],
+    save: () => [],
+    restore: () => [],
+};
 
 function draw(context, name, values) {
     if (name === 'poly') context.poly(values.slice(1), values[0] === 1);
@@ -179,7 +204,65 @@ function draw(context, name, values) {
         context.roundShape(points, radius, quadratic === 1, smooth);
     }
     else if (name === 'arc') context.arc(...values.slice(0, 5), values[5] === 1);
+    else if (name === 'setTransform' || name === 'transform') context[name](toMatrix(values));
+    else if ((name === 'regularPoly' || name === 'chamferRect') && values.length > 5) {
+        context[name](...values.slice(0, 5), toMatrix(values.slice(5)));
+    }
     else context[name](...values);
+}
+
+const roundMatrix = (values) => {
+    for (const key of ['a', 'b', 'c', 'd', 'tx', 'ty']) values[key] = Math.fround(values[key]);
+    return values;
+};
+/// rpixi keeps paths with single precision. Doing the same here leaves only the differences that matter.
+function roundPath(path) {
+    const round = (value) => {
+        if (typeof value === 'number') return Math.fround(value);
+        if (value instanceof PIXI.Matrix) return roundMatrix(value.clone());
+        if (value instanceof PIXI.GraphicsPath) return roundPath(value);
+        return Array.isArray(value) ? value.map(round) : value;
+    };
+    for (const instruction of path.instructions) instruction.data = instruction.data.map(round);
+    path._dirty = true;
+    return path;
+}
+function roundContext(context) {
+    roundMatrix(context._transform);
+    roundPath(context._activePath);
+}
+
+/// Writes a path with others inside of it.
+function nestedPath(depth) {
+    const holes = flag(chance(0.5));
+    write('startPath', holes);
+    const path = new PIXI.GraphicsPath(undefined, holes === 1);
+    for (let step = integer(1, 4); step > 0; step--) {
+        if (depth < 3 && chance(0.3)) {
+            const inner = nestedPath(depth + 1);
+            const values = optionalMatrix();
+            write('endPath', ...(values.length ? values : ['-']));
+            path.addPath(inner, values.length ? toMatrix(values) : undefined);
+            continue;
+        }
+        const name = pick(namesInPaths);
+        const values = shapes[name]();
+        write(name, ...values);
+        draw(path, name, values);
+    }
+    return path;
+}
+
+/// Points at the vertices and on the edges between them
+function pointsOnEdges(vertices, count) {
+    const points = [];
+    for (; count > 0 && vertices.length > 0; count--) {
+        const first = integer(0, (vertices.length / 2) - 1) * 2;
+        const second = chance(0.5) ? first : Math.min(first + 2, vertices.length - 2);
+        const point = [0, 1].map((axis) => Math.fround((vertices[first + axis] + vertices[second + axis]) / 2));
+        if (point.every(Number.isFinite)) points.push(point);
+    }
+    return points;
 }
 
 const out = createWriteStream(output);
@@ -217,10 +300,12 @@ for (let index = 0; index < Number(count); index++) {
     const useOnlyLines = chance(0.4);
     try {
         for (let step = integer(1, 6); step > 0; step--) {
-            if (chance(0.3)) {
-                const values = matrix();
-                context.setTransform(toMatrix(values));
-                write('setTransform', ...values);
+            while (chance(0.4)) {
+                const name = pick(Object.keys(transforms));
+                const values = transforms[name]();
+                write(name, ...values);
+                draw(context, name, values);
+                roundContext(context);
             }
             for (let shape = integer(1, useOnlyLines ? 8 : 3); shape > 0; shape--) {
                 if (chance(0.1)) {
@@ -229,7 +314,16 @@ for (let index = 0; index < Number(count); index++) {
                     const values = chance(0.5) ? matrix() : null;
                     write('svgPath', holes, ...(values ?? ['-']), data);
                     const path = new PIXI.GraphicsPath(data, holes === 1);
-                    if (values) path.transform(toMatrix(values));
+                    roundPath(path);
+                    if (values) roundPath(path.transform(toMatrix(values)));
+                    context.path(path);
+                    continue;
+                }
+                if (chance(0.05)) {
+                    const path = nestedPath(1);
+                    const values = optionalMatrix();
+                    write('endPath', ...(values.length ? values : ['-']));
+                    if (values.length) roundPath(path.transform(toMatrix(values)));
                     context.path(path);
                     continue;
                 }
@@ -240,10 +334,12 @@ for (let index = 0; index < Number(count); index++) {
                     const start = shapes.lineTo();
                     write('lineTo', ...start);
                     draw(context, 'lineTo', start);
+                    roundContext(context);
                 }
                 const values = shapes[name]();
                 write(name, ...values.map(optional));
                 draw(context, name, values);
+                roundContext(context);
             }
             const kind = random();
             if (kind < 0.45 || step === 1) {
@@ -277,7 +373,7 @@ for (let index = 0; index < Number(count); index++) {
         write('bounds', ...list([minX, minY, maxX, maxY]));
         const points = [...Array(24)].map(() => [
             number(minX - 5, maxX + 5) || 0, number(minY - 5, maxY + 5) || 0,
-        ]);
+        ]).concat(pointsOnEdges(graphics.geometryData.vertices, 8));
         write('points', ...points.flat());
         write('hits', ...points.map(([x, y]) => flag(context.containsPoint({ x, y }))));
         writeBatches('batches', graphics.batches, graphics.geometryData);

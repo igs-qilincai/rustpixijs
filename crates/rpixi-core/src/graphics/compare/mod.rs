@@ -1,11 +1,18 @@
 //! Compares random graphics with PixiJS.
 //!
+//! These differences are expected, and the names of their kinds end with the reason:
+//!
+//! - (elliptical arcs): PixiJS divides half an ellipse into two or three curves, depending on the last bit.
+//! - (NaN): what has no place is not drawn, but some of it is left out.
+//! - (no area): the joins of a line without a width depend on rounding.
+//! - "on an edge", "crosses itself": rounding decides about these points and polygons.
+//!
 //! ```sh
 //! node crates/rpixi-core/src/graphics/compare/upstream.mjs reference/npm/pixi.js/dist/pixi.mjs /tmp/cases.txt 5000
 //! RPIXI_GRAPHICS_CASES=/tmp/cases.txt cargo test --release -p rpixi-core --lib -- --ignored --nocapture graphics::compare
 //! ```
 //!
-//! `RPIXI_GRAPHICS_CASE='case 1, batch 4'` prints the positions and indices of that batch.
+//! `RPIXI_GRAPHICS_CASE='case 1, batch 4'` prints the vertices and indices of that batch.
 
 mod browser;
 mod speed;
@@ -26,6 +33,9 @@ use crate::interface::{
 };
 use crate::math::{GroupD8, Matrix, Point};
 use crate::shapes::Rectangle;
+
+/// Of each case. The points after them are on edges.
+const RANDOM_POINTS: usize = 24;
 
 type Words<'a> = std::str::SplitAsciiWhitespace<'a>;
 
@@ -171,11 +181,49 @@ fn stroke(words: &mut Words<'_>, textures: &[Texture; 3]) -> StrokeStyle {
     }
 }
 
-/// Returns `false` if the line is no command.
-fn draw(context: &GraphicsContext, line: &str, textures: &[Texture; 3]) -> bool {
+fn draw_in_path(path: &mut GraphicsPath, name: &str, v: &[f32]) {
+    _ = match name {
+        "moveTo" => path.move_to(v[0], v[1]),
+        "lineTo" => path.line_to(v[0], v[1]),
+        "closePath" => path.close_path(),
+        "rect" => path.rect(v[0], v[1], v[2], v[3]),
+        "circle" => path.circle(v[0], v[1], v[2]),
+        "ellipse" => path.ellipse(v[0], v[1], v[2], v[3]),
+        "poly" => path.poly(&v[1..], v[0] == 1.0),
+        "star" => path.star(v[0], v[1], v[2] as u32, v[3], v[4], v[5]),
+        name => panic!("{name}"),
+    };
+}
+
+/// Returns `false` if the line is no command. `paths` are those that were started, each inside of the one before.
+fn draw(
+    context: &GraphicsContext,
+    paths: &mut Vec<GraphicsPath>,
+    line: &str,
+    textures: &[Texture; 3],
+) -> bool {
     let mut words = line.split_ascii_whitespace();
     let name = words.next().unwrap();
     match name {
+        "startPath" => {
+            let mut path = GraphicsPath::new();
+            path.check_for_holes = next(&mut words) == 1.0;
+            paths.push(path);
+            return true;
+        }
+        "endPath" => {
+            let mut path = paths.pop().unwrap();
+            let matrix = matrix(&mut words);
+            if let Some(outer) = paths.last_mut() {
+                outer.add_path(&path, matrix);
+            } else {
+                if let Some(matrix) = matrix {
+                    path.transform(&matrix);
+                }
+                context.path(&path);
+            }
+            return true;
+        }
         "fill" => {
             context.fill(fill(&mut words, textures));
             return true;
@@ -222,8 +270,26 @@ fn draw(context: &GraphicsContext, line: &str, textures: &[Texture; 3]) -> bool 
         .map(|last| last.parse().unwrap_or(0.0));
     let values = words.filter(|word| *word != "-").map(number);
     let v: Vec<f32> = values.collect();
+    if let Some(path) = paths.last_mut() {
+        draw_in_path(path, name, &v);
+        return true;
+    }
+    // Some shapes can end with a matrix.
+    let matrix_at = |start: usize| {
+        let values = v.get(start..start + 6)?;
+        Some(Matrix::new(
+            values[0], values[1], values[2], values[3], values[4], values[5],
+        ))
+    };
     match name {
-        "setTransform" => context.set_transform(Matrix::new(v[0], v[1], v[2], v[3], v[4], v[5])),
+        "setTransform" => context.set_transform(matrix_at(0).unwrap()),
+        "transform" => context.transform(&matrix_at(0).unwrap()),
+        "resetTransform" => context.reset_transform(),
+        "translate" => context.translate(v[0], v[1]),
+        "scale" => context.scale(v[0], v[1]),
+        "rotate" => context.rotate(v[0]),
+        "save" => context.save(),
+        "restore" => context.restore(),
         "moveTo" => context.move_to(v[0], v[1]),
         "lineTo" => context.line_to(v[0], v[1]),
         "quadraticCurveTo" => context.quadratic_curve_to(v[0], v[1], v[2], v[3], smoothness),
@@ -237,10 +303,10 @@ fn draw(context: &GraphicsContext, line: &str, textures: &[Texture; 3]) -> bool 
         "circle" => context.circle(v[0], v[1], v[2]),
         "ellipse" => context.ellipse(v[0], v[1], v[2], v[3]),
         "poly" => context.poly(&v[1..], v[0] == 1.0),
-        "regularPoly" => context.regular_poly(v[0], v[1], v[2], v[3] as u32, v[4], None),
+        "regularPoly" => context.regular_poly(v[0], v[1], v[2], v[3] as u32, v[4], matrix_at(5)),
         "roundPoly" => context.round_poly(v[0], v[1], v[2], v[3] as u32, v[4], v[5]),
         "filletRect" => context.fillet_rect(v[0], v[1], v[2], v[3], v[4]),
-        "chamferRect" => context.chamfer_rect(v[0], v[1], v[2], v[3], v[4], None),
+        "chamferRect" => context.chamfer_rect(v[0], v[1], v[2], v[3], v[4], matrix_at(5)),
         "star" => context.star(v[0], v[1], v[2] as u32, v[3], v[4], v[5]),
         "cut" => context.cut(),
         "image" => {
@@ -286,7 +352,7 @@ fn covered_area(positions: &[f32], indices: &[u32]) -> f64 {
     areas.sum()
 }
 
-/// Whether the edges cross or touch each other. Holes count as part of the outline.
+/// Whether the edges cross or touch each other, or turn back. Holes count as part of the outline.
 fn crosses_itself(points: &[[f32; 2]]) -> bool {
     let count = points.len();
     let point = |index: usize| points[index % count].map(f64::from);
@@ -295,7 +361,10 @@ fn crosses_itself(points: &[[f32; 2]]) -> bool {
     };
     (0..count).any(|i| {
         let (a, b) = (point(i), point(i + 1));
+        let c = point(i + 2);
+        let turn = ((b[0] - a[0]) * (c[0] - b[0])) + ((b[1] - a[1]) * (c[1] - b[1]));
         a.iter().any(|value| value.is_nan())
+            || side(a, b, c).abs() <= -1e-5 * turn
             || (i + 2..count + usize::from(i > 0) - 1).any(|j| {
                 let (c, d) = (point(j), point(j + 1));
                 side(a, b, c) * side(a, b, d) <= 0.0 && side(c, d, a) * side(c, d, b) <= 0.0
@@ -329,6 +398,10 @@ impl Expected {
 
 #[derive(Default)]
 struct Report {
+    /// Upstream divides half an ellipse into two or three curves, depending on the last bit.
+    has_elliptical_arcs: bool,
+    /// Whether a shape of this case covers the same area with another number of points because of that.
+    has_other_curves: bool,
     /// Tells apart what is known to depend on rounding.
     suffix: &'static str,
     /// How often each kind of difference was found, with the first few cases.
@@ -357,6 +430,14 @@ impl Report {
         }
     }
 
+    const fn curve_suffix(&self) -> &'static str {
+        if self.has_other_curves {
+            " (elliptical arcs)"
+        } else {
+            ""
+        }
+    }
+
     fn differ(&mut self, case: &str, kind: &str, detail: &str) {
         let kind = format!("{kind}{}", self.suffix);
         let (count, examples) = self.differences.entry(kind).or_default();
@@ -365,6 +446,11 @@ impl Report {
             write!(examples, "\n    {case}: {detail}").unwrap();
         }
     }
+}
+
+/// Whether to print everything about a batch.
+fn is_wanted(case: &str) -> bool {
+    std::env::var("RPIXI_GRAPHICS_CASE").is_ok_and(|wanted| wanted == case)
 }
 
 fn check_batches(
@@ -392,6 +478,7 @@ fn check_batches(
         return;
     }
     for (index, (run, batch)) in batches.into_iter().enumerate() {
+        report.suffix = report.curve_suffix();
         let case = format!("{case}, batch {index}");
         let line = expected.next("batch");
         report.batches += 1;
@@ -431,6 +518,9 @@ fn check_batches(
                     x1, y1, prev_x, prev_y, x2, y2, next_x, next_y, travel, joint,
                 ]);
             }
+            if vertices.iter().any(|value| value.is_nan()) {
+                report.suffix = " (NaN)";
+            }
             let packed = (1.0 - style[2]) + style[1].clamp(0.0, 0.999);
             let mut difference = 0.0_f32;
             if wanted.len() == range.len() {
@@ -450,10 +540,25 @@ fn check_batches(
                     }
                 }
             }
+            if is_wanted(&case) {
+                println!("{case}, smooth: {actual:?}");
+                for wanted in &wanted {
+                    println!("expected {wanted:?}");
+                }
+                for (position, extra) in own_positions
+                    .chunks(2)
+                    .zip(extras.chunks(stride).skip(range.start as usize))
+                {
+                    println!("actual {position:?} {:?}", &extra[..8]);
+                }
+            }
             let largest = vertices
                 .iter()
                 .fold(0.0_f32, |max, value| max.max(value.abs()));
             let indices: Vec<_> = expected.next("indices").iter().map(|i| *i as u32).collect();
+            if actual == indices {
+                report.same_indices += 1;
+            }
             // Joint 24 only appears in polygons that earcut divided.
             let is_cut = |vertex: &[f32; 10]| vertex[9] >= 384.0 && vertex[9] < 400.0;
             if wanted.first().is_some_and(is_cut) {
@@ -483,15 +588,31 @@ fn check_batches(
         if is_line != (run.topology == Topology::LineList) {
             report.differ(&case, "topology", "");
         }
-        if std::env::var("RPIXI_GRAPHICS_CASE").is_ok_and(|wanted| wanted == case) {
+        if is_wanted(&case) {
             println!("{case}: {own_positions:?}\n{actual:?}");
+        }
+        // Upstream leaves shapes in that have no place.
+        if positions.iter().any(|value| value.is_nan()) {
+            report.suffix = " (NaN)";
+        }
+        let difference = largest_difference(own_positions, &positions);
+        if own_positions.len() != positions.len() || difference > 0.01 {
+            let own = covered_area(own_positions, &actual);
+            let wanted = covered_area(&positions, &indices);
+            if report.has_elliptical_arcs && (own - wanted).abs() < 1.0 + (wanted * 0.05) {
+                report.has_other_curves = true;
+                report.suffix = report.curve_suffix();
+            }
+            // Rounding decides which join a line without a width has.
+            if own.max(wanted) == 0.0 {
+                report.suffix = " (no area)";
+            }
         }
         if own_positions.len() != positions.len() {
             let detail = format!("{} instead of {}", own_positions.len(), positions.len());
             report.differ(&case, "number of positions", &detail);
             continue;
         }
-        let difference = largest_difference(own_positions, &positions);
         if difference.is_finite() {
             report.largest_position_difference = report.largest_position_difference.max(difference);
         }
@@ -548,49 +669,48 @@ fn check_case(report: &mut Report, case: &str, lines: Vec<String>) {
     let mut library = TextureLibrary::default();
     let textures = textures(&mut library);
     let context = GraphicsContext::new();
+    let mut paths = Vec::new();
     let count = lines
         .iter()
-        .take_while(|line| draw(&context, line, &textures))
+        .take_while(|line| draw(&context, &mut paths, line, &textures))
         .count();
-    // Upstream divides half an ellipse into two or three curves, depending on the last bit.
     let has_arc = |line: &String| {
         line.starts_with("arcToSvg") || (line.starts_with("svgPath") && line.contains(['a', 'A']))
     };
-    let has_nan = |line: &String| line.contains("NaN") && line.starts_with("positions");
-    report.suffix = if lines.iter().any(has_nan) {
-        " (NaN)"
-    } else if lines.iter().any(has_arc) {
-        " (elliptical arcs)"
-    } else {
-        ""
-    };
+    report.has_elliptical_arcs = lines.iter().any(has_arc);
+    report.has_other_curves = false;
     let mut lines = lines.into_iter();
     _ = lines.by_ref().take(count).count();
     let mut expected = Expected { lines };
+    let [wanted_bounds, points, hits] =
+        ["bounds", "points", "hits"].map(|name| expected.next(name));
+
+    let mut counters = Counters::default();
+    let geometry = context.geometry(false, &mut library, &mut counters);
+    check_batches(report, case, &geometry, &mut expected, false);
+    report.suffix = report.curve_suffix();
 
     context.update_sizes(&library);
     let bounds = context.bounds();
     let actual = [bounds.min_x, bounds.min_y, bounds.max_x, bounds.max_y];
-    let wanted = expected.next("bounds");
-    let largest = wanted
+    let largest = wanted_bounds
         .iter()
         .fold(0.0_f32, |max, value| max.max(value.abs()));
-    if largest_difference(&actual, &wanted) > 0.001 + (largest * 1e-4) {
-        let detail = format!("{actual:?} instead of {wanted:?}");
+    if largest_difference(&actual, &wanted_bounds) > 0.001 + (largest * 1e-4) {
+        let detail = format!("{actual:?} instead of {wanted_bounds:?}");
         report.differ(case, "bounds", &detail);
     }
-    let points = expected.next("points");
-    let hits = expected.next("hits");
-    for ([x, y], hit) in points.as_chunks::<2>().0.iter().zip(hits) {
+    for (index, ([x, y], hit)) in points.as_chunks::<2>().0.iter().zip(hits).enumerate() {
         report.points += 1;
         let hit = hit == 1.0;
         if context.contains_point(Point::new(*x, *y)) == hit {
             continue;
         }
         // Rounding decides about points on an edge.
-        let is_on_edge = [[0.01, 0.0], [-0.01, 0.0], [0.0, 0.01], [0.0, -0.01]]
-            .iter()
-            .any(|[dx, dy]| context.contains_point(Point::new(x + dx, y + dy)) == hit);
+        let is_on_edge = index >= RANDOM_POINTS
+            || [[0.01, 0.0], [-0.01, 0.0], [0.0, 0.01], [0.0, -0.01]]
+                .iter()
+                .any(|[dx, dy]| context.contains_point(Point::new(x + dx, y + dy)) == hit);
         let kind = if is_on_edge {
             "hits on an edge"
         } else {
@@ -599,12 +719,10 @@ fn check_case(report: &mut Report, case: &str, lines: Vec<String>) {
         report.differ(case, kind, &format!("{x}, {y}: {hit}"));
     }
 
-    let mut counters = Counters::default();
-    let geometry = context.geometry(false, &mut library, &mut counters);
-    check_batches(report, case, &geometry, &mut expected, false);
     if expected.skip_to("smooth ") {
         let geometry = context.geometry(true, &mut library, &mut counters);
         check_batches(report, case, &geometry, &mut expected, true);
+        report.suffix = report.curve_suffix();
     }
     if expected.skip_to("mesh ") {
         let values = expected.next("mesh");
@@ -627,10 +745,12 @@ fn check_case(report: &mut Report, case: &str, lines: Vec<String>) {
             let difference = largest_difference(own.as_flattened(), &wanted);
             if own.len() * 2 != wanted.len() {
                 let detail = format!("{} instead of {}", own.len() * 2, wanted.len());
-                // PixiJS adds triangles without a place for shapes without a size.
+                // PixiJS adds triangles without a place for shapes without a size, see docs/DEVIATIONS.md.
                 let is_empty = wanted.iter().any(|value| value.is_nan());
-                let note = if is_empty { ", empty shapes" } else { "" };
-                report.differ(case, &format!("number of {name}{note}"), &detail);
+                if is_empty {
+                    return;
+                }
+                report.differ(case, &format!("number of {name}"), &detail);
             } else if difference > 0.001 + (largest * limit) {
                 report.differ(case, name, &format!("by {difference} of {largest}"));
             }
