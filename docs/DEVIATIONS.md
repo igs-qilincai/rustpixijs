@@ -232,3 +232,71 @@ Every deviation is listed here and confirmed in review.
   78 % in the median and 61 % at the least. `tests/demos/README.md` explains how ink is measured.
 - **Ported test:** none covers this. The comparison of the demos gives all texts of PixiJS the glyphs of black ones, and
   lists for every text how much ink rpixi has compared to unchanged ones.
+
+## Loading before Assets.init is done
+
+- **Upstream:** `Assets.init` in `src/assets/Assets.ts` marks the assets as initialized before it has loaded the manifest
+  and tested the image formats. What is loaded until then finds neither names nor preferred formats.
+- **rpixi:** loading, unloading and background loading wait for `Assets::init`. If the manifest cannot be loaded, the
+  other options still count, and the error is logged as well as returned.
+- **Example:** `init({ manifest: 'manifest.json' })` without `await`, then `load('hero')`. Upstream requests a file
+  named `hero`, rpixi the one from the manifest.
+- **Ported test:** none covers this. `everything_waits_for_the_initialization` in `crates/rpixi/tests/assets/facade.rs`
+  does.
+
+## Background loading after a failure
+
+- **Upstream:** `_mapLoadToResolve` in `src/assets/Assets.ts` pauses background loading and only goes on after a success.
+  After a failed call, it stops until another one succeeds.
+- **rpixi:** goes on in both cases.
+- **Example:** `backgroundLoad(['a.png'])`, then `load('missing.png')`. Upstream does not load `a.png`, rpixi does.
+- **Ported test:** none covers this. `background_loading_continues_after_a_call_that_failed` in
+  `crates/rpixi/tests/assets/facade.rs` does.
+
+## Images unloaded while something that uses them is loading
+
+- **Upstream:** the spritesheet or bitmap font is done with a destroyed texture, stays in the cache and is returned by
+  every later call.
+- **rpixi:** the call that was going on gets the same, but the asset is forgotten, so that the next one loads it again.
+- **Example:** `unload('page0.png')` while the second part of a spritesheet is loading, then `load('sheet.json')`.
+- **Ported test:** none covers this. `an_image_can_be_unloaded_while_its_sheet_is_loading` in
+  `crates/rpixi/tests/assets/spritesheets.rs` and `a_page_can_be_unloaded_while_its_font_is_loading` in `fonts.rs` do.
+
+## Assets on another platform
+
+What follows from Rust, from the desktop or from the scope of rpixi. The tests are in `crates/rpixi/tests/assets`.
+
+- **Results arrive in `Assets::update`.** Nobody but the application owns the texture library, so it has to be passed in,
+  once per frame or with `Assets::complete`.
+- **Errors have types.** Upstream passes on whatever was thrown. The wrong type of an asset is an error as well, and so are
+  missing assets, unless the caller asks for an `Option`.
+- **`AssetLimits`** refuse files and images that are too large, before there is memory for them.
+- **The desktop reads files only.** Web addresses need `NativePlatform::mount`.
+- **The desktop has no AVIF decoder.** Format detection chooses another file, if there is one.
+- **SVG** needs a backend, see `Assets::set_svg_backend`.
+- **There are no settings for workers and `crossOrigin`,** and no loader for videos yet.
+
+## Assets with fewer surprises
+
+- **`Assets::reset`** cancels what is loading and frees all textures and fonts. Upstream only forgets them.
+- **Spritesheets whose parts name each other** can be loaded at the same time. Upstream waits for ever.
+- **Animations** leave out frames that the spritesheet does not have, with a warning. Upstream has `undefined` there.
+- **Destroyed textures** are noticed in the next update or call. Upstream learns of them at once.
+- **At most 4096 URLs** can be written as one with `{a,b}`. Upstream runs out of memory.
+- **Text files are bitmap fonts** if their first line starts with `info` and they name a `face`. Upstream returns the text
+  if another attribute comes before `face`.
+- **Font families** that come from file names have no quotes, which are only for CSS.
+
+## Colors of rare images on the desktop
+
+On the web, Chrome decodes images. The desktop gives the same colors, up to rounding, except for these:
+
+- **APNG files whose first image is no part of the animation:** the desktop shows that image, Chrome the first frame.
+- **PNG with `cICP` for PQ, HLG, XYZ or a limited range:** the desktop does not know these.
+- **PNG with a color profile for Lab, XYZ or an effect such as sepia:** the desktop ignores the profile.
+- **PNG whose palette is too short:** missing colors are black on the desktop. Chrome repeats the last one.
+- **Translucent pixels of images with other primaries than sRGB:** Chrome multiplies by alpha before it converts them.
+- **CMYK images with a color profile:** both interpolate the table of the profile, but not alike.
+
+If WebGL is lost while images with premultiplied alpha are decoded on the web, they lose precision, because they are read
+with a 2D canvas then.

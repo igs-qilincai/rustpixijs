@@ -59,15 +59,6 @@ note = "Private reads are rephrased: _sourceOrigin becomes the resolved path of 
 cases = ["Assets > should support preferences settings"]
 reason = "toggles the preferWorkers flag in the texture loader config, and Web Worker loading is excluded by PLAN 1"
 
-[[test.deferred]]
-cases = [
-    "Assets > should add sprite textures to the cache",
-    "Assets > should unload and remove from the cache correctly",
-]
-owner = "W4d"
-milestone = "M5"
-reason = "loads a spritesheet JSON and checks its frame textures in the cache before and after unload, which needs the spritesheet parser"
-
 [[test]]
 path = "src/assets/__tests__/BackgroundLoader.test.ts"
 owner = "W2d"
@@ -84,13 +75,7 @@ milestone = "M5"
 handling = "port"
 platform = "both"
 cases = 18
-note = "Nine other cases also list a spritesheet as one bundle entry; W2d ports their bundle, progress and unload logic with a stand-in entry, and W4d switches that entry to the real Spritesheet once the parser exists. The retry case needs an injectable delay."
-
-[[test.deferred]]
-cases = ["Assets bundles > should background load bundles"]
-owner = "W4d"
-milestone = "M5"
-reason = "checks that background loading also fetched the image linked from the spritesheet JSON, which is done by the spritesheet parser (observe it as no further fetch on a later load)"
+note = "Ten cases list a real spritesheet as one bundle entry. Background loading is observed by the files that were fetched, and by no further fetch on a later load. The retry case needs an injectable delay."
 
 [[test]]
 path = "src/assets/__tests__/detections.test.ts"
@@ -99,7 +84,7 @@ milestone = "M5"
 handling = "port"
 platform = "both"
 cases = 2
-note = "Calls the private _detectFormats; test it as the ordered format preference list built from injected detection results, because the formats really supported differ between desktop and browser."
+note = "Calls the private _detectFormats; test it as the ordered format preference list built from injected detection results, because the formats really supported differ between desktop and browser. The video formats (mp4, m4v, webm, ogv) are left out of the lists: their detections come with the video loader in M9."
 
 [[test]]
 path = "src/assets/__tests__/loadSVG.test.ts"
@@ -108,7 +93,7 @@ milestone = "M5"
 handling = "port"
 platform = "both"
 cases = 2
-note = "Checks the resolution and the rounded-up pixel size of a rasterized SVG texture, so the loader needs an SVG rasterizer besides the GraphicsContext SVG path; the <text> element in the input does not affect the assertions."
+note = "Checks the resolution and the rounded-up pixel size of a rasterized SVG texture, so the loader needs an SVG rasterizer besides the GraphicsContext SVG path; the <text> element in the input does not affect the assertions. Not ported in full yet: both cases run with a stand-in that returns an empty image of the requested size, so they have to be run again with the real renderer for SVG files (PLAN 3, M5)."
 
 [[test]]
 path = "src/assets/__tests__/loadSource.test.ts"
@@ -153,7 +138,7 @@ milestone = "M5"
 handling = "port"
 platform = "both"
 cases = 18
-note = "document.fonts becomes the rpixi font registry (family, style and weight after load, absent after unload) and the font fixture is WOFF2, so a decoder is needed. The two warning cases are kept as a logged or returned diagnostic plus the fallback load that still succeeds. preferCreateImageBitmap selects a browser decode path and is left out, which reduces that case to 'a missing file returns an error'. The retry case needs an injectable delay."
+note = "document.fonts becomes the rpixi font registry (family, style and weight after load, absent after unload) and the WOFF2 fixture is replaced by our own TTF, because WOFF and WOFF2 are not supported at run time. The two warning cases are kept as a logged or returned diagnostic plus the fallback load that still succeeds. preferCreateImageBitmap selects a browser decode path and is left out, which reduces that case to 'a missing file returns an error'. The retry case needs an injectable delay."
 
 [[test]]
 path = "src/assets/loader/__tests__/WorkerManager.test.ts"
@@ -183,12 +168,6 @@ handling = "port"
 platform = "native"
 cases = 31
 note = "Pure string and preference logic. 'should resolve asset' runs only the first of its five preference tables upstream (the loop returns for i !== 0), so the other four are not a specification. Expected objects are compared without the undefined loadParser and parser fields."
-
-[[test.deferred]]
-cases = ["Resolver > should parse using the spritesheet parser"]
-owner = "W4d"
-milestone = "M5"
-reason = "registers the resolver part of the spritesheet asset extension, which parses format and resolution from names such as src@2x.webp.json"
 
 [[test]]
 path = "src/assets/utils/__tests__/createStringVariations.test.ts"
@@ -2964,12 +2943,12 @@ note = "Cache keys are replaced by lookups in the font registry, Arial by fixed 
 
 [[test]]
 path = "src/scene/text-bitmap/__tests__/BitmapFontLoader.test.ts"
-owner = "W3.5b"
+owner = "W2d"
 milestone = "M4"
 handling = "partial"
 platform = "both"
 cases = 13
-note = "Loads .fnt/.xml/.txt files and their page images through the asset loader (file on desktop, fetch on Web), and M4 needs this for the upstream-comparable prebuilt-font scenes, so it is not left to the M5 asset tests; unloading is observed by the page textures being released."
+note = "Loads .fnt/.xml/.txt files and their page images through the asset loader (file on desktop, fetch on Web), and M4 needs this for the upstream-comparable prebuilt-font scenes, so it does not wait for M5; the fonts are made in the test, and unloading is observed by the page textures being released."
 
 [[test.drop]]
 cases = [
@@ -3379,12 +3358,12 @@ note = "The function only sets a frame on a texture from TexturePool, so the cas
 
 [[test]]
 path = "src/spritesheet/__tests__/Spritesheet.test.ts"
-owner = "W4d"
+owner = "W2d"
 milestone = "M5"
 handling = "partial"
 platform = "native"
 cases = 16
-note = "Frame, trim, anchor, animation and scale parsing is pure CPU logic; loading by file or fetch is covered by spritesheetAsset.test.ts. If rpixi has a single parse function, each parse and parseSync pair maps to one Rust test. Null fields after destroy become released textures."
+note = "Frame, trim, anchor, animation and scale parsing is pure CPU logic; loading by file or fetch is covered by spritesheetAsset.test.ts. rpixi parses in Spritesheet::new, so each parse and parseSync pair maps to one Rust test, and so do the two ways to call the constructor. Null fields after destroy become released textures."
 
 [[test.drop]]
 cases = ["Spritesheet > should exist on PIXI"]
@@ -3392,12 +3371,12 @@ reason = "Only checks that the class is exported and that BATCH_SIZE is a number
 
 [[test]]
 path = "src/spritesheet/__tests__/spritesheetAsset.test.ts"
-owner = "W4d"
+owner = "W2d"
 milestone = "M5"
 handling = "port"
 platform = "both"
 cases = 12
-note = "Cache keys built from cachePrefix and the frame name are the public lookup names, so they stay. The non-JSON case returns an error instead of null. The SVG case needs SVG images rasterized to a texture by the W2d loader. After unload, check that the textures are released."
+note = "Cache keys built from cachePrefix and the frame name are the public lookup names, so they stay. The non-JSON case returns an error instead of null. Multipack frames have the sizes of the upstream case, but in files of our own. The SVG case is not ported in full yet: a stand-in returns an empty image of the requested size, so it has to be run again with the real renderer for SVG files (PLAN 3, M5). After unload, check that the textures are released."
 
 [[test]]
 path = "src/ticker/__tests__/Ticker.test.ts"

@@ -9,33 +9,71 @@ publish.workspace = true
 workspace = true
 
 [features]
-default = ["webgpu", "webgl", "text", "bitmap-text"]
+default = ["webgpu", "webgl", "text", "bitmap-text", "png", "jpeg", "webp"]
 webgpu = ["rpixi-render/webgpu"]
 webgl = ["rpixi-render/webgl"]
 # Text in fonts loaded at run time, about 500 KB of a gzipped WASM build.
 text = ["rpixi-text/text"]
 # Text in fonts prepared as images.
 bitmap-text = ["rpixi-text/bitmap-text"]
+# Image decoders of desktop builds. On the web the browser decodes all formats, so these change nothing.
+png = ["dep:moxcms", "dep:png"]
+jpeg = ["dep:moxcms", "dep:zune-core", "dep:zune-jpeg"]
+webp = ["dep:image-webp", "dep:moxcms"]
+
+[[test]]
+name = "assets"
+required-features = ["png", "jpeg", "webp"]
 
 [dependencies]
-image = { workspace = true, features = ["jpeg", "webp"] }
+indexmap = { version = "=2.15.0", features = ["serde"] }
 log.workspace = true
 rpixi-core.workspace = true
 rpixi-render.workspace = true
 rpixi-text.workspace = true
 serde.workspace = true
-serde_json = "=1.0.158"
+# Animations and images of spritesheets keep the order of the file.
+serde_json = { version = "=1.0.158", features = ["preserve_order"] }
 thiserror.workspace = true
 web-time = "=1.1.0"
 winit.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 accesskit_winit = "=0.34.3"
+image-webp = { version = "=0.2.5", optional = true }
+moxcms = { version = "=0.8.2", optional = true }
+png = { version = "=0.18.1", optional = true }
 pollster.workspace = true
 winit = { workspace = true, features = ["wayland", "wayland-csd-adwaita", "wayland-dlopen", "x11"] }
+zune-core = { version = "=0.5.6", optional = true }
+zune-jpeg = { version = "=0.5.19", optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+pollster = { workspace = true, features = ["macro"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys.workspace = true
 wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true
-web-sys = { workspace = true, features = ["Document", "Element", "HtmlCanvasElement", "Window"] }
+web-sys = { workspace = true, features = [
+    "Blob",
+    "BlobPropertyBag",
+    "Document",
+    "Element",
+    "Headers",
+    "HtmlCanvasElement",
+    "ImageBitmap",
+    "ImageBitmapOptions",
+    "ImageData",
+    "OffscreenCanvas",
+    "OffscreenCanvasRenderingContext2d",
+    "PremultiplyAlpha",
+    "Response",
+    "WebGl2RenderingContext",
+    "WebGlFramebuffer",
+    "WebGlTexture",
+    "Window",
+] }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test.workspace = true

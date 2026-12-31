@@ -1,0 +1,22 @@
+//! Tests of `rpixi::assets`, on the desktop with `cargo test` and in Chrome with
+//! `node tests/visual/run.mjs test -p rpixi --test assets`.
+
+#[cfg(target_arch = "wasm32")]
+wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
+
+mod bundles;
+mod cache;
+mod damaged;
+mod facade;
+mod files;
+#[cfg(any(feature = "text", feature = "bitmap-text"))]
+mod fonts;
+mod images;
+mod loader;
+mod path;
+mod platform;
+mod resolver;
+mod speed;
+mod spritesheets;
+mod support;
+mod svg;

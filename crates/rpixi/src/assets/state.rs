@@ -1,0 +1,210 @@
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::rc::Rc;
+
+use rpixi_core::interface::{Revision, TextureId, TextureLibrary};
+#[cfg(feature = "text")]
+use rpixi_text::font::FontLibrary;
+
+use super::background::Background;
+use super::detections::FormatDetection;
+use super::loader::{Entry, Waits};
+use super::parsers::SvgBackend;
+use super::task::{Executor, Promise};
+use super::url::shorten;
+use super::{
+    Asset, AssetLimits, AssetsPreferences, Bytes, Cache, LoadOptions, LoaderParser, Platform,
+    Resolver,
+};
+
+/// Where loaded assets are stored: the texture library and, if the application draws text, its fonts.
+pub struct AssetStores<'a> {
+    pub textures: &'a mut TextureLibrary,
+    #[cfg(feature = "text")]
+    pub fonts: Option<&'a mut FontLibrary>,
+}
+
+impl<'a> AssetStores<'a> {
+    /// Without fonts. Loading one is an error then.
+    pub fn new(textures: &'a mut TextureLibrary) -> Self {
+        Self {
+            textures,
+            #[cfg(feature = "text")]
+            fonts: None,
+        }
+    }
+
+    #[cfg(feature = "text")]
+    pub fn with_fonts(mut self, fonts: &'a mut FontLibrary) -> Self {
+        self.fonts = Some(fonts);
+        self
+    }
+}
+
+impl<'a> From<&'a mut TextureLibrary> for AssetStores<'a> {
+    fn from(textures: &'a mut TextureLibrary) -> Self {
+        Self::new(textures)
+    }
+}
+
+pub(super) type Commit = Box<dyn FnOnce(&mut AssetStores<'_>)>;
+
+/// Everything behind [`Assets`](super::Assets). Tasks share it. Nothing here stays borrowed while code of
+/// the application or another task runs.
+pub(super) struct Shared {
+    pub tasks: Executor,
+    /// What waits for the texture library.
+    pub commits: RefCell<VecDeque<Commit>>,
+    pub platform: Rc<dyn Platform>,
+    pub resolver: RefCell<Resolver>,
+    pub cache: RefCell<Cache>,
+    pub parsers: RefCell<Vec<Rc<dyn LoaderParser>>>,
+    pub detections: RefCell<Vec<Rc<dyn FormatDetection>>>,
+    pub load_options: RefCell<LoadOptions>,
+    pub preferences: Cell<AssetsPreferences>,
+    pub svg: RefCell<Option<Rc<dyn SvgBackend>>>,
+    pub limits: Cell<AssetLimits>,
+    /// Files that are loaded or being loaded, by absolute URL.
+    pub entries: RefCell<HashMap<String, Rc<Entry>>>,
+    pub waits: RefCell<Waits>,
+    pub background: Background,
+    /// Files in memory, by absolute URL.
+    pub files: RefCell<HashMap<String, Bytes>>,
+    /// The URLs of the textures in the library.
+    pub origins: RefCell<HashMap<TextureId, String>>,
+    /// Destroyed textures that a task may still hold, and bring back when it is done.
+    pub lost: RefCell<HashSet<TextureId>>,
+    /// What [`Assets::init`](super::Assets::init) does, once it was called or something was loaded.
+    pub init: RefCell<Option<Promise<()>>>,
+    /// State of the library when it was last checked for destroyed textures.
+    pub seen_releases: Cell<Option<Revision>>,
+    #[cfg(target_arch = "wasm32")]
+    pub has_pump: Cell<bool>,
+}
+
+impl Shared {
+    pub fn new(platform: Rc<dyn Platform>) -> Self {
+        let page = platform.base_url();
+        Self {
+            tasks: Executor::default(),
+            commits: RefCell::default(),
+            resolver: RefCell::new(Resolver::with_default_parsers(page)),
+            platform,
+            cache: RefCell::default(),
+            parsers: RefCell::default(),
+            detections: RefCell::default(),
+            load_options: RefCell::default(),
+            preferences: Cell::default(),
+            svg: RefCell::default(),
+            limits: Cell::default(),
+            entries: RefCell::default(),
+            waits: RefCell::default(),
+            background: Background::default(),
+            files: RefCell::default(),
+            origins: RefCell::default(),
+            lost: RefCell::default(),
+            init: RefCell::default(),
+            seen_releases: Cell::new(None),
+            #[cfg(target_arch = "wasm32")]
+            has_pump: Cell::new(false),
+        }
+    }
+
+    pub fn find_file(&self, url: &str) -> Option<Bytes> {
+        let files = self.files.borrow();
+        if files.is_empty() {
+            return None;
+        }
+        let plain = || files.get(url.split(['?', '#']).next()?);
+        files.get(url).or_else(plain).cloned()
+    }
+
+    /// Drops everything that is still going on.
+    pub fn cancel(&self) {
+        let commits = self.commits.take();
+        self.tasks.clear();
+        drop(commits);
+        self.background.reset();
+        self.waits.take();
+    }
+
+    pub fn has_work(&self) -> bool {
+        self.tasks.queue.has_work() || !self.commits.borrow().is_empty()
+    }
+
+    /// Runs one commit after the other until there are none.
+    pub fn run_commits(&self, stores: &mut AssetStores<'_>) -> bool {
+        let mut has_run = false;
+        loop {
+            let commit = self.commits.borrow_mut().pop_front();
+            let Some(commit) = commit else {
+                return has_run;
+            };
+            commit(stores);
+            has_run = true;
+        }
+    }
+
+    /// Forgets textures that are not in the library any more, so that they can be loaded again.
+    pub fn forget_destroyed(&self, textures: &TextureLibrary) {
+        let releases = textures.release_revision();
+        let mut lost = self.lost.borrow_mut();
+        if self.seen_releases.replace(Some(releases)) != Some(releases) {
+            self.origins.borrow_mut().retain(|id, _| {
+                let exists = textures.contains(*id);
+                if !exists {
+                    lost.insert(*id);
+                }
+                exists
+            });
+        }
+        if lost.is_empty() {
+            return;
+        }
+        let is_destroyed = |asset: &Asset| asset.uses_texture(|id| lost.contains(&id));
+        self.entries.borrow_mut().retain(|url, entry| {
+            let is_dead = matches!(
+                entry.promise.result(),
+                Some(Ok(Some(asset))) if is_destroyed(&asset)
+            );
+            if is_dead {
+                log::warn!(
+                    "[Assets] a texture of {} was destroyed, use Assets::unload instead",
+                    shorten(url)
+                );
+            }
+            !is_dead
+        });
+        self.cache.borrow_mut().remove_if(is_destroyed);
+        if self.tasks.is_empty() {
+            lost.clear();
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Shared {
+    /// Lets tasks go on between frames. A browser does not call the application when a file has arrived.
+    pub fn start_pump(self: &Rc<Self>) {
+        if self.tasks.is_empty() || self.has_pump.replace(true) {
+            return;
+        }
+        let shared = Rc::downgrade(self);
+        wasm_bindgen_futures::spawn_local(std::future::poll_fn(move |cx| {
+            let Some(shared) = shared.upgrade() else {
+                return std::task::Poll::Ready(());
+            };
+            let queue = &shared.tasks.queue;
+            queue.set_pump(Some(cx.waker()));
+            queue.start_work();
+            shared.tasks.run_ready();
+            if shared.tasks.is_empty() {
+                queue.set_pump(None);
+                shared.has_pump.set(false);
+                std::task::Poll::Ready(())
+            } else {
+                std::task::Poll::Pending
+            }
+        }));
+    }
+}
