@@ -30,6 +30,10 @@ const MOST_ELEMENTS: usize = 100_000;
 const DEEPEST_USE: usize = 16;
 /// Gradients that take over attributes from others.
 const LONGEST_CHAIN: usize = 16;
+/// Points of all outlines together.
+const MOST_POINTS: usize = 5_000_000;
+/// Pixels of all textures of gradients. After that they are small.
+const MOST_PIXELS: usize = 1 << 26;
 /// Lines with more dashes are drawn without them.
 const MOST_DASHES: f64 = 100_000.0;
 
@@ -75,6 +79,8 @@ pub(super) fn draw(document: &SvgDocument, size: Vertex) -> GraphicsContext {
         ids,
         parents,
         ramps: HashMap::new(),
+        points: 0,
+        pixels: 0,
     };
     let own_size = self::size(document);
     let scale = [size[0] / own_size[0], size[1] / own_size[1]];
@@ -397,7 +403,7 @@ impl Ramp {
     }
 
     /// The gradient for something with these corners. `frame` leads to pixels.
-    fn gradient(&self, frame: &Affine, corners: [Vertex; 4]) -> Rc<Gradient> {
+    fn gradient(&self, frame: &Affine, corners: [Vertex; 4], pixels: &mut usize) -> Rc<Gradient> {
         let mut length = frame.a.hypot(frame.b);
         if self.circle.is_some() {
             length = length.max(frame.c.hypot(frame.d)) * 2.0;
@@ -418,7 +424,8 @@ impl Ramp {
             let last = positions.into_iter().flatten().fold(1.0, f64::max);
             reach = ((last * 1.05).ceil().min(64.0) as u32).next_power_of_two();
         }
-        let size = (length * f64::from(reach)).clamp(64.0, 1024.0) as u32;
+        let largest = if *pixels > MOST_PIXELS { 64.0 } else { 1024.0 };
+        let size = (length * f64::from(reach)).clamp(64.0, largest) as u32;
         let size = size.next_power_of_two();
         let gradients = &mut *self.gradients.borrow_mut();
         let known = gradients
@@ -428,6 +435,8 @@ impl Ramp {
             return Rc::clone(gradient);
         }
         let gradient = Rc::new(self.build(size, reach));
+        let height = if self.circle.is_some() { size } else { 1 };
+        *pixels += (size * height) as usize;
         gradients.push((size, reach, Rc::clone(&gradient)));
         gradient
     }
@@ -495,6 +504,10 @@ struct Image<'a> {
     parents: Vec<usize>,
     /// By element and the size that percentages refer to
     ramps: HashMap<(usize, [u64; 2]), Rc<Ramp>>,
+    /// How many points were drawn
+    points: usize,
+    /// How many pixels the textures have
+    pixels: usize,
 }
 
 impl<'a> Image<'a> {
@@ -504,8 +517,8 @@ impl<'a> Image<'a> {
         self.open_children(&mut open, root, style);
         let mut remaining = MOST_ELEMENTS;
         while let Some((index, inherited, used_size)) = open.pop() {
-            if remaining == 0 {
-                log::warn!("only {MOST_ELEMENTS} elements of an SVG document are drawn");
+            if remaining == 0 || self.points > MOST_POINTS {
+                log::warn!("an SVG document is too large to draw all of it");
                 return;
             }
             remaining -= 1;
@@ -653,6 +666,7 @@ impl<'a> Image<'a> {
             }
         }
         outline.finish(false);
+        self.points += outline.points.len();
         if !style.is_visible || outline.contours.is_empty() {
             return;
         }
@@ -719,7 +733,11 @@ impl<'a> Image<'a> {
                     Painted {
                         style: FillStyle {
                             alpha: opacity,
-                            paint: Paint::Gradient(ramp.gradient(&frame, corners)),
+                            paint: Paint::Gradient(ramp.gradient(
+                                &frame,
+                                corners,
+                                &mut self.pixels,
+                            )),
                             ..FillStyle::default()
                         },
                         frame: Some(frame),

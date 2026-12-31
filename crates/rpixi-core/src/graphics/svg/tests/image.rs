@@ -209,6 +209,16 @@ fn deep_and_long_documents_are_drawn() {
 }
 
 #[test]
+fn copies_of_large_paths_end() {
+    let zigzag = "L0 100L100 0".repeat(5_000);
+    let copies = "<use href='#a'/>".repeat(50_000);
+    let context = draw(&format!(
+        "<path id='a' fill='none' d='M0 0{zigzag}'/>{copies}"
+    ));
+    assert!(context.is_empty());
+}
+
+#[test]
 fn any_text_can_be_drawn() {
     let mut state = 7_u32;
     let mut below = |end: usize| {

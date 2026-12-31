@@ -812,6 +812,12 @@ impl GraphicsContext {
         }
     }
 
+    /// Has everything computed again, although nothing changed.
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(super) fn outdate(&self) {
+        self.0.state.borrow_mut().changed();
+    }
+
     /// The triangles. They are only computed again after a change.
     pub(super) fn geometry(
         &self,
