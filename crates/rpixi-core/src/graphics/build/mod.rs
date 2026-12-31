@@ -13,7 +13,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use earcut::Earcut;
-pub(crate) use shapes::outline;
+use shapes::outline;
 
 use super::affine::{Affine, Vertex};
 use super::context::GraphicsInstruction;
@@ -483,8 +483,8 @@ impl Scratch {
                 .filter(|value| value.is_infinite())
                 .for_each(|value| *value = f64::NAN);
         }
-        self.earcut
-            .earcut_slice(&self.points, &self.holes, &mut self.indices);
+        let points = self.points.iter().copied();
+        self.earcut.earcut(points, &self.holes, &mut self.indices);
         out.indices
             .extend(self.indices.iter().map(|index| first + index));
     }

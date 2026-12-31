@@ -9,7 +9,7 @@ use crate::math::{max, min};
 use crate::shapes::{Rectangle, RoundedRectangle};
 
 /// Adds the points around a shape. Returns `false` if there is nothing to draw.
-pub(crate) fn outline(path: &ShapePath, shape: &Primitive, points: &mut Vec<Vertex>) -> bool {
+pub(super) fn outline(path: &ShapePath, shape: &Primitive, points: &mut Vec<Vertex>) -> bool {
     match shape {
         Primitive::Rectangle(rect) => rectangle(rect, points),
         Primitive::Circle(circle) => {
