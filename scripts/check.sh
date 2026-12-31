@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 # Acceptance gate for every work line. Stops with a non-zero status at the first failing step.
+#
+# On macOS every step has to run, so a missing tool is a failure. Elsewhere, for example in a Linux
+# container, the steps that cannot run are left out, and the end of the output lists them.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -10,9 +13,42 @@ step() {
     "$@"
 }
 
+skipped=()
+skip() {
+    printf '\n==> SKIPPED: %s\n' "$1"
+    skipped+=("$1")
+}
+
+# cosmic-text needs an older skrifa than swash would pick, and only Cargo.lock keeps them on the same one.
+single_version() {
+    local name count
+    for name in "$@"; do
+        count=$(grep -c "^name = \"$name\"$" Cargo.lock || true)
+        if [[ $count != 1 ]]; then
+            echo "Cargo.lock has $count versions of $name instead of one." >&2
+            echo "Go back with: cargo update -p $name@<newer> --precise <older>" >&2
+            return 1
+        fi
+    done
+}
+
+is_macos=false
+[[ $(uname) == Darwin ]] && is_macos=true
+has_reference=true
+$is_macos || [[ -d ${RPIXI_REFERENCE_DIR:-reference}/pixijs ]] || has_reference=false
+
 step cargo fmt --check
+step single_version skrifa read-fonts font-types
 step cargo clippy --locked --workspace --all-targets -- -D warnings
-step cargo test --locked --workspace
+if $has_reference; then
+    step cargo test --locked --workspace
+    step node tests/visual/run.mjs check
+else
+    step cargo test --locked --workspace --exclude rpixi-visual
+    step cargo test --locked -p rpixi-visual --lib --bins --test both --test m0 -- \
+        --skip judge::tests::scenes_that_are_not_written_fail
+    skip 'the other tests of rpixi-visual, and run.mjs check: reference/pixijs is missing (scripts/fetch-reference.sh)'
+fi
 
 # Checked one crate at a time so that features enabled by one crate cannot hide a gap in another.
 wasm_check() {
@@ -22,10 +58,26 @@ wasm_check() {
 
 wasm_check -p rpixi-core
 wasm_check -p rpixi-render --no-default-features --features webgpu,webgl
-wasm_check -p rpixi-text
+for text in '' text bitmap-text text,bitmap-text; do
+    for selection in "-p rpixi-text --features=$text" "-p rpixi --features=webgpu,webgl,$text"; do
+        read -ra selection <<<"$selection --no-default-features"
+        step cargo clippy --locked --all-targets "${selection[@]}" -- -D warnings
+        wasm_check "${selection[@]}"
+    done
+done
 wasm_check -p rpixi-spine
-wasm_check -p rpixi
 wasm_check -p rpixi-visual
 wasm_check -p spike
 
-printf '\nAll checks passed.\n'
+if $is_macos; then
+    step node tests/visual/run.mjs selftest
+else
+    skip 'run.mjs selftest, which also draws the scenes of M0: it needs Metal and Chrome for Testing on macOS'
+fi
+
+if [[ ${#skipped[@]} -gt 0 ]]; then
+    printf '\nAll other checks passed. Not checked here:\n'
+    printf -- '- %s\n' "${skipped[@]}"
+else
+    printf '\nAll checks passed.\n'
+fi
