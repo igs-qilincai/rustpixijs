@@ -1,6 +1,6 @@
 # rpixi：以 Rust 重寫 PixiJS 的實作計畫
 
-狀態：v10 草案（W1 收尾決定），待複核
+狀態：v10，已通過子代理複核（2026-12-31）
 基準版本：PixiJS 8.24.0（tag `v8.24.0`，MIT）
 工具鏈：Rust 1.101.0，targets `aarch64-apple-darwin`、`wasm32-unknown-unknown`
 鎖定版本：wgpu 31.0.1、winit 0.30.13（不用 0.31 beta）、accesskit_winit 0.34.3、cosmic-text 0.19.0、earcut 0.4.13
@@ -56,7 +56,7 @@ examples/             桌面與 Web 共用範例
 設計決定：
 1. **場景圖**：`slotmap` arena 加 `NodeId`。不使用 `Rc<RefCell>`。
 2. **節點與 crate 邊界**：
-   - core 定義 `trait View`，不要求 `Send`（Web 上的自訂 view 可能持有 JS 物件）。每幀順序固定，屬於凍結介面：
+   - core 定義 `trait View`，不要求 `Send`（Web 上的自訂 view 可能持有 JS 物件）；事件 handler、`onRender` 與共用資源表也不要求。每幀順序固定，屬於凍結介面：
      1. `onRender`。
      2. `prepare(&mut self, ctx)`：對有變更的 view 排版或算姿勢、刷新 bounds，並可設定子節點的區域變換、alpha 與可見性。先父後子；此時讀到的世界變換由 core 沿父節點即時計算，不是上一幀的值。可重複呼叫，不推進時間。
      3. core 計算變換、繼承的 alpha 與混色。
@@ -73,7 +73,7 @@ examples/             桌面與 Web 共用範例
    - `onRender` 取得 `&mut Scene` 與不含 wgpu 型別的 context，內含 delta time。
    - `Custom` 節點可取回具體型別並標記變更。
 3. **保留式渲染**：保留 v8 的 RenderGroup、InstructionSet、dirty flag。結構未變時不得重建指令，要有測試證明。RenderLayer 影響 renderable 收集的走訪，與核心一起設計。
-4. **GPU**：wgpu 31。桌面用 Metal／Vulkan／DX12。Web 開啟 `webgpu` 與 `webgl` feature，依序嘗試 WebGPU、WebGL2，直到成功建立 device，不用 `new_instance_with_webgpu_detection`（它只檢查 adapter，device 建立失敗時不會退回）。WebGPU 先取得 device 才碰 canvas；WebGL2 必須先建立 surface 才找得到 adapter。device 建好後的步驟若失敗，先 destroy 再退回。WebGL2 context 遺失後，還原前不得在同一 canvas 重開。canvas 一旦取得 context 就不能換類型，重建時若要更換後端，必須換新的 canvas；WebGPU surface 建立後才失敗而退回時也一樣。limits 用 `downlevel_webgl2_defaults().using_resolution(...)`，`max_buffer_size` 依 adapter 提高。每個 device 都要裝錯誤處理，緩衝不用 `mapped_at_creation`。wgpu 型別不得出現在 core 的 API。
+4. **GPU**：wgpu 31。桌面用 Metal／Vulkan／DX12。Web 開啟 `webgpu` 與 `webgl` feature，依序嘗試 WebGPU、WebGL2，直到成功建立 device，不用 `new_instance_with_webgpu_detection`（它只檢查 adapter，device 建立失敗時不會退回）。WebGPU 先取得 device 才碰 canvas；WebGL2 必須先建立 surface 才找得到 adapter。device 建好後的步驟若失敗，先 destroy 再退回。rpixi 對 `webglcontextlost` 呼叫 `preventDefault()`，等 `webglcontextrestored` 後才在同一 canvas 重開，或換新的 canvas；提早重開要回傳錯誤，不得 panic。MSAA 目標若可能以不清除的方式重開（filter 或 mask 彈回、`clear: false`），顏色樣本與 depth／stencil 都要保留，不得只用 resolve 後的貼圖還原；確定不會重開時可以丟棄，例如視窗目標當幀的最後一個 pass，或使用者標明只用一次的目標。canvas 一旦取得 context 就不能換類型，重建時若要更換後端，必須換新的 canvas；WebGPU surface 建立後才失敗而退回時也一樣。limits 用 `downlevel_webgl2_defaults().using_resolution(...)`，`max_buffer_size` 依 adapter 提高。每個 device 都要裝錯誤處理，緩衝不用 `mapped_at_creation`。wgpu 型別不得出現在 core 的 API。
 5. **Shader**：只寫 WGSL，須在 WebGL2 限制內可用：每批最多 16 張貼圖、每張貼圖只搭配一個 sampler、無 storage buffer、無 compute。Chrome WebGPU 不會強制套用較低的 limits，所以是否符合只能由 Metal 或 WebGL2 的測試證明。
 6. **Batcher**：頂點格式必須可自訂。graphics-smooth 與 Spine 雙色染色都需要額外屬性。
 7. **向量圖形**：移植 Pixi 自己的路徑建構、線條與 fill 演算法，三角化用 `earcut` crate。不用 lyon。漸層貼圖自行產生，上游是用 Canvas 2D。
@@ -87,7 +87,7 @@ examples/             桌面與 Web 共用範例
 共同完成條件：
 - `cargo fmt --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace` 全部通過；可在 Web 使用的 crate 都能以 `wasm32-unknown-unknown` 建置。
 - W1 (b) 產出 `tests/visual/scenes.toml`。303 個場景各標：里程碑（以最晚需要的功能為準）、適用後端、基準來源（`upstream`、`self`、`excluded`），後兩者要附理由；`upstream` 若縮小適用後端，除了上游沒有基準圖以外也要附理由。不得有未標記者。各里程碑只驗收標給自己的場景。
-  - `upstream`：在適用後端執行並比對。Metal 離屏與 Chrome WebGPU 對 `-webgpu.png`，Chrome WebGL2 對 `-webgl2.png`；上游沒有該後端基準圖者不列入該後端。上游某後端的基準圖有誤時，可逐後端改指定另一張並附理由。除了上游的 pixelmatch 門檻，另加嚴格守門：每通道容差 16，超出的像素數不得高於該場景的門檻；例外逐筆附理由。門檻以真正的 PixiJS 輸出校準，不只用兩張上游圖互比。MSAA 內容在 render pass 中斷後重開時必須保留。
+  - `upstream`：在適用後端執行並比對。Metal 離屏與 Chrome WebGPU 對 `-webgpu.png`，Chrome WebGL2 對 `-webgl2.png`；上游沒有該後端基準圖者不列入該後端。上游某後端的基準圖有誤時，可逐後端改指定另一張並附理由。除了上游的 pixelmatch 門檻，另加嚴格守門：每通道容差 16，超出的像素數不得高於該場景的門檻；例外逐筆附理由。門檻以真正的 PixiJS 輸出校準，不只用兩張上游圖互比；只能依 PixiJS 的輸出調整，不能依 rpixi 的輸出。
   - `self`：依賴瀏覽器字型的場景。使用固定字型的自建基準圖，三個後端都要跑；首次建立的基準圖由複核者看圖確認。
   - `excluded`：只限需要 compute 或 storage 的場景，只測 Pixi 內部快取、在 rpixi 沒有對應物的場景，依賴瀏覽器或原生 API、在該後端沒有對應物的場景，以及只測 rpixi 不公開的底層編碼 API 的場景。名單由主 session 核可。
 - 重量一次 WASM 體積並記錄；含 WebGL2 的版本 gzip 後超過 3 MB 時停下來回報。
@@ -117,6 +117,7 @@ examples/             桌面與 Web 共用範例
 - 測試由實作該模組的工作線在同一波移植，里程碑驗收線負責確認沒有遺漏。標為 `port` 的案例與 `partial` 中保留的案例須全數通過。複核者抽查理由，以及移植後的斷言是否與上游等價。
 - 比照的是可觀察的行為，不是上游的內部結構。只驗證 mock 呼叫次數、私有欄位或快取鍵格式的案例可標為不移植。
 - 事件、資源載入、剔除、prepare、GC 標 `both`。W1 (b) 的瀏覽器執行器除了場景，也要能執行這類測試並回報結果。
+- 以數值比對半透明像素時，先把擷取值乘回 alpha 再比。
 
 各檔的分類以 `tests/upstream-tests.toml` 為準。
 
@@ -161,7 +162,7 @@ examples/             桌面與 Web 共用範例
 - 每條工作線由實作子代理完成，再由另一個子代理獨立複核；未過則退回修正。
 - git：`main` 只放通過複核的內容，每條工作線用獨立分支與 git worktree。只推送 `main`，規則見 6.2。
 - 上游原始碼與基準圖只作參考與測試資料，移植的檔案保留 MIT 版權聲明。上游檔案若註明改寫自其他專案，移植者要查明原授權並加入 `THIRD_PARTY_NOTICES.md`；查不到或與 MIT 不相容者，依數學定義自行重寫，不逐行移植。複核者逐檔檢查。
-- 預設照上游行為。確定是上游錯誤且修正不影響畫面基準時，可由主 session 核可後修正，並記錄在 `docs/DEVIATIONS.md`。已核可：(1) `getFastGlobalBounds` 對巢狀 render group 重複套用變換；(2) 擷取畫面時三個後端一律回傳未預乘的 RGBA（上游 WebGL 的 `getPixels` 不做反預乘）。(2) 由 W2 (b) 實作時補入該文件。
+- 預設照上游行為。確定是上游錯誤且修正不影響畫面基準時，可由主 session 核可後修正，並記錄在 `docs/DEVIATIONS.md`。已核可：(1) `getFastGlobalBounds` 對巢狀 render group 重複套用變換；(2) 擷取畫面時三個後端一律回傳未預乘的 RGBA（上游 WebGL 的 `getPixels` 不做反預乘），來源本來就未預乘的貼圖不再除一次。(2) 由 W2 (b) 實作時補入該文件。
 
 已知要處理的間接來源：
 
