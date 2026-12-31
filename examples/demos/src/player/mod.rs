@@ -24,7 +24,7 @@ use rpixi_render::{RendererOptions, wgpu};
 use rpixi_text::TextError;
 use rpixi_text::font::FontDescriptor;
 
-use crate::demo::{Demo, DemoApp, Shared, Start, report};
+use crate::demo::{Demo, DemoApp, Shared, Start, on_stage, report};
 use input::InputEvent;
 use texts::TextDescription;
 
@@ -100,6 +100,12 @@ pub struct Player {
     shared: Rc<Shared>,
     drawing: Rc<Drawing>,
     input: Vec<InputEvent>,
+    /// What is drawn.
+    root: NodeId,
+    /// The stage of the application while no copy of the demo has its turn. It is never drawn.
+    outside: NodeId,
+    /// The stage of the copy that gets the input.
+    first_stage: NodeId,
     /// Of the grid of copies.
     columns: u32,
     last_step: u32,
@@ -141,13 +147,20 @@ impl Player {
         Ok(player)
     }
 
-    fn new(app: App, clock: Rc<StepClock>, input: Vec<InputEvent>) -> Self {
+    fn new(mut app: App, clock: Rc<StepClock>, input: Vec<InputEvent>) -> Self {
+        let cx = app.context();
+        let root = cx.app.stage();
+        let outside = cx.scene.create(NodeKind::Container);
+        cx.app.set_stage(outside);
         Self {
             app,
             clock,
             shared: Rc::default(),
             drawing: Rc::default(),
             input,
+            root,
+            outside,
+            first_stage: root,
             columns: 1,
             last_step: 0,
         }
@@ -159,13 +172,18 @@ impl Player {
             // All of them start with the same numbers, one after the other.
             self.shared.random.reset();
             let clock = Rc::clone(&self.clock);
+            let stage = self.stage_of(copy)?;
+            if copy == 0 {
+                self.first_stage = stage;
+            }
             let demo = DemoApp {
-                stage: self.stage_of(copy)?,
+                stage,
                 screen: self.app.context().app.screen(),
                 now_ms: Rc::new(move || clock.now_ms()),
                 shared: Rc::clone(&self.shared),
             };
-            self.app.with(|cx| report(start(cx, &demo)));
+            self.app
+                .with(|cx| report(on_stage(stage, cx, |cx| start(cx, &demo))));
             loop {
                 self.app.settled().await;
                 if !self.run_timers() {
@@ -195,8 +213,8 @@ impl Player {
     /// change.
     fn stage_of(&mut self, copy: u32) -> Result<NodeId, SceneError> {
         let columns = self.columns;
+        let root = self.root;
         let cx = self.app.context();
-        let root = cx.app.stage();
         if columns == 1 {
             return Ok(root);
         }
@@ -213,17 +231,19 @@ impl Player {
         Ok(stage)
     }
 
-    /// Notes when the stage is drawn, and hides the texts only for that moment. With `capture`, it also draws every step
+    /// Puts what is to be drawn on the stage only for that moment, and leaves out the texts if they are not wanted. With `capture`, it also draws every step
     /// into a picture, because the application does not draw without a screen. The value is whether edges are smoothed.
     fn watch_drawing(&mut self, has_texts: bool, capture: Option<bool>) {
+        let (root, outside) = (self.root, self.outside);
         let ticker = &mut self.app.context().app.ticker;
-        if !has_texts {
-            let drawing = Rc::clone(&self.drawing);
-            let just_before = UpdatePriority(UpdatePriority::LOW.0 + 1);
-            ticker.add_with(just_before, move |cx, _| {
-                *drawing.hidden.borrow_mut() = texts::hide(cx.scene, cx.app.stage());
-            });
-        }
+        let drawing = Rc::clone(&self.drawing);
+        let just_before = UpdatePriority(UpdatePriority::LOW.0 + 1);
+        ticker.add_with(just_before, move |cx, _| {
+            cx.app.set_stage(root);
+            if !has_texts {
+                *drawing.hidden.borrow_mut() = texts::hide(cx.scene, root);
+            }
+        });
         let drawing = Rc::clone(&self.drawing);
         // The application draws with this priority as well, and has come first.
         ticker.add_with(UpdatePriority::LOW, move |cx, _| {
@@ -232,6 +252,7 @@ impl Player {
                 *drawing.picture.borrow_mut() = take_picture(cx, antialias);
             }
             texts::show(cx.scene, drawing.hidden.take());
+            cx.app.set_stage(outside);
         });
     }
 
@@ -251,9 +272,9 @@ impl Player {
         for event in self.input.iter().filter(|event| event.is_due(step)) {
             // So that it hits the first copy.
             let scale = 1.0 / f64::from(self.columns);
-            let shared = &self.shared;
-            self.app
-                .with(|cx| report(input::apply(event, step, scale, cx, shared)));
+            let (shared, stage) = (&self.shared, self.first_stage);
+            let apply = |cx: &mut Context<'_>| input::apply(event, step, scale, cx, shared);
+            self.app.with(|cx| report(on_stage(stage, cx, apply)));
             self.app.settled().await;
         }
         Ok(())
@@ -296,8 +317,7 @@ impl Player {
 
     /// The texts on the screen, in the order in which they are drawn.
     pub fn describe_texts(&mut self) -> Result<Vec<TextDescription>, PlayerError> {
-        let cx = self.app.context();
-        Ok(texts::describe(cx.scene, cx.app.stage())?)
+        Ok(texts::describe(self.app.context().scene, self.root)?)
     }
 
     pub const fn app(&mut self) -> &mut App {
@@ -322,8 +342,17 @@ impl Player {
         has_run
     }
 
-    /// Logs what wgpu did not return with any call.
+    /// Whether a callback has taken the stage of the application for its own.
+    fn has_strays(&mut self) -> bool {
+        let scene = self.app.context().scene;
+        !scene.children(self.outside).is_empty()
+    }
+
+    /// Logs what no call has returned.
     fn report_errors(&mut self) {
+        if self.has_strays() {
+            log::error!("something is on no stage: use demo.stage() instead of cx.app.stage()");
+        }
         let Some(renderer) = self.app.context().app.wgpu() else {
             return;
         };

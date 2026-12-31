@@ -34,8 +34,11 @@ The demos of the PixiJS website, written with rpixi. `tests/demos` compares them
 
 ## Rules that are easy to miss
 
-- Use `demo.stage()` and `demo.screen()`, never those of `cx.app`. For the performance measurement, many copies of a
-  demo run in one application, and each has a stage of its own.
+- For the performance measurement, many copies of a demo run in one application, and each has a stage of its own. So
+  note `demo.stage()` and `demo.screen()` at the start and use them in all callbacks, never those of `cx.app`.
+- Add callbacks with `demo.on_tick`, `demo.on_tick_with`, `demo.wait_for` and the others of `DemoApp`, not with
+  `cx.app.ticker` and `cx.spawn`. In these, `cx.app.stage()` is the stage of the copy as well. In all others, it is a
+  node that is never drawn, and it is an error to add something to it.
 - What the original passes to `Application.init` belongs into `Setup`. `size` is only for demos that do not fill the
   window.
 - Ask for random numbers with `demo.random()`, in the order of the original. JavaScript evaluates the arguments of a
@@ -48,8 +51,8 @@ The demos of the PixiJS website, written with rpixi. `tests/demos` compares them
   `reference`. Whatever is spawned with `demo.wait_for` or `cx.spawn` is done before the next step.
 - Return errors. They go to the log, and the demo has failed then. A callback of the ticker that fails is called
   again.
-- GSAP updates before PixiJS draws and not together with the ticker of the application. Timelines get a callback with
-  the priority that puts them where `gsap` in the list says, usually `UpdatePriority::HIGH`.
+- GSAP updates before PixiJS draws and not together with the ticker of the application. Timelines run in
+  `demo.on_tick_with`, with the priority that puts them where `gsap` in the list says, usually `UpdatePriority::HIGH`.
 - The application draws the stage, at the end of its ticker. The player only notices that. `three_basic-integration`,
   whose original calls `render` for the screen itself, has to leave it to the application, too.
 - `demo.on_mouse_move` is `mousemove` on the canvas or window, in whole pixels as in Chrome. `demo.on_control` is what

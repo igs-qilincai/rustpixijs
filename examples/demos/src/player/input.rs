@@ -53,7 +53,7 @@ impl InputEvent {
 /// Passes the event on to whoever listens. `scale` makes it hit the first of several copies.
 ///
 /// The events of nodes come to this place as well, once rpixi has them: with `Move`, `Down`, `Up` and `Tap` at the same
-/// position, but not rounded.
+/// position, but not rounded. The stage of the application is that of the first copy here, the only one that gets them.
 pub(super) fn apply(
     event: &InputEvent,
     step: u32,

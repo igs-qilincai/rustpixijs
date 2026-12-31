@@ -178,6 +178,68 @@ fn copies_fill_a_grid_and_have_the_same_numbers() {
     assert_eq!(take_notes(), ["250 150"; 4]);
 }
 
+/// A demo cannot tell that there are others, as long as it adds its callbacks to its `DemoApp`.
+#[test]
+fn every_callback_has_the_stage_of_its_copy() {
+    fn check(cx: &Context<'_>, demo: &DemoApp, name: &str) -> DemoResult {
+        assert_eq!(cx.app.stage(), demo.stage(), "{name}");
+        note(name);
+        Ok(())
+    }
+    fn start(cx: &mut Context<'_>, demo: &DemoApp) -> DemoResult {
+        let app = demo.clone();
+        demo.on_tick(cx, move |cx, _| check(cx, &app, "tick"));
+        let app = demo.clone();
+        demo.set_timeout(1.0, move |cx| check(cx, &app, "timer"));
+        let app = demo.clone();
+        demo.on_mouse_move(move |cx, _| check(cx, &app, "mouse"));
+        let app = demo.clone();
+        demo.on_control("a", move |cx, _| check(cx, &app, "control"));
+        let app = demo.clone();
+        let file = std::future::ready(Ok::<_, std::io::Error>(()));
+        demo.wait_for(cx, file, move |cx, ()| check(cx, &app, "file"));
+        check(cx, demo, "start")
+    }
+    for copies in [1, 4] {
+        let click = InputEvent {
+            target: Some("a".to_owned()),
+            ..event(1, InputKind::Click, None)
+        };
+        let input = vec![event(1, InputKind::Move, Some([1.0, 1.0])), click];
+        let mut player = open(start, copies, input);
+        step(&mut player, 1);
+        assert!(!player.has_strays());
+        let notes = take_notes();
+        for (name, count) in [
+            ("start", copies),
+            ("file", copies),
+            ("mouse", copies),
+            ("control", 1),
+            ("timer", copies),
+            ("tick", copies),
+        ] {
+            let found = notes.iter().filter(|note| *note == name).count();
+            assert_eq!(found, count as usize, "{name}");
+        }
+    }
+}
+
+/// Even with a single copy, so that nobody has to try several to notice.
+#[test]
+fn the_wrong_stage_is_noticed() {
+    let start = |cx: &mut Context<'_>, _: &DemoApp| {
+        cx.app.ticker.add(|cx, _| {
+            let node = cx.scene.create(NodeKind::Container);
+            cx.scene.add_child(cx.app.stage(), node).unwrap();
+        });
+        Ok(())
+    };
+    let mut player = open(start, 1, Vec::new());
+    assert!(!player.has_strays());
+    step(&mut player, 1);
+    assert!(player.has_strays());
+}
+
 #[test]
 fn a_movement_goes_along_a_line() {
     let movement = InputEvent {

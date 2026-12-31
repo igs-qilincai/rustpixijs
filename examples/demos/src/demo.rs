@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::error::Error;
 use std::rc::Rc;
 
-use rpixi::app::{Context, Tick, TickerId};
+use rpixi::app::{Context, Tick, TickerId, UpdatePriority};
 use rpixi_core::interface::NodeId;
 use rpixi_core::math::Point;
 use rpixi_core::shapes::Rectangle;
@@ -93,10 +93,25 @@ pub(crate) struct Shared {
     pub controls: RefCell<Vec<(String, ControlListener)>>,
 }
 
+/// Runs something that belongs to one copy of a demo. For it, the stage of the application is that of the copy.
+pub(crate) fn on_stage<R>(
+    stage: NodeId,
+    cx: &mut Context<'_>,
+    run: impl FnOnce(&mut Context<'_>) -> R,
+) -> R {
+    let outside = cx.app.stage();
+    cx.app.set_stage(stage);
+    let result = run(cx);
+    cx.app.set_stage(outside);
+    result
+}
+
 /// A demo that runs: its stage, and what a browser gives to the original. Clones refer to the same one.
 ///
-/// Everything else comes from rpixi itself. Only three things there belong to all copies of the demo together, so that
-/// a demo must not use them: the stage and the screen of the application, and its background after the start.
+/// Everything else comes from rpixi itself. The screen of the application and its background belong to all copies of the
+/// demo together, so a demo must not use them after the start. Its stage is right in all callbacks that are added here,
+/// but not in those that are added to the ticker or with `Context::spawn`: they do not know which copy they belong to.
+/// Nothing that is added to the stage they see is ever drawn, and that is an error.
 #[derive(Clone)]
 pub struct DemoApp {
     pub(crate) stage: NodeId,
@@ -128,9 +143,10 @@ impl DemoApp {
         future: impl Future<Output = Result<T, E>> + 'static,
         then: impl FnOnce(&mut Context<'_>, T) -> DemoResult + 'static,
     ) {
-        cx.spawn(future, |cx, result| {
+        let stage = self.stage;
+        cx.spawn(future, move |cx, result| {
             report(match result {
-                Ok(value) => then(cx, value),
+                Ok(value) => on_stage(stage, cx, |cx| then(cx, value)),
                 Err(error) => Err(error.into()),
             });
         });
@@ -140,10 +156,22 @@ impl DemoApp {
     pub fn on_tick(
         &self,
         cx: &mut Context<'_>,
+        callback: impl FnMut(&mut Context<'_>, &Tick) -> DemoResult + 'static,
+    ) -> TickerId {
+        self.on_tick_with(cx, UpdatePriority::NORMAL, callback)
+    }
+
+    /// The same with a priority.
+    pub fn on_tick_with(
+        &self,
+        cx: &mut Context<'_>,
+        priority: UpdatePriority,
         mut callback: impl FnMut(&mut Context<'_>, &Tick) -> DemoResult + 'static,
     ) -> TickerId {
-        let ticker = &mut cx.app.ticker;
-        ticker.add(move |cx, tick| report(callback(cx, tick)))
+        let stage = self.stage;
+        cx.app.ticker.add_with(priority, move |cx, tick| {
+            report(on_stage(stage, cx, |cx| callback(cx, tick)));
+        })
     }
 
     /// `setTimeout`.
@@ -153,11 +181,10 @@ impl DemoApp {
         callback: impl FnOnce(&mut Context<'_>) -> DemoResult + 'static,
     ) -> TimerId {
         let mut callback = Some(callback);
-        self.shared.timers.borrow_mut().add(
-            (self.now_ms)() + delay_ms.max(0.0),
-            None,
-            Box::new(move |cx| callback.take().map_or(Ok(()), |callback| callback(cx))),
-        )
+        let due = (self.now_ms)() + delay_ms.max(0.0);
+        self.add_timer(due, None, move |cx| {
+            callback.take().map_or(Ok(()), |callback| callback(cx))
+        })
     }
 
     /// `setInterval`.
@@ -167,9 +194,19 @@ impl DemoApp {
         callback: impl FnMut(&mut Context<'_>) -> DemoResult + 'static,
     ) -> TimerId {
         let interval = interval_ms.max(1.0);
-        let due = (self.now_ms)() + interval;
+        self.add_timer((self.now_ms)() + interval, Some(interval), callback)
+    }
+
+    fn add_timer(
+        &self,
+        due_ms: f64,
+        interval_ms: Option<f64>,
+        mut callback: impl FnMut(&mut Context<'_>) -> DemoResult + 'static,
+    ) -> TimerId {
+        let stage = self.stage;
+        let callback = Box::new(move |cx: &mut Context<'_>| on_stage(stage, cx, &mut callback));
         let mut timers = self.shared.timers.borrow_mut();
-        timers.add(due, Some(interval), Box::new(callback))
+        timers.add(due_ms, interval_ms, callback)
     }
 
     /// `clearTimeout` and `clearInterval`.
@@ -181,9 +218,13 @@ impl DemoApp {
     /// them gets it. This has nothing to do with the events of nodes.
     pub fn on_mouse_move(
         &self,
-        listener: impl FnMut(&mut Context<'_>, Point) -> DemoResult + 'static,
+        mut listener: impl FnMut(&mut Context<'_>, Point) -> DemoResult + 'static,
     ) {
-        self.shared.mouse.borrow_mut().push(Box::new(listener));
+        let stage = self.stage;
+        let mut listeners = self.shared.mouse.borrow_mut();
+        listeners.push(Box::new(move |cx, place| {
+            on_stage(stage, cx, |cx| listener(cx, place))
+        }));
     }
 
     /// What an HTML control does when the input script clicks it or sets its value. `target` is the one in
@@ -191,9 +232,12 @@ impl DemoApp {
     pub fn on_control(
         &self,
         target: &str,
-        listener: impl FnMut(&mut Context<'_>, &str) -> DemoResult + 'static,
+        mut listener: impl FnMut(&mut Context<'_>, &str) -> DemoResult + 'static,
     ) {
+        let stage = self.stage;
+        let listener: ControlListener =
+            Box::new(move |cx, value| on_stage(stage, cx, |cx| listener(cx, value)));
         let mut controls = self.shared.controls.borrow_mut();
-        controls.push((target.to_owned(), Box::new(listener)));
+        controls.push((target.to_owned(), listener));
     }
 }
