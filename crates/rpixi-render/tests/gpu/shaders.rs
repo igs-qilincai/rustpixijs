@@ -322,6 +322,41 @@ async fn filters_get_the_content_of_their_section(backend: Backends) {
     assert_eq!(rows(&stage.capture(5, 1).await), ["BRRGW"]);
 }
 
+/// A filter divides what is around it into two passes, both of which begin with the mask that applies there.
+async fn color_masks_can_contain_filters(backend: Backends) {
+    let mut stage = Stage::new(backend).await;
+    stage
+        .renderer
+        .extensions()
+        .add_filter(ID, Show::new("texel"));
+    let filter = Filter::new(FilterProgram::Pipe {
+        pipe: ID,
+        parameters: Payload::new(0.0_f32),
+    });
+    let node = stage.builder.node();
+    let white = |key: u8| colored(key.into(), [key.into(), 0.0, 1.0, 1.0], [1.0; 4]);
+    let red = [true, false, false, true];
+    stage.write(|writer| {
+        draw(writer, node, &[white(0)])?;
+        writer.begin_section(SectionKind::ColorMask { channels: red })?;
+        writer.element(&white(1))?;
+        let filters = [filter].into();
+        writer.begin_section(SectionKind::Filter { filters })?;
+        writer.element(&white(2))?;
+        writer.end_section()?;
+        writer.element(&white(3))?;
+        writer.end_section()?;
+        writer.element(&white(4))
+    });
+    let set = &mut stage.root().instructions;
+    let (index, _) = set
+        .sections_with_index()
+        .find(|(_, section)| matches!(section.kind, SectionKind::Filter { .. }))
+        .unwrap();
+    set.set_section_bounds(index, Bounds::new(2.0, 0.0, 3.0, 1.0), Bounds::default());
+    assert_eq!(rows(&stage.capture(5, 1).await), ["WRRRW"]);
+}
+
 async fn filters_can_see_what_is_behind(backend: Backends) {
     for antialias in [false, true] {
         let mut stage = Stage::new(backend).await;
@@ -362,6 +397,7 @@ async fn filters_can_see_what_is_behind(backend: Backends) {
 
 on_all_backends!(
     filters_can_see_what_is_behind,
+    color_masks_can_contain_filters,
     resources_are_found_by_name,
     flat_values_come_from_the_first_corner,
     instances_have_their_own_attributes,

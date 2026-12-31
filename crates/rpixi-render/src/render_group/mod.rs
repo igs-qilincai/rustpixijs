@@ -166,6 +166,8 @@ pub(crate) enum Job {
 struct Layer {
     target: usize,
     info: TargetInfo,
+    /// The write mask with which the current pass began. That of `info` changes with every section.
+    first_mask: wgpu::ColorWrites,
     clear: Option<wgpu::Color>,
     /// Whether one of the steps may clear the target.
     clears: bool,
@@ -332,6 +334,7 @@ impl Plan {
         self.layers.push(Layer {
             target: self.targets.len() - 1,
             info,
+            first_mask: info.write_mask,
             clear,
             clears: false,
             steps: self.spare_steps.pop().unwrap_or_default(),
@@ -347,7 +350,10 @@ impl Plan {
                 std::mem::replace(&mut layer.steps, self.spare_steps.pop().unwrap_or_default());
             self.jobs.push(Job::Pass(Pass {
                 target: layer.target,
-                info: layer.info,
+                info: TargetInfo {
+                    write_mask: std::mem::replace(&mut layer.first_mask, layer.info.write_mask),
+                    ..layer.info
+                },
                 clear: layer.clear.take(),
                 resolve,
                 last,
