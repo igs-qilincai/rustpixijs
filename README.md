@@ -14,9 +14,11 @@ Early development. There is no usable engine yet.
 - Done, with unit tests partly ported from PixiJS: math, colors and bounds; the scene graph with render groups,
   layers and hit testing; the triangles of graphics; the renderer for sprites and other batched content on Metal,
   WebGPU and WebGL2; assets; and a small application with a ticker, in a window or on a canvas.
+- Compared with pictures of PixiJS on all three backends: the scenes of the first two milestones (`tests/visual`), and
+  7 of the 115 demos of its website (`tests/demos`).
 - Not connected yet: text layout, glyph rasterization and an adapter for Spine 4.3 skeletons, none of which draw
-  anything; and the tool that compares pictures with those of PixiJS, which does not use the scene graph so far.
-- Not started: masks, the filters of PixiJS, input for events, and the demos.
+  anything.
+- Not started: masks, the filters of PixiJS, input for events, and most of the demos.
 
 There are no performance results yet. A benchmark against PixiJS is planned as the last step.
 [PLAN.md](PLAN.md) (in Traditional Chinese) has the full scope and milestones.
@@ -31,6 +33,8 @@ There are no performance results yet. A benchmark against PixiJS is planned as t
 | `crates/rpixi-spine` | Optional Spine integration, only used by the unpublished test tool in `tests/visual` |
 | `crates/rpixi` | Main crate: application, assets, events |
 | `tests/visual` | Image comparison against the PixiJS visual tests |
+| `tests/demos` | Image comparison against the demos of the PixiJS website |
+| `examples/demos` | Ports of these demos |
 | `examples/spike` | Backend experiment |
 
 ## Build and check

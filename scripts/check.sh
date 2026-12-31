@@ -50,11 +50,12 @@ step cargo test --locked -p rpixi --test assets --no-default-features \
 if $has_reference; then
     step cargo test --locked --workspace
     step node tests/visual/run.mjs check
+    step node tests/demos/run.mjs check
 else
     step cargo test --locked --workspace --exclude rpixi-visual
     step cargo test --locked -p rpixi-visual --lib --bins --test both --test m0 -- \
         --skip judge::tests::scenes_that_are_not_written_fail
-    skip 'the other tests of rpixi-visual, and run.mjs check: reference/pixijs is missing (scripts/fetch-reference.sh)'
+    skip 'the other tests of rpixi-visual, and run.mjs check of tests/visual and tests/demos: reference/pixijs is missing (scripts/fetch-reference.sh)'
 fi
 # Some tests draw much more with optimizations.
 step cargo test --locked --release -p rpixi-core -p rpixi-text
@@ -77,6 +78,7 @@ done
 wasm_check -p rpixi-spine
 wasm_check -p rpixi-visual
 wasm_check -p spike
+wasm_check -p demos
 
 if $is_macos; then
     step node tests/visual/run.mjs test --locked -p rpixi-core --lib
@@ -84,12 +86,19 @@ if $is_macos; then
     step node crates/rpixi/tests/compare-svg.mjs
     step node tests/visual/run.mjs test --locked -p rpixi-render --test gpu
     step node tests/visual/run.mjs selftest
+    step node tests/visual/run.mjs scenes --milestone M1
+    step node --test 'tests/demos/tests/*.test.mjs'
+    # Only that a port can be built and drawn at all. Each is compared with PixiJS by whoever works on it.
+    step node tests/demos/run.mjs build
+    step node tests/demos/run.mjs rpixi --demo container_tinting
+    step cargo run --locked -p demos -- --demo container_tinting
 else
     skip 'the contract tests of rpixi-core on wasm32: they need Chrome for Testing on macOS'
     skip 'the tests of rpixi on wasm32: they need Chrome for Testing on macOS'
     skip 'compare-svg.mjs: it needs Chrome for Testing and the fonts of macOS'
     skip 'the pixel tests of rpixi-render with WebGPU and WebGL2: they need Chrome for Testing on macOS'
-    skip 'run.mjs selftest, which also draws the scenes of M0: it needs Metal and Chrome for Testing on macOS'
+    skip 'the visual scenes of M0 and M1, and run.mjs selftest: they need Metal and Chrome for Testing on macOS'
+    skip 'the self-tests of tests/demos, and drawing a port: they need Metal and Chrome for Testing on macOS'
 fi
 
 if [[ ${#skipped[@]} -gt 0 ]]; then
