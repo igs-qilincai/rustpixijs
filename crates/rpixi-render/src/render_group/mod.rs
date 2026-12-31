@@ -11,8 +11,8 @@ use std::ops::Range;
 
 use rpixi_core::bounds::Bounds;
 use rpixi_core::interface::{
-    BlendMode, Filter, Instruction, RenderError, RenderFrame, RenderGroupId, SamplerStyle,
-    ScaleMode, Section, SectionIndex, SectionKind, WrapMode,
+    BlendMode, Filter, Instruction, NodeSlot, RenderError, RenderFrame, RenderGroupId,
+    SamplerStyle, ScaleMode, Section, SectionIndex, SectionKind, WrapMode,
 };
 use rpixi_core::math::{Matrix, Point};
 use rpixi_core::shapes::Rectangle;
@@ -182,6 +182,8 @@ enum Closing {
     WriteMask(wgpu::ColorWrites),
     /// Draw the texture of the layer into the one below.
     Composite {
+        /// The node whose alpha is used for the texture instead of the content.
+        slot: NodeSlot,
         alpha: f32,
         blend: BlendMode,
     },
@@ -503,6 +505,9 @@ impl Plan {
                 let mut transform = walk.content_transform();
                 transform.append(&node.transform);
                 let (tint, alpha) = walk.colors();
+                let is_isolated = self.sections.iter().skip(walk.sections).any(
+                    |closing| matches!(closing, Closing::Composite { slot, .. } if *slot == custom.slot),
+                );
                 let multiply = |a: u8, b: u8| (u16::from(a) * u16::from(b) / 255) as u8;
                 let pipe = ctx.extensions.pipes.get(&custom.pipe);
                 let uses_depth = pipe.is_some_and(|pipe| pipe.uses_depth(custom));
@@ -514,7 +519,7 @@ impl Plan {
                     tint: std::array::from_fn(|channel| {
                         multiply(tint[channel], node.tint[channel])
                     }),
-                    alpha: alpha * node.alpha,
+                    alpha: if is_isolated { 1.0 } else { alpha * node.alpha },
                     clears,
                 }));
                 if let Some(layer) = self.layers.last_mut() {
@@ -691,6 +696,7 @@ impl Plan {
                     return Ok(Closing::Nothing);
                 }
                 Ok(Closing::Composite {
+                    slot: section.slot,
                     alpha,
                     blend: *blend,
                 })
@@ -805,7 +811,7 @@ impl Plan {
                     layer.steps.push(Step::WriteMask(mask));
                 }
             }
-            Closing::Composite { alpha, blend } => {
+            Closing::Composite { alpha, blend, .. } => {
                 let Some(layer) = self.close_layer(true, true) else {
                     return;
                 };

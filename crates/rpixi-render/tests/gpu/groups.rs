@@ -251,6 +251,38 @@ async fn isolated_sections_are_drawn_as_one(backend: Backends) {
     }
 }
 
+/// The alpha of the node and of the group belongs to the whole section.
+async fn customs_in_isolated_sections_fade_with_them(backend: Backends) {
+    let mut stage = meshes::stage(backend).await;
+    let opaque = stage.builder.node();
+    let half = NodeState {
+        alpha: 0.5,
+        ..opaque
+    };
+    for (node, group_alpha) in [(half, 1.0), (opaque, 0.5)] {
+        stage.root().alpha = group_alpha;
+        stage.write(|writer| {
+            writer.begin_node(node);
+            let blend = BlendMode::Normal;
+            writer.begin_section(SectionKind::Isolated { blend })?;
+            writer.element(&colored(0, [0.0, 0.0, 1.0, 1.0], RED_COLOR))?;
+            red_mesh(writer, 1.0)?;
+            writer.end_section()
+        });
+        let set = &mut stage.root().instructions;
+        let (index, _) = set.sections_with_index().next().unwrap();
+        set.set_section_bounds(index, Bounds::new(0.0, 0.0, 2.0, 1.0), Bounds::default());
+        assert_eq!(rows(&stage.capture(3, 1).await), ["rr."]);
+    }
+    // Outside of the section, both apply.
+    stage.root().alpha = 0.5;
+    stage.write(|writer| {
+        writer.begin_node(half);
+        red_mesh(writer, 0.0)
+    });
+    assert_near(pixel(&stage.capture(1, 1).await, 0, 0), [255, 0, 0, 64], 1);
+}
+
 /// A frame often has several calls with other roots, so not being drawn is no reason to forget a group.
 async fn groups_are_kept_while_they_exist(backend: Backends) {
     let mut stage = Stage::new(backend).await;
@@ -503,6 +535,7 @@ on_all_backends!(
     cached_groups_can_contain_others,
     customs_in_cached_groups_move_with_the_texture,
     isolated_sections_are_drawn_as_one,
+    customs_in_isolated_sections_fade_with_them,
     groups_are_kept_while_they_exist,
     regions_become_textures,
     idle_resources_are_freed,
