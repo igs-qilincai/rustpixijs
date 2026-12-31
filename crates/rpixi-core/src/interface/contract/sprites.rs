@@ -176,3 +176,22 @@ fn a_sprite_can_get_its_texture_later() {
     assert_eq!(stage.element(sprite, 0).texture, Some(id));
     assert_eq!(stage.element(sprite, 0).positions[2], [4.0, 4.0]);
 }
+
+/// As in PixiJS, any view can have children, whether it expects them or not.
+#[test]
+fn children_of_sprites_are_drawn_after_them() {
+    let mut stage = Stage::new();
+    let id = texture(&mut stage, 2);
+    let parent = add_sprite(&mut stage, Sprite::new(id));
+    let next = add_sprite(&mut stage, Sprite::new(id));
+    stage.frame();
+    assert!(!stage.scene.kind(parent).unwrap().accepts_children());
+    let child = stage.scene.create(Sprite::new(id));
+    stage.scene.add_child(parent, child).unwrap();
+    stage.move_to(parent, 5.0, 0.0);
+    stage.move_to(child, 1.0, 0.0);
+    assert!(stage.frame());
+    let order = stage.renderer.recording().order();
+    assert_eq!(order, [(parent, 0), (child, 0), (next, 0)]);
+    assert_eq!(stage.element(child, 0).positions[0], [6.0, 0.0]);
+}

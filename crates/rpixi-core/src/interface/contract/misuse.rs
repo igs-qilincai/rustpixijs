@@ -180,10 +180,10 @@ fn impossible_changes_of_the_scene_leave_it_as_it_was() {
     assert_eq!(scene.children(unknown), []);
     assert_eq!(scene.view::<Puppet>(outer).map(|_| ()), None);
 
-    let sprite = scene.create(crate::scene::Sprite::default());
+    let layer = scene.create(crate::scene::RenderLayer::new());
     assert_eq!(
-        scene.add_child(sprite, inner),
-        Err(SceneError::NoChildrenAllowed(sprite))
+        scene.add_child(layer, inner),
+        Err(SceneError::NoChildrenAllowed(layer))
     );
     stage.frame();
 }

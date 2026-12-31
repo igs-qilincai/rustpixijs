@@ -1,7 +1,12 @@
 //! Masks that are drawn away from their own place.
 
+use std::rc::Rc;
+
 use rpixi_core::interface::testing::Step;
-use rpixi_core::interface::{CacheOptions, FrameErrorKind, Mask, NodeId, SceneError, SectionKind};
+use rpixi_core::interface::{
+    CacheOptions, Effects, Filter, FilterProgram, FrameErrorKind, Mask, NodeId, Payload, PipeId,
+    SceneError, SectionKind,
+};
 use rpixi_core::math::Matrix;
 use rpixi_core::scene::{RenderLayer, Sprite};
 use rpixi_core::shapes::Rectangle;
@@ -453,4 +458,55 @@ fn only_the_sprite_itself_is_an_alpha_mask() {
     let place = Some(([[0.0, 0.0], [8.0, 8.0]], [1.0; 4]));
     assert_eq!(sprite_mask(&mut world, root, mask), place);
     assert_eq!(world.count_nodes(root), 2);
+}
+
+/// The visual scene `stencil-nested-render-group`: a picture with a filter is a render group and has its own child as its
+/// mask.
+#[test]
+fn a_render_group_can_be_masked_by_its_own_child() {
+    let mut world = World::new();
+    let root = world.container();
+    let [picture, mask] = world.squares();
+    world.add(root, [picture]);
+    world.add(picture, [mask]);
+    world.move_to(picture, 10.0, 10.0);
+    world.set_alpha(mask, 0.5).unwrap();
+    let program = FilterProgram::Pipe {
+        pipe: PipeId("alpha"),
+        parameters: Payload::new(()),
+    };
+    let filters: Rc<[Filter]> = [Filter::new(program)].into();
+    let effects = Effects {
+        filters: Some(filters),
+        ..Effects::default()
+    };
+    world.set_effects(picture, effects).unwrap();
+    world.set_mask(picture, Some(Mask::new(mask))).unwrap();
+    world.set_render_group(picture, true).unwrap();
+    world.frame(root);
+    let recording = world.record();
+    let steps = recording.steps.iter().map(|step| match step {
+        Step::BeginGroup(_) => "group",
+        Step::BeginSection {
+            kind: SectionKind::Mask { .. },
+            ..
+        } => "mask",
+        Step::BeginSection {
+            kind: SectionKind::Filter { .. },
+            ..
+        } => "filter",
+        Step::Element(element) if element.node == mask => "shape",
+        Step::Element(_) => "picture",
+        Step::MaskReady => "ready",
+        Step::EndSection { .. } | Step::EndGroup => "end",
+        _ => "other",
+    });
+    let steps: Vec<_> = steps.collect();
+    let expected = [
+        "group", "group", "mask", "shape", "ready", "filter", "picture", "end", "end", "end", "end",
+    ];
+    assert_eq!(steps, expected);
+    for element in recording.elements() {
+        assert_eq!(element.positions[0], [10.0, 10.0]);
+    }
 }

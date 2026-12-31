@@ -2,46 +2,146 @@
 // src/scene/container/__tests__/Container.Hierarchy.test.ts, scene.test.ts and the cases about children of
 // Container.test.ts (MIT, see THIRD_PARTY_NOTICES.md).
 
+use std::cell::Cell;
 use std::f32::consts::PI;
 
 use rpixi_core::bounds::Bounds;
+use rpixi_core::graphics::Graphics;
 use rpixi_core::interface::{
     EmitContext, NodeId, SceneError, Structure, UpdateContext, ValidateContext, View,
 };
 use rpixi_core::scene::{ChildError, RenderLayer, Scene, Sprite};
 
-use crate::support::{World, assert_near};
+use crate::support::{World, assert_bounds, assert_near};
+
+/// Has no opinion about children.
+struct Leaf;
+
+impl View for Leaf {
+    fn bounds(&self) -> Bounds {
+        Bounds::default()
+    }
+
+    fn validate(&mut self, _ctx: &mut ValidateContext<'_>) -> Structure {
+        Structure::Unchanged
+    }
+
+    fn emit(&self, _ctx: &mut EmitContext<'_>) {}
+
+    fn update(&self, _ctx: &mut UpdateContext<'_>) {}
+}
 
 /// "should accept children"
 #[test]
-fn only_containers_accept_children_unless_a_view_says_so() {
-    struct Leaf;
-
-    impl View for Leaf {
-        fn bounds(&self) -> Bounds {
-            Bounds::default()
-        }
-
-        fn validate(&mut self, _ctx: &mut ValidateContext<'_>) -> Structure {
-            Structure::Unchanged
-        }
-
-        fn emit(&self, _ctx: &mut EmitContext<'_>) {}
-
-        fn update(&self, _ctx: &mut UpdateContext<'_>) {}
-    }
-
+fn only_containers_are_meant_to_have_children_unless_a_view_says_so() {
     let mut world = World::new();
-    let [container, child] = world.containers();
-    world.add_child(container, child).unwrap();
-    let sprite = world.create(Sprite::default());
-    let leaf = world.create_view(Leaf);
-    let layer = world.create(RenderLayer::new());
-    for node in [sprite, leaf, layer] {
-        let error = SceneError::NoChildrenAllowed(node);
-        assert_eq!(world.add_child(node, child), Err(error));
+    let [container, square] = [world.container(), world.square()];
+    let leaves = [
+        world.create(Sprite::default()),
+        world.create(Graphics::default()),
+        world.create_view(Leaf),
+        world.create(RenderLayer::new()),
+    ];
+    let accepts = |node| world.kind(node).unwrap().accepts_children();
+    assert_eq!([container, square].map(accepts), [true; 2]);
+    assert_eq!(leaves.map(accepts), [false; 4]);
+
+    // As in PixiJS, only render layers refuse them.
+    for node in leaves {
+        let child = world.container();
+        let result = world.add_child(node, child);
+        if node == leaves[3] {
+            assert_eq!(result, Err(SceneError::NoChildrenAllowed(node)));
+            assert_eq!(
+                world.add_child_at(node, child, 0),
+                result.map_err(Into::into)
+            );
+        } else {
+            assert_eq!(result, Ok(()));
+            assert_eq!(world.children(node), [child]);
+        }
     }
-    assert_eq!(world.parent(child), Some(container));
+}
+
+#[test]
+fn children_of_sprites_are_drawn_after_them() {
+    let mut world = World::new();
+    let root = world.container();
+    let texture = world.texture(10, 10);
+    let [below, first, second, above] =
+        [(); 4].map(|()| world.create(Sprite::new(texture.clone())));
+    world.add(root, [below, above]);
+    world.add(below, [first]);
+    world.add(first, [second]);
+    let order = |world: &mut World| {
+        world.frame(root);
+        let recording = world.record();
+        let elements = recording.elements();
+        elements.map(|element| element.node).collect::<Vec<_>>()
+    };
+    assert_eq!(order(&mut world), [below, first, second, above]);
+
+    world.set_tint(below, [0, 255, 255]).unwrap();
+    world.set_alpha(below, 0.5).unwrap();
+    for node in [below, first, second] {
+        world.move_to(node, 5.0, 1.0);
+    }
+    assert!(!world.rebuilds(root));
+    let state = world.state(second);
+    assert_eq!((state.transform.tx, state.transform.ty), (15.0, 3.0));
+    assert_eq!((state.tint, state.alpha), ([0, 255, 255], 0.5));
+    let bounds = world.local_bounds(root).unwrap();
+    assert_bounds(&bounds, [0.0, 0.0, 25.0, 13.0]);
+    // The size of a sprite is that of its texture.
+    world.set_width(below, 20.0).unwrap();
+    assert_eq!(world.scale(below).x, 2.0);
+
+    world.set_visible(first, false).unwrap();
+    assert_eq!(order(&mut world), [below, above]);
+    world.set_visible(first, true).unwrap();
+    world.add(first, [above]);
+    assert_eq!(order(&mut world), [below, first, second, above]);
+    world.destroy(first).unwrap();
+    assert_eq!(order(&mut world), [below]);
+}
+
+/// Counts the warnings about children of the current thread.
+struct Warnings;
+
+thread_local! {
+    static COUNT: Cell<usize> = const { Cell::new(0) };
+}
+
+impl log::Log for Warnings {
+    fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
+        metadata.level() == log::Level::Warn
+    }
+
+    fn log(&self, record: &log::Record<'_>) {
+        if self.enabled(record.metadata()) && record.args().to_string().contains("children") {
+            COUNT.set(COUNT.get() + 1);
+        }
+    }
+
+    fn flush(&self) {}
+}
+
+#[test]
+fn unexpected_children_are_reported_once() {
+    log::set_logger(&Warnings).unwrap();
+    log::set_max_level(log::LevelFilter::Warn);
+    let mut world = World::new();
+    let [root, outer, inner] = world.containers();
+    let square = world.square();
+    world.add(root, [outer, square]);
+    world.add(outer, [inner]);
+    assert_eq!(COUNT.get(), 0);
+    for _ in 0..3 {
+        let sprite = world.create(Sprite::default());
+        world.add(sprite, [root]);
+        world.detach(root).unwrap();
+        assert_eq!(COUNT.get(), 1);
+    }
 }
 
 /// "should be present when adding children to Container", "should add a child", "should assign to parent correctly is

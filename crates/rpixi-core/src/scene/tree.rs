@@ -152,13 +152,19 @@ impl Scene {
 
     fn check_child(&mut self, parent: NodeId, child: NodeId) -> Result<(), SceneError> {
         self.node(child)?;
-        if !self.node(parent)?.kind.accepts_children() {
+        let kind = &self.node(parent)?.kind;
+        if let NodeKind::RenderLayer(_) = kind {
             return Err(SceneError::NoChildrenAllowed(parent));
         }
+        let is_expected = kind.accepts_children();
         if self.is_part_of(parent, child) {
             return Err(SceneError::Cycle(child));
         }
-        self.reserve_depth(parent, child)
+        self.reserve_depth(parent, child)?;
+        if !is_expected && !std::mem::replace(&mut self.warned_of_children, true) {
+            log::warn!("{parent:?} got a child, but only containers are meant to have children");
+        }
+        Ok(())
     }
 
     /// Changes the place among the children of the same parent. Returns whether it was at another one.
@@ -206,7 +212,8 @@ impl Scene {
             entry.children.list().insert(index, child);
             index as u32
         };
-        self.nests_views |= entry.has(Flags::VIEW);
+        // Sprites and graphics do not place their children.
+        self.nests_views |= matches!(entry.kind, NodeKind::Custom(_));
         let (space, depth) = (entry.space, entry.depth + 1);
         let is_entered = entry.has(Flags::ENTERED);
         if let Some(child) = self.nodes.get_mut(child) {

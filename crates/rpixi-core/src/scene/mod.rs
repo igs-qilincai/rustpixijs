@@ -126,8 +126,9 @@ pub struct Scene {
     listening_nodes: usize,
     last_listener: u64,
 
-    /// Whether any view has or had children.
+    /// Whether any view that may place its children has or had some.
     nests_views: bool,
+    warned_of_children: bool,
     /// Whether the heights of all nodes are as small as possible.
     heights_exact: bool,
 
@@ -183,6 +184,7 @@ impl Default for Scene {
             listening_nodes: 0,
             last_listener: 0,
             nests_views: false,
+            warned_of_children: false,
             heights_exact: false,
             stack: Vec::new(),
             todo: Vec::new(),

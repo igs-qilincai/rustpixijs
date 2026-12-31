@@ -411,11 +411,6 @@ impl Changer {
 
     fn reparent(&mut self, scene: &mut Scene, index: usize, parent: usize) -> &'static str {
         let result = scene.add_child(self.id(parent), self.id(index));
-        if matches!(self.model.node(parent).kind, Kind::Sprite { .. }) {
-            let parent = self.id(parent);
-            assert_eq!(result, Err(SceneError::NoChildrenAllowed(parent)));
-            return "refused parent";
-        }
         if self.model.contains(index, parent) {
             assert_eq!(result, Err(SceneError::Cycle(self.id(index))));
             return "refused loop";

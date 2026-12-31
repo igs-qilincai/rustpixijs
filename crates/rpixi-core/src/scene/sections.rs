@@ -207,7 +207,7 @@ impl Scene {
                 Kind::Mask => {
                     content = measure.measure(section.owner, transform, false);
                     if let Some((mask, transform)) = mask.zip(mask_transform) {
-                        mask_bounds = measure.measure(mask.node, transform, true);
+                        mask_bounds = measure.measure_mask(&mask, transform);
                     }
                 }
             }

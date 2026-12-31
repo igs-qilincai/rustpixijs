@@ -42,6 +42,7 @@ impl NodeKind {
         }
     }
 
+    /// Whether the node is meant to have children, see [`View::accepts_children`]. Only render layers refuse them.
     pub fn accepts_children(&self) -> bool {
         match self {
             Self::Container => true,

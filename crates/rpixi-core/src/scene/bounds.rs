@@ -8,7 +8,7 @@ use super::Scene;
 use super::masks::MaskUse;
 use super::node::{Flags, Node};
 use crate::bounds::Bounds;
-use crate::interface::{Mask, MaskMethod, NodeId, SceneError};
+use crate::interface::{Mask, MaskMethod, NodeId, SceneError, View};
 use crate::math::{Matrix, Point};
 use crate::shapes::Rectangle;
 
@@ -32,7 +32,7 @@ pub(super) struct Measure<'a> {
     scene: &'a Scene,
     frame: Frame,
     /// The bounds of masks, so that those that are used within each other are not measured again and again.
-    masks: HashMap<(NodeId, Option<NodeId>), Bounds>,
+    masks: HashMap<(NodeId, Option<NodeId>, bool), Bounds>,
     /// Everything that was looked at.
     pub seen: Vec<NodeId>,
     /// Whether the result depends on nodes that are elsewhere.
@@ -56,6 +56,30 @@ impl<'a> Measure<'a> {
         self.add_content(id, transform, &mut bounds);
         if with_mask {
             self.apply_mask(id, &mut bounds);
+        }
+        bounds
+    }
+
+    /// The bounds of a mask that is applied to its user.
+    pub fn measure_mask(&mut self, mask: &Mask, transform: Matrix) -> Bounds {
+        let scene = self.scene;
+        let is_drawn = matches!(self.frame, Frame::Drawn { .. });
+        let Some(node) = scene.nodes.get(mask.node) else {
+            return Bounds::default();
+        };
+        if !is_drawn || !scene.is_texture_mask(mask) {
+            return self.measure(mask.node, transform, true);
+        }
+        let mut bounds = Bounds::default();
+        self.seen.push(mask.node);
+        if let Some(own) = node.kind.view().map(View::bounds)
+            && !own.is_empty()
+        {
+            bounds.add_bounds(&own, Some(&transform));
+        }
+        // Only the bounds of its own mask count.
+        if scene.mask_use(node) != MaskUse::Nothing {
+            self.apply_mask(mask.node, &mut bounds);
         }
         bounds
     }
@@ -141,7 +165,7 @@ impl<'a> Measure<'a> {
             Frame::Drawn { .. } if node.parent.is_none() => self.scene.group_owner(user),
             _ => None,
         };
-        let key = (mask.node, around);
+        let key = (mask.node, around, self.scene.is_texture_mask(mask));
         if let Some(bounds) = self.masks.get(&key) {
             return Some(bounds.clone());
         }
@@ -165,7 +189,7 @@ impl<'a> Measure<'a> {
             self.is_volatile |= inner.is_volatile;
             bounds
         } else {
-            self.measure(mask.node, transform, true)
+            self.measure_mask(mask, transform)
         };
         if !bounds.is_valid() {
             bounds.set(0.0, 0.0, 0.0, 0.0);
