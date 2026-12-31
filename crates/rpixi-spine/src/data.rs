@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use spine2d::{Atlas, AtlasFilter, AtlasWrap, AttachmentData, Error, SkeletonData};
+use spine2d::{Atlas, AtlasWrap, AttachmentData, Error, SkeletonData};
 
 use crate::SpineError;
 
@@ -16,10 +16,37 @@ pub struct AtlasPage {
     pub height: u32,
     /// Whether the image file already holds premultiplied colors.
     pub premultiplied_alpha: bool,
-    /// Whether magnification interpolates between texels.
-    pub linear: bool,
-    /// Whether the texture repeats horizontally and vertically.
-    pub repeat: [bool; 2],
+    /// How to combine texels when the texture is drawn smaller than it is.
+    pub min_filter: TextureFilter,
+    /// How to combine texels when it is drawn larger.
+    pub mag_filter: TextureFilter,
+    /// How to combine neighboring mipmaps, `None` when the page is meant to be drawn without them.
+    pub mipmap_filter: Option<TextureFilter>,
+    /// Horizontally and vertically.
+    pub wrap: [TextureWrap; 2],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TextureFilter {
+    Nearest,
+    Linear,
+}
+
+/// What a texture shows outside of its edges.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TextureWrap {
+    Clamp,
+    Repeat,
+    /// Repeats with every other copy mirrored.
+    Mirror,
+}
+
+fn filter(linear: bool) -> TextureFilter {
+    if linear {
+        TextureFilter::Linear
+    } else {
+        TextureFilter::Nearest
+    }
 }
 
 /// A parsed `.atlas` file.
@@ -40,8 +67,17 @@ impl SpineAtlas {
                 width: page.width,
                 height: page.height,
                 premultiplied_alpha: page.pma,
-                linear: page.mag_filter != AtlasFilter::Nearest,
-                repeat: [page.wrap_u, page.wrap_v].map(|wrap| wrap == AtlasWrap::Repeat),
+                min_filter: filter(page.min_filter.is_texel_linear()),
+                mag_filter: filter(page.mag_filter.is_texel_linear()),
+                mipmap_filter: page
+                    .min_filter
+                    .uses_mipmaps()
+                    .then(|| filter(page.min_filter.mipmap_is_linear())),
+                wrap: [page.wrap_u, page.wrap_v].map(|wrap| match wrap {
+                    AtlasWrap::ClampToEdge => TextureWrap::Clamp,
+                    AtlasWrap::Repeat => TextureWrap::Repeat,
+                    AtlasWrap::MirroredRepeat => TextureWrap::Mirror,
+                }),
             })
             .collect();
         Ok(Self {
@@ -65,7 +101,11 @@ pub struct SpineData {
 impl SpineData {
     /// Loads a binary `.skel` export.
     pub fn from_skel(bytes: &[u8], atlas: &SpineAtlas) -> Result<Self, SpineError> {
-        Self::checked(SkeletonData::from_skel_bytes(bytes), atlas)
+        let loaded = SkeletonData::from_skel_bytes(bytes);
+        if let (Err(_), Some(found)) = (&loaded, legacy_version(bytes)) {
+            return Err(unsupported(found));
+        }
+        Self::checked(loaded, atlas)
     }
 
     /// Loads a `.json` export.
@@ -77,10 +117,6 @@ impl SpineData {
         loaded: Result<Arc<SkeletonData>, Error>,
         atlas: &SpineAtlas,
     ) -> Result<Self, SpineError> {
-        let unsupported = |found: &str| SpineError::UnsupportedVersion {
-            found: found.to_owned(),
-            expected: SPINE_VERSION,
-        };
         let skeleton = loaded.map_err(|error| match error {
             Error::JsonSpineVersion { value } | Error::BinarySpineVersion { value } => {
                 unsupported(&value)
@@ -163,4 +199,26 @@ impl SpineData {
             .iter()
             .any(|slot| slot.has_dark_color())
     }
+}
+
+fn unsupported(found: &str) -> SpineError {
+    SpineError::UnsupportedVersion {
+        found: found.to_owned(),
+        expected: SPINE_VERSION,
+    }
+}
+
+/// The version of a binary export from before Spine 4.0. Those start with the hash as a string instead of 8 bytes, so
+/// the runtime looks for the version in the wrong place and reports something unrelated.
+fn legacy_version(bytes: &[u8]) -> Option<&str> {
+    fn string(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
+        // Strings start with their length plus one, and 0 stands for none. These two are too short for a longer prefix.
+        let (&size, rest) = bytes.split_first().filter(|(size, _)| **size < 0x80)?;
+        rest.split_at_checked(usize::from(size).saturating_sub(1))
+    }
+    let (_, rest) = string(bytes)?;
+    let (version, _) = string(rest)?;
+    let is_old = matches!(version, [b'1'..=b'3', b'.', b'0'..=b'9', ..]);
+    let version = std::str::from_utf8(version).ok()?;
+    (is_old && version.bytes().all(|b| b.is_ascii_graphic())).then_some(version)
 }

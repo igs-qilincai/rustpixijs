@@ -23,6 +23,6 @@ mod data;
 mod error;
 mod spine;
 
-pub use data::{AtlasPage, SpineAtlas, SpineData};
+pub use data::{AtlasPage, SpineAtlas, SpineData, TextureFilter, TextureWrap};
 pub use error::SpineError;
 pub use spine::{BlendMode, KeyedEvent, SlotMesh, Spine, SpineEvent, SpineEventKind};

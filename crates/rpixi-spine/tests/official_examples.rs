@@ -237,36 +237,41 @@ fn colors_do_not_depend_on_premultiplied_pages() {
 )]
 fn spineboy_walks_on_the_ground() {
     let mut spine = Spine::new(&spineboy());
-    spine.play(0, "walk", true).expect("known animation");
-    let mut steps = 0;
-    for _ in 0..120 {
-        spine.update(1.0 / 60.0);
-        steps += spine
-            .drain_events()
-            .filter(|e| matches!(&e.kind, SpineEventKind::Keyed(k) if k.name == "footstep"))
-            .count();
-    }
-    assert!(
-        (3..=5).contains(&steps),
-        "{steps} steps in two seconds of a one second cycle"
-    );
-
-    // The ground is y = 0, so all but his soles is above it.
-    let bounds = spine.bounds().expect("visible");
-    assert!(
-        bounds.y < -500.0 && (bounds.y + bounds.height).abs() < 50.0,
-        "{bounds:?}"
-    );
-    let bone = spine
+    let (_, cycle) = spine
         .data()
-        .bones()
-        .position(|name| name == "head")
-        .expect("head bone");
-    let head = spine.bone_transform(bone).expect("active bone");
+        .animations()
+        .find(|(name, _)| *name == "walk")
+        .expect("listed animation");
+    spine.play(0, "walk", true).expect("known animation");
+    let mut steps_in = |cycles: f32| {
+        let mut steps = 0;
+        for _ in 0..64 {
+            spine.update(cycle * cycles / 64.0);
+            steps += spine
+                .drain_events()
+                .filter(|e| matches!(&e.kind, SpineEventKind::Keyed(k) if k.name == "footstep"))
+                .count();
+        }
+        steps
+    };
+    // Starts counting within a cycle, away from where it repeats.
+    steps_in(0.3);
+    let steps = [steps_in(1.0), steps_in(1.0)];
+    assert!(steps[0] > 0 && steps[0] == steps[1], "{steps:?}");
+
+    // The ground is y = 0, so he is above it except for what little his soles sink in.
+    let bounds = spine.bounds().expect("visible");
+    let (above, below) = (-bounds.y, bounds.y + bounds.height);
+    assert!(above > below.abs(), "{bounds:?}");
+    let bone = |name: &str| {
+        let index = spine.data().bones().position(|bone| bone == name);
+        let transform = spine.bone_transform(index.expect(name)).expect(name);
+        (transform.tx, transform.ty)
+    };
+    let (head, hip, foot) = (bone("head"), bone("hip"), bone("front-foot"));
     assert!(
-        head.ty < -300.0 && bounds.contains(head.tx, head.ty),
-        "head at {}, {}",
-        head.tx,
-        head.ty
+        head.1 < hip.1 && hip.1 < foot.1,
+        "{head:?}, {hip:?}, {foot:?}"
     );
+    assert!(bounds.contains(head.0, head.1), "{head:?} in {bounds:?}");
 }

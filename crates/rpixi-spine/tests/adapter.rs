@@ -3,7 +3,8 @@
 use rpixi_core::math::{Matrix, Point};
 use rpixi_core::shapes::Rectangle;
 use rpixi_spine::{
-    BlendMode, KeyedEvent, Spine, SpineAtlas, SpineData, SpineError, SpineEventKind,
+    BlendMode, KeyedEvent, Spine, SpineAtlas, SpineData, SpineError, SpineEvent, SpineEventKind,
+    TextureFilter, TextureWrap,
 };
 
 const ATLAS: &str = concat!(
@@ -36,7 +37,7 @@ const SKELETON: &str = r#"{
 	{ "name": "hat", "bone": "root", "attachment": "hat", "blend": "screen" },
 	{ "name": "box", "bone": "root", "attachment": "box" }
 ],
-"constraints": [ { "type": "physics", "name": "hanging", "bone": "hanging", "y": 1, "gravity": 10 } ],
+"constraints": [ { "type": "physics", "name": "hanging", "bone": "hanging", "x": 1, "y": 1, "gravity": 10 } ],
 "skins": [
 	{ "name": "default", "attachments": {
 		"arm": { "quad": { "x": 4, "width": 16, "height": 8, "color": "80ffffff" } },
@@ -53,7 +54,8 @@ const SKELETON: &str = r#"{
 		"bones": { "arm": { "translate": [ {}, { "time": 1, "x": 10 } ] } },
 		"drawOrder": [ { "offsets": [ { "slot": "arm", "offset": 2 } ] } ],
 		"events": [ { "time": 0.5, "name": "step", "int": 7 } ]
-	}
+	},
+	"wave": { "bones": { "hanging": { "rotate": [ {}, { "time": 1, "value": 90 } ] } } }
 }
 }"#;
 
@@ -155,14 +157,55 @@ fn atlas_pages_describe_their_textures() {
         (first.path.as_str(), first.width, first.height),
         ("page.png", 64, 64)
     );
+    assert_eq!(first.wrap, [TextureWrap::Clamp, TextureWrap::Clamp]);
+    assert_eq!(second.wrap, [TextureWrap::Repeat, TextureWrap::Clamp]);
     assert_eq!(
-        (first.premultiplied_alpha, first.linear, first.repeat),
-        (false, true, [false, false])
+        [first.premultiplied_alpha, second.premultiplied_alpha],
+        [false, true]
     );
-    assert_eq!(
-        (second.premultiplied_alpha, second.linear, second.repeat),
-        (true, false, [true, false])
-    );
+}
+
+#[test]
+fn atlas_filters_are_split_into_texels_and_mipmaps() {
+    use TextureFilter::{Linear, Nearest};
+    for (names, expected) in [
+        ("Linear, Nearest", (Linear, Nearest, None)),
+        ("Nearest, Linear", (Nearest, Linear, None)),
+        ("MipMap, Linear", (Linear, Linear, Some(Linear))),
+        (
+            "MipMapNearestNearest, Nearest",
+            (Nearest, Nearest, Some(Nearest)),
+        ),
+        (
+            "MipMapLinearNearest, Linear",
+            (Linear, Linear, Some(Nearest)),
+        ),
+        (
+            "MipMapNearestLinear, Linear",
+            (Nearest, Linear, Some(Linear)),
+        ),
+        ("MipMapLinearLinear, Linear", (Linear, Linear, Some(Linear))),
+    ] {
+        let atlas = SpineAtlas::parse(&ATLAS.replace("Linear, Linear", names)).expect(names);
+        let page = &atlas.pages()[0];
+        let filters = (page.min_filter, page.mag_filter, page.mipmap_filter);
+        assert_eq!(filters, expected, "{names}");
+    }
+}
+
+#[test]
+fn every_blend_mode_is_passed_on() {
+    for (name, blend) in [
+        ("normal", BlendMode::Normal),
+        ("additive", BlendMode::Additive),
+        ("multiply", BlendMode::Multiply),
+        ("screen", BlendMode::Screen),
+    ] {
+        let text = SKELETON.replace(r#""blend": "additive""#, &format!(r#""blend": "{name}""#));
+        let data = SpineData::from_json(&text, &atlas()).expect(name);
+        let clipped = meshes(&mut Spine::new(&data)).pop().expect("a mesh");
+        assert_eq!((clipped.slot, clipped.blend), (2, blend));
+    }
 }
 
 #[test]
@@ -186,6 +229,27 @@ fn gravity_pulls_down() {
     }
     let y = spine.bone_transform(2).expect("active bone").ty;
     assert!(y > 1.0, "hanging bone moved to {y}");
+}
+
+/// The bone lags behind the display object, so relative to it the bone moves the other way.
+#[test]
+fn physics_follows_the_display_object() {
+    let hanging = |x: f32, y: f32| {
+        let mut spine = spine();
+        spine.update(1.0 / 60.0);
+        spine.physics_translate(x, y);
+        spine.update(1.0 / 60.0);
+        let bone = spine.bone_transform(2).expect("active bone");
+        [bone.tx, bone.ty]
+    };
+    let still = hanging(0.0, 0.0);
+    let right = hanging(30.0, 0.0);
+    let down = hanging(0.0, 30.0);
+    let up = hanging(0.0, -30.0);
+    assert!(right[0] < still[0] - 1.0, "{right:?} against {still:?}");
+    assert!(down[1] < still[1] - 1.0, "{down:?} against {still:?}");
+    assert!(up[1] > still[1] + 1.0, "{up:?} against {still:?}");
+    assert_near(&[right[1], down[0]], &[still[1], still[0]]);
 }
 
 #[test]
@@ -270,6 +334,73 @@ fn animations_move_reorder_and_report_events() {
     assert_eq!(spine.drain_events().count(), 0);
 }
 
+/// Plays the one second long "swap" with "wave" queued behind it and returns when that starts.
+fn queued_start(mix: f32, delay: f32) -> f32 {
+    const STEP: f32 = 1.0 / 64.0;
+    let mut spine = spine();
+    spine.set_default_mix(mix).expect("valid time");
+    spine.play(0, "swap", false).expect("known animation");
+    spine
+        .queue(0, "wave", false, delay)
+        .expect("known animation");
+    for step in 1..200u8 {
+        spine.update(STEP);
+        let started = |e: SpineEvent| e.animation == "wave" && e.kind == SpineEventKind::Start;
+        if spine.drain_events().any(started) {
+            return f32::from(step) * STEP;
+        }
+    }
+    panic!("never started");
+}
+
+#[test]
+fn queued_animations_wait_for_their_delay() {
+    for (mix, delay, expected) in [
+        (0.0, 0.25, 0.25),
+        (0.0, 1.5, 1.5),
+        (0.5, 0.25, 0.25),
+        (0.0, 0.0, 1.0),
+        (0.25, 0.0, 0.75),
+        (0.25, -0.25, 0.5),
+    ] {
+        let start = queued_start(mix, delay);
+        assert!(
+            (start - expected).abs() < 0.04,
+            "mix {mix}, delay {delay}: {start}"
+        );
+    }
+}
+
+/// Where the arm is, between 10 in the setup pose and 20 at the end of "swap", half a second after something that takes a
+/// second.
+fn arm_after(act: impl FnOnce(&mut Spine)) -> f32 {
+    let mut spine = spine();
+    spine.play(0, "swap", false).expect("known animation");
+    for _ in 0..8 {
+        spine.update(0.25);
+    }
+    act(&mut spine);
+    for _ in 0..8 {
+        spine.update(1.0 / 16.0);
+    }
+    spine.bone_transform(1).expect("active bone").tx
+}
+
+#[test]
+fn stopping_and_changing_animations_take_their_time() {
+    let stop = |seconds| arm_after(|spine| spine.stop(0, seconds).expect("valid time"));
+    let change = |mix| {
+        arm_after(|spine| {
+            spine.set_default_mix(mix).expect("valid time");
+            spine.play(0, "wave", false).expect("known animation");
+        })
+    };
+    assert_near(&[stop(0.0), change(0.0)], &[10.0, 10.0]);
+    for half in [stop(1.0), change(1.0)] {
+        assert!((half - 15.0).abs() < 1.0, "{half}");
+    }
+}
+
 #[test]
 fn replacing_an_animation_reports_its_end() {
     let mut spine = spine();
@@ -317,13 +448,17 @@ fn other_versions_are_rejected_by_name() {
                 expected: "4.3"
             }
         );
-        assert!(
-            error.to_string().contains(if version.is_empty() {
-                "unknown version"
-            } else {
-                version
-            }),
-            "{error}"
+        let found = if version.is_empty() {
+            "of unknown version"
+        } else {
+            version
+        };
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "skeleton was exported with Spine {found}, but Spine 4.3 is needed: \
+                 export it again with the Spine 4.3 editor"
+            )
         );
     }
     let missing = SKELETON.replace(r#""spine": "4.3.00""#, "");
@@ -335,6 +470,63 @@ fn other_versions_are_rejected_by_name() {
         assert!(
             SpineData::from_json(&SKELETON.replace("4.3.00", version), &atlas()).is_ok(),
             "{version}"
+        );
+    }
+}
+
+/// The start of a binary export. Up to 3.8 the hash is a string, from 4.0 on it is 8 bytes.
+fn binary_header(hash: &[u8], version: &str) -> Vec<u8> {
+    let mut bytes = hash.to_vec();
+    bytes.push(version.len() as u8 + 1);
+    bytes.extend(version.bytes());
+    for size in [-100.5f32, -7.25, 200.0, 300.5] {
+        bytes.extend(size.to_be_bytes());
+    }
+    bytes.extend([0, 3, 5, b'r', b'o', b'o', b't', 0, 0, 0, 0]);
+    bytes
+}
+
+#[test]
+fn binary_exports_of_other_versions_are_rejected_by_name() {
+    // The length plus one, then the text.
+    let text_hash = b"\x1cq7ZKp2mXv+R9dYt/0LwNs4BgHcE";
+    let no_hash = b"\0";
+    let hash = b"\x8c\x1fE\xd2\x07\xb9a\x33";
+    for (hash, version) in [
+        (text_hash.as_slice(), "2.1.27"),
+        (text_hash, "3.7.94"),
+        (text_hash, "3.8.99"),
+        (text_hash, "3.8-from-4.0.64"),
+        (no_hash, "3.8.75"),
+        (hash, "4.0.64"),
+        (hash, "4.1.24"),
+        (hash, "4.2.43"),
+        (hash, "4.4.01-beta"),
+    ] {
+        let bytes = binary_header(hash, version);
+        let error = SpineData::from_skel(&bytes, &atlas()).expect_err(version);
+        assert_eq!(
+            error,
+            SpineError::UnsupportedVersion {
+                found: version.into(),
+                expected: "4.3"
+            }
+        );
+        // The version is not reported when it is cut off itself, whatever comes before it.
+        for end in 0..hash.len() + 1 + version.len() {
+            let error = SpineData::from_skel(&bytes[..end], &atlas()).expect_err(version);
+            assert!(
+                matches!(error, SpineError::InvalidSkeleton(_)),
+                "{version} cut at {end}: {error}"
+            );
+        }
+    }
+    // Readable as an old header, but no version.
+    for version in ["", "3", "3.", "3.x", "9.9.9", "3.8\u{7}"] {
+        let error = SpineData::from_skel(&binary_header(text_hash, version), &atlas());
+        assert!(
+            matches!(error, Err(SpineError::InvalidSkeleton(_))),
+            "{version:?}: {error:?}"
         );
     }
 }

@@ -6,7 +6,7 @@ use thiserror::Error;
 pub enum SpineError {
     /// The skeleton was exported by another Spine version. Exports only load in the runtime of the same
     /// `major.minor` version, so it has to be exported again.
-    #[error("skeleton was exported with Spine {}, but only {expected} exports can be loaded", if found.is_empty() { "of unknown version" } else { found })]
+    #[error("skeleton was exported with Spine {}, but Spine {expected} is needed: export it again with the Spine {expected} editor", if found.is_empty() { "of unknown version" } else { found })]
     UnsupportedVersion {
         /// As written in the file, empty when the file does not say.
         found: String,

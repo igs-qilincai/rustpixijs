@@ -22,9 +22,8 @@ Spine and Spine Runtimes are products of Esoteric Software LLC, which is not inv
 
 ## Exports
 
-- Only exports of Spine **4.3** load, as `.skel` or `.json`. Anything else fails with
-  `SpineError::UnsupportedVersion`, which names the version found. Older projects have to be exported again with the 4.3
-  editor.
+- Only exports of Spine **4.3** load, as `.skel` or `.json`. Those of any other version, including 3.x, fail with
+  `SpineError::UnsupportedVersion`, which names the version found. They have to be exported again with the 4.3 editor.
 - Prefer `.skel`. The JSON loader rejects animations that change the draw order of a folder of slots.
 - Every image an attachment needs must be in the atlas, otherwise loading fails with `SpineError::MissingRegion`.
 - Pages may be exported with or without premultiplied alpha. `AtlasPage::premultiplied_alpha` tells which, and

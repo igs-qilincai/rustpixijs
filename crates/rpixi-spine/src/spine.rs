@@ -146,8 +146,8 @@ impl Spine {
             .map_err(invalid)
     }
 
-    /// Plays an animation after the last one of the track. A positive delay counts from the start of that one, zero
-    /// or less from its end.
+    /// Plays an animation after the last one of the track. A positive delay counts from the start of that one. Zero or
+    /// less counts from its end minus the time the two are mixed, so that with zero the mix finishes as it ends.
     pub fn queue(
         &mut self,
         track: usize,
