@@ -42,12 +42,20 @@ impl NodeKind {
         }
     }
 
-    /// Whether the node is meant to have children, see [`View::accepts_children`]. Only render layers refuse them.
+    /// Whether the node is meant to have children, see [`View::accepts_children`].
     pub fn accepts_children(&self) -> bool {
         match self {
             Self::Container => true,
             Self::RenderLayer(_) => false,
             _ => self.view().is_some_and(View::accepts_children),
+        }
+    }
+
+    /// Whether the scene returns an error for children, see [`View::refuses_children`].
+    pub fn refuses_children(&self) -> bool {
+        match self {
+            Self::RenderLayer(_) => true,
+            _ => self.view().is_some_and(View::refuses_children),
         }
     }
 }

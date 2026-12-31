@@ -6,9 +6,9 @@ use std::ops::Range;
 
 use slotmap::{SecondaryMap, SlotMap};
 
+use super::Scene;
 use super::lifecycle::NodeEvent;
 use super::node::{Flags, Node};
-use super::{ChildError, Scene};
 use crate::interface::{NodeId, NodeKind, Placement, RemoveContext, SceneError, View};
 use crate::math::Matrix;
 
@@ -112,13 +112,13 @@ impl Scene {
         parent: NodeId,
         child: NodeId,
         index: usize,
-    ) -> Result<(), ChildError> {
+    ) -> Result<(), SceneError> {
         self.node(child)?;
         let count = self.node(parent)?.children.len();
         if index > count {
-            return Err(ChildError::Index { index, count });
+            return Err(SceneError::Index { index, count });
         }
-        Ok(self.insert_child(parent, child, index)?)
+        self.insert_child(parent, child, index)
     }
 
     fn insert_child(
@@ -189,7 +189,7 @@ impl Scene {
     fn check_child(&mut self, parent: NodeId, child: NodeId) -> Result<(), SceneError> {
         self.node(child)?;
         let kind = &self.node(parent)?.kind;
-        if let NodeKind::RenderLayer(_) = kind {
+        if kind.refuses_children() {
             return Err(SceneError::NoChildrenAllowed(parent));
         }
         let is_expected = kind.accepts_children();
@@ -327,12 +327,12 @@ impl Scene {
         &mut self,
         parent: NodeId,
         range: Range<usize>,
-    ) -> Result<Vec<NodeId>, ChildError> {
+    ) -> Result<Vec<NodeId>, SceneError> {
         let children = self.node(parent)?.children.as_slice();
         let count = children.len();
         let index = range.start;
         if range.is_empty() && (range.start != range.end || count > 0) {
-            return Err(ChildError::Index { index, count });
+            return Err(SceneError::Index { index, count });
         }
         let range = index.min(count)..range.end.min(count);
         let removed = children.get(range.clone()).unwrap_or_default();
@@ -360,19 +360,19 @@ impl Scene {
     }
 
     /// The child at an index, lowest first.
-    pub fn child_at(&self, parent: NodeId, index: usize) -> Result<NodeId, ChildError> {
+    pub fn child_at(&self, parent: NodeId, index: usize) -> Result<NodeId, SceneError> {
         let children = self.node(parent)?.children.as_slice();
         let count = children.len();
         let child = children.get(index).copied();
-        child.ok_or(ChildError::Index { index, count })
+        child.ok_or(SceneError::Index { index, count })
     }
 
     /// Where a node is among the children of its parent.
-    pub fn child_index(&self, parent: NodeId, child: NodeId) -> Result<usize, ChildError> {
+    pub fn child_index(&self, parent: NodeId, child: NodeId) -> Result<usize, SceneError> {
         self.node(child)?;
         let entry = self.node(parent)?;
         let position = self.child_position(parent, child);
-        let position = position.ok_or(ChildError::NotAChild(child))?;
+        let position = position.ok_or(SceneError::NotAChild(child))?;
         Ok(entry.children.dense_position(position))
     }
 
@@ -382,14 +382,14 @@ impl Scene {
         parent: NodeId,
         child: NodeId,
         index: usize,
-    ) -> Result<(), ChildError> {
+    ) -> Result<(), SceneError> {
         self.node(child)?;
         let count = self.node(parent)?.children.len();
         if index >= count {
-            return Err(ChildError::Index { index, count });
+            return Err(SceneError::Index { index, count });
         }
         if self.child_position(parent, child).is_none() {
-            return Err(ChildError::NotAChild(child));
+            return Err(SceneError::NotAChild(child));
         }
         if self.move_child(parent, child, index) {
             self.children_need_sort(parent);
@@ -403,7 +403,7 @@ impl Scene {
         parent: NodeId,
         first: NodeId,
         second: NodeId,
-    ) -> Result<(), ChildError> {
+    ) -> Result<(), SceneError> {
         let index = self.child_index(parent, first)?;
         let other = self.child_index(parent, second)?;
         if index == other {
@@ -432,15 +432,15 @@ impl Scene {
         parent: NodeId,
         child: NodeId,
         index: usize,
-    ) -> Result<(), ChildError> {
+    ) -> Result<(), SceneError> {
         if self.node(child)?.parent == Some(parent) {
             return self.set_child_index(parent, child, index);
         }
         let count = self.node(parent)?.children.len();
         if index > count {
-            return Err(ChildError::Index { index, count });
+            return Err(SceneError::Index { index, count });
         }
-        Ok(self.reparent(parent, child, index)?)
+        self.reparent(parent, child, index)
     }
 
     fn reparent(&mut self, parent: NodeId, child: NodeId, index: usize) -> Result<(), SceneError> {
@@ -456,8 +456,8 @@ impl Scene {
     }
 
     /// Puts a node into the place of another one, with the same transform, and detaches that one.
-    pub fn replace_child(&mut self, old: NodeId, new: NodeId) -> Result<(), ChildError> {
-        let parent = self.node(old)?.parent.ok_or(ChildError::NotAChild(old))?;
+    pub fn replace_child(&mut self, old: NodeId, new: NodeId) -> Result<(), SceneError> {
+        let parent = self.node(old)?.parent.ok_or(SceneError::NotAChild(old))?;
         let transform = self.transform(old);
         let index = self.child_index(parent, old)?;
         if old == new {
@@ -465,7 +465,7 @@ impl Scene {
         }
         self.insert_child(parent, new, index)?;
         self.set_transform(new, transform)?;
-        Ok(self.detach(old)?)
+        self.detach(old)
     }
 
     /// Deletes a node with everything below it.

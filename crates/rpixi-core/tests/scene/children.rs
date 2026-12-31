@@ -10,14 +10,20 @@ use rpixi_core::graphics::Graphics;
 use rpixi_core::interface::{
     EmitContext, NodeId, SceneError, Structure, UpdateContext, ValidateContext, View,
 };
-use rpixi_core::scene::{ChildError, RenderLayer, Scene, Sprite};
+use rpixi_core::scene::{RenderLayer, Scene, Sprite};
 
 use crate::support::{World, assert_bounds, assert_near};
 
-/// Has no opinion about children.
-struct Leaf;
+/// Has no opinion about children, or refuses them.
+struct Leaf {
+    refuses: bool,
+}
 
 impl View for Leaf {
+    fn refuses_children(&self) -> bool {
+        self.refuses
+    }
+
     fn bounds(&self) -> Bounds {
         Bounds::default()
     }
@@ -39,23 +45,21 @@ fn only_containers_are_meant_to_have_children_unless_a_view_says_so() {
     let leaves = [
         world.create(Sprite::default()),
         world.create(Graphics::default()),
-        world.create_view(Leaf),
+        world.create_view(Leaf { refuses: false }),
+        world.create_view(Leaf { refuses: true }),
         world.create(RenderLayer::new()),
     ];
     let accepts = |node| world.kind(node).unwrap().accepts_children();
     assert_eq!([container, square].map(accepts), [true; 2]);
-    assert_eq!(leaves.map(accepts), [false; 4]);
+    assert_eq!(leaves.map(accepts), [false; 5]);
 
-    // As in PixiJS, only render layers refuse them.
+    // As in PixiJS, only render layers and particle containers refuse them.
     for node in leaves {
         let child = world.container();
         let result = world.add_child(node, child);
-        if node == leaves[3] {
+        if leaves[3..].contains(&node) {
             assert_eq!(result, Err(SceneError::NoChildrenAllowed(node)));
-            assert_eq!(
-                world.add_child_at(node, child, 0),
-                result.map_err(Into::into)
-            );
+            assert_eq!(world.add_child_at(node, child, 0), result);
         } else {
             assert_eq!(result, Ok(()));
             assert_eq!(world.children(node), [child]);
@@ -208,7 +212,7 @@ fn children_can_be_added_at_an_index() {
     assert_eq!(world.children(container), [first, other]);
     world.add_child_at(container, last, 2).unwrap();
     assert_eq!(world.children(container), [first, other, last]);
-    let error = ChildError::Index { index: 4, count: 3 };
+    let error = SceneError::Index { index: 4, count: 3 };
     assert_eq!(world.add_child_at(container, child, 4), Err(error));
     assert_eq!(world.parent(child), None);
 }
@@ -291,12 +295,12 @@ fn a_child_can_be_added_twice() {
 fn children_are_found_by_index() {
     let mut world = World::new();
     let [container, before, child, after, stranger] = world.containers();
-    let error = ChildError::Index { index: 1, count: 0 };
+    let error = SceneError::Index { index: 1, count: 0 };
     assert_eq!(world.child_at(container, 1), Err(error));
     world.add(container, [before, child, after]);
     assert_eq!(world.child_index(container, child), Ok(1));
     assert_eq!(world.child_at(container, 1), Ok(child));
-    let error = ChildError::NotAChild(stranger);
+    let error = SceneError::NotAChild(stranger);
     assert_eq!(world.child_index(container, stranger), Err(error));
 }
 
@@ -306,9 +310,9 @@ fn the_index_of_a_child_can_be_set() {
     let mut world = World::new();
     let [container, child, second, third, stranger] = world.containers();
     world.add(container, [child]);
-    let error = ChildError::Index { index: 1, count: 1 };
+    let error = SceneError::Index { index: 1, count: 1 };
     assert_eq!(world.set_child_index(container, child, 1), Err(error));
-    let error = ChildError::NotAChild(stranger);
+    let error = SceneError::NotAChild(stranger);
     assert_eq!(world.set_child_index(container, stranger, 0), Err(error));
 
     world.add(container, [second, third]);
@@ -331,7 +335,7 @@ fn children_can_be_swapped() {
     let [container, first, second, stranger] = world.containers();
     world.add(container, [first, second]);
     for (a, b) in [(first, stranger), (stranger, first)] {
-        let error = ChildError::NotAChild(stranger);
+        let error = SceneError::NotAChild(stranger);
         assert_eq!(world.swap_children(container, a, b), Err(error));
     }
     world.swap_children(container, first, second).unwrap();
@@ -361,7 +365,7 @@ fn ranges_of_children_can_be_removed() {
     world.add(container, [a]);
     // The end is the number of children if PixiJS gets none.
     for (start, end) in [(2, 1), (1, 1), (0, 0)] {
-        let error = ChildError::Index {
+        let error = SceneError::Index {
             index: start,
             count: 1,
         };
@@ -478,7 +482,7 @@ fn a_replacement_gets_the_transform() {
 fn a_replacement_leaves_its_old_parent() {
     let mut world = World::new();
     let [container, other, old, new, stranger] = world.containers();
-    let error = ChildError::NotAChild(stranger);
+    let error = SceneError::NotAChild(stranger);
     assert_eq!(world.replace_child(stranger, new), Err(error));
     world.add(container, [old]);
     // PixiJS would remove it, see docs/DEVIATIONS.md.
@@ -561,10 +565,7 @@ fn nothing_can_be_inside_of_itself() {
     for node in [root, middle, leaf] {
         let error = Err(SceneError::Cycle(node));
         assert_eq!(world.add_child(leaf, node), error);
-        assert_eq!(
-            world.add_child_at(leaf, node, 0),
-            error.map_err(ChildError::from)
-        );
+        assert_eq!(world.add_child_at(leaf, node, 0), error);
         assert_eq!(world.reparent_child(leaf, node), error);
     }
     assert_eq!(world.children(root), [middle]);
@@ -584,7 +585,6 @@ fn unknown_nodes_are_errors() {
     assert_eq!(scene.destroy(gone), Err(error));
     assert_eq!(scene.destroy_keeping_children(gone), Err(error));
     assert_eq!(scene.reparent_child(container, gone), Err(error));
-    let error = ChildError::Scene(error);
     assert_eq!(scene.remove_children(gone, 0..0), Err(error));
     assert_eq!(scene.child_at(gone, 0), Err(error));
     assert_eq!(scene.child_index(container, gone), Err(error));

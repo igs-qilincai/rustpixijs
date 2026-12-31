@@ -1,8 +1,7 @@
 // Ported from PixiJS v8.24.0 src/scene/container/__tests__/Container.Sort.test.ts, depthSorting.test.ts and the case
 // about depth of Container.test.ts (MIT, see THIRD_PARTY_NOTICES.md).
 
-use rpixi_core::interface::NodeId;
-use rpixi_core::scene::ChildError;
+use rpixi_core::interface::{NodeId, SceneError};
 
 use crate::support::World;
 
@@ -351,15 +350,15 @@ fn orders_that_contradict_themselves_are_harmless() {
 fn a_whole_order_has_to_name_every_child_once() {
     let (mut world, container, [a, b, c]) = start([0.0; 3]);
     let stranger = world.container();
-    let error = ChildError::Index { index: 2, count: 3 };
+    let error = SceneError::Index { index: 2, count: 3 };
     assert_eq!(world.set_child_order(container, &[a, b]), Err(error));
-    let error = ChildError::NotAChild(stranger);
+    let error = SceneError::NotAChild(stranger);
     assert_eq!(
         world.set_child_order(container, &[a, stranger, b]),
         Err(error)
     );
     let result = world.set_child_order(container, &[c, b, c]);
-    assert_eq!(result, Err(ChildError::NotAChild(c)));
+    assert_eq!(result, Err(SceneError::NotAChild(c)));
     assert_eq!(world.children(container), [a, b, c]);
     // Nothing is left behind by the attempts.
     for (index, child) in [a, b, c].into_iter().enumerate() {

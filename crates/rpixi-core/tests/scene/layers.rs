@@ -315,7 +315,7 @@ fn a_layer_cannot_contain_itself() {
     let result = world.attach_to_layer(layer, other);
     assert_eq!(result, Err(SceneError::Cycle(other)));
     let result = world.attach_to_layer(root, parent);
-    assert_eq!(result, Err(SceneError::NoChildrenAllowed(root)));
+    assert_eq!(result, Err(SceneError::NotALayer(root)));
     world.frame(root);
 }
 

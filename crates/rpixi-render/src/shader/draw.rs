@@ -418,6 +418,7 @@ impl PipeContext<'_> {
             culling: false,
             clockwise: false,
             polygon_offset: 0,
+            overrides: call.shader.overrides.clone(),
         };
         key.set_state(&call.state);
         let pipeline = program.pipeline(self.gpu, layout, &key);

@@ -1,4 +1,5 @@
 use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, VecDeque};
 use std::rc::Weak;
 
 use slotmap::SlotMap;
@@ -257,6 +258,7 @@ impl TextureSource {
 pub struct TextureLibrary {
     identity: Identity,
     sources: SlotMap<TextureId, TextureSource>,
+    last_sizes: LastSizes,
     /// Textures that got another size or were destroyed.
     layouts: ChangeLog<TextureId>,
     release_revision: Revision,
@@ -265,11 +267,34 @@ pub struct TextureLibrary {
     tracked: RefCell<Vec<TextureId>>,
 }
 
+/// The sizes of the textures that were destroyed last.
+#[derive(Debug, Default)]
+struct LastSizes {
+    sizes: HashMap<TextureId, Point>,
+    /// The oldest first.
+    order: VecDeque<TextureId>,
+}
+
+impl LastSizes {
+    const LIMIT: usize = 4096;
+
+    fn add(&mut self, id: TextureId, size: Point) {
+        if self.order.len() == Self::LIMIT
+            && let Some(oldest) = self.order.pop_front()
+        {
+            self.sizes.remove(&oldest);
+        }
+        self.order.push_back(id);
+        self.sizes.insert(id, size);
+    }
+}
+
 impl Default for TextureLibrary {
     fn default() -> Self {
         Self {
             identity: Identity::default(),
             sources: SlotMap::with_key(),
+            last_sizes: LastSizes::default(),
             layouts: ChangeLog::new(),
             release_revision: Revision::next(),
             tracking: Cell::new(false),
@@ -329,12 +354,13 @@ impl TextureLibrary {
 
     /// Whether the texture existed. Whatever still refers to it is not drawn any more.
     pub fn destroy(&mut self, id: TextureId) -> bool {
-        let existed = self.sources.remove(id).is_some();
-        if existed {
-            self.layouts.part_changed(id);
-            self.release_revision = Revision::next();
-        }
-        existed
+        let Some(source) = self.sources.remove(id) else {
+            return false;
+        };
+        self.last_sizes.add(id, source.descriptor.size());
+        self.layouts.part_changed(id);
+        self.release_revision = Revision::next();
+        true
     }
 
     /// Asks renderers to free their copy. They upload the texture again when they next need it.
@@ -479,11 +505,15 @@ impl TextureLibrary {
 
     /// Width and height in logical units.
     pub fn size(&self, id: TextureId) -> Option<Point> {
-        let descriptor = self.get(id)?.descriptor();
-        Some(Point::new(
-            descriptor.width as f32 / descriptor.resolution,
-            descriptor.height as f32 / descriptor.resolution,
-        ))
+        Some(self.get(id)?.descriptor().size())
+    }
+
+    /// The size that a destroyed texture had, in logical units. What shows it keeps its size, as in PixiJS.
+    ///
+    /// The library forgets it after 4,096 more textures were destroyed, because applications can make new ones in every
+    /// frame.
+    pub fn last_size(&self, id: TextureId) -> Option<Point> {
+        self.last_sizes.sizes.get(&id).copied()
     }
 
     /// The frame and texture coordinates for the current size of the source. `None` if the source is
@@ -547,6 +577,14 @@ impl TextureLibrary {
 }
 
 impl TextureDescriptor {
+    /// Width and height in logical units.
+    fn size(&self) -> Point {
+        Point::new(
+            self.width as f32 / self.resolution,
+            self.height as f32 / self.resolution,
+        )
+    }
+
     /// Mipmaps are clamped to what the new size allows.
     fn resized(&self, width: u32, height: u32) -> Self {
         let levels = width.max(height).max(1).ilog2() + 1;
@@ -676,6 +714,29 @@ mod tests {
         let id = library.create(generated, vec![0; 32]).unwrap();
         library.replace(id, 1, 1, vec![0; 4]).unwrap();
         assert_eq!(library.get(id).unwrap().descriptor().mip_level_count, 1);
+    }
+
+    #[test]
+    fn destroyed_textures_leave_their_size() {
+        let mut library = TextureLibrary::default();
+        let descriptor = TextureDescriptor {
+            resolution: 2.0,
+            ..descriptor(4, 2)
+        };
+        let id = library.create_target(descriptor.clone()).unwrap();
+        library.resize_target(id, 8, 2).unwrap();
+        assert_eq!(library.last_size(id), None);
+        library.destroy(id);
+        assert_eq!(library.size(id), None);
+        assert_eq!(library.last_size(id), Some(Point::new(4.0, 1.0)));
+        for remaining in (0..LastSizes::LIMIT).rev() {
+            let next = library.create_target(descriptor.clone()).unwrap();
+            assert_eq!(library.last_size(next), None);
+            library.destroy(next);
+            assert_eq!(library.last_size(next), Some(Point::new(2.0, 1.0)));
+            assert_eq!(library.last_size(id).is_some(), remaining > 0);
+        }
+        assert_eq!(library.last_sizes.sizes.len(), LastSizes::LIMIT);
     }
 
     #[test]

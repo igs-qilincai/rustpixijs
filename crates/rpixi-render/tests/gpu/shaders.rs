@@ -6,7 +6,8 @@ use std::rc::Rc;
 use rpixi_core::bounds::Bounds;
 use rpixi_core::interface::{
     Buffer, BufferUsage, Filter, FilterProgram, Geometry, Payload, RenderError, Renderer,
-    SectionKind, Shader, ShaderResource, ShaderSource, State, Topology, UniformGroup, UniformValue,
+    SectionKind, Shader, ShaderOverrides, ShaderResource, ShaderSource, State, Topology,
+    UniformGroup, UniformValue,
 };
 use rpixi_core::math::Matrix;
 use rpixi_render::registry::{FilterPass, FilterPipe, PipeContext};
@@ -181,6 +182,34 @@ async fn offsets_push_slopes_away(backend: Backends) {
         let meshes = vec![mesh(OPAQUE_RED, 0.0), mesh(OPAQUE_GREEN, offset)];
         show(&mut stage, Matrix::IDENTITY, meshes);
         assert_eq!(rows(&stage.capture(1, 1).await), [expected], "{offset}");
+    }
+}
+
+async fn constants_can_be_replaced(backend: Backends) {
+    let mut stage = stage(backend).await;
+    let color = "return select(vec4f(1.0 - GREEN, GREEN, 0.0, 1.0), color, IS_PLAIN)";
+    let source = source(&format!(
+        "override GREEN: f32 = 0.0; override IS_PLAIN: bool = false; {}",
+        PLAIN.replace("return color", color)
+    ));
+    let mesh = |x: f32, overrides: &[(&str, f64)]| {
+        let mut mesh = flat(&source, [x, 0.0, 1.0, 1.0], 0.0, &[0.0, 0.0], [1.0; 4]);
+        mesh.shader.overrides = ShaderOverrides::new(overrides.iter().copied());
+        mesh
+    };
+    let meshes = vec![
+        mesh(0.0, &[]),
+        mesh(1.0, &[("GREEN", 1.0)]),
+        mesh(2.0, &[("GREEN", 1.0), ("IS_PLAIN", 1.0)]),
+        mesh(3.0, &[]),
+    ];
+    show(&mut stage, Matrix::IDENTITY, meshes);
+    assert_eq!(rows(&stage.capture(4, 1).await), ["RGWR"]);
+    for wrong in [("RED", 1.0), ("GREEN", f64::NAN)] {
+        show(&mut stage, Matrix::IDENTITY, vec![mesh(0.0, &[wrong])]);
+        let mut frame = stage.builder.frame();
+        let result = stage.renderer.capture(&mut frame, &image(1, 1)).await;
+        assert!(result.is_err(), "{wrong:?}");
     }
 }
 
@@ -524,6 +553,7 @@ on_all_backends!(
     flat_values_come_from_the_first_corner,
     instances_have_their_own_attributes,
     depth_and_culling_follow_the_state,
+    constants_can_be_replaced,
     mistakes_in_shaders_are_errors,
     filters_get_the_content_of_their_section,
     filters_only_change_their_area,

@@ -60,19 +60,24 @@ pub struct State {
 }
 
 impl State {
-    /// Blending without depth and culling.
+    /// Blending without depth and culling, for everything flat. The same as `State.for2d()` in PixiJS, so it takes both
+    /// `depth_test` and `depth_write` to add depth.
     pub const DEFAULT_2D: Self = Self {
         blend: BlendMode::Inherit,
         depth_test: false,
-        depth_write: true,
+        depth_write: false,
         culling: false,
         clockwise_front_face: false,
         polygon_offset: 0.0,
     };
 }
 
+/// The same as `new State()` in PixiJS: it writes depth as soon as `depth_test` is turned on.
 impl Default for State {
     fn default() -> Self {
-        Self::DEFAULT_2D
+        Self {
+            depth_write: true,
+            ..Self::DEFAULT_2D
+        }
     }
 }

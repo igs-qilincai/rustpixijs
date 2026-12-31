@@ -62,9 +62,15 @@ pub enum ContractError {
 pub enum SceneError {
     #[error("there is no node {0:?}")]
     UnknownNode(NodeId),
-    /// Render layers draw children of other nodes. Everything else can have children itself.
+    /// Render layers draw children of other nodes, and views can refuse them, too.
     #[error("{0:?} cannot have children")]
     NoChildrenAllowed(NodeId),
+    #[error("{0:?} is no render layer")]
+    NotALayer(NodeId),
+    #[error("{0:?} is not a child of the node, or was given twice")]
+    NotAChild(NodeId),
+    #[error("there is no index {index} with {count} children")]
+    Index { index: usize, count: usize },
     /// Masks count as well: nothing can be drawn as a part of itself. Views and renderers rely on it.
     #[error("{0:?} would be inside of itself")]
     Cycle(NodeId),

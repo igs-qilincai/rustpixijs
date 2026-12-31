@@ -34,6 +34,21 @@ pub struct FrameReport {
     pub needs_frame: bool,
 }
 
+impl FrameReport {
+    /// Adds the errors, the counters and `needs_frame` of an earlier update that nobody has looked at. The groups and
+    /// views stay those of this one.
+    pub fn include_earlier(&mut self, mut earlier: Self) {
+        earlier.errors.append(&mut self.errors);
+        self.errors = earlier.errors;
+        let (counters, more) = (&mut self.counters, earlier.counters);
+        counters.triangulations = counters.triangulations.saturating_add(more.triangulations);
+        counters.glyph_rasterizations = counters
+            .glyph_rasterizations
+            .saturating_add(more.glyph_rasterizations);
+        self.needs_frame |= earlier.needs_frame;
+    }
+}
+
 /// Instructions of nodes that are not shown yet, for [`Renderer::upload`](super::Renderer::upload).
 pub struct Preload {
     /// Counters and errors of the views.

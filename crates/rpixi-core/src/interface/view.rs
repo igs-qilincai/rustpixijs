@@ -79,6 +79,12 @@ pub trait View: Any {
     fn accepts_children(&self) -> bool {
         false
     }
+
+    /// Whether children are an error, such as for particle containers, which only draw particles. The answer must not
+    /// change.
+    fn refuses_children(&self) -> bool {
+        false
+    }
 }
 
 /// What the core lends to the views during a frame.

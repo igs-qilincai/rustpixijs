@@ -53,7 +53,9 @@ pub use resources::{
     TrackedResources,
 };
 pub use revision::{Pending, Revision};
-pub use shader::{Shader, ShaderResource, ShaderSource, UniformError, UniformGroup, UniformValue};
+pub use shader::{
+    Shader, ShaderOverrides, ShaderResource, ShaderSource, UniformError, UniformGroup, UniformValue,
+};
 pub use style::{
     ColorStop, FillStyle, Gradient, GradientKind, GradientOptions, LineCap, LineJoin, Paint,
     Pattern, Repetition, StrokeStyle, TextureSpace,

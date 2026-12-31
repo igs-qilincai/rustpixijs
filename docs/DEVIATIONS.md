@@ -198,6 +198,17 @@ Every deviation is listed here and confirmed in review.
   the sprite still has the alpha 0.5. Upstream draws it with 1.
 - **Ported test:** none covers this. The tests in `crates/rpixi-core/tests/scene/random.rs` do.
 
+## Rounding to pixels after the first frame
+
+- **Upstream:** a sprite, a small `Graphics` or a small mesh keeps the `roundPixels` that it had when it was first drawn,
+  because its element for the batcher only reads it then (`_initGPUSprite` in `src/scene/sprite/SpritePipe.ts`). What is
+  not batched, such as a `Graphics` with many points, follows at once.
+- **rpixi:** all of them follow in the next frame.
+- **Example:** a sprite at x = 1.5 that was drawn before gets `roundPixels = true`. It moves to x = 2. Upstream draws it at
+  1.5 for as long as it exists.
+- **Ported test:** none covers this. `round_pixels_is_a_flag_of_the_node` in
+  `crates/rpixi-core/tests/scene/properties.rs` does.
+
 ## Bounds of nothing
 
 - **Upstream:** nodes without content have bounds from (0, 0) to (0, 0).

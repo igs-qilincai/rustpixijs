@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 
+use super::Scene;
 use super::node::Flags;
-use super::{ChildError, Scene};
 use crate::interface::{NodeId, NodeKind, SceneError};
 
 /// Runs shorter than this are extended.
@@ -188,23 +188,23 @@ impl Scene {
     }
 
     /// Gives the children the order of a list that contains every one of them once.
-    pub fn set_child_order(&mut self, node: NodeId, order: &[NodeId]) -> Result<(), ChildError> {
+    pub fn set_child_order(&mut self, node: NodeId, order: &[NodeId]) -> Result<(), SceneError> {
         let current = self.node(node)?.children.as_slice();
         let (index, count) = (order.len(), current.len());
         if index != count {
-            return Err(ChildError::Index { index, count });
+            return Err(SceneError::Index { index, count });
         }
         for (position, &child) in order.iter().enumerate() {
             let entry = self.node(child)?;
             if entry.parent != Some(node) {
-                return Err(ChildError::NotAChild(child));
+                return Err(SceneError::NotAChild(child));
             }
             entry.index.set(position as u32);
         }
         for (position, &child) in order.iter().enumerate() {
             // Another place for the same child has replaced this one.
             if self.node(child)?.index.get() != position as u32 {
-                return Err(ChildError::NotAChild(child));
+                return Err(SceneError::NotAChild(child));
             }
         }
         self.use_order(node, order);

@@ -117,7 +117,7 @@ impl Scene {
     pub fn attach_to_layer(&mut self, layer: NodeId, node: NodeId) -> Result<(), SceneError> {
         self.node(node)?;
         if !self.node(layer)?.is_layer() {
-            return Err(SceneError::NoChildrenAllowed(layer));
+            return Err(SceneError::NotALayer(layer));
         }
         if self.layer_of(node) == Some(layer) {
             return Ok(());

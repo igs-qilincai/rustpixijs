@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::pin::Pin;
 use std::task::{Context, Poll, Waker};
 
-use rpixi_core::interface::{ContentId, ShaderSource, State, Topology};
+use rpixi_core::interface::{ContentId, ShaderOverrides, ShaderSource, State, Topology};
 
 use super::Blend;
 use super::geometry::VertexSlots;
@@ -89,6 +89,7 @@ pub(super) struct PipelineKey {
     pub clockwise: bool,
     /// Bits of the `f32`.
     pub polygon_offset: u32,
+    pub overrides: ShaderOverrides,
 }
 
 impl PipelineKey {
@@ -268,6 +269,19 @@ impl Program {
         if let Some(pipeline) = self.pipelines.get(key) {
             return pipeline.get().cloned();
         }
+        // Browsers throw an exception for them.
+        let mut overrides = key.overrides.values().iter();
+        if let Some((name, value)) = overrides.find(|(_, value)| !value.is_finite()) {
+            return Err(format!("the constant `{name}` cannot be {value}"));
+        }
+        let constants = key.overrides.values().iter();
+        let constants: Vec<_> = constants
+            .map(|(name, value)| (name.as_str(), *value))
+            .collect();
+        let compilation_options = wgpu::PipelineCompilationOptions {
+            constants: &constants,
+            ..Default::default()
+        };
         let module = self.module.get()?;
         let layout = &self.layouts[layout].pipeline;
         let [vertex_entry, fragment_entry] = &self.entry_points;
@@ -292,7 +306,7 @@ impl Program {
             vertex: wgpu::VertexState {
                 module,
                 entry_point: Some(vertex_entry),
-                compilation_options: Default::default(),
+                compilation_options: compilation_options.clone(),
                 buffers: &vertices,
             },
             primitive: wgpu::PrimitiveState {
@@ -315,7 +329,7 @@ impl Program {
             fragment: Some(wgpu::FragmentState {
                 module,
                 entry_point: Some(fragment_entry),
-                compilation_options: Default::default(),
+                compilation_options,
                 targets: &[Some(wgpu::ColorTargetState {
                     format: key.target.format,
                     blend: key.blend.state(),

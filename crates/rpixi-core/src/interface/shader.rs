@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
 use super::{Buffer, ContentId, Revision, SamplerStyle, TextureId};
@@ -242,11 +243,62 @@ impl ShaderSource {
     }
 }
 
+/// Values for the `override` constants of a shader, by name. Every set of values makes a pipeline of its own, so what
+/// changes often belongs into uniforms.
+#[derive(Clone, Debug, Default)]
+pub struct ShaderOverrides(Option<Rc<[(String, f64)]>>);
+
+impl ShaderOverrides {
+    /// Leaves all constants as they are.
+    pub const NONE: Self = Self(None);
+
+    /// If a name is there twice, the first value counts. Booleans are 0 or 1.
+    pub fn new<N: Into<String>>(values: impl IntoIterator<Item = (N, f64)>) -> Self {
+        let values = values.into_iter().map(|(name, value)| (name.into(), value));
+        let mut values: Vec<_> = values.collect();
+        values.sort_by(|(a, _), (b, _)| a.cmp(b));
+        values.dedup_by(|(a, _), (b, _)| a == b);
+        Self((!values.is_empty()).then(|| values.into()))
+    }
+
+    /// Sorted by name.
+    pub fn values(&self) -> &[(String, f64)] {
+        self.0.as_deref().unwrap_or_default()
+    }
+
+    fn bits(&self) -> impl Iterator<Item = (&str, u64)> {
+        let values = self.values().iter();
+        values.map(|(name, value)| (name.as_str(), value.to_bits()))
+    }
+}
+
+/// Compares the bits of the values, so that this can be a part of keys.
+impl PartialEq for ShaderOverrides {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (Some(a), Some(b)) => Rc::ptr_eq(a, b) || self.bits().eq(other.bits()),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+}
+
+impl Eq for ShaderOverrides {}
+
+impl Hash for ShaderOverrides {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        for value in self.bits() {
+            value.hash(state);
+        }
+    }
+}
+
 /// A shader with what it reads, matched by the names in the WGSL source.
 #[derive(Clone, Debug)]
 pub struct Shader {
     pub source: ShaderSource,
     pub resources: Vec<(String, ShaderResource)>,
+    pub overrides: ShaderOverrides,
 }
 
 impl Shader {
@@ -254,12 +306,19 @@ impl Shader {
         Self {
             source,
             resources: Vec::new(),
+            overrides: ShaderOverrides::NONE,
         }
     }
 
     #[must_use]
     pub fn with(mut self, name: impl Into<String>, resource: ShaderResource) -> Self {
         self.set(name, resource);
+        self
+    }
+
+    #[must_use]
+    pub fn with_overrides(mut self, overrides: ShaderOverrides) -> Self {
+        self.overrides = overrides;
         self
     }
 
@@ -284,6 +343,17 @@ mod tests {
 
     #[cfg(target_arch = "wasm32")]
     use wasm_bindgen_test::wasm_bindgen_test as test;
+
+    #[test]
+    fn overrides_are_the_same_in_any_order() {
+        let overrides = ShaderOverrides::new([("b", 1.0), ("a", 2.0), ("b", 3.0)]);
+        assert_eq!(overrides, ShaderOverrides::new([("a", 2.0), ("b", 1.0)]));
+        assert_eq!(overrides.values().len(), 2);
+        assert_ne!(overrides, ShaderOverrides::new([("a", 2.0)]));
+        assert_eq!(ShaderOverrides::new([("a", 0.0); 0]), ShaderOverrides::NONE);
+        let nan = ShaderOverrides::new([("a", f64::NAN)]);
+        assert_eq!(nan, ShaderOverrides::new([("a", f64::NAN)]));
+    }
 
     #[test]
     fn uniforms_keep_their_type_and_count_changes() {

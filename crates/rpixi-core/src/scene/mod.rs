@@ -36,22 +36,10 @@ use self::frame::CurrentFrame;
 use self::masks::Hidden;
 use self::node::Node;
 use self::space::Spaces;
+use crate::graphics::GradientTextures;
 use crate::interface::{
-    ChangeQueue, FrameReport, NodeId, RenderGroups, Resources, SceneError, TextureLibrary,
-    ViewInputs,
+    ChangeQueue, FrameReport, NodeId, RenderGroups, Resources, TextureLibrary, ViewInputs,
 };
-
-/// A change of a list of children that is not possible. The scene stays as it was.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-#[non_exhaustive]
-pub enum ChildError {
-    #[error(transparent)]
-    Scene(#[from] SceneError),
-    #[error("there is no index {index} with {count} children")]
-    Index { index: usize, count: usize },
-    #[error("{0:?} is not a child of the node, or was given twice")]
-    NotAChild(NodeId),
-}
 
 /// All nodes of an application, and the instructions for drawing them.
 ///
@@ -139,12 +127,15 @@ pub struct Scene {
 }
 
 impl Default for Scene {
+    /// Empty, but with the resources that nodes of this crate need.
     fn default() -> Self {
         let textures = TextureLibrary::default();
+        let mut resources = Resources::default();
+        resources.insert(GradientTextures::new());
         Self {
             dependencies: Dependencies::new(&textures),
             textures,
-            resources: Resources::default(),
+            resources,
             nodes: SlotMap::default(),
             groups: RenderGroups::default(),
             spaces: Spaces::default(),
