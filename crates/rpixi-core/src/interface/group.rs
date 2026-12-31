@@ -1,6 +1,8 @@
+use std::rc::{Rc, Weak};
+
 use slotmap::SlotMap;
 
-use super::{BlendMode, InstructionSet, RenderGroupId, Revision, ScaleMode};
+use super::{BlendMode, ContentId, InstructionSet, RenderGroupId, Revision, ScaleMode};
 use crate::bounds::Bounds;
 use crate::math::Matrix;
 
@@ -63,45 +65,80 @@ impl Default for RenderGroup {
     }
 }
 
+/// Tells the owner of some ids apart from all others. Without `Clone`, so that nothing that contains one can be copied
+/// together with its number.
+#[derive(Debug)]
+pub(super) struct Identity(Rc<ContentId>);
+
+impl Default for Identity {
+    fn default() -> Self {
+        Self(Rc::new(ContentId::next()))
+    }
+}
+
+impl Identity {
+    pub fn id(&self) -> ContentId {
+        *self.0
+    }
+
+    pub fn watch(&self) -> Weak<ContentId> {
+        Rc::downgrade(&self.0)
+    }
+}
+
 /// The render groups of a scene.
 #[derive(Debug, Default)]
-pub struct RenderGroups(SlotMap<RenderGroupId, RenderGroup>);
+pub struct RenderGroups {
+    identity: Identity,
+    groups: SlotMap<RenderGroupId, RenderGroup>,
+}
 
 impl RenderGroups {
+    /// Every instance has another one. The ids of its groups mean nothing to others, so renderers have to compare it
+    /// before they use what they know about a group.
+    pub fn id(&self) -> ContentId {
+        self.identity.id()
+    }
+
+    /// Lets renderers notice that the instance is gone, and with it all of its groups.
+    pub fn watch(&self) -> Weak<ContentId> {
+        self.identity.watch()
+    }
+
     pub fn insert(&mut self, group: RenderGroup) -> RenderGroupId {
-        self.0.insert(group)
+        self.groups.insert(group)
     }
 
     pub fn remove(&mut self, id: RenderGroupId) -> Option<RenderGroup> {
-        self.0.remove(id)
+        self.groups.remove(id)
     }
 
     pub fn get(&self, id: RenderGroupId) -> Option<&RenderGroup> {
-        self.0.get(id)
+        self.groups.get(id)
     }
 
     pub fn get_mut(&mut self, id: RenderGroupId) -> Option<&mut RenderGroup> {
-        self.0.get_mut(id)
+        self.groups.get_mut(id)
     }
 
     /// Renderers use it to find out which groups they can forget.
     pub fn contains(&self, id: RenderGroupId) -> bool {
-        self.0.contains_key(id)
+        self.groups.contains_key(id)
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (RenderGroupId, &RenderGroup)> {
-        self.0.iter()
+        self.groups.iter()
     }
 
     pub fn iter_mut(&mut self) -> impl Iterator<Item = (RenderGroupId, &mut RenderGroup)> {
-        self.0.iter_mut()
+        self.groups.iter_mut()
     }
 
     pub fn len(&self) -> usize {
-        self.0.len()
+        self.groups.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.groups.is_empty()
     }
 }

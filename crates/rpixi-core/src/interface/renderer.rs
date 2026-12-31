@@ -2,8 +2,9 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
 
-use super::{Counters, RenderGroupId, RenderGroups, TextureId, TextureLibrary};
+use super::{Counters, RenderGroupId, RenderGroups, Texture, TextureId, TextureLibrary};
 use crate::math::Matrix;
+use crate::shapes::Rectangle;
 
 /// The graphics API that a renderer ended up with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -45,7 +46,7 @@ pub struct RenderFrame<'a> {
     pub counters: Counters,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub enum RenderTarget {
     /// The window or canvas.
@@ -56,7 +57,37 @@ pub enum RenderTarget {
         id: TextureId,
         mip_level: u32,
         layer: u32,
+        /// The part to draw into, in logical units of the first mipmap level. `None` for all of it.
+        ///
+        /// The scene begins in its top left corner, and what does not fit into it is cut off. It is rounded to pixels
+        /// and limited to the texture, but always has at least one pixel. Clearing concerns the whole texture as in
+        /// PixiJS.
+        frame: Option<Rectangle>,
     },
+}
+
+impl RenderTarget {
+    /// All of the first mipmap level.
+    pub const fn texture(id: TextureId) -> Self {
+        Self::Texture {
+            id,
+            mip_level: 0,
+            layer: 0,
+            frame: None,
+        }
+    }
+}
+
+/// Draws into the present frame of the texture.
+impl From<&Texture> for RenderTarget {
+    fn from(texture: &Texture) -> Self {
+        Self::Texture {
+            id: texture.source(),
+            mip_level: 0,
+            layer: 0,
+            frame: texture.frame().frame,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -132,6 +163,9 @@ pub type LocalFuture<'a, T> = Pin<Box<dyn Future<Output = T> + 'a>>;
 ///
 /// One displayed frame can take any number of calls of [`Renderer::render`] and [`Renderer::capture`], with other
 /// roots and targets each time, also from event handlers. They take effect in the order of the calls.
+///
+/// The frames can belong to different scenes. What a renderer keeps for the groups and textures of one does not suffer
+/// from drawing another, although their ids can be the same: [`RenderGroups::id`] and [`TextureLibrary::id`] differ.
 pub trait Renderer {
     fn info(&self) -> &RendererInfo;
 

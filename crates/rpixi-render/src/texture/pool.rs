@@ -11,6 +11,7 @@ use rpixi_core::interface::{
 use rpixi_core::shapes::Rectangle;
 
 use super::screens::{ScreenSizes, covering};
+use crate::owner::PerOwner;
 
 /// What a texture is needed for.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -54,6 +55,15 @@ struct Key {
     scale_mode: ScaleMode,
 }
 
+/// The textures of the pool in one library.
+#[derive(Default)]
+struct Textures {
+    /// Those that nobody uses.
+    buckets: HashMap<Key, Vec<TextureId>>,
+    /// All of them with the style they were created with.
+    known: HashMap<TextureId, (Key, SamplerStyle)>,
+}
+
 type EvictListener = Box<dyn FnMut(&TextureLibrary, &[TextureId])>;
 
 /// Lends textures that only exist on the GPU. They are larger than requested, so that a few sizes are enough for
@@ -63,10 +73,7 @@ type EvictListener = Box<dyn FnMut(&TextureLibrary, &[TextureId])>;
 pub struct TexturePool {
     /// For everything that requests do not say.
     defaults: TextureDescriptor,
-    /// Textures that nobody uses.
-    buckets: HashMap<Key, Vec<TextureId>>,
-    /// All textures of the pool with the style they were created with.
-    known: HashMap<TextureId, (Key, SamplerStyle)>,
+    textures: PerOwner<Textures>,
     screens: ScreenSizes,
     on_evict: Option<EvictListener>,
 }
@@ -82,8 +89,7 @@ impl TexturePool {
     pub fn new(defaults: TextureDescriptor) -> Self {
         Self {
             defaults,
-            buckets: HashMap::new(),
-            known: HashMap::new(),
+            textures: PerOwner::default(),
             screens: ScreenSizes::default(),
             on_evict: None,
         }
@@ -92,6 +98,15 @@ impl TexturePool {
     /// Calls `listener` with textures right before the pool destroys them.
     pub fn on_evict(&mut self, listener: impl FnMut(&TextureLibrary, &[TextureId]) + 'static) {
         self.on_evict = Some(Box::new(listener));
+    }
+
+    /// Turns to the textures in a library.
+    fn select(&mut self, library: &mut TextureLibrary) {
+        if self.textures.select(library.id(), || library.watch()) {
+            _ = self.textures.orphans().count();
+            // Screens could have changed since it was used.
+            self.prune(library);
+        }
     }
 
     /// Lends a texture with a frame of the requested size.
@@ -180,7 +195,8 @@ impl TexturePool {
             format,
             scale_mode: request.scale_mode.unwrap_or(default_mode),
         };
-        let bucket = self.buckets.entry(key).or_default();
+        self.select(library);
+        let bucket = self.textures.buckets.entry(key).or_default();
         // Someone else could have destroyed it.
         let known = std::iter::from_fn(|| bucket.pop()).find(|id| library.contains(*id));
         let id = match known {
@@ -188,7 +204,8 @@ impl TexturePool {
             None => {
                 let id = self.create_texture(library, width, height, request)?;
                 let style = library.get(id).map(|source| source.descriptor().style);
-                self.known.insert(id, (key, style.unwrap_or_default()));
+                let entry = (key, style.unwrap_or_default());
+                self.textures.known.insert(id, entry);
                 id
             }
         };
@@ -241,13 +258,14 @@ impl TexturePool {
         id: TextureId,
         reset_style: bool,
     ) -> bool {
-        let Some((key, style)) = self.known.get(&id) else {
+        self.select(library);
+        let Some((key, style)) = self.textures.known.get(&id).copied() else {
             return false;
         };
         if reset_style {
-            _ = library.set_style(id, *style);
+            _ = library.set_style(id, style);
         }
-        match self.buckets.get_mut(key) {
+        match self.textures.buckets.get_mut(&key) {
             Some(bucket) => {
                 // Lending it to two at once would mix up their contents.
                 if !bucket.contains(&id) {
@@ -269,12 +287,14 @@ impl TexturePool {
         height: u32,
         resolution: f32,
     ) {
+        self.select(library);
         if self.screens.set(owner, width, height, resolution) {
             self.prune(library);
         }
     }
 
     pub fn remove_screen(&mut self, library: &mut TextureLibrary, owner: u64) {
+        self.select(library);
         if self.screens.remove(owner) {
             self.prune(library);
         }
@@ -283,7 +303,7 @@ impl TexturePool {
     /// Destroys unused textures with the size of a screen that is gone.
     fn prune(&mut self, library: &mut TextureLibrary) {
         let mut dropped = Vec::new();
-        self.buckets.retain(|key, bucket| {
+        self.textures.buckets.retain(|key, bucket| {
             let is_usual = self.screens.is_usual(key.width, key.height);
             if !is_usual {
                 dropped.append(bucket);
@@ -306,17 +326,18 @@ impl TexturePool {
             listener(library, textures);
         }
         for id in textures {
-            self.known.remove(id);
+            self.textures.known.remove(id);
             if destroy {
                 library.destroy(*id);
             }
         }
     }
 
-    /// Forgets all textures that nobody uses, and destroys them if `destroy` says so. Those that are lent are destroyed
-    /// when they come back.
+    /// Forgets all textures in the library that nobody uses, and destroys them if `destroy` says so. Those that are
+    /// lent are destroyed when they come back.
     pub fn clear(&mut self, library: &mut TextureLibrary, destroy: bool) {
-        let buckets = std::mem::take(&mut self.buckets);
+        self.select(library);
+        let buckets = std::mem::take(&mut self.textures.buckets);
         let textures: Vec<_> = buckets.into_values().flatten().collect();
         self.drop_textures(library, &textures, destroy);
     }
@@ -814,5 +835,37 @@ mod tests {
         }
         assert!(pool.library.is_empty());
         assert_eq!(pool.pixels_for(request(-5.0, f32::NAN)), (1, 1));
+    }
+
+    #[test]
+    fn libraries_have_their_own_textures() {
+        let mut pool = TexturePool::default();
+        let request = request(100.0, 50.0);
+        let (mut first, mut second) = (TextureLibrary::default(), TextureLibrary::default());
+        let lent = pool.optimal_texture(&mut first, &request).unwrap().source();
+        assert!(!pool.return_texture(&mut second, lent, false));
+        assert!(pool.return_texture(&mut first, lent, false));
+        let other = pool.optimal_texture(&mut second, &request).unwrap();
+        assert_eq!((first.len(), second.len()), (1, 1));
+        assert!(pool.return_texture(&mut second, other.source(), false));
+        let again = pool.optimal_texture(&mut first, &request).unwrap();
+        assert_eq!((again.source(), first.len()), (lent, 1));
+
+        // Only those that nobody uses are destroyed.
+        pool.clear(&mut second, true);
+        pool.clear(&mut first, true);
+        assert_eq!((first.len(), second.len()), (1, 0));
+
+        // The size of a screen counts for all, and those of an old one go as soon as their library is used again.
+        pool.set_screen_size(&mut first, 1, 300, 200, 1.0);
+        let request = PoolRequest::new(300.0, 200.0);
+        let covering = pool.optimal_texture(&mut first, &request).unwrap().source();
+        let descriptor = first.get(covering).unwrap().descriptor();
+        assert_eq!((descriptor.width, descriptor.height), (300, 200));
+        assert!(pool.return_texture(&mut first, covering, false));
+        pool.remove_screen(&mut second, 1);
+        assert!(first.contains(covering));
+        assert!(!pool.return_texture(&mut first, TextureId::default(), false));
+        assert!(!first.contains(covering));
     }
 }

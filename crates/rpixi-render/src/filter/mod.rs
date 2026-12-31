@@ -85,6 +85,7 @@ pub(crate) fn run(
             target: match &next {
                 None => job.target,
                 Some(_) => TargetInfo {
+                    origin: [0; 2],
                     width: input_size.width,
                     height: input_size.height,
                     projection: TargetInfo::projection_at(
@@ -131,7 +132,7 @@ pub(crate) fn run(
 }
 
 fn frame_size(target: &Attachments, frame: &RenderFrame<'_>) -> Point {
-    let (width, height) = target.size();
+    let [_, _, width, height] = target.viewport();
     Point::new(
         width as f32 / frame.resolution,
         height as f32 / frame.resolution,
@@ -147,9 +148,10 @@ fn pixels(area: &Rectangle, target: &TargetInfo) -> [u32; 4] {
     let top = (top.max(0.0) as u32).min(target.height);
     let width = (area.width * target.resolution).round() as u32;
     let height = (area.height * target.resolution).round() as u32;
+    let [x, y] = target.origin;
     [
-        left,
-        top,
+        x + left,
+        y + top,
         width.min(target.width - left),
         height.min(target.height - top),
     ]

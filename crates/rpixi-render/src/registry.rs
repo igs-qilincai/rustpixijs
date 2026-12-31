@@ -18,6 +18,7 @@ use rpixi_core::shapes::Rectangle;
 use crate::gpu::Gpu;
 use crate::shader::Shaders;
 use crate::stats::RenderStats;
+pub use crate::target::{Clear, DrawPass};
 use crate::texture::TextureStore;
 
 /// Tells the time since any fixed moment.
@@ -426,9 +427,13 @@ pub struct CustomItem<'a> {
 /// Where something is drawn, and what its pipeline has to match.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TargetInfo {
-    /// In pixels.
+    /// Where the visible part begins in the attachments, in pixels from the left and top. The viewport already takes it
+    /// into account, scissors and copies do not. Only differs from 0 for a
+    /// [`RenderTarget`](rpixi_core::interface::RenderTarget) with a frame.
+    pub origin: [u32; 2],
+    /// Of the visible part, in pixels.
     pub width: u32,
-    /// In pixels.
+    /// Of the visible part, in pixels.
     pub height: u32,
     /// Pixels per logical unit.
     pub resolution: f32,
@@ -466,6 +471,13 @@ pub trait CustomPipe {
         false
     }
 
+    /// Whether `draw` uses [`DrawPass::clear`] for the instruction. What was drawn before then has to be stored, which
+    /// is not free.
+    fn clears(&self, custom: &Custom) -> bool {
+        _ = custom;
+        false
+    }
+
     /// A call of the renderer begins that draws at least one instruction of the pipe.
     fn begin(&mut self, ctx: &mut PipeContext<'_>) -> Result<(), RenderError> {
         _ = ctx;
@@ -491,7 +503,7 @@ pub trait CustomPipe {
     fn draw(
         &mut self,
         ctx: &mut PipeContext<'_>,
-        pass: &mut wgpu::RenderPass<'_>,
+        pass: &mut DrawPass<'_>,
         item: &CustomItem<'_>,
         target: &TargetInfo,
     ) -> Result<(), RenderError>;
@@ -556,7 +568,16 @@ impl FilterPass<'_> {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        pass.set_stencil_reference(self.target.stencil_reference);
+        let TargetInfo {
+            origin: [left, top],
+            width,
+            height,
+            stencil_reference,
+            ..
+        } = self.target;
+        let [x, y, width, height] = [left, top, width, height].map(|length| length as f32);
+        pass.set_viewport(x, y, width, height, 0.0, 1.0);
+        pass.set_stencil_reference(stencil_reference);
         if let Some([x, y, width, height]) = self.scissor {
             pass.set_scissor_rect(x, y, width, height);
         }

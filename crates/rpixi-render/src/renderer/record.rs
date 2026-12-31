@@ -10,7 +10,7 @@ use crate::batch::TargetFormat;
 use crate::extract::Released;
 use crate::filter;
 use crate::gpu::Gpu;
-use crate::registry::{CustomItem, GpuResources, PipeContext, TargetInfo};
+use crate::registry::{CustomItem, DrawPass, GpuResources, PipeContext, TargetInfo};
 use crate::render_group::{CustomStep, Job, PlanContext, Step};
 use crate::target::{Attachments, DEPTH_STENCIL, PassOptions};
 
@@ -87,6 +87,8 @@ impl WgpuRenderer {
         transform: Option<Matrix>,
         finish: &mut Finish<'_>,
     ) -> Result<(), RenderError> {
+        self.batcher.select(&mut self.resources, frame.groups);
+        self.caches.select(&mut self.resources, frame.groups);
         let mut plan = std::mem::take(&mut self.plan);
         let mut ctx = PlanContext {
             gpu: &self.gpu,
@@ -233,6 +235,7 @@ impl WgpuRenderer {
         let format = wgpu::TextureFormat::Rgba8Unorm;
         let (width, height) = (self.size.0.max(1), self.size.1.max(1));
         let info = TargetInfo {
+            origin: [0; 2],
             width,
             height,
             resolution: frame.resolution,
@@ -261,6 +264,7 @@ impl WgpuRenderer {
                     transform: Matrix::IDENTITY,
                     tint: [255; 3],
                     alpha: 1.0,
+                    clears: false,
                 };
                 let done = self.prepare_custom(frame, &step, &info, &mut begun);
                 result = result.and(done.map(|_| ()));
@@ -283,19 +287,15 @@ impl WgpuRenderer {
         };
         let options = PassOptions {
             clear: job.clear,
+            clear_depth: job.clear.is_some(),
+            clear_stencil: job.clear.is_some(),
             depth_stencil: job.info.depth_stencil.is_some(),
             resolve: job.resolve,
-            last: job.last,
+            last: job.last && !job.clears,
         };
-        let mut pass = target.begin(
-            &self.gpu,
-            &mut self.resources,
-            &mut self.store.scratch,
-            &mut self.store.blitter,
-            encoder,
-            &options,
-        );
-        self.stats.passes += 1;
+        let mut ctx = pipe_context!(self, frame);
+        let stencil_reference = job.info.stencil_reference;
+        let mut pass = DrawPass::begin(&mut ctx, encoder, target, options, stencil_reference);
         let mut info = job.info;
         let mut format = TargetFormat::new(&info);
         // The dynamic offset that is bound, if no pipe could have changed it.
@@ -357,6 +357,7 @@ impl WgpuRenderer {
                     };
                     if let Some(pipe) = self.extensions.pipe(item.custom.pipe) {
                         let mut ctx = pipe_context!(self, frame);
+                        pass.may_clear = custom.clears;
                         result = result.and(pipe.draw(&mut ctx, &mut pass, &item, &info));
                     }
                     bound = None;

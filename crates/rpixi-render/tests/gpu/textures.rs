@@ -304,22 +304,26 @@ async fn textures_can_come_from_elsewhere(backend: Backends) {
         let size = wgpu::Extent3d::default();
         gpu.queue()
             .write_texture(texture.as_image_copy(), &color, layout, size);
-        stage.renderer.bind_texture(id, texture);
+        let library = &stage.builder.textures;
+        stage.renderer.bind_texture(library, id, texture);
         assert_eq!(rows(&stage.capture(1, 1).await), [name]);
     }
-    let texture = stage.renderer.unbind_texture(id).unwrap();
-    assert!(stage.renderer.unbind_texture(id).is_none());
+    let library = &stage.builder.textures;
+    let texture = stage.renderer.unbind_texture(library, id).unwrap();
+    assert!(stage.renderer.unbind_texture(library, id).is_none());
     assert_eq!(rows(&stage.capture(1, 1).await), ["."]);
 
     // It belongs to whoever made it, so it outlives the textures of the library.
-    stage.renderer.bind_texture(id, texture.clone());
+    let library = &stage.builder.textures;
+    stage.renderer.bind_texture(library, id, texture.clone());
     stage.capture(1, 1).await;
     let library = &mut stage.builder.textures;
     library.destroy(id);
     let next = library.create_target(TextureDescriptor::new(1, 1)).unwrap();
     show(&mut stage, &[next]);
     assert_eq!(rows(&stage.capture(1, 1).await), ["."]);
-    stage.renderer.bind_texture(next, texture);
+    let library = &stage.builder.textures;
+    stage.renderer.bind_texture(library, next, texture);
     assert_eq!(rows(&stage.capture(1, 1).await), ["B"]);
 }
 

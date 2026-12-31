@@ -63,6 +63,26 @@ pub enum ShaderInput<'a> {
     Sampler(&'a wgpu::Sampler),
 }
 
+impl<'a> ShaderInput<'a> {
+    /// Buffers are bound in the same way, no matter who gives them.
+    const fn of_buffer(resource: &'a ShaderResource) -> Option<Self> {
+        let (buffer, offset, size) = match resource {
+            ShaderResource::Buffer(buffer) => (buffer, 0, None),
+            ShaderResource::BufferRange {
+                buffer,
+                offset,
+                size,
+            } => (buffer, *offset, *size),
+            _ => return None,
+        };
+        Some(Self::Buffer {
+            buffer,
+            offset,
+            size,
+        })
+    }
+}
+
 /// A geometry, the shader to draw it with, and everything around them.
 ///
 /// Resources are found by the names of the variables in the shader: first in `inputs`, then in [`Shader::resources`].
@@ -252,7 +272,12 @@ impl PipeContext<'_> {
                     )),
                     _ => Ok(()),
                 };
-                let resource = match input(name) {
+                let given = input(name);
+                let own = match given {
+                    Some(_) => None,
+                    None => call.shader.get(name),
+                };
+                let resource = match given.or_else(|| own.and_then(ShaderInput::of_buffer)) {
                     Some(ShaderInput::Uniforms(bytes)) => {
                         fits(bytes.len())?;
                         let place = buffers
@@ -273,25 +298,13 @@ impl PipeContext<'_> {
                         offset,
                         size,
                     }) => {
-                        let limits = self.gpu.limits();
-                        let alignment = limits.min_uniform_buffer_offset_alignment as usize;
-                        if !offset.is_multiple_of(alignment) {
-                            return Err(format!(
-                                "`{name}` starts at {offset}, which is no multiple of {alignment}"
-                            ));
-                        }
-                        let (handle, length) = uniform_buffer(
+                        let (handle, size) = uniform_buffer(
                             self.gpu,
                             self.resources,
                             self.stats,
                             buffers,
-                            (name, buffer),
+                            (name, buffer, offset, size),
                         )?;
-                        let rest = length.saturating_sub(offset);
-                        let size = size.unwrap_or(rest);
-                        if size > rest || size == 0 {
-                            return Err(format!("`{name}` is not inside of its buffer"));
-                        }
                         fits(size)?;
                         bound_buffer(self.resources, entries, handle, offset, size)?
                     }
@@ -304,7 +317,7 @@ impl PipeContext<'_> {
                         Bound::Sampler(sampler.clone())
                     }
                     None => {
-                        let shared = call.shader.get(name).or_else(|| {
+                        let shared = own.or_else(|| {
                             // The sampler of a texture.
                             let texture = call.shader.get(name.strip_suffix("Sampler")?)?;
                             matches!(texture, ShaderResource::Texture(_)).then_some(texture)
@@ -314,17 +327,6 @@ impl PipeContext<'_> {
                                 let (handle, size) = buffers
                                     .uniforms(self.gpu, self.resources, self.stats, group)
                                     .ok_or_else(|| format!("`{name}` has an unknown type"))?;
-                                fits(size)?;
-                                bound_buffer(self.resources, entries, handle, 0, size)?
-                            }
-                            Some(ShaderResource::Buffer(source)) => {
-                                let (handle, size) = uniform_buffer(
-                                    self.gpu,
-                                    self.resources,
-                                    self.stats,
-                                    buffers,
-                                    (name, source),
-                                )?;
                                 fits(size)?;
                                 bound_buffer(self.resources, entries, handle, 0, size)?
                             }
@@ -481,18 +483,31 @@ impl PipeContext<'_> {
     }
 }
 
-/// Uploads a buffer for uniforms. Returns its size too.
+/// Uploads a buffer for uniforms, of which a part is bound. Without a size, that is everything after the offset. Returns
+/// the size.
 fn uniform_buffer(
     gpu: &Gpu,
     resources: &mut GpuResources,
     stats: &mut RenderStats,
     buffers: &mut Buffers,
-    (name, buffer): (&str, &Buffer),
+    (name, buffer, offset, size): (&str, &Buffer, usize, Option<usize>),
 ) -> Result<(Handle<wgpu::Buffer>, usize), String> {
     if buffer.usage() != BufferUsage::Uniform {
         return Err(format!("`{name}` is no buffer for uniforms"));
     }
-    Ok(buffers.buffer(gpu, resources, stats, buffer))
+    let alignment = gpu.limits().min_uniform_buffer_offset_alignment as usize;
+    if !offset.is_multiple_of(alignment) {
+        return Err(format!(
+            "`{name}` starts at {offset}, which is no multiple of {alignment}"
+        ));
+    }
+    let (handle, length) = buffers.buffer(gpu, resources, stats, buffer);
+    let rest = length.saturating_sub(offset);
+    let size = size.unwrap_or(rest);
+    if size > rest || size == 0 {
+        return Err(format!("`{name}` is not inside of its buffer"));
+    }
+    Ok((handle, size))
 }
 
 /// Always adds the same number of entries, so that no two bind groups of a layout have the same key.

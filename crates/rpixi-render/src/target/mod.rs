@@ -1,5 +1,11 @@
 //! What is drawn into: color, samples, depth and stencil, and when they have to be kept.
 
+mod pass;
+
+use rpixi_core::shapes::Rectangle;
+
+pub use pass::{Clear, DrawPass};
+
 use crate::gpu::Gpu;
 use crate::registry::{GpuResources, ScratchTexture};
 use crate::texture::{Blitter, ScratchPool};
@@ -26,12 +32,44 @@ pub(crate) fn sample_count(gpu: &Gpu, format: wgpu::TextureFormat, antialias: bo
 pub(crate) struct PassOptions {
     /// Premultiplied. `None` keeps what is there.
     pub clear: Option<wgpu::Color>,
+    pub clear_depth: bool,
+    pub clear_stencil: bool,
     /// Whether the pass needs depth and stencil.
     pub depth_stencil: bool,
     /// Whether somebody reads the image after this pass.
     pub resolve: bool,
     /// Whether no other pass of the same call follows.
     pub last: bool,
+}
+
+/// The pixels of a part of a target: left, top, width and height. `frame` is in logical units of the first mipmap level,
+/// `size` is that of the level in pixels.
+///
+/// Ported from PixiJS v8.24.0 src/rendering/renderers/shared/renderTarget/RenderTargetSystem.ts (MIT, see
+/// THIRD_PARTY_NOTICES.md).
+pub(crate) fn frame_pixels(
+    frame: &Rectangle,
+    resolution: f32,
+    mip_level: u32,
+    size: (u32, u32),
+) -> [u32; 4] {
+    let scale = 1_i64 << mip_level.min(62);
+    // Like upstream, which cuts off the fraction instead of rounding down. That matters for negative numbers.
+    let pixels = |length: f32| (f64::from(length) * f64::from(resolution) + 0.5) as i32 as i64;
+    let part = |start: f32, length: f32, available: u32| {
+        let mut start = pixels(start).div_euclid(scale);
+        let mut length = -(-pixels(length)).div_euclid(scale);
+        if start < 0 {
+            length += start;
+            start = 0;
+        }
+        let available = i64::from(available.max(1));
+        let start = start.min(available - 1);
+        (start as u32, length.min(available - start).max(1) as u32)
+    };
+    let (x, width) = part(frame.x, frame.width, size.0);
+    let (y, height) = part(frame.y, frame.height, size.1);
+    [x, y, width, height]
 }
 
 /// A color target with everything that belongs to it.
@@ -44,6 +82,8 @@ pub(crate) struct Attachments {
     color: wgpu::TextureView,
     width: u32,
     height: u32,
+    /// The part to draw into: left, top, width and height in pixels.
+    viewport: [u32; 4],
     samples: u32,
     /// Whether nothing is drawn after the last pass of a call without clearing.
     once: bool,
@@ -52,7 +92,8 @@ pub(crate) struct Attachments {
     /// Whether something was drawn. Otherwise the content counts as transparent.
     drawn: bool,
     samples_kept: bool,
-    depth_stencil_kept: bool,
+    depth_kept: bool,
+    stencil_kept: bool,
 }
 
 impl Attachments {
@@ -67,13 +108,15 @@ impl Attachments {
             color,
             width,
             height,
+            viewport: [0, 0, width, height],
             samples,
             once,
             multisampled: None,
             depth_stencil: None,
             drawn: false,
             samples_kept: false,
-            depth_stencil_kept: false,
+            depth_kept: false,
+            stencil_kept: false,
         }
     }
 
@@ -81,8 +124,14 @@ impl Attachments {
         &self.color
     }
 
-    pub const fn size(&self) -> (u32, u32) {
-        (self.width, self.height)
+    /// The part to draw into: left, top, width and height in pixels.
+    pub const fn viewport(&self) -> [u32; 4] {
+        self.viewport
+    }
+
+    /// `None` for everything.
+    pub fn set_viewport(&mut self, part: Option<[u32; 4]>) {
+        self.viewport = part.unwrap_or([0, 0, self.width, self.height]);
     }
 
     pub const fn samples(&self) -> u32 {
@@ -115,7 +164,8 @@ impl Attachments {
     pub const fn forget_content(&mut self) {
         self.drawn = false;
         self.samples_kept = false;
-        self.depth_stencil_kept = false;
+        self.depth_kept = false;
+        self.stencil_kept = false;
     }
 
     /// Creates what a pass needs and is still missing.
@@ -155,7 +205,8 @@ impl Attachments {
         }
         if options.depth_stencil && self.depth_stencil.is_none() {
             self.depth_stencil = Some(create(DEPTH_STENCIL));
-            self.depth_stencil_kept = false;
+            self.depth_kept = false;
+            self.stencil_kept = false;
         }
     }
 
@@ -212,7 +263,8 @@ impl Attachments {
                 },
             },
         };
-        let known = options.clear.is_none() && self.depth_stencil_kept;
+        let depth_kept = self.depth_kept && !options.clear_depth;
+        let stencil_kept = self.stencil_kept && !options.clear_stencil;
         let depth_stencil = self
             .depth_stencil
             .as_ref()
@@ -220,7 +272,7 @@ impl Attachments {
             .map(|texture| wgpu::RenderPassDepthStencilAttachment {
                 view: &texture.view,
                 depth_ops: Some(wgpu::Operations {
-                    load: if known {
+                    load: if depth_kept {
                         wgpu::LoadOp::Load
                     } else {
                         wgpu::LoadOp::Clear(1.0)
@@ -228,7 +280,7 @@ impl Attachments {
                     store: store(keep),
                 }),
                 stencil_ops: Some(wgpu::Operations {
-                    load: if known {
+                    load: if stencil_kept {
                         wgpu::LoadOp::Load
                     } else {
                         wgpu::LoadOp::Clear(0)
@@ -237,17 +289,24 @@ impl Attachments {
                 }),
             });
         // A pass without depth and stencil leaves them as they are, except that clearing concerns them too.
-        self.depth_stencil_kept = if depth_stencil.is_some() { keep } else { known };
+        let is_attached = depth_stencil.is_some();
+        self.depth_kept = if is_attached { keep } else { depth_kept };
+        self.stencil_kept = if is_attached { keep } else { stencil_kept };
         self.samples_kept = self.multisampled.is_some() && keep;
         self.drawn = true;
-        encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("rpixi"),
             color_attachments: &[Some(color)],
             depth_stencil_attachment: depth_stencil,
             timestamp_writes: None,
             occlusion_query_set: None,
             multiview_mask: None,
-        })
+        });
+        if self.viewport != [0, 0, self.width, self.height] {
+            let [x, y, width, height] = self.viewport.map(|length| length as f32);
+            pass.set_viewport(x, y, width, height, 0.0, 1.0);
+        }
+        pass
     }
 
     pub fn release(self, resources: &mut GpuResources) {
@@ -260,5 +319,33 @@ impl Attachments {
                 resources.release_texture(texture.handle);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frames_are_rounded_and_stay_inside() {
+        let pixels = |x, y, width, height, resolution, mip_level, size| {
+            let frame = Rectangle::new(x, y, width, height);
+            frame_pixels(&frame, resolution, mip_level, size)
+        };
+        let size = (64, 64);
+        assert_eq!(pixels(4.0, 8.0, 16.0, 12.0, 1.0, 0, size), [4, 8, 16, 12]);
+        assert_eq!(pixels(4.0, 8.0, 16.0, 12.0, 2.0, 0, size), [8, 16, 32, 24]);
+        assert_eq!(pixels(0.4, 0.5, 9.5, 9.4, 1.0, 0, size), [0, 1, 10, 9]);
+        // Smaller levels cover at least the same area.
+        assert_eq!(pixels(3.0, 4.0, 5.0, 6.0, 1.0, 1, (32, 32)), [1, 2, 3, 3]);
+        assert_eq!(pixels(8.0, 8.0, 1.0, 1.0, 1.0, 6, (1, 1)), [0, 0, 1, 1]);
+        assert_eq!(pixels(8.0, 8.0, 1.0, 1.0, 1.0, 99, (1, 1)), [0, 0, 1, 1]);
+        // What sticks out is cut off, but one pixel remains.
+        assert_eq!(pixels(-4.0, 60.0, 16.0, 16.0, 1.0, 0, size), [0, 60, 13, 4]);
+        assert_eq!(pixels(80.0, 0.0, 8.0, 0.0, 1.0, 0, size), [63, 0, 1, 1]);
+        assert_eq!(pixels(-9.0, -9.0, 4.0, -4.0, 1.0, 0, size), [0, 0, 1, 1]);
+        let (max, nan) = (f32::INFINITY, f32::NAN);
+        assert_eq!(pixels(-max, nan, max, nan, 1.0, 0, size), [0, 0, 1, 1]);
+        assert_eq!(pixels(0.0, max, max, max, 1.0, 0, size), [0, 63, 64, 1]);
     }
 }

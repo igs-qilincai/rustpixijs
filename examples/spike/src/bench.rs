@@ -183,11 +183,7 @@ impl Bench {
     /// The part that is timed. Draws into a texture, so that no display limits the rate.
     pub fn render(&mut self, renderer: &mut WgpuRenderer) -> Result<RenderStats, Error> {
         let options = RenderOptions {
-            target: RenderTarget::Texture {
-                id: self.target,
-                mip_level: 0,
-                layer: 0,
-            },
+            target: RenderTarget::texture(self.target),
             clear: Some([0.0, 0.0, 0.0, 1.0]),
             transform: None,
         };

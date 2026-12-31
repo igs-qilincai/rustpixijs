@@ -5,7 +5,8 @@ use super::views::{Part, Puppet};
 use crate::interface::testing::{FrameBuilder, RecordingRenderer, Step, Upload};
 use crate::interface::{
     AlphaMode, CacheOptions, CaptureOptions, ElementDesc, ElementKey, GeometryRef, RenderError,
-    RenderOptions, RenderTarget, Renderer, TextureDescriptor, TextureId, TextureRegion,
+    RenderGroups, RenderOptions, RenderTarget, Renderer, Texture, TextureDescriptor, TextureFrame,
+    TextureId, TextureLibrary, TextureRegion,
 };
 use crate::math::Matrix;
 use crate::shapes::Rectangle;
@@ -247,11 +248,7 @@ fn only_targets_can_be_drawn_into() {
     stage.update();
     let mut render = |id| {
         let options = RenderOptions {
-            target: RenderTarget::Texture {
-                id,
-                mip_level: 0,
-                layer: 0,
-            },
+            target: RenderTarget::texture(id),
             clear: None,
             transform: Some(Matrix::new(2.0, 0.0, 0.0, 2.0, 0.0, 0.0)),
         };
@@ -316,4 +313,89 @@ fn a_transform_for_drawing_replaces_that_of_the_root() {
     // Even if the root alone would show nothing.
     let nothing = Matrix::new(0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
     assert_eq!(draw(nothing, Some(to_x(-3.0))), replaced);
+}
+
+#[test]
+fn a_texture_is_a_target_with_its_frame() {
+    let mut library = TextureLibrary::default();
+    let id = library
+        .create_target(TextureDescriptor::new(64, 64))
+        .unwrap();
+    let texture = Texture::from(id);
+    assert_eq!(RenderTarget::from(&texture), RenderTarget::texture(id));
+    let part = Rectangle::new(0.0, 0.0, 20.0, 10.0);
+    texture.set_frame(TextureFrame {
+        frame: Some(part),
+        ..TextureFrame::default()
+    });
+    let target = RenderTarget::from(&texture);
+    assert!(matches!(target, RenderTarget::Texture { frame, .. } if frame == Some(part)));
+    // What a target was made of can change later.
+    texture.set_frame(TextureFrame::default());
+    assert!(matches!(target, RenderTarget::Texture { frame, .. } if frame == Some(part)));
+}
+
+#[test]
+fn every_owner_of_ids_has_its_own_number() {
+    let mut library = TextureLibrary::default();
+    let (id, watch) = (library.id(), library.watch());
+    library.create_target(TextureDescriptor::new(1, 1)).unwrap();
+    assert_eq!(library.id(), id);
+    assert_ne!(TextureLibrary::default().id(), id);
+    // What replaces it is another one, and the number moves with the textures.
+    let moved = std::mem::take(&mut library);
+    assert_eq!((moved.id(), moved.len()), (id, 1));
+    assert_ne!(library.id(), id);
+    assert_eq!(watch.upgrade().as_deref(), Some(&id));
+    drop(moved);
+    assert_eq!(watch.upgrade(), None);
+
+    let mut groups = RenderGroups::default();
+    let (id, watch) = (groups.id(), groups.watch());
+    assert_ne!(RenderGroups::default().id(), id);
+    let moved = std::mem::take(&mut groups);
+    assert_eq!(moved.id(), id);
+    assert_ne!(groups.id(), id);
+    assert!(watch.upgrade().is_some());
+    drop(moved);
+    assert!(watch.upgrade().is_none());
+}
+
+#[test]
+fn one_renderer_can_draw_several_scenes_in_turn() {
+    let (mut first, node, texture) = textured_stage();
+    let (mut second, other_node, other_texture) = textured_stage();
+    // The ids say nothing about which scene they belong to.
+    assert_eq!((node, texture), (other_node, other_texture));
+    for stage in [&mut first, &mut second] {
+        let options = Some(CacheOptions::default());
+        stage.scene.set_cache(stage.root, options).unwrap();
+        stage.update();
+    }
+
+    let mut renderer = RecordingRenderer::new();
+    for turn in 0..3 {
+        for stage in [&mut first, &mut second] {
+            draw(stage, &mut renderer).unwrap();
+            let recording = renderer.recording();
+            let news = usize::from(turn == 0);
+            assert_eq!(recording.uploads.len(), news);
+            assert_eq!(recording.full_reads.len(), news);
+            assert_eq!(recording.elements().count(), news);
+            assert_eq!(recording.released, []);
+        }
+    }
+    assert_eq!(renderer.live_textures(), 2);
+
+    // Changes and losses of one leave the other alone.
+    assert!(first.scene.textures.destroy(texture));
+    first.update();
+    draw(&mut first, &mut renderer).unwrap();
+    assert_eq!(renderer.recording().released, [texture]);
+    draw(&mut second, &mut renderer).unwrap();
+    assert_eq!(renderer.recording().uploads, []);
+    assert_eq!(renderer.live_textures(), 1);
+    drop(second);
+    draw(&mut first, &mut renderer).unwrap();
+    assert_eq!(renderer.live_textures(), 0);
 }

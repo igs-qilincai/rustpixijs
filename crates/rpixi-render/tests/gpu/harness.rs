@@ -167,11 +167,7 @@ impl Stage {
 }
 
 pub const fn target(id: TextureId) -> RenderTarget {
-    RenderTarget::Texture {
-        id,
-        mip_level: 0,
-        layer: 0,
-    }
+    RenderTarget::texture(id)
 }
 
 pub const NEAREST: SamplerStyle = SamplerStyle::new(WrapMode::ClampToEdge, ScaleMode::Nearest);

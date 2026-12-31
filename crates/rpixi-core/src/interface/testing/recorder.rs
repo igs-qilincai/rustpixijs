@@ -1,16 +1,18 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt::Debug;
-use std::rc::Rc;
+use std::hash::Hash;
+use std::rc::{Rc, Weak};
 use std::time::Duration;
 
 use crate::bounds::Bounds;
 use crate::interface::{
-    Backend, BlendMode, CacheOptions, CaptureOptions, CapturedImage, Changes, ElementKey,
-    ElementRef, Instruction, InstructionSet, LocalFuture, MaterialId, NodeId, NodeSlot, NodeState,
-    Payload, Pending, PendingChanges, PipeId, RenderError, RenderFrame, RenderGroup, RenderGroupId,
-    RenderOptions, RenderTarget, Renderer, RendererInfo, Revision, Section, SectionIndex,
-    SectionKind, TextureContent, TextureId, TextureLibrary, TextureRegion, TextureSource,
+    Backend, BlendMode, CacheOptions, CaptureOptions, CapturedImage, Changes, ContentId,
+    ElementKey, ElementRef, Instruction, InstructionSet, LocalFuture, MaterialId, NodeId, NodeSlot,
+    NodeState, Payload, Pending, PendingChanges, PipeId, RenderError, RenderFrame, RenderGroup,
+    RenderGroupId, RenderGroups, RenderOptions, RenderTarget, Renderer, RendererInfo, Revision,
+    Section, SectionIndex, SectionKind, TextureContent, TextureId, TextureLibrary, TextureRegion,
+    TextureSource,
 };
 use crate::math::{Matrix, Point};
 
@@ -19,7 +21,7 @@ use crate::math::{Matrix, Point};
 pub struct DrawnElement {
     pub node: NodeId,
     pub key: ElementKey,
-    /// In coordinates of the target.
+    /// In coordinates of the target, or of its frame.
     pub positions: Vec<[f32; 2]>,
     pub uvs: Vec<[f32; 2]>,
     pub indices: Vec<u32>,
@@ -247,6 +249,45 @@ struct MirroredTexture {
     levels: Vec<Vec<u8>>,
 }
 
+/// Copies of what belongs to a scene, by the numbers of the scene and of the thing. The scene can disappear at any time.
+struct Copies<K, V>(HashMap<(ContentId, K), (Weak<ContentId>, V)>);
+
+impl<K, V> Default for Copies<K, V> {
+    fn default() -> Self {
+        Self(HashMap::new())
+    }
+}
+
+impl<K: Copy + Eq + Hash, V> Copies<K, V> {
+    fn get(&self, owner: ContentId, key: K) -> Option<&V> {
+        self.0.get(&(owner, key)).map(|(_, copy)| copy)
+    }
+
+    fn get_mut(&mut self, owner: ContentId, key: K) -> Option<&mut V> {
+        self.0.get_mut(&(owner, key)).map(|(_, copy)| copy)
+    }
+
+    fn insert(&mut self, owner: Weak<ContentId>, key: K, copy: V) {
+        if let Some(id) = owner.upgrade() {
+            self.0.insert((*id, key), (owner, copy));
+        }
+    }
+
+    fn remove(&mut self, owner: ContentId, key: K) {
+        self.0.remove(&(owner, key));
+    }
+
+    /// Asks `keep` about everything of an owner.
+    fn retain(&mut self, owner: ContentId, mut keep: impl FnMut(K, &V) -> bool) {
+        self.0
+            .retain(|(id, key), (_, copy)| *id != owner || keep(*key, copy));
+    }
+
+    fn forget_orphans(&mut self) {
+        self.0.retain(|_, (owner, _)| owner.strong_count() > 0);
+    }
+}
+
 /// Whether a renderer can still be used. Captures that are not ready yet look at it too.
 #[derive(Debug, Default)]
 struct Condition {
@@ -273,9 +314,9 @@ impl Condition {
 pub struct RecordingRenderer {
     info: RendererInfo,
     condition: Rc<RefCell<Condition>>,
-    groups: HashMap<RenderGroupId, Mirror>,
-    caches: HashMap<RenderGroupId, CacheTexture>,
-    textures: HashMap<TextureId, MirroredTexture>,
+    groups: Copies<RenderGroupId, Mirror>,
+    caches: Copies<RenderGroupId, CacheTexture>,
+    textures: Copies<TextureId, MirroredTexture>,
     /// When it last looked for textures to free.
     released: Option<Revision>,
     recording: Recording,
@@ -291,9 +332,9 @@ impl Default for RecordingRenderer {
                 max_texture_size: 2048,
             },
             condition: Rc::default(),
-            groups: HashMap::new(),
-            caches: HashMap::new(),
-            textures: HashMap::new(),
+            groups: Copies::default(),
+            caches: Copies::default(),
+            textures: Copies::default(),
             released: None,
             recording: Recording::default(),
         }
@@ -311,7 +352,7 @@ impl RecordingRenderer {
 
     /// Textures that would be on the GPU.
     pub fn live_textures(&self) -> usize {
-        self.textures.len()
+        self.textures.0.len()
     }
 
     /// Behaves from now on as if the device was lost.
@@ -329,12 +370,12 @@ impl RecordingRenderer {
             return;
         }
         let released = &mut self.recording.released;
-        self.textures.retain(|id, texture| {
+        self.textures.retain(library.id(), |id, texture| {
             let keep = library
-                .get(*id)
+                .get(id)
                 .is_some_and(|source| !source.is_unloaded(texture.seen));
             if !keep {
-                released.push(*id);
+                released.push(id);
             }
             keep
         });
@@ -351,9 +392,10 @@ impl RecordingRenderer {
         let TextureContent::Pixels(pixels) = source.content() else {
             return Ok(());
         };
-        let seen = self.textures.get(&id).map(|texture| texture.seen);
+        let owner = library.id();
+        let seen = self.textures.get(owner, id).map(|texture| texture.seen);
         let uploads = &mut self.recording.uploads;
-        match (source.pending(seen), self.textures.get_mut(&id)) {
+        match (source.pending(seen), self.textures.get_mut(owner, id)) {
             (Pending::Nothing, _) => {}
             (Pending::Parts(parts), Some(texture)) => {
                 for (_, region) in parts {
@@ -368,12 +410,12 @@ impl RecordingRenderer {
                     seen: source.revision(),
                     levels: pixels.clone(),
                 };
-                self.textures.insert(id, texture);
+                self.textures.insert(library.watch(), id, texture);
             }
         }
         if self
             .textures
-            .get(&id)
+            .get(owner, id)
             .is_none_or(|texture| texture.levels != *pixels)
         {
             return Err(incomplete(format!("texture {id:?}")));
@@ -381,8 +423,19 @@ impl RecordingRenderer {
         Ok(())
     }
 
-    fn read_group(&mut self, id: RenderGroupId, set: &InstructionSet) -> Result<(), RenderError> {
-        let mirror = self.groups.entry(id).or_default();
+    fn read_group(
+        &mut self,
+        groups: &RenderGroups,
+        id: RenderGroupId,
+        set: &InstructionSet,
+    ) -> Result<(), RenderError> {
+        let owner = groups.id();
+        if self.groups.get(owner, id).is_none() {
+            self.groups.insert(groups.watch(), id, Mirror::default());
+        }
+        let Some(mirror) = self.groups.get_mut(owner, id) else {
+            return Ok(());
+        };
         match set.pending(mirror.seen) {
             PendingChanges::Nothing => {}
             PendingChanges::Changes(changes) => {
@@ -419,14 +472,15 @@ impl RecordingRenderer {
         if !parents.is_empty() {
             transform.append(&group.transform);
         }
+        let owner = frame.groups.id();
         let Some(options) = group.cache else {
-            self.caches.remove(&id);
+            self.caches.remove(owner, id);
             return self.draw_content(id, group, transform, base, frame, parents);
         };
         let resolution = options.resolution.unwrap_or(frame.resolution);
         let known = self
             .caches
-            .get(&id)
+            .get(owner, id)
             .filter(|cache| cache.options == options && cache.resolution == resolution);
         let bounds = match known {
             Some(cache) => cache.bounds.clone(),
@@ -438,7 +492,7 @@ impl RecordingRenderer {
                     resolution,
                     bounds: group.bounds.clone(),
                 };
-                self.caches.insert(id, cache);
+                self.caches.insert(frame.groups.watch(), id, cache);
                 group.bounds.clone()
             }
         };
@@ -461,7 +515,7 @@ impl RecordingRenderer {
     ) -> Result<(), RenderError> {
         parents.push(id);
         let set = &group.instructions;
-        self.read_group(id, set)?;
+        self.read_group(frame.groups, id, set)?;
         self.recording.steps.push(Step::BeginGroup(id));
         let mut open = Vec::new();
         for instruction in set.instructions() {
@@ -649,9 +703,13 @@ impl Renderer for RecordingRenderer {
             }
         }
         self.recording = Recording::default();
+        self.groups.forget_orphans();
+        self.caches.forget_orphans();
+        self.textures.forget_orphans();
         self.release_textures(frame.textures);
-        self.groups.retain(|id, _| frame.groups.contains(*id));
-        self.caches.retain(|id, _| frame.groups.contains(*id));
+        let (owner, groups) = (frame.groups.id(), frame.groups);
+        self.groups.retain(owner, |id, _| groups.contains(id));
+        self.caches.retain(owner, |id, _| groups.contains(id));
         let root = frame.groups.get(frame.root).map(|root| root.transform);
         let base = options.transform.or(root).unwrap_or(Matrix::IDENTITY);
         self.draw_group(frame.root, base, frame, &mut Vec::new())
@@ -688,9 +746,9 @@ impl Renderer for RecordingRenderer {
 
     fn destroy(&mut self) {
         self.condition.borrow_mut().destroyed = true;
-        self.groups.clear();
-        self.caches.clear();
-        self.textures.clear();
+        self.groups = Copies::default();
+        self.caches = Copies::default();
+        self.textures = Copies::default();
         self.recording = Recording::default();
     }
 }

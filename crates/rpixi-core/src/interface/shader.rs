@@ -172,6 +172,14 @@ pub enum ShaderResource {
     Uniforms(UniformGroup),
     /// Uniforms in a layout that the application computed.
     Buffer(Buffer),
+    /// A part of such a buffer. Several resources can show parts of the same one.
+    BufferRange {
+        buffer: Buffer,
+        /// In bytes. A multiple of 256 is possible with every GPU, and many allow less.
+        offset: usize,
+        /// In bytes. `None` for everything after `offset`.
+        size: Option<usize>,
+    },
     /// The renderer also binds the sampler of the texture, under the name with `Sampler` appended.
     Texture(TextureId),
     /// A sampler for a texture that needs another one than its own.

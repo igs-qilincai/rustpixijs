@@ -10,7 +10,7 @@ use std::time::Duration;
 use rpixi_core::interface::{
     CaptureOptions, CapturedImage, LocalFuture, PipeId, RenderError, RenderFrame, RenderGroupId,
     RenderOptions, RenderTarget, Renderer, RendererInfo, SamplerStyle, TextureDescriptor,
-    TextureId, TextureLibrary, TextureRegion,
+    TextureId, TextureLibrary, TextureRegion, TextureSource,
 };
 use rpixi_core::math::Matrix;
 use rpixi_core::shapes::Rectangle;
@@ -25,7 +25,7 @@ use crate::registry::{Clock, Extensions, GpuResources, SystemClock};
 use crate::render_group::{Caches, Plan};
 use crate::shader::Shaders;
 use crate::stats::RenderStats;
-use crate::target::{Attachments, sample_count};
+use crate::target::{Attachments, frame_pixels, sample_count};
 use crate::texture::TextureStore;
 
 /// What a renderer is created with.
@@ -318,17 +318,28 @@ impl WgpuRenderer {
         }
     }
 
-    /// Shows `texture`, which other code draws, wherever the library has `id`.
+    /// Shows `texture`, which other code draws, wherever `library` has `id`.
     ///
     /// The id comes from [`TextureLibrary::create_target`], whose descriptor has the size of the texture and says how
     /// to sample it. The texture belongs to the device of [`WgpuRenderer::gpu`] and needs the usage
     /// `TEXTURE_BINDING`. Bind another one after the device was lost.
-    pub fn bind_texture(&mut self, id: TextureId, texture: wgpu::Texture) {
+    pub fn bind_texture(
+        &mut self,
+        library: &TextureLibrary,
+        id: TextureId,
+        texture: wgpu::Texture,
+    ) {
+        self.store.select(&mut self.resources, library);
         self.store.bind_external(&mut self.resources, id, texture);
     }
 
     /// Ends what [`WgpuRenderer::bind_texture`] did and returns the texture.
-    pub fn unbind_texture(&mut self, id: TextureId) -> Option<wgpu::Texture> {
+    pub fn unbind_texture(
+        &mut self,
+        library: &TextureLibrary,
+        id: TextureId,
+    ) -> Option<wgpu::Texture> {
+        self.store.select(&mut self.resources, library);
         self.store.unbind_external(&mut self.resources, id)
     }
 
@@ -336,6 +347,7 @@ impl WgpuRenderer {
     /// gets another size, and freed when it was not drawn for a while.
     pub fn texture(&mut self, library: &TextureLibrary, id: TextureId) -> Option<wgpu::Texture> {
         self.gpu.check().ok()?;
+        self.store.select(&mut self.resources, library);
         self.store
             .prepare(&self.gpu, &mut self.resources, library, &mut self.stats, id)?;
         self.gpu.queue().submit(self.store.take_commands());
@@ -376,11 +388,7 @@ impl WgpuRenderer {
             .create_target(descriptor)
             .map_err(|_| error)?;
         let options = RenderOptions {
-            target: RenderTarget::Texture {
-                id,
-                mip_level: 0,
-                layer: 0,
-            },
+            target: RenderTarget::texture(id),
             clear: Some(options.clear),
             transform: Some(Matrix::new(1.0, 0.0, 0.0, 1.0, -region.x, -region.y)),
         };
@@ -481,6 +489,7 @@ impl WgpuRenderer {
         region: Option<TextureRegion>,
     ) -> Result<Readback, RenderError> {
         self.gpu.check()?;
+        self.store.select(&mut self.resources, library);
         let unknown = || RenderError::Gpu(format!("{id:?} cannot be read"));
         let source = library.get(id).ok_or_else(unknown)?;
         let descriptor = source.descriptor();
@@ -540,7 +549,7 @@ impl WgpuRenderer {
     }
 
     /// Frees what was not used for a while.
-    fn release_idle(&mut self, library: &TextureLibrary) {
+    fn release_idle(&mut self) {
         let now = self.resources.time().now_ms();
         if now - self.last_idle_check_ms < IDLE_CHECK_MS {
             return;
@@ -550,7 +559,7 @@ impl WgpuRenderer {
         let max = self.settings.max_idle_ms;
         self.shaders.release_idle(&mut self.resources, max);
         if let Some(max) = max {
-            self.store.release_idle(&mut self.resources, library, max);
+            self.store.release_idle(&mut self.resources, max);
         }
     }
 }
@@ -584,15 +593,22 @@ impl Renderer for WgpuRenderer {
                 id,
                 mip_level,
                 layer,
+                frame: part,
             } => {
                 let place = (id, mip_level, layer);
-                let attachments = self.store.take_target(
+                let mut attachments = self.store.take_target(
                     &self.gpu,
                     &mut self.resources,
                     frame.textures,
                     &mut self.stats,
                     place,
                 )?;
+                let source = frame.textures.get(id).map(TextureSource::descriptor);
+                let pixels = part.zip(source).map(|(part, source)| {
+                    let size = source.level_size(mip_level);
+                    frame_pixels(&part, source.resolution, mip_level, size)
+                });
+                attachments.set_viewport(pixels);
                 (Target::Texture(place), attachments)
             }
             _ => return Err(RenderError::NoScreen),
@@ -618,7 +634,7 @@ impl Renderer for WgpuRenderer {
                 }
             }
         }
-        self.end(frame);
+        self.end();
         result?;
         self.gpu.check_errors()
     }
@@ -627,7 +643,7 @@ impl Renderer for WgpuRenderer {
         self.begin(frame)?;
         let result = self.upload_groups(frame);
         self.gpu.queue().submit(self.store.take_commands());
-        self.end(frame);
+        self.end();
         result?;
         self.gpu.check_errors()
     }
@@ -706,7 +722,7 @@ impl WgpuRenderer {
         );
         drop(self.plan.take_target());
         self.resources.release_texture(texture.handle);
-        self.end(frame);
+        self.end();
         result?;
         self.gpu.check_errors()?;
         readback.ok_or_else(|| RenderError::Gpu("nothing was drawn".to_owned()))
@@ -718,18 +734,14 @@ impl WgpuRenderer {
         self.resources.time().advance();
         self.stats = RenderStats::begin(frame.counters);
         self.released.free(&mut self.resources);
-        self.store
-            .release_unloaded(&mut self.resources, frame.textures);
-        self.batcher
-            .retain_groups(&mut self.resources, frame.groups);
-        self.caches.retain_groups(&mut self.resources, frame.groups);
+        self.store.select(&mut self.resources, frame.textures);
         Ok(())
     }
 
     /// Ends a call after its commands were submitted.
-    fn end(&mut self, frame: &RenderFrame<'_>) {
+    fn end(&mut self) {
         self.store.scratch.end_frame();
-        self.release_idle(frame.textures);
+        self.release_idle();
         self.stats.finish(&self.resources);
     }
 
@@ -766,7 +778,7 @@ impl WgpuRenderer {
 }
 
 /// Targets hold premultiplied colors, and the interface has straight ones.
-fn clear_color(color: [f32; 4]) -> wgpu::Color {
+pub(crate) fn clear_color(color: [f32; 4]) -> wgpu::Color {
     // wgpu panics in the browser if a number is not finite.
     let finite = |value: f32| if value.is_finite() { value.into() } else { 0.0 };
     let [red, green, blue, alpha]: [f64; 4] = color.map(finite);

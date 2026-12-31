@@ -88,6 +88,24 @@ fn swatch_mesh(ranges: Vec<(&'static str, Range)>) -> Mesh {
     }
 }
 
+/// The same mesh, whose shader names the parts instead of the pipe.
+fn with_resources(mut mesh: Mesh) -> Mesh {
+    for (name, range) in std::mem::take(&mut mesh.ranges) {
+        let Range {
+            buffer,
+            offset,
+            size,
+        } = range;
+        let resource = ShaderResource::BufferRange {
+            buffer,
+            offset,
+            size,
+        };
+        mesh.shader.set(name, resource);
+    }
+    mesh
+}
+
 async fn colors_of(stage: &mut Stage, mesh: Mesh) -> Vec<[u8; 4]> {
     show(stage, Matrix::IDENTITY, vec![mesh]);
     let shown = stage.capture(4, 4).await;
@@ -95,8 +113,10 @@ async fn colors_of(stage: &mut Stage, mesh: Mesh) -> Vec<[u8; 4]> {
 }
 
 async fn swatch(stage: &mut Stage, ranges: Vec<(&'static str, Range)>) -> [u8; 4] {
-    let colors = colors_of(stage, swatch_mesh(ranges)).await;
+    let mesh = swatch_mesh(ranges);
+    let colors = colors_of(stage, mesh.clone()).await;
     assert!(colors.iter().all(|color| *color == colors[0]));
+    assert_eq!(colors_of(stage, with_resources(mesh)).await, colors);
     colors[0]
 }
 
@@ -142,8 +162,10 @@ async fn ranges_are_bound_on_their_own(backend: Backends) {
         (part(&buffer, 2 * ROW, None), "not inside of its buffer"),
         (part(&buffer, ROW, Some(8)), "needs 16 bytes"),
     ] {
-        let error = failure(&mut stage, swatch_mesh(vec![("swatch", range)])).await;
+        let mesh = swatch_mesh(vec![("swatch", range)]);
+        let error = failure(&mut stage, mesh.clone()).await;
         assert!(error.contains(expected), "{error}");
+        assert_eq!(failure(&mut stage, with_resources(mesh)).await, error);
     }
 }
 

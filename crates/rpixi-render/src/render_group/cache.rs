@@ -10,6 +10,7 @@ use rpixi_core::shapes::Rectangle;
 use crate::batch::Pipelines;
 use crate::gpu::Gpu;
 use crate::hash::IdMap;
+use crate::owner::PerOwner;
 use crate::registry::{GpuResources, ScratchTexture};
 use crate::target::{Attachments, sample_count};
 use crate::texture::TextureStore;
@@ -35,7 +36,7 @@ struct Cache {
 }
 
 #[derive(Default)]
-pub(crate) struct Caches(IdMap<RenderGroupId, Cache>);
+pub(crate) struct Caches(PerOwner<IdMap<RenderGroupId, Cache>>);
 
 impl Caches {
     /// The present texture, if it is still the right one.
@@ -143,8 +144,14 @@ impl Caches {
         }
     }
 
-    /// Forgets groups that no longer exist.
-    pub fn retain_groups(&mut self, resources: &mut GpuResources, groups: &RenderGroups) {
+    /// Turns to the groups of a scene. Forgets those that no longer exist.
+    pub fn select(&mut self, resources: &mut GpuResources, groups: &RenderGroups) {
+        self.0.select(groups.id(), || groups.watch());
+        for cache in self.0.orphans().flat_map(IdMap::into_values) {
+            if let Some(texture) = cache.texture {
+                resources.release_texture(texture.handle);
+            }
+        }
         self.0.retain(|id, cache| {
             let keep = groups.contains(*id);
             if let Some(texture) = cache.texture.as_ref().filter(|_| !keep) {
@@ -154,7 +161,7 @@ impl Caches {
         });
     }
 
-    /// Lets every group be drawn again, for example because the call failed that should have drawn them.
+    /// Lets every group of the scene be drawn again, for example because the call failed that should have drawn them.
     pub fn forget(&mut self, resources: &mut GpuResources) {
         for (_, cache) in self.0.drain() {
             if let Some(texture) = cache.texture {
@@ -164,6 +171,6 @@ impl Caches {
     }
 
     pub fn clear(&mut self) {
-        self.0.clear();
+        *self = Self::default();
     }
 }

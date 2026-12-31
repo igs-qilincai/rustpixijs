@@ -26,6 +26,7 @@ pub use screens::ScreenSizes;
 
 use crate::gpu::Gpu;
 use crate::hash::IdMap;
+use crate::owner::PerOwner;
 use crate::registry::{GpuResources, Handle, TextureBinding};
 use crate::stats::RenderStats;
 use crate::target::{Attachments, sample_count};
@@ -69,6 +70,8 @@ struct Entry {
     state: TextureState,
     style: SamplerStyle,
     seen: Revision,
+    /// Whether the library has the pixels, so that the copy can be made again at any time.
+    replaceable: bool,
     /// Whether the first level changed after the others were computed.
     mipmaps_outdated: bool,
     /// By mipmap level and layer.
@@ -89,11 +92,52 @@ impl Entry {
 /// A buffer for pixels on their way is kept up to this size.
 const KEPT_STAGING: usize = 1 << 20;
 
-/// Copies of the textures of a library. A texture is uploaded when it is first used, and later only what changed.
+/// Everything about the textures of one library.
 #[derive(Default)]
-pub struct TextureStore {
+struct Copies {
     entries: IdMap<TextureId, Entry>,
     external: IdMap<TextureId, wgpu::Texture>,
+    /// When it last looked for textures to free.
+    released: Option<Revision>,
+    /// Textures that cannot be used, each of which is only logged once.
+    reported: HashSet<TextureId>,
+}
+
+impl Copies {
+    fn release(&mut self, resources: &mut GpuResources, id: TextureId) {
+        if let Some(entry) = self.entries.remove(&id) {
+            entry.release(resources);
+        }
+        self.reported.remove(&id);
+    }
+
+    /// Frees the entries for which `is_released` returns `true`.
+    fn release_if(
+        &mut self,
+        resources: &mut GpuResources,
+        is_released: impl Fn(&GpuResources, TextureId, &Entry) -> bool,
+    ) {
+        let released: Vec<_> = self
+            .entries
+            .iter()
+            .filter_map(|(id, entry)| is_released(resources, *id, entry).then_some(*id))
+            .collect();
+        for id in released {
+            self.release(resources, id);
+        }
+    }
+
+    fn report(&mut self, id: TextureId, reason: impl std::fmt::Display) {
+        if self.reported.insert(id) {
+            log::warn!("texture {id:?} cannot be used: {reason}");
+        }
+    }
+}
+
+/// Copies of the textures of the libraries. A texture is uploaded when it is first used, and later only what changed.
+#[derive(Default)]
+pub struct TextureStore {
+    copies: PerOwner<Copies>,
     white: Option<(BindingKey, TextureBinding)>,
     samplers: Samplers,
     pub(crate) blitter: Blitter,
@@ -101,17 +145,36 @@ pub struct TextureStore {
     /// Work that has to be done before anything is drawn.
     commands: Vec<wgpu::CommandBuffer>,
     staging: Vec<u8>,
-    /// When it last looked for textures to free.
-    released: Option<Revision>,
-    /// Textures that cannot be used, each of which is only logged once.
-    reported: HashSet<TextureId>,
     last_key: u32,
     /// The target of the current call. It cannot be read at the same time.
     drawn_into: Option<TextureId>,
 }
 
 impl TextureStore {
-    /// Shows `texture`, which other code draws, wherever the library has `id`. The id comes from
+    /// Turns to the textures of a library, before anything else is done with them. Frees copies of textures that were
+    /// destroyed or unloaded, and all of libraries that are gone.
+    pub(crate) fn select(&mut self, resources: &mut GpuResources, library: &TextureLibrary) {
+        self.copies.select(library.id(), || library.watch());
+        for copies in self.copies.orphans() {
+            for entry in copies.entries.into_values() {
+                entry.release(resources);
+            }
+        }
+        let copies = &mut *self.copies;
+        let revision = library.release_revision();
+        if copies.released.replace(revision) == Some(revision) {
+            return;
+        }
+        copies.release_if(resources, |_, id, entry| {
+            library
+                .get(id)
+                .is_none_or(|source| source.is_unloaded(entry.seen))
+        });
+        copies.external.retain(|id, _| library.contains(*id));
+        copies.reported.retain(|id| library.contains(*id));
+    }
+
+    /// Shows `texture`, which other code draws, wherever the selected library has `id`. The id comes from
     /// [`TextureLibrary::create_target`], whose descriptor says how it is sampled. Its size should be that of
     /// `texture`. Call it again after the device was lost.
     pub(crate) fn bind_external(
@@ -120,8 +183,8 @@ impl TextureStore {
         id: TextureId,
         texture: wgpu::Texture,
     ) {
-        self.release(resources, id);
-        self.external.insert(id, texture);
+        self.copies.release(resources, id);
+        self.copies.external.insert(id, texture);
     }
 
     /// Returns the texture if there was one.
@@ -130,66 +193,20 @@ impl TextureStore {
         resources: &mut GpuResources,
         id: TextureId,
     ) -> Option<wgpu::Texture> {
-        let texture = self.external.remove(&id)?;
-        self.release(resources, id);
+        let texture = self.copies.external.remove(&id)?;
+        self.copies.release(resources, id);
         Some(texture)
     }
 
-    fn release(&mut self, resources: &mut GpuResources, id: TextureId) {
-        if let Some(entry) = self.entries.remove(&id) {
-            entry.release(resources);
-        }
-        self.reported.remove(&id);
-    }
-
-    /// Frees copies of textures that were destroyed or unloaded.
-    pub(crate) fn release_unloaded(
-        &mut self,
-        resources: &mut GpuResources,
-        library: &TextureLibrary,
-    ) {
-        let revision = library.release_revision();
-        if self.released.replace(revision) == Some(revision) {
-            return;
-        }
-        let is_released = |id, entry: &Entry| {
-            library
-                .get(id)
-                .is_none_or(|source| source.is_unloaded(entry.seen))
-        };
-        let released: Vec<_> = self
-            .entries
-            .iter()
-            .filter_map(|(id, entry)| is_released(*id, entry).then_some(*id))
-            .collect();
-        for id in released {
-            self.release(resources, id);
-        }
-        self.external.retain(|id, _| library.contains(*id));
-        self.reported.retain(|id| library.contains(*id));
-    }
-
     /// Frees textures that were not used for longer than `max_idle_ms`, except those whose content is only here.
-    pub(crate) fn release_idle(
-        &mut self,
-        resources: &mut GpuResources,
-        library: &TextureLibrary,
-        max_idle_ms: f64,
-    ) {
-        let is_idle = |id, entry: &Entry| {
-            let content = library.get(id).map(TextureSource::content);
-            matches!(content, Some(TextureContent::Pixels(_)))
-                && entry
-                    .handle
-                    .is_some_and(|handle| resources.textures.is_idle(handle, max_idle_ms))
-        };
-        let idle: Vec<_> = self
-            .entries
-            .iter()
-            .filter_map(|(id, entry)| is_idle(*id, entry).then_some(*id))
-            .collect();
-        for id in idle {
-            self.release(resources, id);
+    pub(crate) fn release_idle(&mut self, resources: &mut GpuResources, max_idle_ms: f64) {
+        for copies in self.copies.all() {
+            copies.release_if(resources, |resources, _, entry| {
+                entry.replaceable
+                    && entry
+                        .handle
+                        .is_some_and(|handle| resources.textures.is_idle(handle, max_idle_ms))
+            });
         }
         self.scratch.release_idle(resources, max_idle_ms);
     }
@@ -268,12 +285,17 @@ impl TextureStore {
         id: TextureId,
     ) -> Result<Option<TextureBinding>, RenderError> {
         let state = self.prepare(gpu, resources, library, stats, id);
-        Ok(state.and_then(|_| self.entries.get(&id).map(|entry| entry.binding.clone())))
+        Ok(state.and_then(|_| {
+            self.copies
+                .entries
+                .get(&id)
+                .map(|entry| entry.binding.clone())
+        }))
     }
 
     /// The binding of a texture that was prepared in this call.
     pub(crate) fn prepared(&self, id: TextureId) -> Option<&TextureBinding> {
-        self.entries.get(&id).map(|entry| &entry.binding)
+        self.copies.entries.get(&id).map(|entry| &entry.binding)
     }
 
     /// A sampler together with a number that neither another one nor a [`BindingKey`] has.
@@ -293,17 +315,18 @@ impl TextureStore {
     ) -> Option<TextureState> {
         let source = library.get(id)?;
         if self.drawn_into == Some(id) {
-            self.report(id, "it is drawn into and read at the same time");
+            self.copies
+                .report(id, "it is drawn into and read at the same time");
             return None;
         }
         self.synchronize(gpu, resources, source, stats, id)?;
         let Self {
-            entries,
+            copies,
             blitter,
             commands,
             ..
         } = self;
-        let entry = entries.get_mut(&id)?;
+        let entry = copies.entries.get_mut(&id)?;
         if std::mem::take(&mut entry.mipmaps_outdated)
             && entry.allocation.usage.contains(MIPMAP_USAGES)
             && is_filterable(gpu, &entry.texture)
@@ -313,12 +336,6 @@ impl TextureStore {
             commands.push(encoder.finish());
         }
         Some(entry.state)
-    }
-
-    fn report(&mut self, id: TextureId, reason: impl std::fmt::Display) {
-        if self.reported.insert(id) {
-            log::warn!("texture {id:?} cannot be used: {reason}");
-        }
     }
 
     /// Makes the copy of a texture equal to what the library has, except for mipmaps.
@@ -331,7 +348,7 @@ impl TextureStore {
         id: TextureId,
     ) -> Option<()> {
         let descriptor = source.descriptor();
-        let mut entry = self.entries.get_mut(&id);
+        let mut entry = self.copies.entries.get_mut(&id);
         if let Some(entry) = &mut entry
             && let Some(handle) = entry.handle
         {
@@ -357,10 +374,10 @@ impl TextureStore {
             }
             _ => self.replace(gpu, resources, source, stats, id)?,
         }
-        if self.entries.get(&id)?.style != descriptor.style {
+        if self.copies.entries.get(&id)?.style != descriptor.style {
             let (_, sampler) = self.samplers.get(gpu, &descriptor.style);
             let key = self.next_key();
-            let entry = self.entries.get_mut(&id)?;
+            let entry = self.copies.entries.get_mut(&id)?;
             entry.binding.sampler = sampler;
             entry.style = descriptor.style;
             entry.state.key = key;
@@ -379,16 +396,16 @@ impl TextureStore {
         id: TextureId,
     ) -> Option<()> {
         let descriptor = source.descriptor();
-        let external = self.external.get(&id).cloned();
+        let external = self.copies.external.get(&id).cloned();
         let allocation = match &external {
             Some(texture) => allocation_of(texture),
             None => match allocation(gpu, descriptor, source.content()) {
                 Ok(allocation) => allocation,
                 Err(reason) => {
-                    if let Some(entry) = self.entries.remove(&id) {
+                    if let Some(entry) = self.copies.entries.remove(&id) {
                         entry.release(resources);
                     }
-                    self.report(id, reason);
+                    self.copies.report(id, reason);
                     return None;
                 }
             },
@@ -397,8 +414,8 @@ impl TextureStore {
             Some(texture) => entry.texture == *texture,
             None => entry.allocation == allocation,
         };
-        if !self.entries.get(&id).is_some_and(fits) {
-            if let Some(entry) = self.entries.remove(&id) {
+        if !self.copies.entries.get(&id).is_some_and(fits) {
+            if let Some(entry) = self.copies.entries.remove(&id) {
                 entry.release(resources);
             }
             let (handle, texture) = match external {
@@ -426,13 +443,14 @@ impl TextureStore {
                 texture,
                 allocation,
                 style: descriptor.style,
+                replaceable: matches!(source.content(), TextureContent::Pixels(_)),
                 seen: source.revision(),
                 mipmaps_outdated: false,
                 targets: Vec::new(),
             };
-            self.entries.insert(id, entry);
+            self.copies.entries.insert(id, entry);
         }
-        let entry = self.entries.get_mut(&id)?;
+        let entry = self.copies.entries.get_mut(&id)?;
         entry.seen = source.revision();
         entry.state.straight = descriptor.alpha_mode == AlphaMode::Straight;
         if let TextureContent::Pixels(levels) = source.content() {
@@ -470,7 +488,7 @@ impl TextureStore {
         }
         self.synchronize(gpu, resources, source, stats, id)
             .ok_or_else(error)?;
-        let entry = self.entries.get_mut(&id).ok_or_else(error)?;
+        let entry = self.copies.entries.get_mut(&id).ok_or_else(error)?;
         let drawable = wgpu::TextureUsages::RENDER_ATTACHMENT;
         if !entry.allocation.usage.contains(drawable) {
             return Err(error());
@@ -502,7 +520,7 @@ impl TextureStore {
         attachments: Attachments,
     ) {
         self.drawn_into = None;
-        match self.entries.get_mut(&id) {
+        match self.copies.entries.get_mut(&id) {
             Some(entry) => entry.targets.push(((mip_level, layer), attachments)),
             None => attachments.release(resources),
         }
@@ -510,7 +528,7 @@ impl TextureStore {
 
     /// The texture behind an id, after it was prepared.
     pub(crate) fn texture(&self, id: TextureId) -> Option<&wgpu::Texture> {
-        self.entries.get(&id).map(|entry| &entry.texture)
+        self.copies.entries.get(&id).map(|entry| &entry.texture)
     }
 }
 

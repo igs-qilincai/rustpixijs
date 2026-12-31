@@ -11,6 +11,7 @@ pub mod gpu;
 pub mod graphics;
 mod hash;
 pub mod mask;
+mod owner;
 pub mod registry;
 mod render_group;
 mod renderer;

@@ -119,6 +119,7 @@ async fn impossible_targets_are_errors(backend: Backends) {
                 id,
                 mip_level,
                 layer,
+                frame: None,
             },
             ..RenderOptions::default()
         };

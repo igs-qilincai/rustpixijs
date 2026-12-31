@@ -122,6 +122,8 @@ pub(crate) struct CustomStep {
     pub transform: Matrix,
     pub tint: [u8; 3],
     pub alpha: f32,
+    /// Whether the instruction may clear the target.
+    pub clears: bool,
 }
 
 #[derive(Debug)]
@@ -132,6 +134,8 @@ pub(crate) struct Pass {
     pub clear: Option<wgpu::Color>,
     pub resolve: bool,
     pub last: bool,
+    /// Whether one of the steps may clear the target, which begins the pass again.
+    pub clears: bool,
     pub steps: Vec<Step>,
 }
 
@@ -163,6 +167,8 @@ struct Layer {
     target: usize,
     info: TargetInfo,
     clear: Option<wgpu::Color>,
+    /// Whether one of the steps may clear the target.
+    clears: bool,
     steps: Vec<Step>,
     /// The visible part, in the coordinates in which the projection starts.
     area: Rectangle,
@@ -280,7 +286,7 @@ impl Plan {
         clear: Option<wgpu::Color>,
     ) -> Result<(), RenderError> {
         self.begin();
-        let (width, height) = target.size();
+        let [_, _, width, height] = target.viewport();
         let resolution = frame.resolution;
         let area = whole(width, height, resolution);
         self.open_layer(ctx, target, Point::default(), resolution, area, clear);
@@ -306,8 +312,9 @@ impl Plan {
         area: Rectangle,
         clear: Option<wgpu::Color>,
     ) {
-        let (width, height) = target.size();
+        let [left, top, width, height] = target.viewport();
         let info = TargetInfo {
+            origin: [left, top],
             width,
             height,
             resolution,
@@ -324,6 +331,7 @@ impl Plan {
             target: self.targets.len() - 1,
             info,
             clear,
+            clears: false,
             steps: self.spare_steps.pop().unwrap_or_default(),
             area,
             serial: self.layer_count,
@@ -341,6 +349,7 @@ impl Plan {
                 clear: layer.clear.take(),
                 resolve,
                 last,
+                clears: std::mem::take(&mut layer.clears),
                 steps,
             }));
         }
@@ -494,6 +503,9 @@ impl Plan {
                 transform.append(&node.transform);
                 let (tint, alpha) = walk.colors();
                 let multiply = |a: u8, b: u8| (u16::from(a) * u16::from(b) / 255) as u8;
+                let pipe = ctx.extensions.pipes.get(&custom.pipe);
+                let uses_depth = pipe.is_some_and(|pipe| pipe.uses_depth(custom));
+                let clears = pipe.is_some_and(|pipe| pipe.clears(custom));
                 self.push(Step::Custom(CustomStep {
                     group: id,
                     index: *index,
@@ -502,14 +514,13 @@ impl Plan {
                         multiply(tint[channel], node.tint[channel])
                     }),
                     alpha: alpha * node.alpha,
+                    clears,
                 }));
-                let uses_depth = ctx
-                    .extensions
-                    .pipes
-                    .get(&custom.pipe)
-                    .is_some_and(|pipe| pipe.uses_depth(custom));
-                if let Some(layer) = self.layers.last_mut().filter(|_| uses_depth) {
-                    layer.info.depth_stencil = Some(DEPTH_STENCIL);
+                if let Some(layer) = self.layers.last_mut() {
+                    layer.clears |= clears;
+                    if uses_depth {
+                        layer.info.depth_stencil = Some(DEPTH_STENCIL);
+                    }
                 }
             }
             Instruction::Group(child) => {

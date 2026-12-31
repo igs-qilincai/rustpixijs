@@ -27,6 +27,7 @@ pub(crate) use pipeline::{Pipelines, TargetFormat, primitive_topology};
 use crate::buffer::{MirroredBuffer, Patches};
 use crate::gpu::Gpu;
 use crate::hash::IdMap;
+use crate::owner::PerOwner;
 use crate::registry::{Extensions, GpuResources};
 use crate::shader::Blend;
 use crate::stats::RenderStats;
@@ -125,14 +126,18 @@ impl Quads {
 /// Turns the elements of render groups into draw calls.
 #[derive(Default)]
 pub(crate) struct Batcher {
-    groups: IdMap<RenderGroupId, GroupGeometry>,
+    groups: PerOwner<IdMap<RenderGroupId, GroupGeometry>>,
     materials: Materials,
     pub pipelines: Pipelines,
 }
 
 impl Batcher {
-    /// Forgets groups that no longer exist.
-    pub fn retain_groups(&mut self, resources: &mut GpuResources, groups: &RenderGroups) {
+    /// Turns to the groups of a scene. Forgets those that no longer exist.
+    pub fn select(&mut self, resources: &mut GpuResources, groups: &RenderGroups) {
+        self.groups.select(groups.id(), || groups.watch());
+        for mut geometry in self.groups.orphans().flat_map(IdMap::into_values) {
+            geometry.release(resources);
+        }
         self.groups.retain(|id, geometry| {
             let keep = groups.contains(*id);
             if !keep {
@@ -151,7 +156,7 @@ impl Batcher {
     ) -> Result<(), RenderError> {
         if self.materials.refresh(ctx.extensions) {
             self.pipelines.forget_materials();
-            for geometry in self.groups.values_mut() {
+            for geometry in self.groups.all().flat_map(IdMap::values_mut) {
                 geometry.forget();
             }
         }

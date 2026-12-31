@@ -202,10 +202,10 @@ async fn mistakes_in_shaders_are_errors(backend: Backends) {
 }
 
 /// Shows a texture with a shader that ends with this function, and moved by some pixels of the input.
-struct Show(ShaderSource);
+pub struct Show(ShaderSource);
 
 impl Show {
-    fn new(color: &str) -> Self {
+    pub fn new(color: &str) -> Self {
         let wgsl = "
             struct Place { area: vec4f, uvs: vec4f, projection: mat3x3f, shift: vec2f }
             @group(0) @binding(0) var<uniform> place: Place;

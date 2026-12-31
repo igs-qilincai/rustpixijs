@@ -103,8 +103,10 @@ Renderer::render    reads InstructionSet::pending, uploads what is new, divides 
   polygon masks and isolated sections. Children cannot be inside of an isolated section, because its elements are drawn
   without the alpha of the node.
 - **Changes** are found by revisions, not by flags that someone resets. Several renderers can draw one scene, and a
-  renderer that missed a frame, or replaces one that lost its device, reads everything. Revisions are unique in the
-  process, so data of another scene or library under the same id is recognized as new.
+  renderer that missed a frame, or replaces one that lost its device, reads everything.
+- **Several scenes with one renderer:** ids of textures and groups only mean something to the library and the
+  `RenderGroups` that they came from. `TextureLibrary::id` and `RenderGroups::id` tell those apart, and every new
+  instance has another number. A renderer keeps its copies for each of them until `watch` says that the owner is gone.
 - **Vertex formats:** the default vertex has 24 bytes: position, texture coordinates, straight color, texture index
   and rounding. A `BatchMaterial` defines another one with its shader and packs the vertices itself, from the element
   and its `extras`, directly into the memory that will be uploaded. This covers the second color of Spine and the
@@ -128,6 +130,9 @@ Renderer::render    reads InstructionSet::pending, uploads what is new, divides 
   future borrows neither renderer nor scene, and both can go on. It ends with an error if the device is lost or the
   renderer is destroyed first.
 - **New targets** are transparent, so drawing with `clear: None` into one that nothing was drawn into yet is defined.
+- **Parts of a target:** `RenderTarget::Texture` can have a frame, in logical units of the first mipmap level like
+  `TextureFrame::frame`. `RenderTarget::from(&texture)` takes that of a `Texture`, as PixiJS does. The scene begins in
+  the corner of the frame and is cut off at its edges, but clearing concerns the whole texture.
 - **Lost devices:** the texture library keeps the pixels of all textures except those that only exist on the GPU. A new
   renderer uploads them when it first draws them. Render targets have to be drawn again.
 
@@ -219,6 +224,11 @@ and materials against it, from W3 on. The signatures are complete as far as know
 - **Coordinates:** `CustomItem::transform` followed by `TargetInfo::projection` leads from the coordinates of a node to
   clip space. The first contains `RenderOptions::transform`, the second the offset of textures that only hold a part,
   such as the inputs of filters and the textures of cached groups.
+- **Clearing in the middle of a frame**, like `renderer.clear` in a render container of PixiJS: `CustomPipe::draw` gets
+  a `DrawPass`, which dereferences to the pass of wgpu. `DrawPass::clear` clears color, depth and stencil, each only if
+  asked. `CustomPipe::clears` has to announce it, because everything drawn before has to be stored then. Pipelines and
+  bind groups have to be set again afterwards.
+- **Parts of a target:** the viewport is set when a pass begins. Scissors and copies have to add `TargetInfo::origin`.
 - **Filters:** `FilterPass` has the backdrop, the area that the input covers and the size of the whole frame.
   `FilterPass::begin` takes care of clearing and of the masks around the filter.
 

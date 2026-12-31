@@ -8,11 +8,11 @@ use rpixi_core::interface::{
     UniformGroup, UniformValue, VertexFormat,
 };
 use rpixi_core::math::Matrix;
-use rpixi_render::registry::{CustomItem, CustomPipe, PipeContext, TargetInfo};
+use rpixi_render::registry::{CustomItem, CustomPipe, DrawPass, PipeContext, TargetInfo};
 use rpixi_render::shader::{
     GLOBAL_UNIFORMS_WGSL, LOCAL_UNIFORMS_WGSL, PreparedShader, ShaderCall, ShaderInput,
 };
-use rpixi_render::wgpu::{self, Backends};
+use rpixi_render::wgpu::Backends;
 
 use crate::harness::*;
 
@@ -91,7 +91,7 @@ impl CustomPipe for MeshPipe {
     fn draw(
         &mut self,
         ctx: &mut PipeContext<'_>,
-        pass: &mut wgpu::RenderPass<'_>,
+        pass: &mut DrawPass<'_>,
         item: &CustomItem<'_>,
         _: &TargetInfo,
     ) -> Result<(), RenderError> {

@@ -1,10 +1,12 @@
 use std::cell::{Cell, RefCell};
+use std::rc::Weak;
 
 use slotmap::SlotMap;
 
 use super::{AlphaMode, SamplerStyle, Texture, TextureFormat, TextureLayout, TextureShape};
+use crate::interface::group::Identity;
 use crate::interface::revision::ChangeLog;
-use crate::interface::{Pending, Revision, TextureId};
+use crate::interface::{ContentId, Pending, Revision, TextureId};
 use crate::math::Point;
 
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
@@ -253,6 +255,7 @@ impl TextureSource {
 /// to upload only what changed, and start over after the device was lost.
 #[derive(Debug)]
 pub struct TextureLibrary {
+    identity: Identity,
     sources: SlotMap<TextureId, TextureSource>,
     /// Textures that got another size or were destroyed.
     layouts: ChangeLog<TextureId>,
@@ -265,6 +268,7 @@ pub struct TextureLibrary {
 impl Default for TextureLibrary {
     fn default() -> Self {
         Self {
+            identity: Identity::default(),
             sources: SlotMap::with_key(),
             layouts: ChangeLog::new(),
             release_revision: Revision::next(),
@@ -275,6 +279,17 @@ impl Default for TextureLibrary {
 }
 
 impl TextureLibrary {
+    /// Every library has another one. The ids of its textures mean nothing to others, so renderers have to compare it
+    /// before they use their copy of a texture.
+    pub fn id(&self) -> ContentId {
+        self.identity.id()
+    }
+
+    /// Lets renderers notice that the library is gone, and with it all of its textures.
+    pub fn watch(&self) -> Weak<ContentId> {
+        self.identity.watch()
+    }
+
     /// Adds a texture with its first mipmap level.
     pub fn create(
         &mut self,
