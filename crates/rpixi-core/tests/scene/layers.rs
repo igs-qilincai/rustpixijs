@@ -1,7 +1,7 @@
 // Ported from PixiJS v8.24.0 src/scene/layers/__tests__/RenderLayer.test.ts (MIT, see THIRD_PARTY_NOTICES.md).
 
 use rpixi_core::interface::{Mask, NodeId, NodeKind, SceneError};
-use rpixi_core::scene::RenderLayer;
+use rpixi_core::scene::{RenderLayer, Scene};
 
 use crate::support::World;
 
@@ -175,6 +175,13 @@ fn a_sortable_layer_sorts_itself() {
     assert_eq!(drawn(&world, root), [a, b, c]);
 }
 
+/// Unlike a new z index, moving a node is no reason to write any instructions.
+fn from_left_to_right() -> RenderLayer {
+    let place = |scene: &Scene, node| scene.position(node).x;
+    let order = move |scene: &_, a, b| place(scene, a).total_cmp(&place(scene, b));
+    RenderLayer::new().sortable().ordered_by(order)
+}
+
 /// What is in a layer can come from other render groups, and a mask is drawn in those of its users.
 #[test]
 fn a_sortable_layer_sorts_itself_wherever_it_is_drawn() {
@@ -183,14 +190,7 @@ fn a_sortable_layer_sorts_itself_wherever_it_is_drawn() {
     let [source, holder, first, second] = [(); 4].map(|()| world.group());
     let squares: [_; 4] = world.squares();
     let [below, a, b, content] = squares;
-    let [own, shared] = [(); 2].map(|()| {
-        // Unlike a new z index, moving something is no reason to write any instructions.
-        let layer = RenderLayer::new().sortable();
-        let place = |scene: &rpixi_core::scene::Scene, node| scene.position(node).x;
-        world.create(
-            layer.ordered_by(move |scene, a, b| place(scene, a).total_cmp(&place(scene, b))),
-        )
-    });
+    let [own, shared] = [(); 2].map(|()| world.create(from_left_to_right()));
     let others: [_; 2] = world.squares();
     world.add(root, [source, holder, first, second]);
     world.add(source, squares);
@@ -229,6 +229,42 @@ fn a_sortable_layer_sorts_itself_wherever_it_is_drawn() {
     assert_eq!(inside(&world, first), [b, a, new]);
     assert_eq!(inside(&world, second), [others[1], others[0], b, a]);
     assert_eq!(drawn(&world, source), [below, content]);
+}
+
+/// New instructions for what is around a mask do not concern its users.
+#[test]
+fn a_sortable_layer_waits_for_new_instructions_of_its_users() {
+    for has_parent in [true, false] {
+        let mut world = World::new();
+        let root = world.container();
+        let [first, second, mask] = [(); 3].map(|()| world.group());
+        let nodes: [_; 2] = world.squares();
+        let layer = world.create(from_left_to_right());
+        world.add(root, [first, second]);
+        world.add(root, nodes);
+        world.add(mask, [layer]);
+        if has_parent {
+            world.set_render_group(mask, false).unwrap();
+            world.add(root, [mask]);
+        }
+        for group in [first, second] {
+            let user = world.square();
+            world.add(group, [user]);
+            world.set_mask(user, Some(Mask::new(mask))).unwrap();
+        }
+        for node in nodes {
+            world.attach_to_layer(layer, node).unwrap();
+        }
+        world.frame(root);
+        world.move_to(nodes[0], 1.0, 0.0);
+        let new: [_; 2] = world.squares();
+        world.add(root, [new[0]]);
+        world.frame(root);
+        assert_eq!(world.layer_children(layer), nodes);
+        world.add(second, [new[1]]);
+        world.frame(root);
+        assert_eq!(world.layer_children(layer), [nodes[1], nodes[0]]);
+    }
 }
 
 /// The setting is that of the layer, which has no children of its own.

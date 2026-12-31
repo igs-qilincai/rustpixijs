@@ -460,7 +460,7 @@ fn a_texture_can_change_while_nobody_shows_it() {
         frame: Some(Rectangle::new(0.0, 0.0, width, 4.0)),
         ..TextureFrame::default()
     };
-    for within_frame in [false, true] {
+    for (within_frame, is_last) in [(false, false), (true, false), (true, true)] {
         let mut world = World::new();
         let source = world.texture(8, 8).source();
         let [first, second] = [1.0, 2.0].map(|width| Texture::new(source, frame(width)));
@@ -475,6 +475,10 @@ fn a_texture_can_change_while_nobody_shows_it() {
             sprite(&mut world, node).set_texture(texture.clone());
             world.frame(root);
             assert_bounds(&sprite(&mut world, node).bounds(), [0.0, 0.0, width, 4.0]);
+            if is_last {
+                sprite(&mut world, node).clear_texture();
+                break;
+            }
         }
         if within_frame {
             world.view_mut::<Editor>(editor).unwrap().size = 3;

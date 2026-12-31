@@ -432,11 +432,19 @@ fn a_hidden_sprite_masks_at_its_place_when_groups_around_it_disappear() {
     world.set_render_group(user, true).unwrap();
     world.set_visible(hidden, false).unwrap();
     world.set_mask(square, Some(Mask::new(mask))).unwrap();
-    for (x, group) in [(10.0, true), (20.0, false), (30.0, false), (40.0, true)] {
+    let steps = [(10.0, true), (20.0, false), (30.0, false), (40.0, true)];
+    for (x, group) in steps {
         world.set_render_group(outer, group).unwrap();
         world.move_to(outer, x, 0.0);
         let [corner, _] = sprite_mask(&mut world, root, mask).unwrap().0;
         assert_eq!(corner, [x, 0.0]);
+    }
+    world.set_renderable(mask, false).unwrap();
+    for (x, shown) in steps {
+        world.set_visible(hidden, shown).unwrap();
+        world.move_to(hidden, x, 0.0);
+        let [corner, _] = sprite_mask(&mut world, root, mask).unwrap().0;
+        assert_eq!(corner, [40.0 + x, 0.0]);
     }
 }
 

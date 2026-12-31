@@ -413,6 +413,10 @@ fn masks_can_be_nested_from_the_outside_too() {
     world.add(parent, [child]);
     world.detach(child).unwrap();
     assert_eq!(world.set_mask(last, Some(Mask::new(mask))), too_deep);
+    world.add(parent, [child]);
+    world.detach(child).unwrap();
+    let too_deep = Err(SceneError::TooDeep(first));
+    assert_eq!(world.set_mask(parent, Some(Mask::new(first))), too_deep);
 }
 
 /// A render group is nested in those around its layer as well. If it cannot be there, nothing has changed.
