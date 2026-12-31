@@ -4,9 +4,9 @@ use std::time::Duration;
 
 use crate::bounds::Bounds;
 use crate::interface::{
-    Backend, BlendMode, CaptureOptions, CapturedImage, Changes, ElementKey, ElementRef,
-    Instruction, InstructionSet, LocalFuture, MaterialId, NodeId, NodeSlot, NodeState, Payload,
-    Pending, PendingChanges, PipeId, RenderError, RenderFrame, RenderGroup, RenderGroupId,
+    Backend, BlendMode, CacheOptions, CaptureOptions, CapturedImage, Changes, ElementKey,
+    ElementRef, Instruction, InstructionSet, LocalFuture, MaterialId, NodeId, NodeSlot, NodeState,
+    Payload, Pending, PendingChanges, PipeId, RenderError, RenderFrame, RenderGroup, RenderGroupId,
     RenderOptions, RenderTarget, Renderer, RendererInfo, Revision, Section, SectionIndex,
     SectionKind, TextureContent, TextureId, TextureLibrary, TextureRegion, TextureSource,
 };
@@ -53,6 +53,13 @@ pub enum Step {
     /// `alpha` is that of the node, including the render group. Isolated sections are drawn with it.
     EndSection {
         alpha: f32,
+    },
+    /// The texture of a cached group. The steps of its content only come before it if the texture was drawn
+    /// again.
+    Cache {
+        group: RenderGroupId,
+        /// Those with which the texture was drawn.
+        bounds: Bounds,
     },
 }
 
@@ -215,6 +222,13 @@ fn same_section((a, b): (&Section, &Section)) -> bool {
     same_kind && a.bounds == b.bounds && a.mask_bounds == b.mask_bounds
 }
 
+/// What the texture of a cached group was drawn with.
+struct CacheTexture {
+    options: CacheOptions,
+    resolution: f32,
+    bounds: Bounds,
+}
+
 struct MirroredTexture {
     seen: Revision,
     levels: Vec<Vec<u8>>,
@@ -229,6 +243,7 @@ pub struct RecordingRenderer {
     lost: Option<String>,
     destroyed: bool,
     groups: HashMap<RenderGroupId, Mirror>,
+    caches: HashMap<RenderGroupId, CacheTexture>,
     textures: HashMap<TextureId, MirroredTexture>,
     recording: Recording,
     transform: Matrix,
@@ -246,6 +261,7 @@ impl Default for RecordingRenderer {
             lost: None,
             destroyed: false,
             groups: HashMap::new(),
+            caches: HashMap::new(),
             textures: HashMap::new(),
             recording: Recording::default(),
             transform: Matrix::IDENTITY,
@@ -368,6 +384,39 @@ impl RecordingRenderer {
         if parents.contains(&id) {
             return Err(RenderError::Gpu(format!("{id:?} contains itself")));
         }
+        let Some(options) = group.cache else {
+            self.caches.remove(&id);
+            return self.draw_content(id, group, frame, parents);
+        };
+        let resolution = options.resolution.unwrap_or(frame.resolution);
+        let known = self
+            .caches
+            .get(&id)
+            .filter(|cache| cache.options == options && cache.resolution == resolution);
+        let bounds = match known {
+            Some(cache) => cache.bounds.clone(),
+            None => {
+                self.draw_content(id, group, frame, parents)?;
+                let cache = CacheTexture {
+                    options,
+                    resolution,
+                    bounds: group.bounds.clone(),
+                };
+                self.caches.insert(id, cache);
+                group.bounds.clone()
+            }
+        };
+        self.recording.steps.push(Step::Cache { group: id, bounds });
+        Ok(())
+    }
+
+    fn draw_content(
+        &mut self,
+        id: RenderGroupId,
+        group: &RenderGroup,
+        frame: &RenderFrame<'_>,
+        parents: &mut Vec<RenderGroupId>,
+    ) -> Result<(), RenderError> {
         parents.push(id);
         let set = &group.instructions;
         self.read_group(id, set)?;
@@ -566,6 +615,7 @@ impl Renderer for RecordingRenderer {
         self.transform = options.transform;
         self.release_textures(frame.textures);
         self.groups.retain(|id, _| frame.groups.contains(*id));
+        self.caches.retain(|id, _| frame.groups.contains(*id));
         self.draw_group(frame.root, frame, &mut Vec::new())
     }
 
@@ -595,6 +645,7 @@ impl Renderer for RecordingRenderer {
     fn destroy(&mut self) {
         self.destroyed = true;
         self.groups.clear();
+        self.caches.clear();
         self.textures.clear();
         self.recording = Recording::default();
     }

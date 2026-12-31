@@ -4,10 +4,10 @@ use std::rc::Rc;
 
 use crate::interface::contract::Stage;
 use crate::interface::contract::views::{Part, Puppet};
-use crate::interface::testing::Step;
+use crate::interface::testing::{RecordingRenderer, Step};
 use crate::interface::{
     CacheOptions, Effects, Filter, FilterProgram, Mask, MaskMethod, NodeId, Payload, PipeId,
-    Revision, ScaleMode, SectionKind, Shader, ShaderSource, TextureDescriptor,
+    SectionKind, Shader, ShaderSource, TextureDescriptor,
 };
 use crate::scene::Sprite;
 use crate::shapes::Rectangle;
@@ -49,6 +49,10 @@ fn steps(stage: &Stage) -> Vec<String> {
         Step::BeginGroup(_) => "group".into(),
         Step::EndGroup => "end group".into(),
         Step::Custom { .. } => "custom".into(),
+        Step::Cache { bounds, .. } => {
+            let bounds = bounds.rectangle();
+            format!("cache {}..{}", bounds.left(), bounds.right())
+        }
     });
     steps.collect()
 }
@@ -171,13 +175,8 @@ fn a_cached_group_is_drawn_as_a_whole() {
     let node = stage.container();
     let part = [Part::new(0, 1.0)];
     let child = stage.add_to(node, Puppet::new("", &Default::default(), &part));
-    let options = CacheOptions {
-        resolution: None,
-        antialias: false,
-        scale_mode: ScaleMode::Linear,
-        revision: Revision::next(),
-    };
-    stage.scene.set_cache(node, Some(options)).unwrap();
+    let options = Some(CacheOptions::default());
+    stage.scene.set_cache(node, options).unwrap();
     stage.scene.set_alpha(node, 0.5).unwrap();
     stage.move_to(node, 50.0, 0.0);
     stage.frame();
@@ -188,20 +187,11 @@ fn a_cached_group_is_drawn_as_a_whole() {
         group.bounds.rectangle(),
         Rectangle::new(1.0, 0.0, 10.0, 10.0)
     );
-    // The texture is outdated exactly when the instructions have a new revision.
-    let revision = group.instructions.revision();
     assert_eq!(stage.element(child, 0).colors[0][3], 1.0);
-
-    stage.scene.set_alpha(node, 0.25).unwrap();
-    stage.frame();
-    let revision_of = |stage: &Stage| {
-        let group = stage.scene.render_groups().get(id).unwrap();
-        group.instructions.revision()
-    };
-    assert_eq!(revision_of(&stage), revision);
-    stage.scene.view_mut::<Puppet>(child).unwrap().parts[0].x = 2.0;
-    stage.frame();
-    assert_ne!(revision_of(&stage), revision);
+    assert_eq!(
+        steps(&stage),
+        ["group", "draw 1", "end group", "cache 1..11"]
+    );
 
     // A group inside of it is relative to its texture.
     stage.scene.set_render_group(child, true).unwrap();
@@ -210,4 +200,77 @@ fn a_cached_group_is_drawn_as_a_whole() {
     let inner = stage.scene.render_group(child).unwrap();
     let inner = stage.scene.render_groups().get(inner).unwrap();
     assert_eq!((inner.alpha, inner.transform.tx), (1.0, 3.0));
+
+    stage.scene.set_cache(node, None).unwrap();
+    assert_eq!(stage.scene.render_group(node), None);
+}
+
+#[test]
+fn a_cached_texture_follows_its_content_only_on_request() {
+    let mut stage = Stage::new();
+    let outer = stage.container();
+    let part = [Part::new(0, 1.0)];
+    let inner = stage.add_to(outer, Puppet::new("", &Default::default(), &part));
+    for node in [outer, inner] {
+        let options = Some(CacheOptions::default());
+        stage.scene.set_cache(node, options).unwrap();
+    }
+    let revisions = |stage: &Stage| {
+        [outer, inner].map(|node| {
+            let id = stage.scene.render_group(node).unwrap();
+            let group = stage.scene.render_groups().get(id).unwrap();
+            group.cache.unwrap().revision
+        })
+    };
+    let everything = |cache: &str| {
+        let steps = [
+            "group",
+            "group",
+            "draw",
+            "end group",
+            cache,
+            "end group",
+            cache,
+        ];
+        steps.map(|step| step.replace("draw", &format!("draw {}", &cache[6..7])))
+    };
+    stage.frame();
+    assert_eq!(steps(&stage), everything("cache 1..11"));
+
+    // The renderer also keeps the bounds.
+    let first = revisions(&stage);
+    stage.scene.view_mut::<Puppet>(inner).unwrap().parts[0].x = 2.0;
+    stage.frame();
+    assert_eq!(revisions(&stage), first);
+    assert_eq!(steps(&stage), ["cache 1..11"]);
+
+    stage.scene.update_cache(inner).unwrap();
+    let second = revisions(&stage);
+    assert!(second[0] > first[0] && second[1] > first[1]);
+    stage.frame();
+    assert_eq!(steps(&stage), everything("cache 2..12"));
+
+    // Cached groups inside keep their texture.
+    stage.scene.update_cache(outer).unwrap();
+    let third = revisions(&stage);
+    assert!(third[0] > second[0] && third[1] == second[1]);
+    stage.frame();
+    assert_eq!(
+        steps(&stage),
+        ["group", "cache 2..12", "end group", "cache 2..12"]
+    );
+
+    stage.resolution = 2.0;
+    stage.frame();
+    assert_eq!(steps(&stage), everything("cache 2..12"));
+    stage.renderer = RecordingRenderer::new();
+    stage.frame();
+    assert_eq!(steps(&stage), everything("cache 2..12"));
+
+    // Setting the same options again is a request as well.
+    let options = Some(CacheOptions::default());
+    stage.scene.set_cache(outer, options).unwrap();
+    let before = revisions(&stage);
+    stage.scene.set_cache(outer, options).unwrap();
+    assert!(revisions(&stage)[0] > before[0]);
 }

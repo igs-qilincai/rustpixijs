@@ -419,15 +419,36 @@ impl Scene {
         Ok(())
     }
 
-    /// Lets the renderer draw the node with everything below it from a texture.
+    /// Lets the renderer draw the node with everything below it from a texture, or ends that together with
+    /// the render group. Every call with options asks for a new texture, whatever their revision is.
     pub fn set_cache(
         &mut self,
         node: NodeId,
         options: Option<CacheOptions>,
     ) -> Result<(), SceneError> {
-        self.set_render_group(node, true)?;
+        self.set_render_group(node, options.is_some())?;
         if let Some(group) = self.group_mut(node) {
-            group.cache = options;
+            group.cache = options.map(|options| CacheOptions {
+                revision: Revision::next(),
+                ..options
+            });
+        }
+        Ok(())
+    }
+
+    /// Asks for new textures of a cached node and of all cached nodes around it, because they do not follow
+    /// their content. Does nothing for nodes without a render group.
+    pub fn update_cache(&mut self, node: NodeId) -> Result<(), SceneError> {
+        if self.node(node)?.group.is_none() {
+            return Ok(());
+        }
+        let revision = Revision::next();
+        let mut next = Some(node);
+        while let Some(id) = next {
+            if let Some(cache) = self.group_mut(id).and_then(|group| group.cache.as_mut()) {
+                cache.revision = revision;
+            }
+            next = self.parent(id);
         }
         Ok(())
     }

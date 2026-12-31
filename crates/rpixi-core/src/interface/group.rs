@@ -9,12 +9,25 @@ use crate::math::Matrix;
 pub struct CacheOptions {
     /// Pixels per logical unit. `None` takes the one of the target.
     pub resolution: Option<f32>,
-    pub antialias: bool,
+    /// `None` takes the setting of the renderer.
+    pub antialias: Option<bool>,
     pub scale_mode: ScaleMode,
-    /// Changes when the application asks for a new texture. The texture is also outdated when the
-    /// instructions of the group changed, or the instructions, transform, tint, alpha or blend mode of a
-    /// group inside of it.
+    /// Changes when the application asks for a new texture. As in PixiJS, the texture is only drawn again when
+    /// these options or the resolution changed, when there is none yet, or after the device was lost. Changes
+    /// of the content alone do not count. Until then the renderer keeps the bounds with which it was drawn.
+    /// The scene also renews the revision of all cached groups around it.
     pub revision: Revision,
+}
+
+impl Default for CacheOptions {
+    fn default() -> Self {
+        Self {
+            resolution: None,
+            antialias: None,
+            scale_mode: ScaleMode::Linear,
+            revision: Revision::next(),
+        }
+    }
 }
 
 /// A part of the scene with its own instructions. Moving, tinting or fading it as a whole changes none of them.
