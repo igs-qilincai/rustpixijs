@@ -303,7 +303,8 @@ impl Scene {
     ) -> Result<Bounds, SceneError> {
         let entry = self.node(node)?;
         let mut bounds = Bounds::default();
-        self.add_fast_bounds(node, with_layers, entry.layer(), &mut bounds);
+        let layers = with_layers.then_some(entry.layer());
+        self.add_fast_bounds(node, node, layers, &mut bounds);
         if !bounds.is_valid() {
             return Ok(Bounds::default());
         }
@@ -311,25 +312,30 @@ impl Scene {
         Ok(bounds)
     }
 
+    /// `layers` is `None` if they do not count, otherwise the one in which `id` is. Bounds are relative to the space
+    /// that contains the node, or to that of `top` for that node itself.
     fn add_fast_bounds(
         &self,
         id: NodeId,
-        with_layers: bool,
-        layer: Option<NodeId>,
+        top: NodeId,
+        layers: Option<Option<NodeId>>,
         bounds: &mut Bounds,
     ) {
         let Some(node) = self.nodes.get(id) else {
             return;
         };
         if let crate::interface::NodeKind::RenderLayer(render_layer) = &node.kind {
-            if with_layers {
+            if layers.is_some() {
                 for &child in render_layer.children() {
-                    self.add_fast_bounds(child, true, Some(id), bounds);
+                    self.add_fast_bounds(child, top, Some(Some(id)), bounds);
                 }
             }
             return;
         }
-        if with_layers && node.layer().is_some() && node.layer() != layer {
+        if let Some(layer) = layers
+            && node.layer().is_some()
+            && node.layer() != layer
+        {
             return;
         }
         let is_known = node.has(Flags::ENTERED | Flags::SHOWN) || node.has(Flags::OWNER);
@@ -356,7 +362,7 @@ impl Scene {
                 }
             }
             for &child in node.children.entries() {
-                self.add_fast_bounds(child, with_layers, layer, target);
+                self.add_fast_bounds(child, top, layers, target);
             }
         }
         if node.has(Flags::EFFECTS) {
@@ -380,10 +386,11 @@ impl Scene {
         } else if let Some(space) = group
             && own.is_valid()
         {
-            let transform = if space.parent.is_some() {
-                space.outer.transform
-            } else {
+            // The caller adds that of the node it asked for.
+            let transform = if id == top {
                 Matrix::IDENTITY
+            } else {
+                space.outer.transform
             };
             bounds.add_bounds(&own, Some(&transform));
         }

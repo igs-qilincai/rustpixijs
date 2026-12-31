@@ -1,0 +1,238 @@
+// Ported from PixiJS v8.24.0 src/scene/sprite/__tests__/Sprite.test.ts and src/utils/__tests__/updateQuadBounds.test.ts
+// (MIT, see THIRD_PARTY_NOTICES.md).
+
+use rpixi_core::color::Color;
+use rpixi_core::interface::{NodeId, SceneError, Texture, TextureFrame};
+use rpixi_core::math::{GroupD8, Point};
+use rpixi_core::scene::Sprite;
+use rpixi_core::shapes::Rectangle;
+
+use crate::support::{World, assert_bounds};
+
+fn start(width: u32, height: u32) -> (World, NodeId) {
+    let mut world = World::new();
+    let texture = world.texture(width, height);
+    let sprite = world.create(Sprite::new(texture));
+    (world, sprite)
+}
+
+fn sprite(world: &mut World, node: NodeId) -> &mut Sprite {
+    world.view_mut::<Sprite>(node).unwrap()
+}
+
+/// "should support no arguments", "should support options with no texture"
+#[test]
+fn a_sprite_can_be_without_a_texture() {
+    let mut world = World::new();
+    let node = world.create(Sprite::default());
+    assert!(sprite(&mut world, node).texture().is_none());
+    world.frame(node);
+}
+
+/// "should not throw when destroyed", "should not throw when destroying it context"
+#[test]
+fn a_sprite_can_be_deleted_before_its_texture_and_after_it() {
+    for texture_first in [false, true] {
+        let (mut world, node) = start(4, 4);
+        let texture = sprite(&mut world, node).texture().unwrap().source();
+        world.frame(node);
+        if texture_first {
+            assert!(world.textures.destroy(texture));
+            world.frame(node);
+        }
+        world.destroy(node).unwrap();
+        assert!(!world.contains(node));
+        assert_eq!(world.textures.contains(texture), !texture_first);
+        assert_eq!(world.destroy(node), Err(SceneError::UnknownNode(node)));
+    }
+}
+
+/// "should not be negative for negative scale.x", "should not be negative for negative scale.y"
+#[test]
+fn sizes_are_never_negative() {
+    let mut world = World::new();
+    let node = world.create(Sprite::default());
+    world.set_width(node, 100.0).unwrap();
+    world.set_height(node, 100.0).unwrap();
+    assert_eq!(world.size(node), Ok(Point::splat(100.0)));
+    world.set_scale(node, (-1.0, -1.0)).unwrap();
+    assert_eq!(world.size(node), Ok(Point::splat(1.0)));
+}
+
+/// "should not change sign of scale.x", "should not change sign of scale.y"
+#[test]
+fn a_size_keeps_the_sign_of_the_scale() {
+    let (mut world, node) = start(100, 100);
+    world.set_width(node, 50.0).unwrap();
+    assert_eq!(world.scale(node), Point::new(0.5, 1.0));
+    world.set_scale(node, (-1.0, -1.0)).unwrap();
+    world.set_width(node, 75.0).unwrap();
+    assert_eq!(world.scale(node), Point::new(-0.75, -1.0));
+    world.set_height(node, 75.0).unwrap();
+    assert_eq!(world.scale(node), Point::new(-0.75, -0.75));
+}
+
+/// "should set width on the constructor" for the width and for the height
+#[test]
+fn a_size_can_be_set_before_the_first_frame() {
+    let (mut world, node) = start(1, 1);
+    world.set_width(node, 50.0).unwrap();
+    assert_eq!(world.width(node), Ok(50.0));
+    world.set_height(node, 60.0).unwrap();
+    assert_eq!(world.height(node), Ok(60.0));
+}
+
+/// PixiJS keeps `width` and `height` for other textures, but not `setSize` and `scale`.
+#[test]
+fn a_size_stays_with_another_texture() {
+    let (mut world, node) = start(10, 10);
+    world.set_width(node, 50.0).unwrap();
+    let texture = world.texture(20, 5);
+    sprite(&mut world, node).set_texture(texture);
+    assert_eq!(world.size(node), Ok(Point::new(50.0, 5.0)));
+    assert_eq!(world.scale(node), Point::new(2.5, 1.0));
+}
+
+/// "must have correct value according to texture size, width, height and anchor" for `getBounds`
+#[test]
+fn global_bounds_include_size_and_anchor() {
+    let (mut world, node) = start(20, 30);
+    let parent = world.container();
+    world.set_width(node, 200.0).unwrap();
+    world.set_height(node, 300.0).unwrap();
+    world.add(parent, [node]);
+    let scale = world.scale(node);
+    world
+        .set_scale(node, (scale.x * 2.0, scale.y * 2.0))
+        .unwrap();
+    sprite(&mut world, node).set_anchor(Point::splat(0.5));
+    world.move_to(node, 50.0, 40.0);
+    let bounds = world.global_bounds(node).unwrap();
+    assert_bounds(&bounds, [-150.0, -260.0, 250.0, 340.0]);
+}
+
+/// "must have correct value according to texture size, width, height and anchor" for `getLocalBounds`
+#[test]
+fn local_bounds_include_the_anchor() {
+    let (mut world, node) = start(20, 30);
+    sprite(&mut world, node).set_anchor(Point::splat(0.5));
+    let bounds = world.local_bounds(node).unwrap();
+    assert_bounds(&bounds, [-10.0, -15.0, 10.0, 15.0]);
+}
+
+/// "should not corrupt bounds"
+#[test]
+fn asking_for_bounds_has_no_effect() {
+    let (mut world, node) = start(20, 30);
+    world.set_scale(node, (2.0, 1.0)).unwrap();
+    world.move_to(node, 0.0, -5.0);
+    for _ in 0..2 {
+        let bounds = world.global_bounds(node).unwrap();
+        assert_bounds(&bounds, [0.0, -5.0, 40.0, 25.0]);
+        let bounds = world.local_bounds(node).unwrap();
+        assert_bounds(&bounds, [0.0, 0.0, 20.0, 30.0]);
+    }
+}
+
+fn trimmed(world: &mut World, frame: TextureFrame, size: u32) -> NodeId {
+    let source = world.texture(size, size).source();
+    world.create(Sprite::new(Texture::new(source, frame)))
+}
+
+/// "should return correct bounds for trimmed texture"
+#[test]
+fn bounds_include_what_was_trimmed() {
+    let mut world = World::new();
+    let frame = TextureFrame {
+        frame: Some(Rectangle::new(196.0, 66.0, 58.0, 56.0)),
+        trim: Some(Rectangle::new(4.0, 4.0, 58.0, 56.0)),
+        orig: Some(Rectangle::new(0.0, 0.0, 64.0, 64.0)),
+        rotate: GroupD8::S,
+    };
+    let node = trimmed(&mut world, frame, 300);
+    let bounds = world.local_bounds(node).unwrap();
+    assert_bounds(&bounds, [0.0, 0.0, 64.0, 64.0]);
+    let bounds = sprite(&mut world, node).visual_bounds();
+    assert_bounds(&bounds, [4.0, 4.0, 62.0, 60.0]);
+}
+
+/// "should calculate bounds for untrimmed texture with default anchor (0,0)",
+/// "should calculate bounds for untrimmed texture with center anchor (0.5,0.5)",
+/// "should calculate bounds for trimmed texture",
+/// "should calculate bounds for trimmed texture with custom anchor (0.5,0.5)"
+#[test]
+fn visual_bounds_follow_anchor_and_trim() {
+    let trim = Some(Rectangle::new(10.0, 15.0, 80.0, 70.0));
+    for (anchor, trim, expected) in [
+        (0.0, None, [0.0, 0.0, 100.0, 100.0]),
+        (0.5, None, [-50.0, -50.0, 50.0, 50.0]),
+        (0.0, trim, [10.0, 15.0, 90.0, 85.0]),
+        (0.5, trim, [-40.0, -35.0, 40.0, 35.0]),
+    ] {
+        let mut world = World::new();
+        let frame = TextureFrame {
+            orig: Some(Rectangle::new(0.0, 0.0, 100.0, 100.0)),
+            trim,
+            ..TextureFrame::default()
+        };
+        let node = trimmed(&mut world, frame, 100);
+        sprite(&mut world, node).set_anchor(Point::splat(anchor));
+        world.local_bounds(node).unwrap();
+        let bounds = sprite(&mut world, node).visual_bounds();
+        assert_bounds(&bounds, expected);
+    }
+}
+
+/// "should return true when point inside", "should return true when point on left edge",
+/// "should return true when point on top edge", "should return false when point outside"
+#[test]
+fn a_sprite_contains_its_edges() {
+    let (mut world, node) = start(20, 30);
+    for (x, y, expected) in [
+        (10.0, 10.0, true),
+        (0.0, 15.0, true),
+        (10.0, 0.0, true),
+        (100.0, 100.0, false),
+    ] {
+        assert_eq!(world.view_contains(node, Point::new(x, y)), Ok(expected));
+    }
+}
+
+/// "should return true when point inside a trimmed sprite"
+#[test]
+fn a_sprite_contains_what_was_trimmed() {
+    let mut world = World::new();
+    let [x, y, width, height] =
+        [0.016_528_925, 0.014_598_54, 0.364_963_5, 0.413_223_14].map(|part| part * 100.0);
+    let part = Rectangle::new(x, y, width, height);
+    let size = 1.094_890_5 * 100.0;
+    let frame = TextureFrame {
+        frame: Some(part),
+        trim: Some(part),
+        orig: Some(Rectangle::new(0.0, 0.0, size, size)),
+        rotate: GroupD8::E,
+    };
+    let node = trimmed(&mut world, frame, 100);
+    for value in [108.0, 1.0] {
+        assert_eq!(world.view_contains(node, Point::splat(value)), Ok(true));
+    }
+}
+
+/// "should support ColorSource inputs"
+#[test]
+fn a_tint_can_come_from_a_color() {
+    let (mut world, node) = start(1, 1);
+    let red = Color::new("red").unwrap();
+    world.set_tint(node, red.to_uint8_rgb_array()).unwrap();
+    assert_eq!(world.tint(node), [0xFF, 0, 0]);
+}
+
+/// "should use defaultAnchor from Texture if available on the constructor"
+#[test]
+fn a_texture_can_have_a_default_anchor() {
+    let mut world = World::new();
+    let source = world.texture(100, 100).source();
+    let anchor = Some(Point::splat(0.5));
+    let texture = Texture::with_defaults(source, TextureFrame::default(), anchor, None);
+    assert_eq!(Sprite::new(texture).anchor(), Point::splat(0.5));
+}

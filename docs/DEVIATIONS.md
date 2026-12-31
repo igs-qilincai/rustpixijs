@@ -25,6 +25,16 @@ Every deviation is listed here and confirmed in review.
   render group, but not before the next frame if the sibling is in a group that had its turn already.
 - **Ported test:** none covers this. The contract tests in `crates/rpixi-core/src/interface/contract/callbacks.rs` do.
 
+## Frames within onRender
+
+- **Upstream:** the callback gets the renderer (`runOnRender` in `src/scene/container/RenderGroup.ts`), so it can draw
+  any node in the middle of the frame, even the root of that frame.
+- **rpixi:** the callback gets the scene and the time, but not the renderer. Calling `Scene::update` in it reports
+  `FrameErrorKind::UpdateInCallback` and changes nothing, and the frame goes on. Handlers of events and of the ticker
+  run between frames and can draw whatever they want.
+- **Example:** a callback that draws a part of the scene into a texture has to become a callback of the ticker.
+- **Ported test:** none covers this. The contract tests in `crates/rpixi-core/src/interface/contract/callbacks.rs` do.
+
 ## Listeners removed during an event
 
 - **Upstream:** they still run for the current event if it is already at their node, because `_notifyListeners` in

@@ -48,7 +48,9 @@ Renderer::render    reads InstructionSet::pending, uploads what is new, divides 
 - **New structure:** remembered until the group is emitted, however often `validate` runs in between.
 - **Queries** (`local_bounds`, `view_contains`) collect changes and run `prepare` for the parents, the node and
   everything below it. They report with the next frame.
-- **Callbacks:** a node that gets its first `onRender` during that step runs it from the next frame on.
+- **Callbacks:** a node that gets its first `onRender` during that step runs it from the next frame on. A callback
+  cannot call `Scene::update`: the call reports `FrameErrorKind::UpdateInCallback` and changes nothing, and the frame
+  that the callback belongs to goes on.
 - **The root of a frame** can be any node. It is drawn as if it had no parent: its own transform, alpha, tint and
   visibility count, but not what it would inherit, and not the `Placement` that the view of its parent gives it. Views
   see the same in `world_transform`.

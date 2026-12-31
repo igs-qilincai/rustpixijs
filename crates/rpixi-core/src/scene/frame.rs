@@ -144,7 +144,7 @@ impl Scene {
         let mut around = State::default();
         let mut next = self.parent(node);
         while let Some(parent) = next.and_then(|id| self.nodes.get(id)) {
-            around = parent.placed_state().with(&around);
+            around = parent.placed_state().inherited(&around);
             next = parent.parent;
         }
         let mut states = HashMap::new();
@@ -158,7 +158,7 @@ impl Scene {
             let Some(node) = self.nodes.get(id) else {
                 continue;
             };
-            let state = around.with(&node.placed_state());
+            let state = around.inherited(&node.placed_state());
             states.insert(id, state);
             order.push(id);
             let children = node.children.as_slice().iter().rev();

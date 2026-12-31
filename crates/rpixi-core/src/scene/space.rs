@@ -475,7 +475,7 @@ impl Scene {
             // What came from elsewhere may still believe that it is shown.
             return (was_shown || force).then_some(force);
         }
-        let state = around.state.with(&node.placed_state());
+        let state = around.state.inherited(&node.placed_state());
         if was_shown && !force && state == node.state {
             return None;
         }
@@ -719,7 +719,7 @@ impl Scene {
                 shown = around.active
                     && parent.has(Flags::ENTERED | Flags::SHOWN)
                     && owner.is_displayed();
-                outer = parent.state.with(&owner.placed_state());
+                outer = parent.state.inherited(&owner.placed_state());
                 content = around.content_state().with(&outer);
                 surface = around.surface;
                 own_transform = content.transform;
@@ -733,10 +733,10 @@ impl Scene {
                 };
                 outer = State {
                     transform: owner.local,
-                    paint: owner.paint,
+                    paint: Paint::default().inherited(&owner.paint),
                 };
                 if space.group.is_some() {
-                    content.paint = content.paint.with(&owner.paint);
+                    content.paint = content.paint.with(&outer.paint);
                 }
             }
         }

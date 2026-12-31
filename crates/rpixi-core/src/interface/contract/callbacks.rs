@@ -4,7 +4,8 @@ use std::rc::Rc;
 use super::views::{Part, Puppet};
 use super::{Log, Stage};
 use crate::interface::{
-    NodeId, OnRender, OnRenderContext, Texture, TextureDescriptor, TextureFrame,
+    FrameErrorKind, FrameInput, NodeId, OnRender, OnRenderContext, Texture, TextureDescriptor,
+    TextureFrame,
 };
 use crate::scene::{Scene, Sprite};
 use crate::shapes::Rectangle;
@@ -128,6 +129,41 @@ fn a_callback_can_remove_replace_and_delete_itself() {
     assert!(!stage.scene.contains(deleting));
     stage.frame();
     assert_eq!(log.take(), ["new"]);
+}
+
+/// PixiJS gives the renderer to the callback. Here, a frame within a frame is refused.
+#[test]
+fn a_callback_cannot_update_the_scene() {
+    let mut stage = Stage::new();
+    let log = Log::default();
+    let node = add_part(&mut stage, &log);
+    let other = stage.container();
+    let nested = Rc::new(Cell::new(0));
+    for root in [stage.root, other] {
+        let nested = nested.clone();
+        let run = callback(move |scene, ctx| {
+            let report = scene.update(&FrameInput {
+                root,
+                resolution: ctx.resolution,
+                delta_ms: ctx.delta_ms,
+            });
+            assert_eq!(report.errors.len(), 1);
+            let kind = &report.errors[0].kind;
+            assert!(matches!(kind, FrameErrorKind::UpdateInCallback));
+            assert!(report.rebuilt_groups.is_empty() && report.updated_views.is_empty());
+            nested.set(nested.get() + 1);
+            // Everything else is still possible.
+            scene.view_mut::<Puppet>(node).unwrap().parts[0].x += 1.0;
+        });
+        stage.scene.set_on_render(root, run).unwrap();
+    }
+    for (count, x) in [(2, 2.0), (4, 4.0)] {
+        let report = stage.update();
+        assert!(report.errors.is_empty());
+        stage.draw();
+        assert_eq!(nested.get(), count);
+        assert_eq!(stage.element(node, 0).positions[0], [x, 0.0]);
+    }
 }
 
 #[test]

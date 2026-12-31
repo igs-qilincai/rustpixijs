@@ -473,7 +473,7 @@ impl Scene {
         let Some(node) = self.nodes.get(node) else {
             return false;
         };
-        node.is_displayed() && node.state.paint.alpha > 0.0
+        node.is_displayed() && node.paint.alpha > 0.0
     }
 }
 

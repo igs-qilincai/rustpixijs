@@ -256,7 +256,8 @@ impl Scene {
         }
     }
 
-    /// Removes the children in a range of indices and returns them, last one first.
+    /// Removes the children in a range of indices and returns them, last one first. The end can be larger than the
+    /// number of children.
     pub fn remove_children(
         &mut self,
         parent: NodeId,
@@ -264,8 +265,9 @@ impl Scene {
     ) -> Result<Vec<NodeId>, ChildError> {
         let children = self.node(parent)?.children.as_slice();
         let count = children.len();
+        let range = range.start..range.end.min(count);
         let Some(removed) = children.get(range.clone()) else {
-            let index = range.end.max(range.start);
+            let index = range.start;
             return Err(ChildError::Index { index, count });
         };
         let removed: Vec<_> = removed.iter().rev().copied().collect();

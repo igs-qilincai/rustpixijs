@@ -72,7 +72,11 @@ impl Sprite {
         bounds
     }
 
+    /// Without a texture, it is the one of the empty texture of PixiJS.
     pub(super) const fn unscaled_size(&self) -> Point {
+        if self.texture.is_none() {
+            return Point::splat(1.0);
+        }
         Point::new(self.area.width, self.area.height)
     }
 

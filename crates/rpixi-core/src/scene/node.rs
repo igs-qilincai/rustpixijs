@@ -107,6 +107,13 @@ impl Paint {
             blend: inner.blend.or(self.blend),
         }
     }
+
+    /// What a node has whose parent has `self`. As in PixiJS, alpha is limited at every step.
+    pub fn inherited(&self, own: &Self) -> Self {
+        let mut paint = self.with(own);
+        paint.alpha = paint.alpha.clamp(0.0, 1.0);
+        paint
+    }
 }
 
 /// Multiplies like PixiJS, which drops the fraction.
@@ -133,6 +140,14 @@ impl State {
         Self {
             transform: product(&self.transform, &inner.transform),
             paint: self.paint.with(&inner.paint),
+        }
+    }
+
+    /// What a node has whose parent has `self`.
+    pub fn inherited(&self, own: &Self) -> Self {
+        Self {
+            transform: product(&self.transform, &own.transform),
+            paint: self.paint.inherited(&own.paint),
         }
     }
 }
