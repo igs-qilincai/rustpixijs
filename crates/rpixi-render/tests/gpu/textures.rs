@@ -192,6 +192,22 @@ async fn mipmaps_are_generated_or_uploaded(backend: Backends) {
     }
 }
 
+async fn mipmaps_of_targets_follow_what_is_drawn(backend: Backends) {
+    let mut stage = Stage::new(backend).await;
+    let descriptor = TextureDescriptor {
+        mip_level_count: 3,
+        generate_mipmaps: true,
+        ..TextureDescriptor::new(4, 4)
+    };
+    let id = stage.builder.textures.create_target(descriptor).unwrap();
+    for (clear, expected) in [([1.0, 0.0, 0.0, 1.0], "R"), ([0.0, 1.0, 0.0, 1.0], "G")] {
+        stage.write(|_| Ok(()));
+        stage.render_to(id, Some(clear), None).unwrap();
+        show(&mut stage, &[id]);
+        assert_eq!(rows(&stage.capture(1, 1).await), [expected]);
+    }
+}
+
 async fn other_formats_can_be_shown(backend: Backends) {
     let mut stage = Stage::new(backend).await;
     let mut create = |format, pixel: &[u8]| {
@@ -325,6 +341,49 @@ async fn textures_can_come_from_elsewhere(backend: Backends) {
     let library = &stage.builder.textures;
     stage.renderer.bind_texture(library, next, texture);
     assert_eq!(rows(&stage.capture(1, 1).await), ["B"]);
+}
+
+/// The samples start with what somebody else drew into the image.
+async fn drawing_goes_on_over_foreign_content(backend: Backends) {
+    let mut stage = Stage::new(backend).await;
+    let descriptor = TextureDescriptor {
+        antialias: true,
+        ..TextureDescriptor::new(2, 1)
+    };
+    let id = stage.builder.textures.create_target(descriptor).unwrap();
+    let size = wgpu::Extent3d {
+        width: 2,
+        ..Default::default()
+    };
+    let gpu = stage.renderer.gpu();
+    let texture = gpu.device().create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        texture_binding_view_dimension: None,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::COPY_DST
+            | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let layout = wgpu::TexelCopyBufferLayout {
+        bytes_per_row: Some(8),
+        ..Default::default()
+    };
+    let pixels = [GREEN, BLUE];
+    gpu.queue()
+        .write_texture(texture.as_image_copy(), pixels.as_flattened(), layout, size);
+    let library = &stage.builder.textures;
+    stage.renderer.bind_texture(library, id, texture);
+    let node = stage.builder.node();
+    let red = colored(0, [0.0, 0.0, 1.0, 1.0], [1.0, 0.0, 0.0, 1.0]);
+    stage.write(|writer| draw(writer, node, &[red]));
+    stage.render_to(id, None, None).unwrap();
+    assert_eq!(rows(&stage.read(id).await), ["RB"]);
 }
 
 /// What the GPU cannot do is left out, and everything else is drawn.
@@ -493,6 +552,8 @@ on_all_backends!(
     alpha_is_multiplied_once,
     wrap_modes_continue_the_texture,
     mipmaps_are_generated_or_uploaded,
+    mipmaps_of_targets_follow_what_is_drawn,
+    drawing_goes_on_over_foreign_content,
     other_formats_can_be_shown,
     parts_of_textures_can_be_read,
     textures_can_come_from_elsewhere,

@@ -1,8 +1,8 @@
 //! Elements, textures and how they are divided into draw calls.
 
 use rpixi_core::interface::{
-    BatchMaterial, BatchPlacement, BlendMode, ElementDesc, ElementRef, MaterialId, NodeState,
-    TextureId, VertexFormat, VertexLayout,
+    AlphaMode, BatchMaterial, BatchPlacement, BlendMode, ElementDesc, ElementRef, GeometryRef,
+    MaterialId, NodeState, TextureDescriptor, TextureId, Topology, VertexFormat, VertexLayout,
 };
 use rpixi_core::math::Matrix;
 use rpixi_render::shader::batch_prelude;
@@ -173,6 +173,81 @@ async fn destroyed_textures_are_left_out(backend: Backends) {
     set.update_element(slot, &elements.remove(0)).unwrap();
     stage.builder.textures.destroy(textures[0]);
     assert_eq!(rows(&stage.capture(3, 1).await), ["B.B"]);
+}
+
+/// The blend equation depends on the texture too.
+async fn swapped_textures_can_have_straight_alpha(backend: Backends) {
+    let mut stage = Stage::new(backend).await;
+    let library = &mut stage.builder.textures;
+    let blue = texture(library, 1, &[BLUE]);
+    let red = texture(library, 1, &[RED]);
+    let descriptor = TextureDescriptor {
+        alpha_mode: AlphaMode::Straight,
+        ..TextureDescriptor::new(1, 1)
+    };
+    let half = library.create(descriptor, vec![255, 0, 0, 128]).unwrap();
+    let node = stage.builder.node();
+    let area = [0.0, 0.0, 1.0, 1.0];
+    stage.write(|writer| draw(writer, node, &[sprite(0, area, blue), sprite(1, area, red)]));
+    assert_eq!(rows(&stage.capture(1, 1).await), ["R"]);
+    for (id, expected) in [
+        (half, [128, 0, 127, 255]),
+        (red, RED),
+        (half, [128, 0, 127, 255]),
+    ] {
+        let set = &mut stage.root().instructions;
+        set.begin_frame();
+        let slot = set.element(1).unwrap().slot;
+        set.update_element(slot, &sprite(1, area, id)).unwrap();
+        assert_near(pixel(&stage.capture(1, 1).await, 0, 0), expected, 1);
+    }
+}
+
+/// Strips in the same draw call would be connected, and everything else would be read in the wrong way.
+async fn topologies_have_their_own_batches(backend: Backends) {
+    let mut stage = Stage::new(backend).await;
+    let node = stage.builder.node();
+    let places = [2.0, 5.0].map(|x: f32| [[x, 0.0], [x + 2.0, 0.0], [x, 2.0], [x + 2.0, 2.0]]);
+    let red = |key, x| colored(key, [x, 0.0, 1.0, 2.0], [1.0, 0.0, 0.0, 1.0]);
+    let strip = |key, positions| ElementDesc {
+        geometry: GeometryRef::Mesh {
+            positions,
+            uvs: &WHOLE,
+            indices: &[0, 1, 2, 3],
+        },
+        topology: Topology::TriangleStrip,
+        ..red(key, 0.0)
+    };
+    let elements = [
+        red(0, 0.0),
+        strip(1, &places[0]),
+        strip(2, &places[1]),
+        red(3, 8.0),
+    ];
+    stage.write(|writer| draw(writer, node, &elements));
+    assert_eq!(rows(&stage.capture(9, 2).await), ["R.RR.RR.R"; 2]);
+    assert_eq!(stage.renderer.stats().draw_calls, 4);
+
+    let places = [0.0, 5.0].map(|x: f32| [[x, 0.5], [x + 4.0, 0.5]]);
+    let line = |key, positions, topology| ElementDesc {
+        geometry: GeometryRef::Mesh {
+            positions,
+            uvs: &[[0.0; 2]; 2],
+            indices: &[0, 1],
+        },
+        topology,
+        ..red(key, 0.0)
+    };
+    for (topology, draws) in [(Topology::LineStrip, 2), (Topology::LineList, 1)] {
+        let elements = [line(0, &places[0], topology), line(1, &places[1], topology)];
+        stage.write(|writer| draw(writer, node, &elements));
+        let shown = stage.capture(9, 1).await;
+        // The ends of a line are up to the GPU.
+        for (x, expected) in [(2, RED), (4, [0; 4]), (7, RED)] {
+            assert_eq!(pixel(&shown, x, 0), expected, "{topology:?} at {x}");
+        }
+        assert_eq!(stage.renderer.stats().draw_calls, draws);
+    }
 }
 
 async fn blend_modes_use_their_equations(backend: Backends) {
@@ -368,6 +443,8 @@ on_all_backends!(
     batches_reuse_their_textures,
     buffers_grow_with_their_content,
     materials_have_their_own_vertices,
+    swapped_textures_can_have_straight_alpha,
+    topologies_have_their_own_batches,
     scattered_changes_are_uploaded_alone,
     elements_show_textures_and_colors,
     static_frames_upload_nothing,

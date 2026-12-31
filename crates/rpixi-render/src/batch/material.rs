@@ -278,3 +278,19 @@ pub(crate) const fn vertex_format(format: VertexFormat) -> Option<wgpu::VertexFo
         _ => return None,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn colors_survive_the_way_through_floats() {
+        for byte in 0..=255 {
+            let part = f32::from(byte) / 255.0;
+            assert_eq!(color_bytes([part; 4], [255; 3], 1.0), [byte; 4]);
+            assert_eq!(color_bytes([1.0; 4], [byte; 3], part), [byte; 4]);
+        }
+        // The fraction is cut off.
+        assert_eq!(color_bytes([0.5; 4], [255; 3], 0.5), [127, 127, 127, 63]);
+    }
+}

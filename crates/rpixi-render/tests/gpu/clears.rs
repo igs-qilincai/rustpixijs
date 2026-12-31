@@ -3,6 +3,8 @@
 //! Ported from PixiJS v8.24.0 tests/visual/scenes/container/custom-render.scene.ts and the parts about
 //! clearing in src/rendering/renderers/__tests__/RenderTargetSystem.test.ts.
 
+use std::collections::HashMap;
+
 use rpixi_core::color::Color;
 use rpixi_core::interface::{
     AlphaMode, BlendMode, Custom, ElementKey, Payload, PipeId, RenderError, State,
@@ -10,7 +12,7 @@ use rpixi_core::interface::{
 };
 use rpixi_core::math::Matrix;
 use rpixi_render::registry::{Clear, CustomItem, CustomPipe, DrawPass, PipeContext, TargetInfo};
-use rpixi_render::wgpu::Backends;
+use rpixi_render::wgpu::{self, Backends};
 
 use crate::harness::*;
 use crate::meshes::*;
@@ -53,8 +55,127 @@ impl CustomPipe for ClearPipe {
     fn reset(&mut self) {}
 }
 
+const STENCIL: PipeId = PipeId("stencil");
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Stencil {
+    /// Counts up everywhere, without a color.
+    Raise,
+    /// Red where the stencil is not 0.
+    Show,
+}
+
+#[derive(Default)]
+struct StencilPipe(HashMap<(Stencil, u32), wgpu::RenderPipeline>);
+
+impl CustomPipe for StencilPipe {
+    fn uses_depth(&self, _: &Custom) -> bool {
+        true
+    }
+
+    fn prepare(
+        &mut self,
+        ctx: &mut PipeContext<'_>,
+        item: &CustomItem<'_>,
+        target: &TargetInfo,
+    ) -> Result<(), RenderError> {
+        let what = *item.custom.payload.get::<Stencil>().unwrap();
+        let face = match what {
+            Stencil::Raise => wgpu::StencilFaceState {
+                pass_op: wgpu::StencilOperation::IncrementClamp,
+                ..wgpu::StencilFaceState::IGNORE
+            },
+            Stencil::Show => wgpu::StencilFaceState {
+                compare: wgpu::CompareFunction::NotEqual,
+                ..wgpu::StencilFaceState::IGNORE
+            },
+        };
+        let device = ctx.gpu.device();
+        self.0
+            .entry((what, target.sample_count))
+            .or_insert_with(|| {
+                let source = "
+                @vertex
+                fn vs_main(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
+                    let corner = vec2f(f32(index & 1u), f32(index >> 1u));
+                    return vec4f(corner * 4.0 - 1.0, 0.5, 1.0);
+                }
+
+                @fragment
+                fn fs_main() -> @location(0) vec4f {
+                    return vec4f(1.0, 0.0, 0.0, 1.0);
+                }";
+                let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: None,
+                    source: wgpu::ShaderSource::Wgsl(source.into()),
+                });
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: None,
+                    layout: None,
+                    vertex: wgpu::VertexState {
+                        module: &module,
+                        entry_point: None,
+                        compilation_options: Default::default(),
+                        buffers: &[],
+                    },
+                    primitive: Default::default(),
+                    depth_stencil: target.depth_stencil.map(|format| wgpu::DepthStencilState {
+                        format,
+                        depth_write_enabled: Some(false),
+                        depth_compare: Some(wgpu::CompareFunction::Always),
+                        stencil: wgpu::StencilState {
+                            front: face,
+                            back: face,
+                            read_mask: 0xff,
+                            write_mask: 0xff,
+                        },
+                        bias: Default::default(),
+                    }),
+                    multisample: wgpu::MultisampleState {
+                        count: target.sample_count,
+                        ..Default::default()
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &module,
+                        entry_point: None,
+                        compilation_options: Default::default(),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: target.format,
+                            blend: None,
+                            write_mask: match what {
+                                Stencil::Raise => wgpu::ColorWrites::empty(),
+                                Stencil::Show => wgpu::ColorWrites::ALL,
+                            },
+                        })],
+                    }),
+                    multiview_mask: None,
+                    cache: None,
+                })
+            });
+        Ok(())
+    }
+
+    fn draw(
+        &mut self,
+        _: &mut PipeContext<'_>,
+        pass: &mut DrawPass<'_>,
+        item: &CustomItem<'_>,
+        target: &TargetInfo,
+    ) -> Result<(), RenderError> {
+        let what = *item.custom.payload.get::<Stencil>().unwrap();
+        pass.set_pipeline(&self.0[&(what, target.sample_count)]);
+        pass.draw(0..3, 0..1);
+        Ok(())
+    }
+
+    fn reset(&mut self) {
+        self.0.clear();
+    }
+}
+
 enum Item {
     Mesh(Mesh),
+    Stencil(Stencil),
     Clear(Clear),
     Undeclared(Clear),
 }
@@ -62,6 +183,8 @@ enum Item {
 async fn clearing_stage(backend: Backends) -> Stage {
     let mut stage = stage(backend).await;
     stage.renderer.extensions().add_pipe(CLEAR, ClearPipe);
+    let pipe = StencilPipe::default();
+    stage.renderer.extensions().add_pipe(STENCIL, pipe);
     stage
 }
 
@@ -72,6 +195,7 @@ fn write(stage: &mut Stage, items: Vec<Item>) {
         for (key, item) in (0..).zip(items) {
             let (pipe, payload) = match item {
                 Item::Mesh(mesh) => (ID, Payload::new(mesh)),
+                Item::Stencil(what) => (STENCIL, Payload::new(what)),
                 Item::Clear(clear) => {
                     let is_declared = true;
                     (CLEAR, Payload::new(Order { clear, is_declared }))
@@ -159,6 +283,46 @@ async fn everything_is_cleared_on_its_own(backend: Backends) {
             let mut options = image(4, 4);
             options.antialias = antialias;
             assert_eq!(rows(&stage.capture_with(&options).await), [expected; 4]);
+        }
+    }
+}
+
+/// Within a call and from one call to the next.
+async fn the_stencil_stays_until_it_is_cleared(backend: Backends) {
+    let mut stage = clearing_stage(backend).await;
+    let nothing = Clear::default();
+    let color = Some(OPAQUE_BLUE);
+    let depth = Clear {
+        depth: true,
+        ..nothing
+    };
+    let stencil = Clear {
+        stencil: true,
+        ..nothing
+    };
+    for antialias in [false, true] {
+        let id = target_of(&mut stage, 1, antialias);
+        for (clear, expected) in [
+            (nothing, "R"),
+            (Clear { color, ..nothing }, "R"),
+            (depth, "R"),
+            (stencil, "."),
+            (Clear::all(OPAQUE_BLUE), "B"),
+        ] {
+            let raise = || Item::Stencil(Stencil::Raise);
+            let show = || Item::Stencil(Stencil::Show);
+            write(&mut stage, vec![raise(), Item::Clear(clear), show()]);
+            stage.render_to(id, Some([0.0; 4]), None).unwrap();
+            assert_eq!(rows(&stage.read(id).await), [expected], "{clear:?}");
+
+            write(&mut stage, vec![raise(), Item::Clear(clear)]);
+            stage.render_to(id, Some([0.0; 4]), None).unwrap();
+            write(&mut stage, vec![show()]);
+            stage.render_to(id, None, None).unwrap();
+            assert_eq!(rows(&stage.read(id).await), [expected], "{clear:?}");
+            // A background clears the stencil too.
+            stage.render_to(id, Some([0.0; 4]), None).unwrap();
+            assert_eq!(rows(&stage.read(id).await), ["."], "{clear:?}");
         }
     }
 }
@@ -274,6 +438,7 @@ async fn render_containers_can_clear_the_scene(backend: Backends) {
 
 on_all_backends!(
     everything_is_cleared_on_its_own,
+    the_stencil_stays_until_it_is_cleared,
     drawing_goes_on_after_clearing,
     straight_targets_get_straight_colors,
     undeclared_clears_are_errors,

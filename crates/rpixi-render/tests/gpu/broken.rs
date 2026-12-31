@@ -6,8 +6,8 @@ use std::rc::Rc;
 use rpixi_core::bounds::Bounds;
 use rpixi_core::interface::{
     BlendMode, CacheOptions, ElementDesc, ElementKey, Filter, FilterProgram, GeometryRef, Payload,
-    PipeId, RenderFrame, RenderGroup, RenderOptions, Renderer, SamplerStyle, SectionKind,
-    TextureDescriptor,
+    PipeId, RenderFrame, RenderGroup, RenderGroupId, RenderOptions, Renderer, SamplerStyle,
+    SectionKind, TextureDescriptor,
 };
 use rpixi_core::math::Matrix;
 use rpixi_core::shapes::Rectangle;
@@ -351,7 +351,55 @@ async fn changes_survive_a_broken_frame(backend: Backends) {
     assert_eq!(rows(&stage.capture(4, 2).await), ["R...", "GBGG"]);
 }
 
+/// The renderer stops in the middle, after it counted changes as uploaded and gave the cached group a texture.
+async fn a_missing_group_does_not_spoil_the_next_frame(backend: Backends) {
+    let mut stage = Stage::new(backend).await;
+    let nodes = [(); 2].map(|()| stage.builder.node());
+    let groups = &mut stage.builder.groups;
+    let many = groups.insert(RenderGroup::default());
+    let gone = groups.insert(RenderGroup::default());
+    groups.remove(gone).unwrap();
+    let cached = groups.insert(RenderGroup {
+        bounds: Bounds::new(0.0, 0.0, 1.0, 1.0),
+        cache: Some(CacheOptions::default()),
+        ..RenderGroup::default()
+    });
+    let red = colored(0, [0.0, 0.0, 1.0, 1.0], OPAQUE_RED);
+    stage.write_group(cached, |writer| draw(writer, nodes[0], &[red]));
+    // So many that the changed ones are copied into the buffer together.
+    let elements: Vec<_> = (0..3000)
+        .map(|key| colored(key, [(key % 4) as f32, 1.0, 1.0, 1.0], OPAQUE_GREEN))
+        .collect();
+    stage.write_group(many, |writer| draw(writer, nodes[1], &elements));
+    let show = |stage: &mut Stage, groups: &[RenderGroupId]| {
+        stage.write(|writer| {
+            for group in groups {
+                writer.group(*group);
+            }
+            Ok(())
+        });
+    };
+    show(&mut stage, &[many]);
+    assert_eq!(rows(&stage.capture(4, 2).await), ["....", "GGGG"]);
+
+    let set = &mut stage.group(many).instructions;
+    set.begin_frame();
+    let slot = set.element(0).unwrap().slot;
+    for key in [1, 700, 1400, 2100, 2997] {
+        let blue = colored(key, [1.0, 1.0, 1.0, 1.0], [0.0, 0.0, 1.0, 1.0]);
+        set.update_element(slot, &blue).unwrap();
+    }
+    show(&mut stage, &[many, cached, gone]);
+    let mut frame = stage.builder.frame();
+    let shown = stage.renderer.capture(&mut frame, &image(4, 2)).await;
+    assert!(shown.is_err());
+    stage.group(many).instructions.begin_frame();
+    show(&mut stage, &[many, cached]);
+    assert_eq!(rows(&stage.capture(4, 2).await), ["R...", "GBGG"]);
+}
+
 on_all_backends!(
+    a_missing_group_does_not_spoil_the_next_frame,
     one_broken_frame_does_not_spoil_the_next,
     changes_survive_a_broken_frame,
     odd_numbers_do_no_harm,
