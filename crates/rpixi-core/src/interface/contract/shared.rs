@@ -2,8 +2,8 @@ use super::views::{Measured, Ruler};
 use super::{Log, Stage};
 use crate::bounds::Bounds;
 use crate::interface::{
-    EmitContext, FrameErrorKind, Structure, Texture, TextureDescriptor, TextureFrame,
-    UpdateContext, ValidateContext, View,
+    EmitContext, FrameErrorKind, MaintainContext, NodeId, SharedResource, Structure, Texture,
+    TextureDescriptor, TextureFrame, UpdateContext, ValidateContext, View,
 };
 use crate::scene::Sprite;
 use crate::shapes::Rectangle;
@@ -46,6 +46,34 @@ fn a_new_version_runs_all_views_that_used_the_resource() {
     );
     let widths = stage.renderer.recording().elements();
     assert!(widths.map(|element| element.positions[1][0]).eq([20.0; 2]));
+}
+
+/// Knows for which nodes it keeps something.
+struct Register(Vec<NodeId>);
+
+impl SharedResource for Register {
+    fn version(&self) -> u64 {
+        0
+    }
+
+    fn maintain(&mut self, ctx: &mut MaintainContext<'_>) {
+        self.0.retain(|node| ctx.node_exists(*node));
+    }
+}
+
+#[test]
+fn maintenance_finds_out_which_nodes_are_gone() {
+    let mut stage = Stage::new();
+    let [deleted, detached, other] = [(); 3].map(|()| stage.container());
+    stage
+        .scene
+        .resources
+        .insert(Register(vec![deleted, detached, other]));
+    stage.scene.destroy(deleted).unwrap();
+    stage.scene.detach(detached).unwrap();
+    stage.frame();
+    let register = stage.scene.resources.get::<Register>().unwrap();
+    assert_eq!(register.0, [detached, other]);
 }
 
 #[test]

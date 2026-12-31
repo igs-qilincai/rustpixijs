@@ -1,6 +1,7 @@
 use super::views::{Part, Puppet, Row};
 use super::{Log, Stage};
 use crate::interface::{BlendMode, CacheOptions, NodeId, NodeState};
+use crate::math::Matrix;
 
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
@@ -61,6 +62,17 @@ fn a_view_runs_again_when_it_gets_or_loses_a_child() {
     assert_eq!(log.take(), ["prepare row"]);
     // It loses the place together with the parent.
     assert_eq!(lefts(&stage), [0.0]);
+}
+
+#[test]
+fn a_child_is_placed_with_its_own_transform() {
+    let mut stage = Stage::new();
+    let (_, [_, node]) = row(&mut stage, &Log::default());
+    let twice = Matrix::new(2.0, 0.0, 0.0, 2.0, 1.0, 0.0);
+    stage.scene.set_transform(node, twice).unwrap();
+    stage.frame();
+    assert_eq!(stage.element(node, 0).positions[0], [11.0, 0.0]);
+    assert_eq!(stage.element(node, 0).positions[2], [31.0, 20.0]);
 }
 
 #[test]

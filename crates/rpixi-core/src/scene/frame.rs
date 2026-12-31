@@ -251,9 +251,9 @@ impl Scene {
                 let filters = node.effects.filters.as_deref().unwrap_or_default();
                 followed.extend(filters.iter().filter_map(|filter| filter.follow));
                 let mask = node.effects.mask.map(|mask| mask.node);
-                stack.extend(mask.filter(|mask| {
-                    self.parent(*mask).is_none() && *mask != start && masks.insert(*mask)
-                }));
+                stack.extend(
+                    mask.filter(|mask| self.parent(*mask).is_none() && masks.insert(*mask)),
+                );
             }
         }
         for node in followed {
