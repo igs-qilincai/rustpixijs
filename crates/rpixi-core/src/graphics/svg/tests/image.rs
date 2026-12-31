@@ -4,6 +4,9 @@ use super::*;
 use crate::graphics::GraphicsContext;
 use crate::math::Point;
 
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
+
 fn image(attributes: &str, content: &str) -> SvgDocument {
     let text = format!("<svg {attributes}>{content}</svg>");
     SvgDocument::parse(&text).unwrap()
