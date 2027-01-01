@@ -11,6 +11,7 @@ mod buffers;
 mod calls;
 mod clears;
 mod frames;
+mod graphics;
 mod groups;
 mod harness;
 mod loss;
