@@ -75,6 +75,8 @@ pub(super) struct Detection {
 /// the application or another task runs.
 pub(super) struct Shared {
     pub tasks: Executor,
+    /// Dropping an unfinished dependency during reset must not spawn another cleanup task.
+    pub cancelling: Cell<bool>,
     /// What waits for the texture library.
     pub commits: RefCell<VecDeque<Commit>>,
     pub platform: Rc<dyn Platform>,
@@ -110,6 +112,7 @@ impl Shared {
         let page = platform.base_url();
         Self {
             tasks: Executor::default(),
+            cancelling: Cell::new(false),
             commits: RefCell::default(),
             resolver: RefCell::new(Resolver::with_default_parsers(page)),
             platform,
@@ -145,11 +148,13 @@ impl Shared {
 
     /// Drops everything that is still going on.
     pub fn cancel(&self) {
+        let was_cancelling = self.cancelling.replace(true);
         let commits = self.commits.take();
         self.tasks.clear();
         drop(commits);
         self.background.reset();
         self.waits.take();
+        self.cancelling.set(was_cancelling);
     }
 
     pub fn has_work(&self) -> bool {
@@ -232,7 +237,7 @@ impl Shared {
                 library.remove(id, textures);
             }
             drop(asset);
-            self.release_dependencies(&entry);
+            self.release_dependencies(&entry, None);
         }
     }
 }

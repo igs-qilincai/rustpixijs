@@ -13,6 +13,8 @@ use wasm_bindgen_test::wasm_bindgen_test as async_test;
 
 use crate::support::{BASE, World};
 
+mod reentry;
+
 const PAGE: &str = "textures/bunny.png";
 const OTHER: &str = "textures/bunny-2.png";
 
