@@ -20,7 +20,7 @@ skip() {
 }
 
 # In rpixi-text, cosmic-text needs an older skrifa than swash would pick, and only Cargo.lock keeps them on the
-# same one. resvg has another one of its own.
+# same one. It also shares harfrust with rpixi-text. resvg has others of its own.
 single_version() {
     local name count tree
     tree=$(cargo tree --locked -p rpixi-text --all-features -e normal --target all --prefix none |
@@ -43,7 +43,7 @@ has_website=$has_reference
 $is_macos || [[ -d ${RPIXI_REFERENCE_DIR:-reference}/pixijs-site ]] || has_website=false
 
 step cargo fmt --check
-step single_version skrifa read-fonts font-types
+step single_version skrifa read-fonts font-types harfrust
 step cargo clippy --locked --workspace --all-targets -- -D warnings
 # What a build without some features does only shows in its own tests.
 step cargo test --locked -p rpixi --lib --no-default-features --features webgpu,webgl,woff
