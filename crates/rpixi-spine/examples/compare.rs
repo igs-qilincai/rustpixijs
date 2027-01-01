@@ -65,6 +65,7 @@ struct Slot {
     dark: Option<[f32; 3]>,
     vertices: usize,
     indices: usize,
+    triangles: Vec<u32>,
     area: f32,
 }
 
@@ -210,6 +211,7 @@ fn geometry_of(spine: &mut Spine) -> (Vec<Slot>, Vec<f32>) {
             dark: mesh.dark_color,
             vertices: mesh.positions.len(),
             indices: mesh.indices.len(),
+            triangles: mesh.indices.to_vec(),
             area: area_of(&mesh),
         });
         for ([x, y], [u, v]) in mesh.positions.iter().zip(mesh.uvs) {

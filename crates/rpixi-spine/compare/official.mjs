@@ -136,6 +136,8 @@ function geometryOf(spine) {
             dark: slot.appliedPose.darkColor ? [data.darkColor.r, data.darkColor.g, data.darkColor.b] : null,
             vertices: count,
             indices: indices.length,
+            clipped: Boolean(data.clipped),
+            triangles: data.clipped ? Array.from(indices) : undefined,
             area: areaOf(own, indices),
         });
     }

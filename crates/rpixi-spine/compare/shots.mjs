@@ -16,6 +16,8 @@
  * @property {number[] | null} dark - RGB, if it has a second color
  * @property {number} vertices - their number
  * @property {number} indices - their number
+ * @property {boolean} [clipped] - whether the official runtime clipped this slot
+ * @property {number[]} [triangles] - local indices, needed to compare clipped triangles
  * @property {number} area - of all triangles together
  */
 

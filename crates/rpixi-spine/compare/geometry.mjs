@@ -1,5 +1,7 @@
 // Decides whether rpixi-spine has computed the same slots as the official runtime.
 
+import { compareClipped } from './clipping.mjs';
+
 const LIMIT = {
     /** In units of the skeleton. */
     position: 0.05,
@@ -20,36 +22,71 @@ export function compareGeometry(reference, candidate) {
     if (names[0] !== names[1]) return { failures: [`it draws the slots ${names[1]} instead of ${names[0]}`], distance: 0 };
     const failures = [];
     let distance = 0;
-    let first = 0;
+    const offsets = [0, 0];
     for (const [i, expected] of reference.slots.entries()) {
         const found = candidate.slots[i];
         const fail = (problem) => failures.push(`slot ${expected.slot} ${problem}`);
-        for (const key of ['blend', 'vertices', 'indices']) {
-            if (found[key] !== expected[key]) fail(`has ${key} ${found[key]} instead of ${expected[key]}`);
-        }
-        for (const key of ['color', 'dark']) {
+        if (expected.blend !== found.blend) fail(`has blend ${found.blend} instead of ${expected.blend}`);
+        for (const [key, size] of [['color', 4], ['dark', 3]]) {
             const [a, b] = [expected[key], found[key]];
-            const isSame = a && b ? a.every((value, c) => Math.abs(value - b[c]) <= LIMIT.color) : a === b;
-            if (!isSame) fail(`has ${key} ${b} instead of ${a}`);
+            if (key === 'dark' && a === null && b === null) continue;
+            if (![a, b].every((color) => color?.length === size && color.every(Number.isFinite))
+                || !a.every((value, c) => Math.abs(value - b[c]) <= LIMIT.color)) {
+                fail(`has ${key} ${b} instead of ${a}`);
+            }
         }
-        if (found.vertices !== expected.vertices) break;
-        const [a, b] = [reference, candidate].map(({ points }) => {
-            return points.subarray(first * 4, (first + expected.vertices) * 4);
+        const [a, b] = [reference, candidate].map(({ points, slots }, side) => {
+            const start = offsets[side];
+            offsets[side] += slots[i].vertices * 4;
+            return points.subarray(start, offsets[side]);
         });
-        let [far, farUv] = distanceInOrder(a, b);
-        // Rectangles start at another corner. So they are divided along the other diagonal, and clipping leaves other
-        // vertices within the same outline.
-        if (far > LIMIT.position || farUv > LIMIT.uv) [far, farUv] = distanceOfSets(a, b);
-        if (far > LIMIT.position || farUv > LIMIT.uv) [far, farUv] = distanceInOrder(boxOf(a), boxOf(b));
-        if (!(Math.abs(found.area - expected.area) <= LIMIT.area * Math.max(expected.area, 1))) {
+        if (!validSlot(expected, a) || !validSlot(found, b)) {
+            fail('has invalid geometry');
+            continue;
+        }
+        const tolerance = LIMIT.area * Math.max(expected.area, 1);
+        if (Math.abs(found.area - expected.area) > tolerance) {
             fail(`has an area of ${found.area} instead of ${expected.area}`);
+        }
+        const sameCounts = found.vertices === expected.vertices && found.indices === expected.indices;
+        let [far, farUv] = sameCounts ? distanceInOrder(a, b) : [Infinity, Infinity];
+        const changed = far > LIMIT.position || farUv > LIMIT.uv;
+        if (expected.clipped === true && (changed || !sameTriangles(expected, found))) {
+            if (!expected.triangles || !found.triangles) {
+                fail('has no triangles to verify the clipping');
+                continue;
+            }
+            const result = compareClipped(a, b, expected.triangles, found.triangles);
+            if (!(result.missed <= tolerance)) fail(`has a clipped coverage error of ${result.missed}`);
+            far = result.distance;
+            farUv = result.uv;
+        } else if (!sameCounts) {
+            fail('has different vertex or index counts');
+            continue;
+        } else if (changed) {
+            // Unclipped rectangles can start at another corner. Keep each UV with its position.
+            [far, farUv] = distanceOfSets(a, b);
         }
         if (!(far <= LIMIT.position)) fail(`has vertices that are ${far.toFixed(3)} away`);
         if (!(farUv <= LIMIT.uv)) fail(`has texture coordinates that are ${farUv.toFixed(5)} away`);
         distance = Math.max(distance, far);
-        first += expected.vertices;
+    }
+    if (offsets[0] !== reference.points.length || offsets[1] !== candidate.points.length) {
+        failures.push('point count does not match the slots');
     }
     return { failures, distance };
+}
+
+function validSlot({ vertices, indices, triangles, area }, points) {
+    return Number.isSafeInteger(vertices) && vertices >= 0 && points.length === 4 * vertices
+        && Number.isSafeInteger(indices) && indices >= 0 && indices % 3 === 0
+        && Number.isFinite(area) && area >= 0 && points.every(Number.isFinite)
+        && (triangles === undefined || (Array.isArray(triangles) && triangles.length === indices
+            && triangles.every((i) => Number.isSafeInteger(i) && i >= 0 && i < vertices)));
+}
+
+function sameTriangles(a, b) {
+    return a.triangles && b.triangles && a.triangles.every((index, i) => index === b.triangles[i]);
 }
 
 /** The largest differences between positions and between texture coordinates. */
@@ -77,14 +114,4 @@ function distanceOfSets(a, b) {
         }
     }
     return distance;
-}
-
-/** The smallest and largest of each of the four numbers. */
-function boxOf(points) {
-    const box = [Infinity, Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity, -Infinity];
-    for (const [i, value] of points.entries()) {
-        box[i % 4] = Math.min(box[i % 4], value);
-        box[(i % 4) + 4] = Math.max(box[(i % 4) + 4], value);
-    }
-    return box;
 }
