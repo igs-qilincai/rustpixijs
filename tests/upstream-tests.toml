@@ -208,7 +208,7 @@ milestone = "M5"
 handling = "port"
 platform = "both"
 cases = 7
-note = "The DDS case downloads from pixijs.io and must use a local or served fixture; the two format detection cases read the private _preferredOrder and become resolver results for an injected set of supported formats, with and without BC support."
+note = "The DDS case downloads from pixijs.io and must use a local or served fixture; the two format detection cases read the private _preferredOrder and become resolver results for an injected set of supported formats, with and without BC support. All are in crates/rpixi/tests/assets/compressed.rs."
 
 [[test]]
 path = "src/compressed-textures/__tests__/ParseASTC.test.ts"

@@ -104,6 +104,20 @@ Every deviation is listed here and confirmed in review.
 - **Example:** the bytes 255, 0, 0, 255 are blue on WebGPU, but red on WebGL upstream.
 - **Ported test:** none covers this. `other_formats_can_be_shown` in `crates/rpixi-render/tests/gpu/textures.rs` does.
 
+## Textures that PixiJS cannot upload
+
+- **Upstream:** these textures are black or transparent, because their upload fails:
+  - with WebGPU, compressed formats that `blockDataMap` in `gpuUploadCompressedTextureResource.ts` does not know: BC4, BC5,
+    BC6H, EAC, ETC2 without alpha, and those of BC and ETC2 with sRGB; also `r8unorm` and `rg8unorm` from DDS files
+  - with WebGL, `r8unorm` and `rg8unorm` if a row is not a multiple of 4 bytes, and `rgb10a2unorm`
+  - everywhere, compressed textures with another resolution than 1, whose size in pixels is counted twice
+  - with WebGL, BC and ETC2 textures whose size is not a multiple of 4. WebGPU shows them distorted
+- **rpixi:** draws all of them, with the same colors on every backend. Where one backend of PixiJS works, they are its
+  colors. Blocks that go beyond the image are cut off, as PixiJS does for raw ASTC files.
+- **Example:** a DDS file in `BC7_UNORM_SRGB` is black with WebGPU and correct with WebGL upstream.
+- **Ported test:** none covers this. The tests in `crates/rpixi-render/tests/gpu/compressed.rs` and
+  `crates/rpixi/tests/assets/compressed.rs` do.
+
 ## Callbacks added during onRender
 
 - **Upstream:** they run in the same frame or in the next one, depending on their render group, and removing one can
@@ -1020,6 +1034,30 @@ What follows from Rust, from the desktop or from the scope of rpixi. The tests a
 - **Text files are bitmap fonts** if their first line starts with `info` and they name a `face`. Upstream returns the text
   if another attribute comes before `face`.
 - **Font families** that come from file names have no quotes, which are only for CSS.
+
+## Files with compressed textures
+
+The tests are in `crates/rpixi/tests/assets/compressed.rs`.
+
+- **KTX:** PixiJS computes the size of ASTC textures with rounded numbers of bytes per pixel, so files with most other
+  blocks than 4 x 4 are errors, or incomplete for 10 x 6. rpixi loads all of them. It also loads `GL_RGBA8`, the signed
+  formats and `COMPRESSED_RG11_EAC`, which PixiJS takes for the signed format and refuses.
+- **KTX2** is read without a worker and without `libktx`. PixiJS supports three formats besides Basis Universal, rpixi all
+  those of BC, ETC2 and ASTC and the common ones without compression. Basis Universal and supercompression are errors so far.
+- **DDS:** mipmaps of textures with other sizes than 4 bytes per pixel have the right length. 3D textures are recognized by
+  the number of the specification, 4, and not 6. Formats of integers are errors, because no sprite can show them.
+- **Premultiplied alpha:** DXT2, DXT4, the alpha mode of the DX10 header and the flag of KTX2 count. PixiJS takes every file
+  for straight alpha, which makes translucent pixels of these too dark.
+- **Damaged files** are errors with a reason. PixiJS reads beyond levels, or reports a `RangeError`.
+- **`TextureOptions`**, such as the scale mode, also work for these files. PixiJS only looks at `resolution`, and at `srgb` for
+  ASTC.
+- **BC formats with WebGL2** need all four extensions, `s3tc`, `s3tc_srgb`, `rgtc` and `bptc`, because wgpu knows them only
+  together. Without one of them, PixiJS still uses the others, and rpixi uses another file or reports an error.
+- **Another GPU** after a [lost device](INTERFACES.md#lost-devices) changes which files are preferred. PixiJS only looks
+  once.
+
+sRGB formats are the same in both: the GPU converts the colors to linear ones and nothing converts them back, so that a
+gray of 128 is drawn as 55.
 
 ## Colors of rare images on the desktop
 

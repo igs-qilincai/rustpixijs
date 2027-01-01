@@ -312,6 +312,10 @@ Other lines only write pipes, filters and materials against it, from W3 on:
 - **Textures:** `PipeContext::texture` returns the view and the sampler for a `TextureId`, `PipeContext::scratch` a
   texture for intermediate results. Line (b) implements `TextureProvider` for both, or replaces the trait with its own
   type; the methods of `PipeContext` should stay.
+- **Compressed textures** are textures with such a `TextureFormat`. Their pixels are rows of blocks, and the library only
+  takes sizes of whole blocks, except for smaller mipmap levels. `RendererInfo::texture_compressions` says what the device
+  supports. Textures in other formats are left out with a message in the log, like all that the GPU refuses. They always
+  have straight or premultiplied alpha, and mipmaps only from the application. They cannot be targets or 3D textures.
 - **Coordinates:** `CustomItem::transform` followed by `TargetInfo::projection` leads from the coordinates of a node to
   clip space. The first contains `RenderOptions::transform`, the second the offset of textures that only hold a part,
   such as the inputs of filters and the textures of cached groups.
@@ -475,6 +479,21 @@ present             once, if anything was drawn into the screen
 - **Fonts** are a resource of the scene, `rpixi_text::font::FontLibrary`, because text needs them in `View::prepare`.
   `Context::with_fonts` lends them. Their version changes with every face that is added or removed.
 - **Assets** with a platform or parsers of one's own come with `AppOptions::assets`.
+- **Files with compressed textures** are preferred to images if the device supports them, see below. The application tells
+  the assets about every device with `Assets::set_texture_compressions`.
+
+| | BC 1 to 7 | ETC2, EAC | ASTC | Without compression | Basis Universal |
+|---|---|---|---|---|---|
+| `.astc` | | | all 14 sizes of blocks, sRGB with `data.srgb` | | |
+| `.dds` | all | | | 8 and 10 bits, floats | |
+| `.ktx` | all | all | all | RGBA with 8 bits | |
+| `.ktx2` | all | all | all | 8 and 10 bits, floats | error |
+| Metal | on Macs | with GPUs of Apple | with GPUs of Apple | yes | |
+| WebGPU | `texture-compression-bc` | `texture-compression-etc2` | `texture-compression-astc` | yes | |
+| WebGL2 | `s3tc`, `s3tc_srgb`, `rgtc` and `bptc` together | `etc` | `astc` | yes | |
+
+On an Apple M4 Pro, Metal and Chrome 159 with WebGPU and WebGL2 support all of them. Most GPUs of PCs only have BC, and
+most phones only ETC2 and ASTC.
 - **Tests and tools** that drive an application step by step can use `App::context` instead of `App::with`.
 - **Without a GPU:** `App::with_renderer` takes `testing::TestRenderer`, which records what is drawn.
 

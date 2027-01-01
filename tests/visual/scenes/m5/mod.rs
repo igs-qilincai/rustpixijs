@@ -2,4 +2,13 @@
 
 use crate::scene::Scene;
 
-pub const SCENES: &[Scene] = &[];
+mod compressed;
+
+pub const SCENES: &[Scene] = &[
+    compressed::ASTC_RESOLUTION,
+    compressed::ASTC,
+    compressed::DDS,
+    compressed::KTX_MIPMAP,
+    compressed::KTX,
+    compressed::RESTORE_CONTEXT,
+];

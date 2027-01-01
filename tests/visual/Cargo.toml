@@ -41,7 +41,7 @@ console_log.workspace = true
 js-sys.workspace = true
 wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true
-web-sys = { workspace = true, features = ["Document", "Element", "HtmlCanvasElement", "Response", "Window"] }
+web-sys = { workspace = true, features = ["Document", "Element", "HtmlCanvasElement", "Response", "WebGl2RenderingContext", "WebglLoseContext", "Window"] }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test.workspace = true
