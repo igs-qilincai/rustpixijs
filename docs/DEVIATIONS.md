@@ -480,6 +480,27 @@ Every deviation is listed here and confirmed in review.
   `Graphics`, and nothing of it if it begins at 65.
 - **Ported test:** none covers this. `masks_that_miss_hide_everything` in `crates/rpixi-render/tests/gpu/masks.rs` does.
 
+## Hidden sprites as masks
+
+- **Upstream:** a sprite with `visible = false` has no bounds, which then count as a point at the origin of the screen.
+  What it masks is drawn without a mask if its own bounds contain that point, and not at all otherwise.
+- **rpixi:** draws it without a mask, wherever it is.
+- **Example:** content from x = 0 to 64 is visible with a hidden sprite as its mask. Moved to x = 16, it disappears with
+  PixiJS and stays visible with rpixi.
+- **Ported test:** none covers this. `masks_show_what_they_should` in `crates/rpixi-render/tests/gpu/random_masks.rs`
+  does.
+
+## Bounds of inverse masks
+
+- **Upstream:** the bounds of something with an inverse mask are limited to the mask, which is where nothing of it is
+  visible. Only the global bounds with alpha masks are right (`addBounds` and `addLocalBounds` in
+  `src/rendering/mask/stencil/StencilMask.ts` and `src/rendering/mask/alpha/AlphaMask.ts`).
+- **rpixi:** inverse masks do not limit bounds.
+- **Example:** a square has a hole in its middle, made with an inverse mask. With a filter around it, PixiJS shows
+  nothing, because the filter only covers the hole. rpixi shows the square with its hole.
+- **Ported test:** none covers this. `inverse_masks_do_not_limit_bounds` in `crates/rpixi-core/tests/scene/bounds.rs`
+  does.
+
 ## Inverse stencil masks and other stencil masks
 
 - **Upstream:** the stencil counts the masks around a pixel, and an inverse mask shows every pixel with another number

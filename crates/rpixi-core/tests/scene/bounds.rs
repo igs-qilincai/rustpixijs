@@ -120,6 +120,30 @@ fn masks_limit_bounds() {
     assert_global(&mut world, child, NOTHING);
 }
 
+/// PixiJS reduces bounds to the area that is cut out, see DEVIATIONS.md.
+#[test]
+fn inverse_masks_do_not_limit_bounds() {
+    for method in [MaskMethod::Stencil, MaskMethod::Alpha] {
+        let mut world = World::new();
+        let (root, content) = (world.container(), world.square());
+        let hole = world.block(20.0, 20.0, 10.0, 10.0);
+        world.add(root, [content, hole]);
+        let inverse = Mask {
+            inverse: true,
+            method: Some(method),
+            ..Mask::new(hole)
+        };
+        world.set_mask(content, Some(inverse)).unwrap();
+        for node in [root, content] {
+            assert_global(&mut world, node, SQUARE);
+            assert_local(&mut world, node, SQUARE);
+            world.frame(root);
+            let bounds = world.fast_global_bounds(node, false).unwrap();
+            assert_bounds(&bounds, SQUARE);
+        }
+    }
+}
+
 /// Global: "should addMaskBounds correctly with existing bounds"
 #[test]
 fn a_masked_node_does_not_limit_its_siblings() {

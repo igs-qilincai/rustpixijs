@@ -8,7 +8,7 @@ use super::Scene;
 use super::masks::MaskUse;
 use super::node::{Flags, Node};
 use crate::bounds::Bounds;
-use crate::interface::{Mask, MaskMethod, NodeId, NodeKind, SceneError, View};
+use crate::interface::{Mask, NodeId, NodeKind, SceneError, View};
 use crate::math::{Matrix, Point};
 use crate::shapes::Rectangle;
 
@@ -187,12 +187,13 @@ impl<'a> Measure<'a> {
         let Some(mask) = self.scene.mask(id) else {
             return;
         };
-        let is_local = matches!(self.frame, Frame::Local(_));
-        let is_alpha = self.scene.mask_method(&mask) == MaskMethod::Alpha;
-        if mask.inverse && is_alpha && !is_local {
-            return;
-        }
-        if let Some(mask) = self.mask_bounds(id, &mask) {
+        let is_drawn = matches!(self.frame, Frame::Drawn { .. });
+        let user = self.scene.nodes.get(id).filter(|_| is_drawn);
+        let is_ignored = user.is_some_and(|user| self.scene.mask_use(user) == MaskUse::Ignored);
+        if !mask.inverse
+            && !is_ignored
+            && let Some(mask) = self.mask_bounds(id, &mask)
+        {
             bounds.add_bounds_mask(&mask);
         }
     }
@@ -495,7 +496,7 @@ impl Scene {
     ) {
         if node.has(Flags::EFFECTS)
             && let Some(mask) = self.mask(id)
-            && !(mask.inverse && self.mask_method(&mask) == MaskMethod::Alpha)
+            && !mask.inverse
         {
             let world = self.chain(node.space).0;
             own.apply_matrix(&world);

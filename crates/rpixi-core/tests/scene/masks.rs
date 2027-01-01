@@ -610,6 +610,50 @@ fn views_around_unused_masks_do_not_run() {
     }
 }
 
+/// Everything outside of these would be missing.
+#[test]
+fn filters_cover_all_that_masks_leave_visible() {
+    for (inverse, is_hidden) in [(true, false), (false, true)] {
+        let mut world = World::new();
+        let [root, holder] = world.containers();
+        let content = world.square();
+        let mask = if is_hidden {
+            let texture = world.texture(4, 4);
+            world.create(Sprite::new(texture))
+        } else {
+            world.block(0.0, 0.0, 4.0, 4.0)
+        };
+        world.add(root, [holder, mask]);
+        world.add(holder, [content]);
+        world.set_visible(mask, !is_hidden).unwrap();
+        let program = FilterProgram::Pipe {
+            pipe: PipeId("alpha"),
+            parameters: Payload::new(()),
+        };
+        let effects = Effects {
+            filters: Some([Filter::new(program)].into()),
+            ..Effects::default()
+        };
+        world.set_effects(holder, effects).unwrap();
+        let mask = Mask {
+            inverse,
+            ..Mask::new(mask)
+        };
+        world.set_mask(content, Some(mask)).unwrap();
+        world.frame(root);
+        let recording = world.record();
+        let bounds = recording.steps.iter().find_map(|step| match step {
+            Step::BeginSection {
+                kind: SectionKind::Filter { .. },
+                bounds,
+                ..
+            } => Some(bounds),
+            _ => None,
+        });
+        assert_bounds(bounds.unwrap(), [0.0, 0.0, 100.0, 100.0]);
+    }
+}
+
 /// The visual scene `stencil-nested-render-group`: a picture with a filter is a render group and has its own child as its
 /// mask.
 #[test]
