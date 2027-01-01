@@ -54,6 +54,10 @@ name = "dynamic_font"
 required-features = ["bitmap-text", "text"]
 
 [[test]]
+name = "split"
+required-features = ["bitmap-text", "text"]
+
+[[test]]
 name = "upstream"
 path = "tests/upstream/main.rs"
 required-features = ["text"]

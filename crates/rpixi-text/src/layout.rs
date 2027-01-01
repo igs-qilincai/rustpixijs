@@ -562,6 +562,60 @@ pub(crate) fn advance(
     width
 }
 
+/// Visits the grapheme clusters of `text` with the distance from each to the next one in ems, kerning included.
+pub(crate) fn advances(
+    fonts: &mut FontLibrary,
+    chain: ChainId,
+    lettering: Lettering,
+    text: &str,
+    mut visit: impl FnMut(&str, f32),
+) {
+    /// Longer ligatures are divided evenly.
+    const MAX_MEASURED: usize = 8;
+
+    let mut glyphs: Vec<(usize, f32)> = Vec::new();
+    let mut ligature: Vec<&str> = Vec::new();
+    for piece in pieces(text) {
+        let word = fonts.word(chain, lettering, piece);
+        glyphs.clear();
+        glyphs.extend(word.glyphs.iter().map(|glyph| (glyph.start, glyph.advance)));
+        glyphs.sort_by_key(|(start, _)| *start);
+        let mut glyphs = glyphs.iter().peekable();
+        let mut graphemes = piece.grapheme_indices(true).peekable();
+        while let Some((start, grapheme)) = graphemes.next() {
+            // Everything up to the next cluster that has a glyph of its own.
+            ligature.clear();
+            ligature.push(grapheme);
+            let mut end = start + grapheme.len();
+            let mut advance = 0.0;
+            while let Some((_, width)) = glyphs.next_if(|(start, _)| *start < end) {
+                advance += width;
+            }
+            let next = glyphs.peek().map_or(piece.len(), |(start, _)| *start);
+            while let Some((start, grapheme)) = graphemes.next_if(|(start, _)| *start < next) {
+                ligature.push(grapheme);
+                end = start + grapheme.len();
+            }
+            if ligature.len() > MAX_MEASURED {
+                let part = advance / ligature.len() as f32;
+                ligature.iter().for_each(|grapheme| visit(grapheme, part));
+                continue;
+            }
+            for (index, grapheme) in ligature.iter().enumerate() {
+                let rest =
+                    &piece[end - ligature[index + 1..].iter().map(|g| g.len()).sum::<usize>()..end];
+                let others = if rest.is_empty() {
+                    0.0
+                } else {
+                    fonts.word(chain, lettering, rest).advance
+                };
+                visit(grapheme, advance - others);
+                advance = others;
+            }
+        }
+    }
+}
+
 /// Cuts text into parts that can be shaped on their own: words and single spaces. Fonts hardly ever connect them, and
 /// Chrome shapes words on their own as well. Text that may have to be reordered stays whole.
 pub(crate) fn pieces(text: &str) -> impl Iterator<Item = &str> {

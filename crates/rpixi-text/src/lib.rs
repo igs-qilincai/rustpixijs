@@ -23,6 +23,8 @@ pub mod layout;
 pub mod paint;
 #[cfg(feature = "text")]
 pub mod raster;
+#[cfg(any(feature = "bitmap-text", feature = "text"))]
+pub mod split;
 pub mod style;
 #[cfg(feature = "text")]
 pub mod tagged;
