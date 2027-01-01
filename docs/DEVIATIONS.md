@@ -93,6 +93,23 @@ download. A successful call there means that the download was requested.
 - **Ported test:** none covers this. `invisible_roots_only_clear` in `crates/rpixi-render/tests/gpu/targets.rs` and
   `drawing_goes_on_after_clearing` and `straight_targets_get_straight_colors` in `clears.rs` next to it do.
 
+## Mesh hit testing follows the triangles drawn
+
+PixiJS 8.24.0 `Mesh.containsPoint` in `src/scene/mesh/shared/Mesh.ts` advances one vertex at a time
+in a triangle list and three at a time in a strip. rpixi advances three in a list and one in a strip.
+It alternates the winding of consecutive strip triangles and starts a new strip at the restart index.
+The difference affects input handling only.
+
+Two examples reproduce the error with consecutive indices or without an index buffer.
+
+| Topology | Local positions in drawing order | Pixel center | PixiJS hit | rpixi hit |
+| --- | --- | --- | --- | --- |
+| Triangle list | (0,0), (10,0), (0,10), (30,0), (40,0), (30,10) | (15.5,2.5) | yes | no, in the gap |
+| Triangle strip | (0,0), (10,0), (0,10), (10,10) | (8.5,8.5) | no | yes, in the second triangle |
+
+`crates/rpixi-core/src/objects/mesh/tests.rs` covers both examples, collapsed triangles, invalid indices,
+draw ranges, interleaved vertex data and primitive restart.
+
 ## Depth without a depth test
 
 - **Upstream:** what has `depthMask` but no `depthTest` writes depth on WebGPU, but not on WebGL, where the test also turns
