@@ -396,20 +396,23 @@ all captures with an error and can be opened again with `WgpuRenderer::reopen`.
 - **PixiJS** keeps its ticker running. With WebGL, it draws nothing until the browser has restored the context, and then
   uploads everything again. It asks the browser for the context only if its own code has given it up. With WebGPU, it
   opens a new device once and only logs a warning if that fails.
-- **The application** goes on in the same way, on all backends. `App::frame` reports the loss once in the log and starts
-  to open a new device. Until it is there, callbacks of the ticker, tasks, events and sizes go on, and the scene is
-  updated, but nothing is drawn. `capture`, `extract` and `generate_texture` return `RenderError::Lost` at once.
-- **Opening** takes a while and must not borrow the renderer, which a frame may need. So `reopen` is divided: the first
-  half returns a future of the `Gpu` and its surface, and the second puts them in place. The future runs like a task of
-  the application. If it fails, the next try comes after 0.1 s, and then after twice the time up to 5 s. With WebGL2,
-  the event `webglcontextrestored` starts a try at once. There is no last try: a page in the background can be without a
-  GPU for hours.
-- **The application is told** of everything by listeners of `Services::on_device`, which get the context and one of
-  these: `Lost` with the reason, `Failed` after every try, with its number, the error and the time until the next one,
-  and `Restored`. It can end the tries with `Services::stop_recovery`, from such a listener or at any other time, and go
-  on without drawing, show a message or call `exit`. `Services::recover` tries again at once.
-- **The surface** comes from the window or canvas again, which `Runner` and `Page` keep for that. A canvas that had a
-  WebGL2 context cannot get a WebGPU one, so only the backend that was used before is tried for a canvas.
+- **The application** goes on in the same way, on all backends. `App::frame` reports the loss once in the log. Until
+  there is a new device, callbacks of the ticker, tasks, events and sizes go on, and the scene is updated, but nothing
+  is drawn. `capture`, `extract` and `generate_texture` return `RenderError::Lost` at once.
+- **With WebGPU and on the desktop,** the application opens a new device at once, and only once. If that fails, it stays
+  without one until somebody calls `Services::recover`, which tries again, as often as it is called after a failure.
+- **With WebGL2,** it waits for the event `webglcontextrestored` of the canvas and opens the device then. Before that,
+  every try would fail, so `recover` does nothing. Without the event, nothing is drawn any more, as in PixiJS.
+- **The application is told** by listeners of `Services::on_device`, which get the context and one of these: `Lost` with
+  the reason, `Failed` with the error, and `Restored`. After `Failed`, it can call `recover`, at once or later, go on
+  without drawing, show a message or call `exit`. Without a listener, there is only a warning in the log.
+- **Opening** takes a while and must not borrow the renderer, which a frame may need. So `WgpuRenderer::reopen` is
+  divided: the first half returns a future of the `Gpu` and its surface, and the second puts them in place. The future
+  runs like a task of the application.
+- **The surface** comes from the window or canvas again, which `Runner` and `Page` keep for that. A window can only have
+  one surface at a time. So the first half drops the old one, with the image that was not presented yet, before the
+  future creates the new one. A canvas that had a WebGL2 context cannot get a WebGPU one, so only the backend that was
+  used before is tried for a canvas.
 - **Without frames** nobody would notice a loss. The `Condition` in `gpu/mod.rs` therefore wakes the loop, and `WebApp`
   and `run` draw the stage once after the new device is there, even if the ticker stands still.
 - **Content that only existed on the GPU** is gone: render textures, and textures of other code. The application draws
@@ -419,17 +422,19 @@ The tests, each on Metal, WebGPU and WebGL2 unless it says otherwise:
 
 1. The same picture before the loss and after the recovery, with sprites, a cached group and text, also if nodes change
    in between.
-2. The device gets lost in each of these moments: between two frames, in a callback of the ticker, in an event, while an
-   image loads, during a capture, which ends with an error within a second, and during the recovery itself.
+2. The device gets lost in each of these moments: between two frames, in a callback of the ticker, in an event, while
+   the stage is drawn, when a pipeline is created for the first time, while an image loads, during a capture, which ends
+   with an error within a second, and during the recovery itself. Nothing panics, and the pipeline works afterwards.
 3. A canvas that changes its size, and a window that is minimized, while there is no device.
 4. `destroy` during the recovery: nothing of the old or the new device stays, and the canvas can be used again.
 5. Twenty losses in a row: as many live textures and buffers afterwards as before, and only one device.
 6. A stopped ticker: the picture is there again without anybody calling for a frame.
 7. In Chrome, losses that the page does not cause: `Browser.crashGpuProcess` of the DevTools protocol, and
-   `WEBGL_lose_context` without `restoreContext` for a while.
-8. Without a GPU: `TestRenderer` loses its device, opening fails twice, and the clock shows that the waits get longer.
-   The listeners hear of each failure, and nothing is tried any more after `stop_recovery`, also if that is called by a
-   listener or while a device is being opened.
+   `WEBGL_lose_context`, where nothing is tried before `restoreContext`, whoever calls `recover`.
+8. A window on the desktop: it gets a new surface after the old one was dropped, and shows the next picture.
+9. Without a GPU: `TestRenderer` loses its device and opening fails. The listeners hear of `Lost` and `Failed`, and
+   nothing is tried any more, however much time passes. `recover` tries once more, also if a listener calls it, and
+   after a success the listeners hear of `Restored`.
 
 ## Work lines of W2
 
