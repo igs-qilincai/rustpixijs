@@ -10,10 +10,13 @@ use std::task::{Wake, Waker};
 use rpixi::app::testing::Opening;
 use rpixi::app::{App, Context, DestroyOptions, DeviceEvent};
 use rpixi::events::{EventPhase, EventType, FederatedEvent, SceneEvents, notify_listeners};
+use rpixi_core::graphics::{BatchMode, DashLineShader, Graphics, GraphicsContext, SmoothGraphics};
 use rpixi_core::interface::{
-    CacheOptions, CaptureOptions, NodeId, NodeKind, RenderError, RenderOptions, RenderTarget,
+    CacheOptions, CaptureOptions, CapturedImage, ColorStop, Gradient, GradientKind,
+    GradientOptions, NodeId, NodeKind, RenderError, RenderOptions, RenderTarget, StrokeStyle,
     Texture, TextureDescriptor,
 };
+use rpixi_core::math::Point;
 use rpixi_core::scene::Sprite;
 use rpixi_core::shapes::Rectangle;
 use rpixi_render::GenerateTextureOptions;
@@ -367,8 +370,19 @@ impl Device {
     }
 
     async fn capture(&mut self, node: NodeId) -> Result<Vec<String>, RenderError> {
-        let capture = self.app.with(|cx| cx.capture(node, 1.0, &image(4, 2)));
-        capture.await.map(|image| rows(&image))
+        let image = self.picture(node, 4, 2).await;
+        image.map(|image| rows(&image))
+    }
+
+    async fn picture(
+        &mut self,
+        node: NodeId,
+        width: u32,
+        height: u32,
+    ) -> Result<CapturedImage, RenderError> {
+        let options = image(width, height);
+        let capture = self.app.with(|cx| cx.capture(node, 1.0, &options));
+        capture.await
     }
 }
 
@@ -437,6 +451,120 @@ async fn the_picture_is_the_same_on_a_new_device(backends: Backends) {
 
 const RED_IMAGE: &str = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1' height='1'%3E\
     %3Crect width='1' height='1' fill='red'/%3E%3C/svg%3E";
+
+/// Everything that needs something else from the device: plain shapes, a texture, a gradient and lines.
+fn draw_shapes(context: &GraphicsContext, texture: &Texture, color: u32) {
+    let stops = [(0.0, [1.0, 1.0, 0.0, 1.0]), (1.0, [0.0, 0.5, 1.0, 1.0])];
+    let gradient = Rc::new(Gradient::new(
+        GradientKind::Linear {
+            start: Point::ZERO,
+            end: Point::new(0.0, 1.0),
+        },
+        stops
+            .map(|(offset, color)| ColorStop { offset, color })
+            .to_vec(),
+        GradientOptions::default(),
+    ));
+    context.clear().rect(0.0, 0.0, 14.0, 14.0).fill(color);
+    context.circle(24.0, 8.0, 7.0).fill(&gradient);
+    context.rect(0.0, 16.0, 14.0, 14.0).fill(texture);
+    context
+        .move_to(17.0, 18.0)
+        .line_to(30.0, 29.0)
+        .stroke(StrokeStyle::new(3.0, color));
+}
+
+/// Graphics that are batched, that are large enough for a pipe of their own, smooth, dashed and in a cached group. Their
+/// contexts change while there is no device.
+async fn graphics_are_the_same_on_a_new_device(backends: Backends) {
+    const COLORS: [u32; 2] = [0xff0000, 0x00ff00];
+    let mut device = Device::new(backends).await;
+    let (stage, cached, texture, contexts) = device.app.with(|cx| {
+        let pixels = [
+            [255, 0, 0, 255],
+            [0, 255, 0, 255],
+            [0, 0, 255, 255],
+            [255; 4],
+        ];
+        let descriptor = TextureDescriptor::new(2, 2);
+        let pixels = pixels.as_flattened().to_vec();
+        let texture = cx.scene.textures.create(descriptor, pixels).unwrap();
+        let contexts = [(); 4].map(|()| GraphicsContext::new());
+        let [batched, large, smooth, dashed] = &contexts;
+        batched.set_batch_mode(BatchMode::Batch);
+        large.set_batch_mode(BatchMode::NoBatch);
+        dashed.set_dash_line(Some(&DashLineShader::new(3.0, 2.0)));
+        let nodes = [
+            cx.scene
+                .create_view(Graphics::from_context(batched.clone())),
+            cx.scene.create_view(Graphics::from_context(large.clone())),
+            cx.scene
+                .create_view(SmoothGraphics::from_context(smooth.clone())),
+            cx.scene
+                .create_view(SmoothGraphics::from_context(dashed.clone())),
+            cx.scene.create_view(Graphics::from_context(large.clone())),
+        ];
+        let stage = cx.app.stage();
+        let cached = cx.scene.create(NodeKind::Container);
+        cx.scene.add_child(stage, cached).unwrap();
+        cx.scene
+            .set_cache(cached, Some(CacheOptions::default()))
+            .unwrap();
+        for (index, node) in nodes.into_iter().enumerate() {
+            let place = ((index % 3) as f32 * 32.0, (index / 3) as f32 * 32.0);
+            cx.scene.set_position(node, place).unwrap();
+            let parent = if index == 4 { cached } else { stage };
+            cx.scene.add_child(parent, node).unwrap();
+        }
+        (stage, cached, Texture::from(texture), contexts)
+    });
+    let mut expected = Vec::new();
+    for round in 0..6 {
+        for context in &contexts {
+            draw_shapes(context, &texture, COLORS[round % 2]);
+        }
+        // It does not follow its content.
+        let update = |cx: &mut Context<'_>| cx.scene.update_cache(cached).unwrap();
+        device.app.with(update);
+        if round >= 2 {
+            device.recover().await;
+        }
+        device.clock.advance(16.0);
+        assert!(device.app.frame().unwrap().report.errors.is_empty());
+        let shown = device.picture(stage, 96, 64).await.unwrap();
+        let cx = device.app.context();
+        let renderer = cx.app.wgpu().unwrap();
+        assert_eq!(renderer.gpu().take_errors(), [""; 0], "{round}");
+        let stats = *renderer.stats();
+        if round < 2 {
+            // None of them is empty. Dashes hide the fills, and the last cell has no graphics.
+            for cell in 0..6 {
+                let pixel = |x: usize, y: usize| {
+                    let (x, y) = (cell % 3 * 32 + x, cell / 3 * 32 + y);
+                    &shown.pixels[4 * (y * 96 + x)..][..4]
+                };
+                let color = [[255, 0, 0, 255], [0, 255, 0, 255]][round];
+                let filled = if [3, 5].contains(&cell) {
+                    [0; 4]
+                } else {
+                    color
+                };
+                assert_eq!(pixel(7, 1), filled, "{round}, {cell}");
+                assert_eq!(pixel(18, 18)[3] > 200, cell != 5, "{round}, {cell}");
+            }
+            expected.push((shown, None));
+        } else {
+            let (picture, live) = &mut expected[round % 2];
+            assert!(shown == *picture, "{round}");
+            let now = (stats.live_textures, stats.live_buffers);
+            assert_eq!(*live.get_or_insert(now), now, "{round}");
+        }
+        if round >= 1 {
+            device.lose();
+            device.notice_loss().await;
+        }
+    }
+}
 
 /// The application can be busy with anything when it happens.
 async fn a_device_can_be_lost_at_any_time(backends: Backends) {
@@ -580,6 +708,7 @@ async fn the_size_can_change_without_a_device(backends: Backends) {
 
 on_all_backends!(
     the_picture_is_the_same_on_a_new_device,
+    graphics_are_the_same_on_a_new_device,
     a_device_can_be_lost_at_any_time,
     losses_leave_nothing_behind,
     the_size_can_change_without_a_device,

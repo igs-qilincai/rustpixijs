@@ -495,8 +495,8 @@ as there is a new device.
 On macOS, wgpu adds a layer to the window for every surface and never removes it. Each new device of an application in a
 window therefore keeps the memory of about two images of that size until the window closes.
 
-The tests are in `rpixi/tests/app/{device,canvas}.rs`, `rpixi-render/tests/gpu/{loss,layers,webgl}.rs` and, with a real window,
-`rpixi/tests/window.rs`. `node crates/rpixi/tests/crash-gpu.mjs` ends the GPU process of Chrome under a running
+The tests are in `rpixi/tests/app/{device,canvas}.rs`, `rpixi-render/tests/gpu/{loss,layers,webgl}.rs` and, with a real
+window, `rpixi/tests/window.rs`. `node crates/rpixi/tests/crash-gpu.mjs` ends the GPU process of Chrome under a running
 application and looks whether its picture comes back.
 
 ## Work lines of W2
