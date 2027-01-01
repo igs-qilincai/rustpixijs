@@ -573,8 +573,8 @@ impl Plan {
         match instruction {
             Instruction::Elements(_) => {
                 let transform = walk.content_transform();
-                let mut batches = ctx.batcher.batches(id, run);
-                for index in 0.. {
+                let (mut batches, parts) = ctx.batcher.batches(id, run);
+                for index in 0..parts {
                     let blended = ctx.batcher.blended(id, set, run, index);
                     let Some((blend, part, bounds)) = blended else {
                         break;

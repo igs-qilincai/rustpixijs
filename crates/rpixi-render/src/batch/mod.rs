@@ -186,10 +186,10 @@ impl Batcher {
         geometry.bind(ctx, &mut self.pipelines)
     }
 
-    /// The batches of the `run`-th instruction that draws elements.
-    pub fn batches(&self, id: RenderGroupId, run: usize) -> std::ops::Range<u32> {
+    /// The batches of the `run`-th instruction that draws elements, and how many parts of it [`Batcher::blended`] has.
+    pub fn batches(&self, id: RenderGroupId, run: usize) -> (std::ops::Range<u32>, usize) {
         let geometry = self.groups.get(&id);
-        geometry.map_or(0..0, |geometry| geometry.batches_of(run))
+        geometry.map_or((0..0, 0), |geometry| geometry.batches_of(run))
     }
 
     /// The `index`-th part of the `run`-th instruction that draws elements that has to be blended with the backdrop: how,

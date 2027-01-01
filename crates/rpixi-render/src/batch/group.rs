@@ -162,8 +162,9 @@ impl GroupGeometry {
         self.bundles.release_idle(now);
     }
 
-    pub fn batches_of(&self, run: usize) -> Range<u32> {
-        self.runs.get(run).map_or(0..0, |run| run.batches.clone())
+    pub fn batches_of(&self, run: usize) -> (Range<u32>, usize) {
+        let run = self.runs.get(run);
+        run.map_or((0..0, 0), |run| (run.batches.clone(), run.blended.len()))
     }
 
     /// The batches of the `index`-th part of a run that has to be blended with the backdrop, and its bounds in the
