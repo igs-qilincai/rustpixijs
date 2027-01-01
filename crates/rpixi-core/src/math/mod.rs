@@ -1,6 +1,7 @@
 //! Points, matrices, angle constants and small numeric helpers.
 
 mod consts;
+pub mod extras;
 mod geometry;
 mod group_d8;
 mod matrix;
