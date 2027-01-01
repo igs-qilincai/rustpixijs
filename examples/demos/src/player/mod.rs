@@ -12,11 +12,11 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
-use rpixi::app::{App, AppOptions, Context, UpdatePriority};
+use rpixi::app::{App, AppOptions, Context, DeviceEvent, UpdatePriority};
 use rpixi::assets::{AssetError, Assets};
 use rpixi_core::color::{Color, ColorError};
 use rpixi_core::interface::{
-    CaptureOptions, CapturedImage, LocalFuture, NodeId, NodeKind, RenderError, Renderer, SceneError,
+    CaptureOptions, CapturedImage, LocalFuture, NodeId, NodeKind, RenderError, SceneError,
 };
 use rpixi_render::gpu::{GpuError, GpuOptions, Screen};
 use rpixi_render::registry::Clock;
@@ -154,6 +154,12 @@ impl Player {
         let root = cx.app.stage();
         let outside = cx.scene.create(NodeKind::Container);
         cx.app.set_stage(outside);
+        // The application recovers by itself, but pictures and measurements are not worth anything then.
+        cx.app.on_device(|_, event| match event {
+            DeviceEvent::Lost(reason) => log::error!("the device is lost: {reason}"),
+            DeviceEvent::Failed(error) => log::error!("there is no new device: {error}"),
+            _ => {}
+        });
         Self {
             app,
             clock,
@@ -363,9 +369,6 @@ impl Player {
         };
         for error in renderer.gpu().take_errors() {
             log::error!("{error}");
-        }
-        if let Some(reason) = renderer.lost() {
-            log::error!("the device is lost: {reason}");
         }
     }
 }
