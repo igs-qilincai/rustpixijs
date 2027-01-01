@@ -3,6 +3,7 @@
 mod boundary;
 mod conformance;
 mod desk;
+mod speed;
 mod system;
 #[cfg(target_arch = "wasm32")]
 pub mod web;

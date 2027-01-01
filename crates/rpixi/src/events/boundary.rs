@@ -31,8 +31,9 @@ pub struct EventBoundary {
     cursor: RefCell<Cursor>,
     moves_go_to_all: Cell<bool>,
     has_global_moves: Cell<bool>,
-    /// Whether the last hit test has seen a node that may move by itself.
-    has_seen_dynamic: Cell<bool>,
+    /// Whether the last hit test has seen a node that may move by itself. `None` if there are nodes that it has not
+    /// looked at.
+    has_seen_dynamic: Cell<Option<bool>>,
     pointers: RefCell<Vec<Pointer>>,
     tester: RefCell<HitTester>,
     /// Events for the next time.
@@ -72,7 +73,7 @@ impl EventBoundary {
             cursor: RefCell::default(),
             moves_go_to_all: Cell::new(false),
             has_global_moves: Cell::new(true),
-            has_seen_dynamic: Cell::new(false),
+            has_seen_dynamic: Cell::new(Some(false)),
             pointers: RefCell::default(),
             tester: RefCell::default(),
             spare: RefCell::default(),
@@ -106,15 +107,26 @@ impl EventBoundary {
         self.has_global_moves.set(are_on);
     }
 
-    pub(super) const fn has_seen_dynamic(&self) -> bool {
-        self.has_seen_dynamic.get()
+    /// Whether there are nodes that may move by themselves. `point` is where the last event was.
+    pub(super) fn has_dynamic(&self, scene: &mut Scene, point: Point) -> bool {
+        if let Some(has_seen) = self.has_seen_dynamic.get() {
+            return has_seen;
+        }
+        let mut tester = self.tester.borrow_mut();
+        let hit = self
+            .root
+            .get()
+            .map(|root| tester.test_all(scene, root, point));
+        let has_dynamic = matches!(hit, Some(Ok(hit)) if hit.has_dynamic);
+        self.has_seen_dynamic.set(Some(has_dynamic));
+        has_dynamic
     }
 
     /// The node that would get an event at this point.
     pub fn hit_test(&self, scene: &mut Scene, point: Point) -> Option<NodeId> {
         let hit = scene.hit_test(self.root.get()?, point);
         let hit = hit.unwrap_or_default();
-        self.has_seen_dynamic.set(hit.has_dynamic);
+        self.has_seen_dynamic.set(Some(hit.has_dynamic));
         hit.target
     }
 
@@ -442,16 +454,19 @@ impl EventBoundary {
         };
         let collects = self.moves_go_to_all.get() || self.is_heard(cx, &GLOBAL_MOVES);
         let mut tester = self.tester.borrow_mut();
-        let hit = tester.test_all(cx.scene, root, point, collects);
+        let hit = if collects {
+            tester.test_all(cx.scene, root, point)
+        } else {
+            tester.test_target(cx.scene, root, point)
+        };
         let Ok(hit) = hit else {
             return (None, None);
         };
-        self.has_seen_dynamic.set(hit.has_dynamic);
-        let target = hit.target;
-        (
-            target,
-            collects.then(|| std::mem::take(&mut hit.interactive)),
-        )
+        let (target, has_dynamic) = (hit.target, hit.has_dynamic);
+        let interactive = collects.then(|| std::mem::take(&mut hit.interactive));
+        let is_known = has_dynamic || tester.is_complete();
+        self.has_seen_dynamic.set(is_known.then_some(has_dynamic));
+        (target, interactive)
     }
 
     fn is_heard(&self, cx: &Context<'_>, kinds: &[EventType]) -> bool {

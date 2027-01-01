@@ -6,6 +6,9 @@ use crate::interface::{EventMode, NodeId, SceneError};
 use crate::math::{Matrix, Point};
 use crate::scene::Scene;
 
+#[cfg(test)]
+mod tests;
+
 /// What a pointer hits.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Hit {
@@ -58,7 +61,7 @@ impl Scene {
     /// It goes on behind nodes that are not interactive themselves as long as no interactive one was found.
     pub fn hit_test_all(&mut self, root: NodeId, point: Point) -> Result<Hit, SceneError> {
         let mut tester = HitTester::default();
-        tester.test_all(self, root, point, true)?;
+        tester.test_all(self, root, point)?;
         Ok(tester.hit)
     }
 }
@@ -68,16 +71,36 @@ impl Scene {
 pub struct HitTester {
     hit: Hit,
     levels: Vec<Level>,
+    is_complete: bool,
 }
 
 impl HitTester {
-    /// Like [`Scene::hit_test_all`]. Only fills [`Hit::interactive`] if `collects` is set.
+    /// Like [`Scene::hit_test_all`].
     pub fn test_all(
         &mut self,
         scene: &mut Scene,
         root: NodeId,
         point: Point,
-        collects: bool,
+    ) -> Result<&mut Hit, SceneError> {
+        self.test(scene, root, point, Extent::All)
+    }
+
+    /// Finds the same target as [`HitTester::test_all`], and ends there. Leaves [`Hit::interactive`] empty.
+    pub fn test_target(
+        &mut self,
+        scene: &mut Scene,
+        root: NodeId,
+        point: Point,
+    ) -> Result<&mut Hit, SceneError> {
+        self.test(scene, root, point, Extent::Target)
+    }
+
+    fn test(
+        &mut self,
+        scene: &mut Scene,
+        root: NodeId,
+        point: Point,
+        extent: Extent,
     ) -> Result<&mut Hit, SceneError> {
         let mut interactive = std::mem::take(&mut self.hit.interactive);
         interactive.clear();
@@ -85,9 +108,13 @@ impl HitTester {
             interactive,
             ..Hit::default()
         };
-        let extent = Extent::All { collects };
         Search::run(scene, root, point, extent, self)?;
         Ok(&mut self.hit)
+    }
+
+    /// Whether the last test has looked at all nodes, so that [`Hit::has_dynamic`] holds for them all.
+    pub const fn is_complete(&self) -> bool {
+        self.is_complete
     }
 
     /// Gives back the memory of a list that was taken out of the result.
@@ -102,9 +129,9 @@ impl HitTester {
 enum Extent {
     /// Ends when something was found.
     First,
-    All {
-        collects: bool,
-    },
+    /// Ends when something interactive was found.
+    Target,
+    All,
 }
 
 struct Search<'a> {
@@ -112,6 +139,7 @@ struct Search<'a> {
     root: NodeId,
     point: Point,
     extent: Extent,
+    is_complete: bool,
     hit: &'a mut Hit,
     /// The nodes around the present one, from the outside to the inside.
     levels: &'a mut Vec<Level>,
@@ -137,6 +165,7 @@ impl<'a> Search<'a> {
             root,
             point,
             extent,
+            is_complete: true,
             hit: &mut tester.hit,
             levels: &mut tester.levels,
         };
@@ -148,6 +177,7 @@ impl<'a> Search<'a> {
         if let Some(Found::Target(target)) = found {
             search.hit.target.get_or_insert(target);
         }
+        tester.is_complete = search.is_complete;
         Ok(())
     }
 
@@ -160,12 +190,18 @@ impl<'a> Search<'a> {
             }
             if self.extent == Extent::First {
                 // Nothing that is further below matters.
+                self.is_complete = false;
                 self.levels.pop();
                 return Some(found);
             }
             match found {
                 Found::Target(target) => self.hit.target = self.hit.target.or(Some(target)),
                 Found::Waiting => level.has_waiting = true,
+            }
+            if self.extent == Extent::Target && self.hit.target.is_some() {
+                self.is_complete = false;
+                self.levels.clear();
+                return None;
             }
         }
         while level.children > 0 {
@@ -185,10 +221,45 @@ impl<'a> Search<'a> {
             if !candidate.can_be_hit(mode) {
                 continue;
             }
+            let is_ignored = level.is_ignored || level.is_pruned;
+            let has_children =
+                candidate.interactive_children() && !self.scene.children(child).is_empty();
+            if !has_children && is_ignored | self.hit.target.is_some() {
+                self.hit.has_dynamic |= is_dynamic([mode, candidate.event_mode()]);
+                if self.extent == Extent::All && candidate.event_mode().is_interactive() {
+                    self.hit.interactive.push(child);
+                }
+                continue;
+            }
             let mut transform = level.transform;
             transform.append(&candidate.transform());
-            let is_ignored = level.is_ignored || level.is_pruned;
-            return self.begin(child, mode, transform, is_ignored);
+            if has_children || candidate.needs_prepare() || self.scene.mask(child).is_some() {
+                return self.begin(child, mode, transform, is_ignored);
+            }
+
+            // The same for most of the others, in one go.
+            self.hit.has_dynamic |= is_dynamic([mode, candidate.event_mode()]);
+            let is_interactive = candidate.event_mode().is_interactive();
+            if self.extent == Extent::All && is_interactive {
+                self.hit.interactive.push(child);
+            }
+            if !mode.is_interactive() {
+                continue;
+            }
+            let point = transform.apply_inverse(self.point);
+            let is_hit = match candidate.hit_area() {
+                Some(area) => area.contains(point),
+                None => candidate
+                    .view()
+                    .is_some_and(|view| view.contains_point(point)),
+            };
+            if is_hit {
+                return Some(if is_interactive {
+                    Found::Target(child)
+                } else {
+                    Found::Waiting
+                });
+            }
         }
         let level = self.levels.pop()?;
         self.end(&level)
@@ -206,7 +277,7 @@ impl<'a> Search<'a> {
         if !candidate.can_be_hit(mode) {
             return None;
         }
-        self.hit.has_dynamic |= [mode, candidate.event_mode()].contains(&EventMode::Dynamic);
+        self.hit.has_dynamic |= is_dynamic([mode, candidate.event_mode()]);
         if candidate.needs_prepare() {
             self.scene.prepare_in_query(node, Some(self.root));
         }
@@ -239,8 +310,8 @@ impl<'a> Search<'a> {
     /// Tests the node itself, after its children.
     fn end(&mut self, level: &Level) -> Option<Found> {
         let is_interactive = self.scene.is_interactive(level.node);
-        if let Extent::All { collects } = self.extent {
-            if is_interactive && collects {
+        if self.extent != Extent::First {
+            if is_interactive && self.extent == Extent::All {
                 self.hit.interactive.push(level.node);
             }
             if level.is_ignored || self.hit.target.is_some() {
@@ -290,4 +361,9 @@ impl<'a> Search<'a> {
                 .view()
                 .is_some_and(|view| view.contains_point(transform.apply_inverse(self.point)))
     }
+}
+
+/// Whether a node may move by itself, with its own mode and the one that it inherits.
+fn is_dynamic(modes: [EventMode; 2]) -> bool {
+    modes.contains(&EventMode::Dynamic)
 }

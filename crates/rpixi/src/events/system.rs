@@ -152,7 +152,10 @@ impl Context<'_> {
             return;
         }
         events.waited = 0.0;
-        if !events.boundary.has_seen_dynamic() {
+        if !events
+            .boundary
+            .has_dynamic(self.scene, events.pointer.global)
+        {
             return;
         }
         if std::mem::take(&mut events.has_moved) {
