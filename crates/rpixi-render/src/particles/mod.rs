@@ -56,7 +56,21 @@ impl ParticlePipe {
                 )));
             }
         }
-        let Some(texture) = ctx.texture(draw.texture)? else {
+        // The particle shader samples the same kind of texture as a sprite.
+        let Some(state) = ctx
+            .store
+            .prepare(
+                ctx.gpu,
+                ctx.resources,
+                ctx.textures,
+                ctx.stats,
+                draw.texture,
+            )
+            .filter(|state| state.batchable)
+        else {
+            return Ok(None);
+        };
+        let Some(texture) = ctx.store.prepared(draw.texture).cloned() else {
             return Ok(None);
         };
         let inputs = [
@@ -65,6 +79,7 @@ impl ParticlePipe {
         ];
         let call = ShaderCall {
             inputs: &inputs,
+            straight_alpha: state.straight,
             ..ShaderCall::new(&self.shader, &draw.geometry)
         };
         let node = NodeState {

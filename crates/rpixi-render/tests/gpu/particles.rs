@@ -3,11 +3,14 @@
 
 use std::rc::Rc;
 
-use rpixi_core::interface::{NodeId, Texture, TextureDescriptor};
+use rpixi_core::interface::{
+    AlphaMode, BlendMode, CompareFunction, NodeId, Texture, TextureDescriptor, TextureFormat,
+    TextureShape,
+};
 use rpixi_core::objects::{Particle, ParticleContainer, ParticleId};
 use rpixi_render::RendererOptions;
 use rpixi_render::registry::ManualClock;
-use rpixi_render::wgpu::Backends;
+use rpixi_render::wgpu::{self, Backends};
 
 use crate::harness::{assert_near, on_all_backends, options, pixel};
 use crate::random::replace_device;
@@ -51,6 +54,68 @@ async fn particles_inherit_the_world_color_and_recover_after_loss(backend: Backe
     assert_near(pixel(&both, 0, 0), [255, 0, 0, 128], 1);
     replace_device(&mut world, 2).await;
     assert_eq!(world.capture(2, 2).await.pixels, both.pixels);
+}
+
+async fn particles_blend_straight_pixels_and_skip_incompatible_textures(backend: Backends) {
+    let mut world = World::new(backend).await;
+    world.rect(world.root, [0.0, 0.0, 4.0, 1.0], 0x004080);
+    let array = TextureDescriptor {
+        shape: TextureShape::D2Array { layers: 2 },
+        ..TextureDescriptor::new(1, 1)
+    };
+    let array = world.scene.textures.create(array, vec![255; 8]).unwrap();
+    add(&mut world, &array.into(), 0.0);
+    let mut comparison = TextureDescriptor::new(1, 1);
+    comparison.style.compare = Some(CompareFunction::Less);
+    let depth = world
+        .scene
+        .textures
+        .create(comparison, vec![255; 4])
+        .unwrap();
+    add(&mut world, &depth.into(), 0.0);
+    let features = world
+        .renderer
+        .gpu()
+        .format_features(wgpu::TextureFormat::R32Float);
+    if !features
+        .flags
+        .contains(wgpu::TextureFormatFeatureFlags::FILTERABLE)
+    {
+        let float = TextureDescriptor {
+            format: TextureFormat::R32Float,
+            ..TextureDescriptor::new(1, 1)
+        };
+        let red = world
+            .scene
+            .textures
+            .create(float, 1.0_f32.to_ne_bytes().to_vec())
+            .unwrap();
+        add(&mut world, &red.into(), 0.0);
+    }
+    let descriptor = TextureDescriptor {
+        alpha_mode: AlphaMode::Straight,
+        ..TextureDescriptor::new(1, 1)
+    };
+    let texture = world
+        .scene
+        .textures
+        .create(descriptor, vec![128, 64, 32, 128])
+        .unwrap()
+        .into();
+    for (mode, x) in [
+        (BlendMode::Normal, 1.0),
+        (BlendMode::Add, 2.0),
+        (BlendMode::Screen, 3.0),
+    ] {
+        let (node, _) = add(&mut world, &texture, x);
+        world.scene.set_blend(node, mode).unwrap();
+    }
+    let image = world.capture(4, 1).await;
+    assert_eq!(pixel(&image, 0, 0), [0, 64, 128, 255]);
+    // The source term is RGB * A. The backdrop factors are 1 - A, 1 and 1 - RGB.
+    assert_near(pixel(&image, 1, 0), [64, 64, 80, 255], 1);
+    assert_near(pixel(&image, 2, 0), [64, 96, 144, 255], 1);
+    assert_near(pixel(&image, 3, 0), [64, 80, 128, 255], 1);
 }
 
 async fn particles_upload_positions_separately_and_release_their_buffers(backend: Backends) {
@@ -105,6 +170,7 @@ async fn particles_upload_positions_separately_and_release_their_buffers(backend
 }
 
 on_all_backends!(
+    particles_blend_straight_pixels_and_skip_incompatible_textures,
     particles_inherit_the_world_color_and_recover_after_loss,
     particles_upload_positions_separately_and_release_their_buffers,
 );
