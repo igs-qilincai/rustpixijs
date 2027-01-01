@@ -23,6 +23,7 @@ mod loss;
 mod masks;
 mod meshes;
 mod owners;
+mod passes;
 mod pipes;
 mod random;
 mod random_graphics;

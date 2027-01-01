@@ -4,6 +4,7 @@ use std::sync::{Mutex, PoisonError};
 
 use rpixi_core::interface::TextureDescriptor;
 use rpixi_core::scene::Sprite;
+use rpixi_render::filter::AlphaFilter;
 use rpixi_render::gpu::Gpu;
 use rpixi_render::wgpu::{Backends, Features};
 use rpixi_render::{RendererOptions, WgpuRenderer};
@@ -94,6 +95,32 @@ fn passes_for_mipmaps_are_timed() {
             assert_eq!(gpu.timed_passes(), passes + generated);
             assert_eq!(gpu.take_pass_times().unwrap().len(), passes + generated);
         }
+    });
+}
+
+/// Which changes neither what is counted nor what is timed.
+#[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "needs a GPU")]
+fn passes_of_several_submissions_are_timed() {
+    alone(async {
+        let mut world = World::with(options_with(Features::TIMESTAMP_QUERY)).await;
+        let count = 3000;
+        for index in 0..count {
+            let area = [(index % 16) as f32, (index / 16 % 16) as f32, 1.0, 1.0];
+            let node = world.rect(world.root, area, 0xffffff);
+            world.filter(node, [AlphaFilter::new(0.5).filter()]);
+        }
+        let id = world.target(16, 16);
+        let gpu = gpu(&world.renderer);
+        assert!(gpu.time_passes());
+        world.render_to(id).unwrap();
+        let stats = world.renderer.stats();
+        assert_eq!((stats.passes, stats.draw_calls), (2 * count + 1, 2 * count));
+        assert_eq!(gpu.timed_passes() as u32, stats.passes);
+        let times = gpu.take_pass_times().unwrap();
+        assert_eq!(times.len() as u32, stats.passes);
+        assert!(times.iter().all(|[began, ended]| began <= ended));
+        assert_eq!(gpu.take_errors(), [""; 0]);
     });
 }
 

@@ -26,7 +26,7 @@ use sampler::Samplers;
 pub(crate) use scratch::ScratchPool;
 pub use screens::ScreenSizes;
 
-use crate::gpu::Gpu;
+use crate::gpu::{Gpu, MOST_PASSES};
 use crate::hash::IdMap;
 use crate::owner::PerOwner;
 use crate::registry::{GpuResources, Handle, TextureBinding};
@@ -146,6 +146,8 @@ pub struct TextureStore {
     pub(crate) scratch: ScratchPool,
     /// Work that has to be done before anything is drawn.
     commands: Vec<wgpu::CommandBuffer>,
+    /// How many passes `commands` have.
+    waiting_passes: u32,
     staging: Vec<u8>,
     last_key: u32,
     /// The target of the current call. It cannot be read at the same time.
@@ -225,6 +227,7 @@ impl TextureStore {
 
     /// Everything that has to be submitted before the commands that use the textures.
     pub(crate) fn take_commands(&mut self) -> std::vec::Drain<'_, wgpu::CommandBuffer> {
+        self.waiting_passes = 0;
         self.commands.drain(..)
     }
 
@@ -327,6 +330,7 @@ impl TextureStore {
             copies,
             blitter,
             commands,
+            waiting_passes,
             ..
         } = self;
         let entry = copies.entries.get_mut(&id)?;
@@ -334,8 +338,17 @@ impl TextureStore {
             && entry.allocation.usage.contains(MIPMAP_USAGES)
             && is_filterable(gpu, &entry.texture)
         {
-            let mut encoder = gpu.device().create_command_encoder(&Default::default());
-            blitter.mipmaps(gpu, &mut encoder, &entry.texture);
+            let create = || gpu.device().create_command_encoder(&Default::default());
+            let mut encoder = create();
+            for layer in 0..entry.texture.depth_or_array_layers() {
+                if *waiting_passes >= MOST_PASSES {
+                    commands.push(std::mem::replace(&mut encoder, create()).finish());
+                    gpu.submit(commands.drain(..));
+                    *waiting_passes = 0;
+                }
+                blitter.mipmaps(gpu, &mut encoder, &entry.texture, layer);
+                *waiting_passes += entry.texture.mip_level_count() - 1;
+            }
             commands.push(encoder.finish());
         }
         Some(entry.state)

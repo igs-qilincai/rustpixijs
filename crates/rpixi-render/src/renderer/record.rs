@@ -11,7 +11,7 @@ use super::{WgpuRenderer, sample_count};
 use crate::batch::{GroupGlobals, TargetFormat};
 use crate::extract::Released;
 use crate::filter;
-use crate::gpu::Gpu;
+use crate::gpu::{Gpu, MOST_PASSES};
 use crate::mask::StencilUse;
 use crate::mask::alpha::{AlphaMask, MaskImage};
 use crate::registry::{CustomItem, DrawPass, GpuResources, PipeContext, TargetInfo};
@@ -138,10 +138,20 @@ impl WgpuRenderer {
         self.plan.quads.upload(gpu, resources, stats, patches)?;
 
         let mut encoder = gpu.device().create_command_encoder(&Default::default());
+        // None of them is submitted before the last one is recorded, because some uploads are only written at the end.
+        let mut full = Vec::new();
+        let mut begun = gpu.begun_passes();
         let mut result = prepared;
         let jobs = std::mem::take(&mut self.plan.jobs);
         let mut waiting = jobs.iter().peekable();
         while let Some(job) = waiting.next() {
+            let passes = self.gpu.begun_passes();
+            if passes.wrapping_sub(begun) >= MOST_PASSES {
+                let device = self.gpu.device();
+                let next = device.create_command_encoder(&Default::default());
+                full.push(std::mem::replace(&mut encoder, next));
+                begun = passes;
+            }
             let done = match job {
                 Job::Pass(pass) => self.record_pass(frame, &mut encoder, pass, pass.clear, None),
                 Job::Filter(job) => {
@@ -183,7 +193,10 @@ impl WgpuRenderer {
         if commands.peek().is_some() {
             self.gpu.submit(commands);
         }
-        self.gpu.submit([encoder.finish()]);
+        // One after the other, so that there are never too many that are finished and not submitted.
+        for encoder in full.into_iter().chain([encoder]) {
+            self.gpu.submit([encoder.finish()]);
+        }
         result.and(finished)
     }
 

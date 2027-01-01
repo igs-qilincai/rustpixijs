@@ -59,12 +59,14 @@ impl Gpu {
     }
 
     /// Where the next pass has to write, if they are timed. Each call counts as one pass, so it has to get what this
-    /// returns. All passes of the renderer do. Pipes that begin some by themselves should call this as well, or these
-    /// are missing.
+    /// returns. All passes of the renderer do. Pipes that begin some by themselves should call this as well. Otherwise
+    /// these are missing, and the renderer does not know that there are too many for a single submission.
     pub fn time_next_pass(&self) -> Option<PassTimes> {
         if cfg!(target_arch = "wasm32") {
             return None;
         }
+        let begun = &self.0.begun_passes;
+        begun.set(begun.get().wrapping_add(1));
         let mut timing = self.0.timing.borrow_mut();
         let Timing { sets, passes } = timing.as_mut()?;
         if *passes as usize == Self::MOST_TIMED_PASSES {
@@ -81,6 +83,11 @@ impl Gpu {
         let set = sets.last()?.clone();
         *passes += 1;
         Some(PassTimes { set, first })
+    }
+
+    /// Changes by one with every pass, whether they are timed or not. Always the same in browsers.
+    pub(crate) fn begun_passes(&self) -> u32 {
+        self.0.begun_passes.get()
     }
 
     /// How many passes were noted since [`Gpu::time_passes`]. So whoever draws can tell which ones belong to a frame.

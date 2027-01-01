@@ -158,20 +158,19 @@ impl Blitter {
         pass.draw(0..3, 0..1);
     }
 
-    /// Computes all levels after the first one, for every layer.
+    /// Computes all levels of a layer after the first one.
     pub fn mipmaps(
         &mut self,
         gpu: &Gpu,
         encoder: &mut wgpu::CommandEncoder,
         texture: &wgpu::Texture,
+        layer: u32,
     ) {
-        for layer in 0..texture.depth_or_array_layers() {
-            let mut source = subresource(texture, 0, layer);
-            for level in 1..texture.mip_level_count() {
-                let output = subresource(texture, level, layer);
-                self.copy(gpu, encoder, &source, &output);
-                source = output;
-            }
+        let mut source = subresource(texture, 0, layer);
+        for level in 1..texture.mip_level_count() {
+            let output = subresource(texture, level, layer);
+            self.copy(gpu, encoder, &source, &output);
+            source = output;
         }
     }
 }

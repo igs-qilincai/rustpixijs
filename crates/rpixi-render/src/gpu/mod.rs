@@ -19,6 +19,11 @@ use rpixi_core::interface::{Backend, RenderError, RendererInfo};
 pub use timing::PassTimes;
 use timing::Timing;
 
+/// Passes are submitted in parts of about this many. Metal only has room for 4,096 command buffers that wait for it, and
+/// wgpu reports the device as lost when there are more. It takes them when an encoder is finished: two for each pass, and
+/// one for whatever is between two passes.
+pub(crate) const MOST_PASSES: u32 = 1000;
+
 /// Creates the surface to present to. It may run once per backend that is tried.
 pub type CreateSurface<'a> =
     dyn Fn(&wgpu::Instance) -> Result<wgpu::Surface<'static>, wgpu::CreateSurfaceError> + 'a;
@@ -156,6 +161,8 @@ struct Inner {
     context: Option<webgl::Context>,
     /// Only there while passes are timed.
     timing: RefCell<Option<Timing>>,
+    /// Counts all passes, but not in browsers.
+    begun_passes: Cell<u32>,
     /// How many [`User`]s were not destroyed yet.
     users: Cell<usize>,
 }
@@ -691,6 +698,7 @@ async fn request_device(
         #[cfg(all(target_arch = "wasm32", feature = "webgl"))]
         context: None,
         timing: RefCell::default(),
+        begun_passes: Cell::new(0),
         users: Cell::new(0),
     })
 }
