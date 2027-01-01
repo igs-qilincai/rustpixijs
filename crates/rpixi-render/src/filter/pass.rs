@@ -93,6 +93,7 @@ impl<'a> FilterPass<'a> {
         FilterPass {
             input,
             output: &output.view,
+            depth_slice: None,
             uniforms,
             target: TargetInfo {
                 origin: [0; 2],

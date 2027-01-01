@@ -1,10 +1,12 @@
 //! Layers and faces whose binding dimension cannot be inferred from the layer count.
 
 use rpixi_core::interface::{
-    NodeId, RenderError, RenderOptions, RenderTarget, Renderer, Shader, ShaderResource,
-    ShaderSource, TextureDescriptor, TextureFormat, TextureId, TextureRegion, TextureShape,
+    Filter, FilterProgram, NodeId, Payload, PipeId, RenderError, RenderOptions, RenderTarget,
+    Renderer, Shader, ShaderResource, ShaderSource, TextureDescriptor, TextureFormat, TextureId,
+    TextureRegion, TextureShape,
 };
 use rpixi_core::objects::{Mesh, mesh_geometry};
+use rpixi_render::registry::{FilterPass, FilterPipe, PipeContext};
 use rpixi_render::wgpu::{self, Backends};
 
 use crate::harness::*;
@@ -329,7 +331,137 @@ async fn failed_reads_finish_their_mipmaps_before_release(backend: Backends) {
     assert!(renderer.gpu().take_errors().is_empty());
 }
 
+// Calling FilterPass::begin directly tests the attachment selected by a custom filter, even
+// when the renderer can merge normal shader filters into the next pass.
+struct VolumeFilter(Shader);
+
+impl FilterPipe for VolumeFilter {
+    fn apply(
+        &mut self,
+        ctx: &mut PipeContext<'_>,
+        encoder: &mut wgpu::CommandEncoder,
+        pass: &FilterPass<'_>,
+    ) -> Result<(), RenderError> {
+        assert_eq!(
+            pass.depth_slice,
+            *pass.parameters.get::<Option<u32>>().unwrap()
+        );
+        ctx.draw_filter(encoder, pass, &self.0, pass.filter.blend, &[])?;
+        if pass.depth_slice.is_some() {
+            drop(pass.begin(encoder));
+        }
+        Ok(())
+    }
+    fn reset(&mut self) {}
+}
+
+async fn filter_intermediates_are_2d_and_only_the_last_pass_selects_a_slice(backend: Backends) {
+    let mut world = World::new(backend).await;
+    let id = world
+        .scene
+        .textures
+        .create_target(TextureDescriptor {
+            shape: TextureShape::D3 { depth: 2 },
+            ..TextureDescriptor::new(4, 4)
+        })
+        .unwrap();
+    let pipe = PipeId("volume output");
+    let shader = rpixi_render::filter::fragment_source(
+        "identity",
+        "
+        @fragment fn mainFragment(@location(0) uv: vec2f) -> @location(0) vec4f {
+            return textureSample(uTexture, uSampler, uv);
+        }",
+    );
+    world
+        .renderer
+        .extensions()
+        .add_filter(pipe, VolumeFilter(Shader::new(shader)));
+    let filter = |slice: Option<u32>| {
+        Filter::new(FilterProgram::Pipe {
+            pipe,
+            parameters: Payload::new(slice),
+        })
+    };
+    for (slice, color) in [(0, 0xff0000), (1, 0x00ff00)] {
+        let node = world.rect(world.root, [0., 0., 4., 4.], color);
+        world.filter(node, [filter(None), filter(Some(slice))]);
+        clear(&mut world, id, 0, slice, [0.; 4]).unwrap();
+        world.scene.destroy(node).unwrap();
+    }
+    show(
+        &mut world,
+        id,
+        "3d",
+        "return textureLoad(uSource, vec3i(2, 2, i32(pos.x)), 0);",
+    );
+    assert_eq!(rows(&world.capture(2, 1).await), ["RG"]);
+}
+
+async fn msaa_restores_the_bound_face_of_an_external_texture(backend: Backends) {
+    let mut world = World::new(backend).await;
+    for shape in [TextureShape::Cube, TextureShape::D2Array { layers: 6 }] {
+        let descriptor = TextureDescriptor {
+            shape,
+            style: NEAREST,
+            ..TextureDescriptor::new(2, 2)
+        };
+        let id = world
+            .scene
+            .textures
+            .create_target(descriptor.clone())
+            .unwrap();
+        clear(&mut world, id, 0, 4, [0., 1., 0., 1.]).unwrap();
+        let library = &mut world.scene.textures;
+        let external = world.renderer.texture(library, id).unwrap();
+        let bound = library
+            .create_target(TextureDescriptor {
+                antialias: true,
+                ..descriptor
+            })
+            .unwrap();
+        world.renderer.bind_texture(library, bound, external);
+        let rect = world.rect(world.root, [0., 0., 1., 2.], 0xff0000);
+        let (renderer, mut frame) = world.parts();
+        renderer
+            .render(
+                &mut frame,
+                &RenderOptions {
+                    target: RenderTarget::Texture {
+                        id: bound,
+                        mip_level: 0,
+                        layer: 4,
+                        frame: None,
+                    },
+                    clear: None,
+                    transform: None,
+                },
+            )
+            .unwrap();
+        world.scene.destroy(rect).unwrap();
+        world.renderer.unbind_texture(&world.scene.textures, bound);
+        let mesh = match shape {
+            TextureShape::Cube => show(
+                &mut world,
+                id,
+                "cube",
+                "return textureSampleLevel(uSource, uSourceSampler, vec3f(pos.x - 1.0, 0.0, 1.0), 0.0);",
+            ),
+            _ => show(
+                &mut world,
+                id,
+                "2d_array",
+                "return textureLoad(uSource, vec2i(i32(pos.x), 0), 4, 0);",
+            ),
+        };
+        assert_eq!(rows(&world.capture(2, 1).await), ["RG"], "{shape:?}");
+        world.scene.destroy(mesh).unwrap();
+    }
+}
+
 on_all_backends!(
+    filter_intermediates_are_2d_and_only_the_last_pass_selects_a_slice,
+    msaa_restores_the_bound_face_of_an_external_texture,
     failed_reads_finish_their_mipmaps_before_release,
     volumes_require_filtering_before_allocating_a_mip_chain,
     binding_dimension_distinguishes_arrays_and_cubes,

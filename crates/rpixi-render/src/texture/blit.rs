@@ -129,10 +129,27 @@ impl Blitter {
         gpu: &Gpu,
         encoder: &mut wgpu::CommandEncoder,
         source: &wgpu::TextureView,
+        (level, layer): (u32, u32),
         output: &wgpu::TextureView,
     ) {
         let format = output.texture().format();
         let samples = output.texture().sample_count();
+        let texture = source.texture();
+        // Restoring MSAA from an external array or cube on WebGL2 also needs the
+        // dimension the texture was allocated with, even for a single face.
+        if let Some(dimension @ (View::D2Array | View::Cube)) =
+            texture.texture_binding_view_dimension()
+        {
+            let whole = texture.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(dimension),
+                base_mip_level: level,
+                mip_level_count: Some(1),
+                ..Default::default()
+            });
+            self.prepare(gpu, &whole, dimension, format, samples)
+                .draw(gpu, encoder, output, layer);
+            return;
+        }
         self.prepare(gpu, source, View::D2, format, samples)
             .draw(gpu, encoder, output, 0);
     }

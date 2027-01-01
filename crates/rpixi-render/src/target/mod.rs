@@ -190,6 +190,10 @@ impl Attachments {
             .map_or(&self.color, |texture| &texture.view)
     }
 
+    pub fn depth_slice(&self) -> Option<u32> {
+        (self.output().texture().dimension() == wgpu::TextureDimension::D3).then_some(self.place.1)
+    }
+
     pub fn depth_stencil(&self) -> Option<&wgpu::TextureView> {
         self.depth_stencil.as_ref().map(|texture| &texture.view)
     }
@@ -256,7 +260,7 @@ impl Attachments {
         let Some((window, _)) = &self.window else {
             return false;
         };
-        blitter.copy(gpu, encoder, &self.color, window);
+        blitter.copy(gpu, encoder, &self.color, self.place, window);
         if self.once
             && let Some((window, texture)) = self.window.take()
         {
@@ -326,7 +330,7 @@ impl Attachments {
         let is_empty = !std::mem::replace(&mut self.drawn, true);
         if let Some(samples) = &self.multisampled {
             if !is_empty && !self.samples_kept {
-                blitter.copy(gpu, encoder, &self.color, &samples.view);
+                blitter.copy(gpu, encoder, &self.color, self.place, &samples.view);
             }
             self.samples_kept = true;
         }
@@ -370,7 +374,7 @@ impl Attachments {
                 if let Some(samples) = &self.multisampled
                     && !self.samples_kept
                 {
-                    blitter.copy(gpu, encoder, &self.color, &samples.view);
+                    blitter.copy(gpu, encoder, &self.color, self.place, &samples.view);
                 }
                 wgpu::LoadOp::Load
             }
@@ -395,8 +399,7 @@ impl Attachments {
             },
             None => wgpu::RenderPassColorAttachment {
                 view: &self.color,
-                depth_slice: (self.color.texture().dimension() == wgpu::TextureDimension::D3)
-                    .then_some(self.place.1),
+                depth_slice: self.depth_slice(),
                 resolve_target: None,
                 ops: wgpu::Operations {
                     load,

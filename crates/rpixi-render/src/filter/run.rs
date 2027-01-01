@@ -116,6 +116,7 @@ pub(crate) fn run(
         followed: None,
         backdrop: backdrop.as_ref().map(|texture| &texture.view),
         output: output.output(),
+        depth_slice: output.depth_slice(),
         target: job.target,
         depth_stencil: output.depth_stencil().filter(|_| depth_stencil),
         scissor: {

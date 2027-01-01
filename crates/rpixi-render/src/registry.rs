@@ -680,6 +680,8 @@ pub struct FilterPass<'a> {
     /// resolution. Only there if [`Filter::blend_required`].
     pub backdrop: Option<&'a wgpu::TextureView>,
     pub output: &'a wgpu::TextureView,
+    /// Which slice of a 3D output the pass draws into. Intermediate filter targets are 2D.
+    pub depth_slice: Option<u32>,
     /// Of the output.
     pub target: TargetInfo,
     /// The attachment for [`TargetInfo::depth_stencil`].
@@ -711,7 +713,7 @@ impl FilterPass<'_> {
             label: Some("filter"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: self.output,
-                depth_slice: None,
+                depth_slice: self.depth_slice,
                 resolve_target: None,
                 ops: wgpu::Operations { load, store },
             })],
