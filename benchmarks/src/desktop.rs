@@ -107,6 +107,7 @@ async fn run(mut job: Job, start: Instant) -> Result<Value, Error> {
     for (name, path) in &job.files {
         job.options.files.insert(name.clone(), std::fs::read(path)?);
     }
+    job.options.suspend_gc = job.metric != Metric::Picture;
     let run = Run::new(&mut app.context(), &job.options)?;
     let info = app.context().app.renderer().info();
     let (backend, adapter) = (format!("{:?}", info.backend), info.adapter.clone());
@@ -151,6 +152,7 @@ async fn run(mut job: Job, start: Instant) -> Result<Value, Error> {
     result["backend"] = json!(backend.to_lowercase());
     result["adapter"] = json!(adapter);
     result["texturesPerBatch"] = json!(MAX_TEXTURES);
+    result["scheduledGc"] = json!(bench.run.scheduled_gc);
     Ok(result)
 }
 

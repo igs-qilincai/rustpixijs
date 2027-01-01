@@ -92,6 +92,7 @@ for (const one of cases) {
         assert.equal(draws.length, ALL.length);
         const known = [KNOWN_DRAWS[`${one.scene}/${one.variant}`] ?? []].flat();
         for (const { group, result } of draws) {
+            assert.equal(result.scheduledGc, false, group);
             const counts = result.counts?.map(({ all }) => all) ?? result.stats;
             assert.ok(counts.length > 0 && counts.every((count) => count > 0), group);
             const every = group.startsWith('P-') ? known[0] : known.at(-1);
@@ -115,6 +116,7 @@ test('times of the GPU and memory are there', async () => {
     const gpu = store.runs.filter(({ metric }) => metric === 'gpu');
     assert.deepEqual(gpu.map(({ group }) => group).sort(), ['P-GPU', 'R-GPU', 'R-N']);
     for (const { result } of gpu) {
+        assert.equal(result.scheduledGc, false);
         assert.equal(result.gpuUs.reduce((sum, [, count]) => sum + count, 0), OPTIONS.frames);
         assert.ok(result.gpuUs.some(([time]) => time > 0));
         assert.equal(result.passes, 1);
@@ -122,6 +124,7 @@ test('times of the GPU and memory are there', async () => {
     const memory = store.runs.filter(({ metric }) => metric === 'memory');
     assert.equal(memory.length, ALL.length);
     for (const { result } of memory) {
+        assert.equal(result.scheduledGc, false);
         assert.ok(Object.values(result.processes).every((bytes) => bytes > 1024 ** 2), JSON.stringify(result));
     }
 });
@@ -133,6 +136,7 @@ test('the time of a scene is there, and what the processes of Chrome use', async
     const runs = store.runs.filter(({ metric }) => metric === 'time');
     assert.deepEqual(runs.map(({ group }) => group).sort(), ALL.toSorted());
     for (const { group, result } of runs) {
+        assert.equal(result.scheduledGc, false, group);
         const text = `${group}: ${JSON.stringify(result)}`;
         assert.ok(result.frameMs > 0 && result.alone.frameMs > 0 && result.frames >= OPTIONS.frames, text);
         if (group === 'R-N') assert.equal(result.used, undefined);

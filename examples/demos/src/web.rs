@@ -78,6 +78,18 @@ impl DemoPlayer {
         Ok(Self(player.await?))
     }
 
+    /// Only the performance harness calls this, before the first warm-up step.
+    #[wasm_bindgen(js_name = suspendGc)]
+    pub fn suspend_gc(&mut self) -> Result<bool, JsError> {
+        let cx = self.0.app().context();
+        let renderer = cx
+            .app
+            .wgpu()
+            .ok_or_else(|| JsError::new("there is no renderer"))?;
+        renderer.set_gc_enabled(false);
+        Ok(renderer.gc_enabled())
+    }
+
     pub async fn prepare(&mut self, step: u32) -> Result<(), JsError> {
         Ok(self.0.prepare(step).await?)
     }

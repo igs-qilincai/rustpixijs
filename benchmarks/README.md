@@ -35,8 +35,12 @@ have by default. Both draw into a texture of that size in the format `rgba8unorm
 asks for it, so neither the display nor the compositor limits the rate. Positions are computed with the same formulas
 from the same random numbers, and every directory in `scenes` explains line by line what corresponds to what.
 
-No clock of either side runs between the frames. So PixiJS does not look for resources that were not used for a while,
-which it would do every 30 s, and neither does rpixi.
+The fixed scenes and the website demos suspend the renderer's periodic resource collection before measurement,
+including warm-up. Fixed PixiJS scenes set `gcActive` to false. For a demo the harness sets `renderer.gc.enabled`
+to false once the player is ready. Both rpixi players use `WgpuRenderer::set_gc_enabled(false)`. Each engine reports
+the setting as `scheduledGc`. If a run or part of a demo lacks this reading, the report leaves it unverified.
+Picture checks and ordinary demo playback keep the default schedule. Chrome still collects heap garbage before
+the memory reading.
 
 Before anything is measured, both draw 30 frames and the last one is compared: at most 0.6 % of the pixels may differ by
 more than 4 in any channel, or none for scenes that show with a few pixels what has happened (`maxShare`). Otherwise the

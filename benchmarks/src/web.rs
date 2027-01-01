@@ -79,6 +79,11 @@ impl Bench {
         Ok(Self { app, run })
     }
 
+    #[wasm_bindgen(js_name = scheduledGc)]
+    pub fn scheduled_gc(&self) -> bool {
+        self.run.scheduled_gc
+    }
+
     pub fn change(&mut self, step: u32) -> Result<(), JsError> {
         let run = &mut self.run;
         let result = self.app.with(|cx| run.change(cx, step));

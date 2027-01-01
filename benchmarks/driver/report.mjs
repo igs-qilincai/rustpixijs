@@ -173,7 +173,7 @@ export function renderReport(data, scenes) {
         ...describeUnknownUse(runs),
         `- ${repetitions} repetitions of at least ${frames} frames and ${minMs / 1000} s, after ${warmUp.minMs / 1000} to ${warmUp.maxMs / 1000} s of warming up`,
         '- Each value is the median of the repetitions, with the lowest and highest. If one is missing, nothing is compared',
-        ...NOTES,
+        ...measurementNotes(runs),
         '',
         ...describeCalibration(calibration),
     ];
@@ -284,10 +284,18 @@ export function trial({ options, calibration }, repetitions, reasons = []) {
     return reasons.length > 0 ? [`> **Only a trial**, because ${reasons.join(', and ')}. Nothing can be concluded from it.`, ''] : [];
 }
 
-export const NOTES = [
-    '- No clock of either side runs between the frames. So PixiJS never looks for resources that were not used for a while, which it would do every 30 s, and neither does rpixi',
-    '- R-N is another platform. It is not comparable with PixiJS',
-];
+/** Older runs did not record the state of the renderer's own scheduler. */
+export function measurementNotes(runs) {
+    const measured = runs.filter(({ metric }) => ['time', 'draws', 'gpu', 'memory', 'start'].includes(metric));
+    const unverified = measured.filter(({ result }) => result?.scheduledGc !== false);
+    const notes = [];
+    if (unverified.length > 0) {
+        notes.push(`- The renderer's scheduled resource collection was not confirmed off in ${unverified.length} of ${measured.length} runs`);
+    } else if (measured.length > 0) {
+        notes.push('- Scheduled resource collection was off in every measured renderer. Browser heap collection remains independent');
+    }
+    return [...notes, '- R-N is another platform. It is not comparable with PixiJS'];
+}
 
 export function describeEnvironment({ environment, options }) {
     const { processor, cores, gpuCores, memoryGb, system, displays = [], build } = environment;

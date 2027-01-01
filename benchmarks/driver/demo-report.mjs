@@ -4,7 +4,6 @@ import { LAST_STEP } from '../../tests/demos/driver/capture.mjs';
 import { CELLS, DEMO_VALUES, FULL_DEMOS, isClose } from './demos.mjs';
 import { GROUPS, PAIRS } from './groups.mjs';
 import {
-    NOTES,
     compareAll,
     countLonger,
     countNear,
@@ -14,6 +13,7 @@ import {
     disturbedRuns,
     formatSummary,
     formatVerdict,
+    measurementNotes,
     table,
     trial,
 } from './report.mjs';
@@ -128,7 +128,7 @@ export function renderDemos(data, demos, ported) {
         ...describeEnvironment(data),
         `- Repetitions: ${repetitions}.${more > 0 ? ` If the enlarged demos overlap or are apart by 5 to 15 %, ${more} others decide` : ''}`,
         '- Each value is the median of the repetitions, with the lowest and highest. If one is missing, nothing is compared',
-        ...NOTES,
+        ...measurementNotes(data.runs),
         describeSteps(data.options),
         ...DEMO_NOTES,
         '',

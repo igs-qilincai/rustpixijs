@@ -65,6 +65,19 @@ test('only what was measured with the present build is used, also if another one
     }
 });
 
+test('only readings from measured renderers confirm resource collection was off', () => {
+    const runs = runsOf(1000, 'P-GL', 1);
+    const report = () => renderReport(exportData(runs), SCENES);
+    assert.match(report(), /not confirmed off in 5 of 5 runs/);
+    for (const run of runs) run.result.scheduledGc = false;
+    runs.push({ ...runs[0], metric: 'picture', result: { scheduledGc: true } });
+    assert.match(report(), /Scheduled resource collection was off in every measured renderer/);
+    runs[3].result.scheduledGc = true;
+    assert.match(report(), /not confirmed off in 1 of 5 runs/);
+    delete runs[1].result.scheduledGc;
+    assert.match(report(), /not confirmed off in 2 of 5 runs/);
+});
+
 test('the time of the main thread is not the time per frame, and has quantiles of its own', () => {
     const text = renderReport(exportData(RUNS), SCENES);
     const [, cpu] = text.split('Time of the main thread per frame in ms, with one frame at a time:');

@@ -59,10 +59,26 @@ export class Waiting {
     }
 }
 
+/** The ordinary demo pages keep their own settings unless measured here. */
+export function suspendGc(engine, demo, shell) {
+    let enabled;
+    if (engine === 'pixi') {
+        const { gc } = shell.view.renderer;
+        if (typeof gc?.enabled !== 'boolean') throw new Error('the demo renderer has no resource collector');
+        gc.enabled = false;
+        enabled = gc.enabled;
+    } else {
+        enabled = demo.suspendGc();
+    }
+    if (enabled !== false) throw new Error('scheduled resource collection is still enabled');
+    return enabled;
+}
+
 async function run({ metric, engine, backend, first, last, paces, skip = 0 }, draws) {
     while (!globalThis.demo) await pause(5);
     const { demo } = globalThis;
     await demo.ready;
+    const scheduledGc = suspendGc(engine, demo, globalThis.demoShell);
     const input = JSON.parse(new URLSearchParams(location.search).get('input') ?? '[]');
     // The page of PixiJS knows which canvas it is. That of rpixi only has one.
     const canvas = globalThis.demoShell?.view.canvas ?? document.querySelector('canvas');
@@ -113,7 +129,7 @@ async function run({ metric, engine, backend, first, last, paces, skip = 0 }, dr
     errors.push(...gpu.errors());
     if (backends.join() !== backend) errors.push(`it draws with ${backends.join(' and ') || 'nothing'}`);
     if (errors.length > 0) throw new Error([...new Set(errors)].join('; '));
-    if (draws) return { counts };
+    if (draws) return { counts, scheduledGc };
     const isVisible = document.visibilityState === 'visible';
-    return { ...describeLoops(loops), waitedMs: waiting.ms / steps, display, isVisible };
+    return { ...describeLoops(loops), waitedMs: waiting.ms / steps, display, isVisible, scheduledGc };
 }

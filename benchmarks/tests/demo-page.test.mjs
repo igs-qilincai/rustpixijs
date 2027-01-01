@@ -53,7 +53,21 @@ globalThis.setTimeout = (run, ms) => later(ms, run);
 const { turn } = await import('../page/clock.js');
 // Its turns are counted, but not how often page/gpu.js looks at a fence.
 const [clock] = Channel.all;
-const { Waiting, watchDemo } = await import('../page/demo.js');
+const { Waiting, watchDemo, suspendGc } = await import('../page/demo.js');
+
+test('a demo disables its renderer scheduler and checks the actual setting', () => {
+    const gc = { enabled: true };
+    const shell = { view: { renderer: { gc } } };
+    assert.equal(suspendGc('pixi', {}, shell), false);
+    assert.equal(gc.enabled, false);
+    assert.throws(() => suspendGc('pixi', {}, { view: { renderer: {} } }), /no resource collector/);
+    gc.enabled = true;
+    assert.equal(suspendGc('rpixi', { suspendGc: () => false }, shell), false);
+    assert.equal(gc.enabled, true);
+    for (const value of [true, undefined]) {
+        assert.throws(() => suspendGc('rpixi', { suspendGc: () => value }), /still enabled/);
+    }
+});
 globalThis.setTimeout = setTimeout;
 
 const isAbout = (value, expected) => Math.abs(value - expected) < 0.2;
@@ -111,6 +125,7 @@ function openDemo() {
     globalThis.demoWitness = { finish: async () => ({ errors, backends: ['webgl2'] }) };
     const calls = [];
     globalThis.demo = {
+        suspendGc: () => false,
         ready: Promise.resolve(),
         prepare(step) {
             calls.push(step);
@@ -139,6 +154,7 @@ test('of a demo, only what frame() does is time of the main thread, and input an
     const job = { ...JOB, paces: IN_PARTS };
     clock.posted = 0;
     const result = await watchDemo(job)();
+    assert.equal(result.scheduledGc, false);
     // One for `prepare` and two for the event, and three for `settled`.
     assert.equal(clock.posted, 15 * (1 + 3) + 2);
     assert.deepEqual(calls, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);

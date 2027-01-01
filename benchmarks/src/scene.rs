@@ -56,6 +56,9 @@ pub struct Options {
     params: serde_json::Value,
     #[serde(default)]
     pub antialias: bool,
+    /// Ordinary picture checks keep the renderer defaults.
+    #[serde(default, rename = "suspendGc")]
+    pub suspend_gc: bool,
     /// What `scene.json` names in `files`.
     #[serde(skip)]
     pub files: HashMap<String, Vec<u8>>,
@@ -92,8 +95,21 @@ pub fn app_options(backends: wgpu::Backends) -> AppOptions<'static> {
     }
 }
 
+/// Disable the renderer's own timer independently of the application ticker.
+/// Record what the renderer reports, so old results can be distinguished.
+pub fn configure_gc(cx: &mut Context<'_>, enabled: bool) -> Result<bool, Error> {
+    let renderer = cx.app.wgpu().ok_or("there is no renderer")?;
+    renderer.set_gc_enabled(enabled);
+    let actual = renderer.gc_enabled();
+    if actual != enabled {
+        return Err("the renderer did not change its resource collection schedule".into());
+    }
+    Ok(actual)
+}
+
 /// A scene together with the texture that it is drawn into, so that no display limits the rate.
 pub struct Run {
+    pub scheduled_gc: bool,
     content: Box<dyn Content>,
     stage: NodeId,
     target: TextureId,
@@ -101,6 +117,7 @@ pub struct Run {
 
 impl Run {
     pub fn new(cx: &mut Context<'_>, options: &Options) -> Result<Self, Error> {
+        let scheduled_gc = configure_gc(cx, !options.suspend_gc)?;
         let create = scenes::find(&options.scene)?;
         let target = cx.scene.textures.create_target(TextureDescriptor {
             antialias: options.antialias,
@@ -108,6 +125,7 @@ impl Run {
         })?;
         let stage = cx.app.stage();
         Ok(Self {
+            scheduled_gc,
             content: create(cx, stage, options)?,
             stage,
             target,

@@ -108,6 +108,19 @@ test('a result out of two runs has what was noticed in either of them', () => {
     assert.deepEqual(joinResults([{ frameMs: 1 }, { cpuUs: [] }]), { frameMs: 1, cpuUs: [] });
 });
 
+test('the report checks the resource scheduler in both parts of short demos', () => {
+    const off = { scheduledGc: false };
+    const report = (parts) => reportOf([demoOf('a', { copies: 1 })], {}, {
+        more: [{ id: 'a/1', group: 'P-GL', metric: 'time', result: { ...resultOf(1), ...joinResults(parts) } }],
+    });
+    assert.match(report([off, off]), /Scheduled resource collection was off in every measured renderer/);
+    for (const other of [{}, { scheduledGc: true }]) {
+        for (const parts of [[off, other], [other, off]]) {
+            assert.match(report(parts), /not confirmed off in 1 of 1 runs/);
+        }
+    }
+});
+
 test('a demo with few steps is measured twice for each result', async () => {
     const bench = new FakeBench();
     await withSession(bench, async ({ session, store }) => {

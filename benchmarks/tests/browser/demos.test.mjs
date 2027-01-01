@@ -36,7 +36,8 @@ after(() => bench?.close());
 
 test('a demo is drawn in all groups, with the same draw calls for all of rpixi', async () => {
     const drawsOf = async (group, copies) => {
-        const { counts, stats } = await bench.run(group, { demo, copies, metric: 'draws', steps: [3, 6] });
+        const { counts, stats, scheduledGc } = await bench.run(group, { demo, copies, metric: 'draws', steps: [3, 6] });
+        assert.equal(scheduledGc, false, group);
         const list = counts?.map(({ all }) => all) ?? stats;
         assert.equal(list.length, 4);
         assert.ok(list.every((count) => count > 0), `${group}: ${list}`);
@@ -109,6 +110,7 @@ const framesOf = ({ cpuUs }) => cpuUs.reduce((sum, [, count]) => sum + count, 0)
 test('the times of a demo are there', async () => {
     for (const group of ALL) {
         const result = await bench.run(group, { demo, copies: 4, metric: 'time', steps: [11, 40] });
+        assert.equal(result.scheduledGc, false, group);
         const text = `${group}: ${JSON.stringify(result)}`;
         assert.deepEqual([result.frames, result.alone.frames], [15, 15], text);
         assert.equal(framesOf(result), 15);

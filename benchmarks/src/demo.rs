@@ -81,6 +81,7 @@ pub async fn run(job: Job) -> Result<Value, Error> {
     })
     .await?;
 
+    let scheduled_gc = crate::scene::configure_gc(&mut player.app().context(), false)?;
     let mut under_way = UnderWay::new(player.app())?;
     let mut draws = Vec::new();
     let mut waited = 0.0;
@@ -130,10 +131,11 @@ pub async fn run(job: Job) -> Result<Value, Error> {
         return Err(errors.join("; ").into());
     }
     if !job.is_timed {
-        return Ok(json!({ "stats": draws }));
+        return Ok(json!({ "stats": draws, "scheduledGc": scheduled_gc }));
     }
     let mut result = describe_loops(&loops.together, &loops.alone);
     result["waitedMs"] = json!(waited / f64::from(steps));
+    result["scheduledGc"] = json!(scheduled_gc);
     result["backend"] = json!("metal");
     Ok(result)
 }

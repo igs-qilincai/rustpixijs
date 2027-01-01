@@ -48,6 +48,7 @@ function takePicture() {
 
 const demo = {
     ready: start(),
+    suspendGc: () => player.suspendGc(),
     step,
     prepare: (number) => {
         lastStep = number;

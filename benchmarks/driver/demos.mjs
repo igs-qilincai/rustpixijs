@@ -79,6 +79,9 @@ export function joinResults(results) {
         if (list.length > 0) joined[name] = list;
     }
     if (results.some(({ isVisible }) => isVisible === false)) joined.isVisible = false;
+    // Both parts must confirm the scheduler was off. Older runs have no reading.
+    if (results.some(({ scheduledGc }) => scheduledGc === true)) joined.scheduledGc = true;
+    else if (results.some(({ scheduledGc }) => scheduledGc !== false)) delete joined.scheduledGc;
     return joined;
 }
 

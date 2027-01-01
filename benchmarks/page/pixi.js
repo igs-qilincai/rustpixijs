@@ -4,7 +4,7 @@ import { SIZE } from './size.js';
 
 const BLACK = [0, 0, 0, 1];
 
-export async function open(canvas, { backend, scene, count, params, antialias = false }, files) {
+export async function open(canvas, { backend, scene, count, params, metric, antialias = false }, files) {
     const PIXI = await import('/pixi/pixi.min.mjs');
     // The official runtime registers its render pipes when it loads, before renderer creation.
     if (scene === 'spine') await import('@esotericsoftware/spine-pixi-v8');
@@ -17,6 +17,7 @@ export async function open(canvas, { backend, scene, count, params, antialias = 
         height: SIZE[1],
         preference: backend === 'webgpu' ? 'webgpu' : 'webgl',
         preferWebGLVersion: 2,
+        gcActive: metric === 'picture',
         // WebGL needs it for advanced blend modes, also where it is not used, as in a texture.
         useBackBuffer: params?.useBackBuffer ?? false,
     });
@@ -37,6 +38,7 @@ export async function open(canvas, { backend, scene, count, params, antialias = 
         draw: () => renderer.render({ container: stage, target, clearColor: BLACK }),
         read: () => renderer.extract.pixels({ target }).pixels,
         info: {
+            scheduledGc: renderer.gc.enabled,
             version: PIXI.VERSION,
             texturesPerBatch: renderer.limits.maxBatchableTextures,
         },

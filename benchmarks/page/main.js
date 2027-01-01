@@ -28,6 +28,9 @@ async function open(canvas, files) {
     const { engine, scene } = job;
     const { open } = await import(`./${engine}.js`);
     const bench = await open(canvas, job, files);
+    if (bench.info.scheduledGc !== (job.metric === 'picture')) {
+        throw new Error('unexpected resource collection schedule');
+    }
     // Input that arrives as DOM events is the same for both.
     const input = job.params?.input && (await import(`/scenes/${scene}/input.js`)).create(canvas, job);
     const delayMs = job.delayMs ?? 0;
