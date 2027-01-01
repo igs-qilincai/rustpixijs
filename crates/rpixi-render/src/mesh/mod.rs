@@ -3,9 +3,7 @@
 
 //! Individual mesh draws. The batcher handles the smaller textured meshes.
 
-use rpixi_core::interface::{
-    AlphaMode, BlendMode, Custom, RenderError, Shader, ShaderSource, State,
-};
+use rpixi_core::interface::{BlendMode, Custom, RenderError, Shader, ShaderSource, State};
 use rpixi_core::objects::mesh::{Material, MeshDraw, PIPE};
 
 use crate::registry::{
@@ -61,20 +59,25 @@ impl MeshPipe {
                     straight_alpha,
                 } => (shader, *straight_alpha, &[]),
                 Material::Texture { source, map } => {
-                    let Some(binding) = ctx.texture(*source)? else {
+                    // The stock shader needs the same filterable 2D view and sampler as the batcher.
+                    let Some(state) = ctx
+                        .store
+                        .prepare(ctx.gpu, ctx.resources, ctx.textures, ctx.stats, *source)
+                        .filter(|state| state.batchable)
+                    else {
                         return Ok(None);
                     };
-                    texture = binding;
-                    let straight = ctx.textures.get(*source).is_some_and(|source| {
-                        source.descriptor().alpha_mode == AlphaMode::Straight
-                    });
+                    let Some(binding) = ctx.store.prepared(*source) else {
+                        return Ok(None);
+                    };
+                    texture = binding.clone();
                     matrix = columns(map);
                     bindings = [
                         ("uMap", ShaderInput::Uniforms(bytemuck::bytes_of(&matrix))),
                         ("uTexture", ShaderInput::Texture(&texture.view)),
                         ("uTextureSampler", ShaderInput::Sampler(&texture.sampler)),
                     ];
-                    (&self.textured, straight, &bindings)
+                    (&self.textured, state.straight, &bindings)
                 }
             };
         let call = ShaderCall {

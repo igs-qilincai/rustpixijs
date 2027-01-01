@@ -4,14 +4,15 @@
 use std::rc::Rc;
 
 use rpixi_core::interface::{
-    AlphaMode, Geometry, NodeId, Renderer, Shader, ShaderResource, Texture, TextureFrame, Topology,
-    UniformGroup, UniformValue, View,
+    AlphaMode, CompareFunction, Geometry, NodeId, Renderer, Shader, ShaderResource, Texture,
+    TextureDescriptor, TextureFormat, TextureFrame, TextureShape, Topology, UniformGroup,
+    UniformValue, View,
 };
 use rpixi_core::math::Point;
 use rpixi_core::objects::{Mesh, MeshBatchMode, mesh_geometry};
 use rpixi_core::shapes::Rectangle;
 use rpixi_render::registry::ManualClock;
-use rpixi_render::wgpu::Backends;
+use rpixi_render::wgpu::{self, Backends};
 use rpixi_render::{RendererOptions, WgpuRenderer};
 
 use crate::harness::*;
@@ -117,6 +118,45 @@ async fn both_paths_follow_the_atlas_and_straight_alpha(backend: Backends) {
     world.scene.destroy(right).unwrap();
 }
 
+async fn a_stock_mesh_skips_textures_it_cannot_sample(backend: Backends) {
+    let mut world = World::new(backend).await;
+    let mut comparison = TextureDescriptor::new(1, 1);
+    comparison.style.compare = Some(CompareFunction::Less);
+    let array = TextureDescriptor {
+        shape: TextureShape::D2Array { layers: 2 },
+        ..TextureDescriptor::new(1, 1)
+    };
+    let mut sources = vec![(array, vec![255; 8]), (comparison, vec![255; 4])];
+    let features = world
+        .renderer
+        .gpu()
+        .format_features(wgpu::TextureFormat::R32Float);
+    if !features
+        .flags
+        .contains(wgpu::TextureFormatFeatureFlags::FILTERABLE)
+    {
+        let float = TextureDescriptor {
+            format: TextureFormat::R32Float,
+            ..TextureDescriptor::new(1, 1)
+        };
+        sources.push((float, 1.0_f32.to_ne_bytes().to_vec()));
+    }
+    for (descriptor, pixels) in sources {
+        let id = world.scene.textures.create(descriptor, pixels).unwrap();
+        for mode in [MeshBatchMode::Auto, MeshBatchMode::NoBatch] {
+            let mut mesh = Mesh::new(quad(), id);
+            mesh.batch_mode = mode;
+            add(&mut world, mesh);
+        }
+    }
+    let green = texture(&mut world.scene.textures, 1, &[GREEN]);
+    let mut good = Mesh::new(quad(), green);
+    good.batch_mode = MeshBatchMode::NoBatch;
+    let node = add(&mut world, good);
+    world.scene.set_position(node, [2., 0.]).unwrap();
+    assert_eq!(rows(&world.capture(4, 2).await), ["..GG"; 2]);
+}
+
 async fn mesh_shaders_share_geometry_and_follow_their_group(backend: Backends) {
     let clock = ManualClock::default();
     let mut world = World::with(RendererOptions {
@@ -197,6 +237,7 @@ on_all_backends!(
     hits_follow_the_drawn_triangles,
     bad_indices_and_collapsed_faces_leave_no_pixels,
     both_paths_follow_the_atlas_and_straight_alpha,
+    a_stock_mesh_skips_textures_it_cannot_sample,
     mesh_shaders_share_geometry_and_follow_their_group,
     a_fresh_renderer_draws_an_unbatched_mesh_after_the_first_is_destroyed,
 );
