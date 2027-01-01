@@ -1,6 +1,7 @@
 //! Objects built on the scene graph.
 
 pub mod animated_sprite;
+pub mod mesh;
 mod nine_slice;
 pub mod particles;
 pub mod tiling;
