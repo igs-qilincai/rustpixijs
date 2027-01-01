@@ -10,6 +10,11 @@ export const LIMITS = { cpu: 250, gpu: 5 };
 export const START_LIMITS = { cpu: 150, gpu: 2 };
 /** They disturb even if they use little of the processor. */
 const COMPILERS = /rustc|cargo|clang|wasm-opt|rust-lld/;
+/**
+ * Puts the windows of all programs on the screen, also ours, and nobody tells for whom. So what it uses of the GPU is noted
+ * apart, and does not count while we have a window. Otherwise browsers would be refused for it, but never the desktop.
+ */
+const WINDOW_SERVER = 'WindowServer';
 const THERMAL_STATES = ['nominal', 'fair', 'serious', 'critical'];
 
 const isMac = process.platform === 'darwin';
@@ -100,6 +105,31 @@ export function isBusy(others, limit = LIMITS.cpu) {
 
 export const isGpuBusy = (others, limit = LIMITS.gpu) => totalOf(others) > limit;
 
+/** One look at what others do with `cpu` or `gpu`, where `windows` is the part of the window server if it is apart. */
+export function lookAt(resource, time, others) {
+    const isApart = ({ command }) => resource === 'gpu' && command === WINDOW_SERVER;
+    const programs = others.filter((program) => !isApart(program));
+    const isTooMuch = resource === 'cpu' ? isBusy(programs) : isGpuBusy(programs);
+    const windows = resource === 'gpu' ? totalOf(others.filter(isApart)) : undefined;
+    return { time, total: totalOf(programs), windows, isBusy: isTooMuch, programs, others };
+}
+
+/**
+ * What others used in the looks since then: the mean and the most, whether it was too much, and the same for the window
+ * server in `windows`. `undefined` if nothing is known.
+ */
+export function useSince(looks, start) {
+    const seen = looks?.filter(({ time }) => time >= start) ?? [];
+    if (seen.length === 0) return undefined;
+    const round = (value) => Math.round(value * 10) / 10;
+    const meanAndMost = (uses) => ({
+        mean: round(uses.reduce((sum, use) => sum + use, 0) / uses.length),
+        most: round(Math.max(...uses)),
+    });
+    const windows = seen[0].windows === undefined ? undefined : meanAndMost(seen.map((look) => look.windows));
+    return { ...meanAndMost(seen.map(({ total }) => total)), isBusy: seen.some((look) => look.isBusy), windows };
+}
+
 /** Means over some looks at one resource, each with `programs`. The largest programs come first. */
 export function usual(looks) {
     const uses = new Map();
@@ -129,7 +159,7 @@ export function startProblemsOf({ cpu, gpu }) {
 /** Keeps an eye on what other programs do with the processor and the GPU, one look per second. */
 export class Watcher {
     #top;
-    /** Looks by resource, each with `time`, `total`, `isBusy` and `programs`. `undefined` if nothing is known. */
+    /** What `lookAt` returns, by resource. `undefined` if nothing is known. */
     #looks = { cpu: [], gpu: [] };
     #isOff;
     #own;
@@ -147,13 +177,12 @@ export class Watcher {
     }
 
     #add(resource, time, all) {
-        const programs = all.filter(({ group, command }) => group !== this.#own && !command.startsWith('top'));
-        const isTooMuch = resource === 'cpu' ? isBusy(programs) : isGpuBusy(programs);
-        this.#looks[resource].push({ time, total: totalOf(programs), isBusy: isTooMuch, programs });
+        const others = all.filter(({ group, command }) => group !== this.#own && !command.startsWith('top'));
+        this.#looks[resource].push(lookAt(resource, time, others));
     }
 
     #watchProcessor() {
-        let [rest, current] = ['', undefined];
+        let [rest, current, isFirst] = ['', undefined, true];
         const args = ['-l', '0', '-s', '1', '-n', '40', '-o', 'cpu', '-stats', 'pid,pgrp,cpu,command'];
         this.#top = spawn('top', args, { stdio: ['ignore', 'pipe', 'ignore'] });
         this.#top.on('error', () => (this.#isOff = true));
@@ -162,7 +191,9 @@ export class Watcher {
             rest = lines.pop();
             for (const line of lines) {
                 if (line.startsWith('Processes:')) {
-                    if (current) this.#add('cpu', current.time, current.programs);
+                    // At first, it says 0 % for everything.
+                    if (current && !isFirst) this.#add('cpu', current.time, current.programs);
+                    if (current) isFirst = false;
                     current = { time: Date.now(), programs: [] };
                 }
                 const program = parseTop(line);
@@ -181,15 +212,18 @@ export class Watcher {
                 ask('ioreg', ['-r', '-c', 'IOAccelerator', '-l', '-w0']),
             ]);
             const after = parseGpuTimes(clients);
-            if (!after) {
+            if (!after && !before) {
                 this.#looks.gpu = undefined;
                 return;
             }
-            const groups = new Map(processes.trim().split('\n').map((line) => line.trim().split(/\s+/)));
-            // One of them may have ended in the meantime.
-            const all = new Map([...known, ...groups]);
-            if (before) this.#add('gpu', Date.now(), gpuUseBetween(before, after, now - last, all));
-            [before, last, known] = [after, now, groups];
+            // If there was an answer before, this one has only failed. The next look counts what was used since the last.
+            if (after) {
+                const groups = new Map(processes.trim().split('\n').map((line) => line.trim().split(/\s+/)));
+                // One of them may have ended in the meantime.
+                const all = new Map([...known, ...groups]);
+                if (before) this.#add('gpu', Date.now(), gpuUseBetween(before, after, now - last, all));
+                [before, last, known] = [after, now, groups];
+            }
             await new Promise((resolve) => setTimeout(resolve, 1000).unref());
         }
     }
@@ -199,12 +233,15 @@ export class Watcher {
         return readConditions();
     }
 
-    /** What others use over some seconds, see `startProblemsOf`. `undefined` if nothing is known. */
+    /**
+     * What others use over some seconds, see `startProblemsOf`. `undefined` if nothing is known. We have no window yet, so
+     * the window server counts as well.
+     */
     async usual(seconds = 10) {
         if (this.#isOff) return undefined;
         const start = Date.now();
         await pause((seconds + 1) * 1000);
-        const of = (looks) => looks && usual(looks.filter(({ time }) => time > start));
+        const of = (looks) => looks && usual(looks.filter(({ time }) => time > start).map(({ others }) => ({ programs: others })));
         return { cpu: of(this.#looks.cpu), gpu: of(this.#looks.gpu) };
     }
 
@@ -227,25 +264,11 @@ export class Watcher {
         }
     }
 
-    /**
-     * What others used since then, as the mean and the most, in percent of one core and of the time of the GPU, and
-     * whether it was too much.
-     */
+    /** What others used since then, in percent of one core and of the time of the GPU, see `useSince`. */
     async since(start) {
         if (this.#isOff) return undefined;
         await pause(1100);
-        const use = (looks) => {
-            const seen = looks?.filter(({ time }) => time >= start) ?? [];
-            if (seen.length === 0) return undefined;
-            const totals = seen.map(({ total }) => total);
-            const round = (value) => Math.round(value * 10) / 10;
-            return {
-                mean: round(totals.reduce((sum, total) => sum + total, 0) / totals.length),
-                most: round(Math.max(...totals)),
-                isBusy: seen.some((look) => look.isBusy),
-            };
-        };
-        return { cpu: use(this.#looks.cpu), gpu: use(this.#looks.gpu) };
+        return { cpu: useSince(this.#looks.cpu, start), gpu: useSince(this.#looks.gpu, start) };
     }
 
     close() {

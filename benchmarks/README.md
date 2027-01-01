@@ -86,6 +86,9 @@ and take several times as long for the same work.
   what other programs used during the runs that count.
 - Once per second, the driver asks `top` for the processor, and the driver of the GPU for the time that each program has
   used it. Only GPUs of Apple tell this; with others, nothing is known about it and nothing is refused for it.
+- The window server of macOS puts the windows of all programs on the screen, also that of Chrome, and nobody tells for
+  whom. So what it uses of the GPU is noted apart and nothing is refused for it. R-N has no window. Before a formal run,
+  when there is no window of ours, it counts like any other program.
 - Nothing is concluded from less than all repetitions, and the report says what is missing.
 - Two results are only told apart if the ranges of their repetitions do not overlap and the medians differ by at least
   5 %. The clock of browsers has steps of 0.005 ms. So medians of the processor that differ by up to 0.02 ms are not
@@ -122,8 +125,9 @@ With `--headless`, the screen may be locked and the command only tells what is w
 things out.
 
 What is not known yet: a complete calibration of P-GPU and R-GPU in one go, and how much the window uses of the GPU
-through the window server of macOS, which counts as another program. Both limits for the GPU come from a machine with a
-locked screen, where other programs used 0 % most of the time and 1.3 % at most.
+through the window server of macOS. Both limits for the GPU come from a machine with a locked screen, where other
+programs used 0 % most of the time and 1.3 % at most. With an unlocked screen, the window server alone may use more than
+2 % before the run, and then something on the screen moves.
 
 ## The demos of the website
 

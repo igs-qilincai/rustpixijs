@@ -449,13 +449,15 @@ export function disturbedRuns({ runs, disturbed }) {
         const own = counted.filter((run) => run.group === group);
         const pauses = again.filter((run) => run.problem.includes('a frame took'));
         const use = ['cpu', 'gpu'].map((resource) => describeUse(own.flatMap(({ conditions }) => conditions?.others?.[resource] ?? [])));
-        return [group, own.length, again.length, pauses.length, own.filter((run) => run.pause).length, ...use];
+        const windows = describeUse(own.flatMap(({ conditions }) => conditions?.others?.gpu?.windows ?? []));
+        return [group, own.length, again.length, pauses.length, own.filter((run) => run.pause).length, ...use, windows];
     });
     const head = ['Group', 'Runs that count', 'Did not count', 'of these, for a long frame', 'Counted with a long frame'];
-    head.push('Others, % of a core', 'Others, % of the GPU');
+    head.push('Others, % of a core', 'Others, % of the GPU', 'Window server, % of the GPU');
     const rules =
         'The same rules hold for all groups. The data has the times of these runs as well. The last columns tell what other ' +
-        'programs used during the runs that count: the median, and the most at any time.';
+        'programs used during the runs that count: the median, and the most at any time. The window server of macOS is apart, ' +
+        'because it also puts our own window on the screen. Nothing is refused for it, and R-N has no window.';
     const parts = ['## Disturbed runs', '', rules, ''];
     parts.push(table(head, rows), '');
     const list = disturbed.filter(isTimed).map(({ id, group, metric, repetition, attempt, problem, result }) => {

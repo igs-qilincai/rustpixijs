@@ -5,11 +5,13 @@ import {
     gpuUseBetween,
     isBusy,
     isGpuBusy,
+    lookAt,
     parseGpuTimes,
     parseSize,
     parseTop,
     problemsOf,
     startProblemsOf,
+    useSince,
     usual,
 } from '../driver/conditions.mjs';
 
@@ -61,6 +63,21 @@ test('some use of the GPU is normal, and more disturbs', () => {
     const little = { use: 2, command: 'window server' };
     assert.equal(isGpuBusy([little, little]), false);
     assert.equal(isGpuBusy([little, little, little]), true);
+});
+
+test('the window server does not count while we have a window, and is noted', () => {
+    const others = (windows, film, cpu = 0) => [{ command: 'WindowServer', use: windows }, { command: 'film', use: film }, { command: 'editor', use: cpu }];
+    const looks = [lookAt('gpu', 1, others(90, 90)), lookAt('gpu', 2, others(20, 1)), lookAt('gpu', 3, others(40, 4))];
+    assert.deepEqual(looks.map(({ isBusy }) => isBusy), [true, false, false]);
+    assert.deepEqual(useSince(looks, 2), { mean: 2.5, most: 4, isBusy: false, windows: { mean: 30, most: 40 } });
+    assert.equal(useSince(looks, 1).isBusy, true);
+    // Waiting names what it waits for, and before we have a window, all of it counts.
+    assert.deepEqual(looks[0].programs.map(({ command }) => command), ['film', 'editor']);
+    assert.equal(looks[1].others.length, 3);
+    // What it uses of the processor is no different from that of others.
+    const cpu = lookAt('cpu', 1, others(200, 60));
+    assert.deepEqual(useSince([cpu], 1), { mean: 260, most: 260, isBusy: true, windows: undefined });
+    for (const nothing of [undefined, [], [cpu]]) assert.equal(useSince(nothing, 2), undefined);
 });
 
 test('a formal run only starts if little is used, and names the largest programs', () => {
