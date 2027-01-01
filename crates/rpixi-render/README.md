@@ -88,6 +88,32 @@ Of the time for sprites of fixed size, `Scene::update` takes 0.63 ms, and 0.33 m
 
 To repeat this, run `scripts/fetch-reference.sh` and `node examples/spike/harness/run.mjs compare`.
 
+### Finding the texture with WebGL2
+
+A shader for 16 textures has to find the one that a triangle uses. This is how long that takes in different ways, in
+milliseconds for 200 layers of 1260 × 700 pixels that all use the same slot, or all slots in turn. These are shaders
+written for this test in plain WebGL2, not frames of rpixi or PixiJS. Each number is the best of six rounds, on a
+computer that had other work to do, so a few percent mean nothing:
+
+| Shader | Slot 0 | 1 | 3 | 7 | 15 | In turn |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| one comparison after the other, like PixiJS | 2.69 | 3.11 | 3.81 | 5.31 | 8.15 | 5.46 |
+| `switch` | 3.88 | 4.03 | 4.01 | 4.00 | 4.35 | 4.20 |
+| halving the slots | 3.84 | 3.86 | 3.75 | 3.74 | 3.72 | 3.69 |
+| slot 0 first, then halving, like rpixi | 2.72 | 3.81 | 4.20 | 4.14 | 4.11 | 4.02 |
+
+- **Slot 0 comes first** because it belongs to what is drawn first, often a background that fills the screen.
+- **Slots 1 to 3 pay for it.** With 9 to 16 textures they take 10 to 25 % longer than the way of PixiJS. Slot 2, from
+  another run, takes 4.70 instead of 3.79 ms. With 5 to 8 textures it is 2 to 13 %. From about slot 5 on, rpixi is
+  faster.
+- **With 3 or 4 textures**, rpixi only halves, since a branch for slot 0 gains nothing there. That slot then takes 3.38
+  instead of 2.84 ms, and the others are about as fast as in PixiJS or faster.
+- **With a single texture** there is a pipeline without branches, which takes 2.43 ms.
+
+All of these use `texture`. With a single texture, `textureGrad` takes 1.5 to 2.8 times as long, depending on the size
+of the texture and its mipmaps. WebGPU and Metal still use `textureSampleGrad`, because WGSL leaves derivatives in
+branches undefined.
+
 ## Profile for the web
 
 Cargo only reads profiles from the workspace at the top, so an application has to add one itself. This one optimizes

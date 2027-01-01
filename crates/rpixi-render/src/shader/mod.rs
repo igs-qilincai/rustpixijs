@@ -137,7 +137,9 @@ fn sampleTextureImplicit(slot: u32, uv: vec2f) -> vec4f {{
 /// Finds one of the slots from `first` up to `end` by comparing, which takes less time than a `switch` on WebGL2.
 ///
 /// What fills the background is drawn first and has the first slot. With many textures, that one has a branch of its own,
-/// and is as fast as in PixiJS. Comparing in turn like there would take twice as long for the last slots.
+/// and is as fast as in PixiJS, which compares with one slot after the other. Slots 1 to 3 pay for it: they are 10 to
+/// 25 % slower than there. Comparing like PixiJS would make the last slots take twice as long. The README of this crate
+/// has the numbers.
 fn sampling_tree(first: usize, end: usize) -> String {
     if end - first <= 1 {
         return format!("return textureSample(textureSource{first}, textureSampler{first}, uv);");
