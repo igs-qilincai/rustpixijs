@@ -1,12 +1,15 @@
 //! Fonts, layout and glyph images, using the fonts in `tests/fonts`.
 
 use std::collections::HashSet;
+use std::rc::Rc;
 
 use rpixi_text::TextError;
 use rpixi_text::font::{FontDescriptor, FontLibrary};
 use rpixi_text::layout::{TextLayout, layout_text};
 use rpixi_text::raster::{GlyphContent, GlyphImage, MAX_GLYPH_SIZE, rasterize};
-use rpixi_text::style::{FontStyle, LineBreak, LineJoin, StrokeStyle, TextAlign, TextStyle};
+use rpixi_text::style::{
+    FontStyle, LineBreak, LineJoin, StrokeStyle, TagStyle, TextAlign, TextStyle,
+};
 
 fn font_file(name: &str) -> Vec<u8> {
     let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fonts");
@@ -433,6 +436,39 @@ fn artificial_bold_grows_evenly() {
         (thick.width - thin.width, thick.height - thin.height),
         (4, 4)
     );
+}
+
+/// As Chrome does it, instead of a stroke around the bold outline.
+#[test]
+fn artificial_bold_strokes_are_wider() {
+    let mut fonts = library(&["Sans"]);
+    let mut draw = |font_weight, width| {
+        let style = TextStyle {
+            font_size: 128.0,
+            font_weight,
+            stroke: Some(stroke(width, LineJoin::Round)),
+            ..style(&["Sans"])
+        };
+        images(&mut fonts, "A", &style).remove(0).unwrap()
+    };
+    assert_eq!(draw(700, 4.0), draw(400, 8.0));
+}
+
+#[test]
+fn the_last_of_several_tags_with_the_same_name_counts() {
+    let sized = |size| TagStyle {
+        font_size: Some(size),
+        ..TagStyle::default()
+    };
+    let style = TextStyle {
+        tag_styles: Some(Rc::new(
+            [10.0, 50.0].map(|size| ("a".to_owned(), sized(size))),
+        )),
+        ..style(&["Sans"])
+    };
+    let layout = layout_text(&mut library(&["Sans"]), "<a>x</a>", &style).unwrap();
+    assert_eq!(layout.style(&layout.spans[0]).unwrap().font_size, 50.0);
+    assert_eq!(style.tag_style("a").unwrap().font_size, Some(50.0));
 }
 
 #[test]

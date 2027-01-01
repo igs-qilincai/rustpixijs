@@ -356,3 +356,17 @@ fn empty_lines_of_bitmap_text_take_no_room() {
     assert_eq!(words(&split), [["a"], ["b"]]);
     assert_eq!(split.lines[1].y, 40.0);
 }
+
+#[test]
+fn justified_words_move_together() {
+    let style = TextStyle {
+        align: TextAlign::Justify,
+        word_wrap: true,
+        word_wrap_width: 200.0,
+        ..style()
+    };
+    let (layout, split) = split("one two six at on the AV. To we in", &style);
+    assert!(layout.lines.len() > 2);
+    assert!(words(&split).iter().any(|line| line.len() > 2));
+    assert_in_place(&layout, &split, 0.0);
+}

@@ -353,3 +353,23 @@ fn odd_numbers_are_harmless() {
         }
     }
 }
+
+#[test]
+fn lines_are_centered_in_their_height_but_not_above_the_base_line_offset() {
+    let metrics = BitmapMetrics {
+        base_line_offset: 3.0,
+        ..METRICS
+    };
+    let face = face_with(metrics, "A");
+    let tops = |line_height| {
+        let style = TextStyle {
+            line_height,
+            ..style()
+        };
+        let layout = layout(&face, "A\nA", &style);
+        layout.draws(&face).map(|draw| draw.y).collect::<Vec<_>>()
+    };
+    // Half of the 4 and of the 10 that are left.
+    assert_eq!(tops(36.0), [3.0, 39.0]);
+    assert_eq!(tops(42.0), [8.0, 50.0]);
+}

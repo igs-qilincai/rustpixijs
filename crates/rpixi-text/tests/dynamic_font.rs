@@ -590,3 +590,27 @@ fn odd_options_are_harmless() {
         }
     }
 }
+
+/// "\r\n" is measured as two lines.
+#[test]
+fn a_tall_character_only_makes_its_own_row_taller() {
+    let mut fonts = library();
+    let options = DynamicFontOptions::default();
+    let mut font = DynamicBitmapFont::for_all_sizes(&mut fonts, &style(), options).unwrap();
+    let cells = font
+        .ensure_characters(&mut fonts, "\r\nABCDEFGHIJKLMNOPQRSTUVWXYZ")
+        .unwrap();
+    let mut rows: Vec<u32> = cells
+        .iter()
+        .filter(|cell| cell.page == 0)
+        .map(|cell| cell.y)
+        .collect();
+    rows.dedup();
+    let [first, second, third, ..] = rows[..] else {
+        panic!("{rows:?}");
+    };
+    assert_eq!(first, 0);
+    assert_eq!(second, cells[0].height);
+    assert_eq!(third - second, cells[1].height);
+    assert!(cells[0].height > cells[1].height);
+}
