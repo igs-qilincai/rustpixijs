@@ -235,6 +235,194 @@ async fn invalid_palettes_streams_and_slice_checksums_do_not_survive_resealing()
     reject(&mut w, extra).await;
 }
 
+// KTX2 holds the same encoded palettes and slices as the Basis file above.
+// Its level directory starts at offset 80 and each level is stored in
+// reverse order. Global data records use logical mip order.
+fn ktx(alpha: bool) -> Vec<u8> {
+    let planes = 1 + usize::from(alpha);
+    let dfd = 80 + 24 * 3;
+    let size = 28 + 16 * planes;
+    let global = (dfd + size).next_multiple_of(8);
+    let mut file = vec![0; global + 20 + 3 * 20];
+    file[..12].copy_from_slice(b"\xabKTX 20\xbb\r\n\x1a\n");
+    for (offset, n) in [
+        (16, 1),
+        (20, 8),
+        (24, 4),
+        (36, 1),
+        (40, 3),
+        (44, 1),
+        (48, dfd),
+        (52, size),
+        (64, global),
+        (dfd, size),
+    ] {
+        put(&mut file, offset, n);
+    }
+    word(&mut file, dfd + 8, 2);
+    word(&mut file, dfd + 10, (size - 4) as u16);
+    file[dfd + 12..dfd + 18].copy_from_slice(&[163, 1, 2, 0, 3, 3]);
+    for plane in 0..planes {
+        file[dfd + 20 + plane] = 8;
+        let sample = dfd + 28 + 16 * plane;
+        file[sample..sample + 4].copy_from_slice(if plane == 0 {
+            &[0, 0, 63, 0]
+        } else {
+            &[64, 0, 63, 15]
+        });
+        file[sample + 12..sample + 16].fill(255);
+    }
+    word(&mut file, global, 2);
+    word(&mut file, global + 2, 1);
+    for (i, section) in palettes(false).into_iter().enumerate() {
+        put(&mut file, global + 4 + i * 4, section.len());
+        file.extend(section);
+    }
+    let length = file.len() - global;
+    put(&mut file, 72, length);
+    for level in (0..3).rev() {
+        let pos = file.len();
+        let record = global + 20 + level * 20;
+        put(&mut file, record + 8, 1);
+        if alpha {
+            put(&mut file, record + 12, 1);
+            put(&mut file, record + 16, 1);
+        }
+        put(&mut file, 80 + 24 * level, pos);
+        put(&mut file, 88 + 24 * level, planes);
+        file.extend(stream(false, false));
+        if alpha {
+            file.extend(stream(true, false));
+        }
+    }
+    file
+}
+
+#[async_test]
+async fn ktx2_basislz_accepts_color_gray_and_older_zero_plane_sizes() {
+    for alpha in [false, true] {
+        let mut data = ktx(alpha);
+        let dfd = at(&data, 48);
+        check("color.ktx2", &data, alpha).await;
+        data[dfd + 20..dfd + 28].fill(0);
+        check("old.ktx2", &data, alpha).await;
+        // In a two-component file, RRR and GGG occupy RGB and alpha.
+        data[dfd + 31] = 3;
+        if alpha {
+            data[dfd + 47] = 4;
+        }
+        check("gray.ktx2", &data, alpha).await;
+
+        // One key/value pair followed by the four bytes of alignment
+        // already present in this file. Move the palettes and levels.
+        let kvd = dfd + at(&data, 52);
+        data.splice(kvd..kvd, [4, 0, 0, 0, b'a', 0, b'b', 0]);
+        put(&mut data, 56, kvd);
+        put(&mut data, 60, 8);
+        for field in [64, 80, 104, 128] {
+            let shifted = at(&data, field) + 8;
+            put(&mut data, field, shifted);
+        }
+        check("metadata.ktx2", &data, alpha).await;
+    }
+}
+
+#[async_test]
+async fn ktx2_basislz_rejects_bad_tables_and_overlapping_or_missing_planes() {
+    let good = ktx(true);
+    let dfd = at(&good, 48);
+    let global = at(&good, 64);
+    let rgb = at(&good, 80);
+    let s = global + 20;
+    let mut cases = Vec::new();
+    for i in 0..good.len() {
+        cases.push(good[..i].to_vec());
+    }
+    let max = u32::MAX as usize;
+    for (index, n) in [
+        (16, 0),
+        (28, 1),
+        (32, 1),
+        (44, 0),
+        (44, 2),
+        (48, 80),
+        (52, 44),
+        (52, 59),
+        (64, global - 1),
+        (64, dfd),
+        (68, 1),
+        (72, 79),
+        (72, at(&good, 72) + 1),
+        (76, 1),
+        (80, global),
+        (80, at(&good, 104)),
+        (88, 1),
+        (92, 1),
+        (96, 2),
+        (104, rgb),
+        (112, max),
+        (128, 0),
+        (dfd, 44),
+        (dfd + 4, 1),
+        (dfd + 8, 2),
+        (dfd + 12, 166),
+        (dfd + 16, 0),
+        (dfd + 20, 8),
+        (dfd + 24, 1),
+        (dfd + 28, 0x033f0000),
+        (dfd + 44, 0x0f3f0000),
+        (dfd + 48, 1),
+        (dfd + 56, 0),
+        (global, 0),
+        (global + 4, max),
+        (global + 8, 0),
+        (global + 12, 0),
+        (global + 16, 1),
+        (s, 2),
+        (s + 4, 1),
+        (s + 8, 0),
+        (s + 8, max),
+        (s + 12, 0),
+        (s + 12, max),
+        (s + 16, 0),
+        (s + 16, max),
+        (s + 36, 2),
+        (s + 56, 0),
+        (global + 80, max),
+    ] {
+        let mut bad = good.clone();
+        assert_ne!(at(&good, index), n);
+        put(&mut bad, index, n);
+        cases.push(bad);
+    }
+    let mut extra = good.clone();
+    extra.push(0);
+    cases.push(extra);
+    let mut misplaced = good.clone();
+    misplaced.insert(global + at(&good, 72), 0);
+    for field in [80, 104, 128] {
+        put(&mut misplaced, field, at(&good, field) + 1);
+    }
+    cases.push(misplaced);
+    let mut plain = ktx(false);
+    let record = at(&plain, 64) + 20;
+    put(&mut plain, record + 12, 1);
+    cases.push(plain);
+    let name = "image.ktx2";
+    let mut w = ready(&[]).await;
+    for bad in cases {
+        w.site.add(name, bad);
+        w.try_load::<Texture>(name).await.unwrap_err();
+        assert!(!w.assets.has(name));
+        assert!(w.textures.is_empty());
+    }
+    let mut retry = good;
+    retry[dfd + 15] = 1;
+    w.site.add(name, retry);
+    let texture: Texture = w.load(name).await;
+    assert_eq!(w.describe(&texture).alpha_mode, AlphaMode::Premultiplied);
+}
+
 #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
 async fn draw(backends: rpixi_render::wgpu::Backends) {
     use rpixi_core::interface::{CaptureOptions, FrameInput, Renderer};
@@ -253,44 +441,48 @@ async fn draw(backends: rpixi_render::wgpu::Backends) {
     // with the uncompressed fallback even on a fully capable device.
     let supported = renderer.info().texture_compressions.clone();
     for family in supported.into_iter().map(Some).chain([None]) {
-        let mut w = ready(family.as_slice()).await;
-        let name = "tile.basis";
-        w.site.add(name, image(true, 3, false));
-        let texture: Texture = w.load(name).await;
-        assert_eq!(w.describe(&texture).format.compression(), family);
-        let mut scene = Scene::new();
-        std::mem::swap(&mut w.textures, &mut scene.textures);
-        let root = scene.create(Sprite::new(texture));
-        let update = scene.update(&FrameInput {
-            root,
-            resolution: 1.,
-            delta_ms: 0.,
-        });
-        assert!(update.errors.is_empty(), "{:?}", update.errors);
-        let options = CaptureOptions {
-            width: 8,
-            height: 4,
-            clear: [0.; 4],
-            transform: None,
-            antialias: false,
-            timeout: std::time::Duration::from_secs(20),
-        };
-        let result = renderer
-            .capture(&mut scene.render_frame().unwrap(), &options)
-            .await
-            .unwrap();
-        assert_eq!(result.pixels.len(), 128);
-        for pixel in result.pixels.as_chunks::<4>().0 {
-            // The render target stores premultiplied colors. Conversion
-            // back to straight alpha rounds a second time.
-            for (&value, expected) in pixel.iter().zip([124, 124, 124, 157]) {
-                assert!(value.abs_diff(expected) <= 2, "{family:?}: {pixel:?}");
+        for (name, bytes) in [
+            ("tile.basis", image(true, 3, false)),
+            ("tile.ktx2", ktx(true)),
+        ] {
+            let mut w = ready(family.as_slice()).await;
+            w.site.add(name, bytes);
+            let texture: Texture = w.load(name).await;
+            assert_eq!(w.describe(&texture).format.compression(), family);
+            let mut scene = Scene::new();
+            std::mem::swap(&mut w.textures, &mut scene.textures);
+            let root = scene.create(Sprite::new(texture));
+            let update = scene.update(&FrameInput {
+                root,
+                resolution: 1.,
+                delta_ms: 0.,
+            });
+            assert!(update.errors.is_empty(), "{:?}", update.errors);
+            let options = CaptureOptions {
+                width: 8,
+                height: 4,
+                clear: [0.; 4],
+                transform: None,
+                antialias: false,
+                timeout: std::time::Duration::from_secs(20),
+            };
+            let result = renderer
+                .capture(&mut scene.render_frame().unwrap(), &options)
+                .await
+                .unwrap();
+            assert_eq!(result.pixels.len(), 128);
+            for pixel in result.pixels.as_chunks::<4>().0 {
+                // The render target stores premultiplied colors. Conversion
+                // back to straight alpha rounds a second time.
+                for (&value, expected) in pixel.iter().zip([124, 124, 124, 157]) {
+                    assert!(value.abs_diff(expected) <= 2, "{family:?}: {pixel:?}");
+                }
             }
+            assert!(renderer.gpu().take_errors().is_empty());
+            std::mem::swap(&mut w.textures, &mut scene.textures);
+            w.unload(name).await;
+            assert!(w.textures.is_empty());
         }
-        assert!(renderer.gpu().take_errors().is_empty());
-        std::mem::swap(&mut w.textures, &mut scene.textures);
-        w.unload(name).await;
-        assert!(w.textures.is_empty());
     }
 }
 

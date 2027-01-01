@@ -9,7 +9,7 @@ use rpixi_core::interface::{AstcBlock, TextureFormat};
 use super::{Container, Header, blocks, extend_blocks, level_length};
 use crate::assets::{AssetError, LoadContext};
 
-mod etc1s;
+pub(super) mod etc1s;
 mod file;
 mod uastc;
 mod zstd;
@@ -36,7 +36,7 @@ pub(super) fn target(ctx: &LoadContext) -> TextureFormat {
     .unwrap_or(TextureFormat::Rgba8Unorm)
 }
 
-enum Source<'a> {
+pub(super) enum Source<'a> {
     Uastc { zstd: bool },
     Etc1s(etc1s::Source<'a>),
 }
@@ -53,19 +53,13 @@ pub(super) async fn read(
 }
 
 pub(super) async fn read_ktx2(
-    bytes: &[u8],
+    header: Header<'_>,
     image: Container,
-    zstd: bool,
+    source: Source<'_>,
     ctx: &LoadContext,
 ) -> Result<(Container, Vec<Vec<u8>>), AssetError> {
     check_budget(&image, ctx)?;
-    transcode(
-        Header::new("KTX2 file", bytes),
-        image,
-        Source::Uastc { zstd },
-        ctx,
-    )
-    .await
+    transcode(header, image, source, ctx).await
 }
 
 fn dimensions(width: u32, height: u32, level: u32) -> (u32, u32) {

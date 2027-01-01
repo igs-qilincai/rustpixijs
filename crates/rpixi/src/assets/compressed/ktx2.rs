@@ -8,6 +8,9 @@ use rpixi_core::interface::{AlphaMode, AstcBlock, TextureFormat};
 use super::{Container, Header, level_length, unsupported};
 use crate::assets::{AssetError, LoadContext};
 
+#[cfg(feature = "basis")]
+mod basislz;
+
 const KIND: &str = "KTX2 file";
 const IDENTIFIER: [u8; 12] = *b"\xabKTX 20\xbb\r\n\x1a\n";
 const LEVEL_INDEX: usize = 80;
@@ -16,13 +19,10 @@ const LEVEL_ENTRY_SIZE: usize = 24;
 pub(super) enum Image {
     Native(Container),
     #[cfg(feature = "basis")]
-    Uastc {
-        image: Container,
-        zstd: bool,
-    },
+    Basis((Container, Vec<Vec<u8>>)),
 }
 
-pub(super) fn read(bytes: &[u8], _ctx: &LoadContext) -> Result<Image, AssetError> {
+pub(super) async fn read(bytes: &[u8], _ctx: &LoadContext) -> Result<Image, AssetError> {
     let header = Header::new(KIND, bytes);
     if header.array(0)? != IDENTIFIER {
         return Err(header.invalid("it does not begin like one"));
@@ -43,8 +43,23 @@ pub(super) fn read(bytes: &[u8], _ctx: &LoadContext) -> Result<Image, AssetError
     header.check_size(width, height, level_count)?;
     let scheme = header.u32(44)?;
     #[cfg(feature = "basis")]
-    if vk_format == 0 && matches!(scheme, 0 | 2) {
-        return uastc(header, width, height, level_count, scheme == 2, _ctx);
+    if vk_format == 0 && matches!(scheme, 0..=2) {
+        let (image, source) = if scheme == 1 {
+            basislz::parse(header, width, height, level_count, _ctx)?
+        } else {
+            uastc(header, width, height, level_count, scheme == 2, _ctx)?
+        };
+        if header.u32(16)? != 1
+            || header.u32(24)? == 0
+            || header.u32(28)? != 0
+            || header.u32(32)? != 0
+            || header.u32(40)? == 0
+        {
+            return Err(header.invalid("expected a single 2D Basis texture with explicit levels"));
+        }
+        return super::basis::read_ktx2(header, image, source, _ctx)
+            .await
+            .map(Image::Basis);
     }
     if vk_format == 0 || scheme == 1 {
         return Err(unsupported(KIND, "Basis Universal"));
@@ -80,14 +95,14 @@ pub(super) fn read(bytes: &[u8], _ctx: &LoadContext) -> Result<Image, AssetError
 // Target choice from PixiJS v8.24.0 src/compressed-textures/ktx2/worker/ktx.worker.ts
 // (MIT, see THIRD_PARTY_NOTICES.md).
 #[cfg(feature = "basis")]
-fn uastc(
-    header: Header<'_>,
+fn uastc<'a>(
+    header: Header<'a>,
     width: u32,
     height: u32,
     count: u32,
     zstd: bool,
     ctx: &LoadContext,
-) -> Result<Image, AssetError> {
+) -> Result<(Container, super::basis::Source<'a>), AssetError> {
     let index_end = LEVEL_INDEX + count as usize * LEVEL_ENTRY_SIZE;
     let (alpha_mode, data_start) = metadata(&header, index_end)?;
     if header.u32(52)? != 44 || header.bytes[index_end + 12] != 166 {
@@ -95,14 +110,6 @@ fn uastc(
             KIND,
             "a Basis Universal format other than UASTC LDR",
         ));
-    }
-    if header.u32(16)? != 1
-        || header.u32(24)? == 0
-        || header.u32(28)? != 0
-        || header.u32(32)? != 0
-        || header.u32(40)? == 0
-    {
-        return Err(header.invalid("expected a single 2D UASTC texture with explicit levels"));
     }
     // One basic descriptor of 40 bytes, one 128-bit color sample per 4 x 4 block.
     // Channels RGB, RGBA, RRR, RRRG and RG retain their encoded component layout.
@@ -131,9 +138,8 @@ fn uastc(
     if !zstd && levels.iter().any(|range| range.start % 16 != 0) {
         return Err(header.invalid("misaligned UASTC blocks"));
     }
-    Ok(Image::Uastc {
-        zstd,
-        image: Container {
+    Ok((
+        Container {
             format: super::basis::target(ctx),
             alpha_mode,
             width,
@@ -141,7 +147,8 @@ fn uastc(
             levels,
             lacks_alpha: false,
         },
-    })
+        super::basis::Source::Uastc { zstd },
+    ))
 }
 
 fn levels(
@@ -193,7 +200,7 @@ fn metadata(header: &Header<'_>, index_end: usize) -> Result<(AlphaMode, usize),
         }
         end = entries.end;
     }
-    if header.u64(64)? != 0 || header.u64(72)? != 0 {
+    if header.u32(44)? != 1 && (header.u64(64)? != 0 || header.u64(72)? != 0) {
         return Err(header.invalid("unexpected supercompression global data"));
     }
     let model = header.u32(descriptor.start + 12)?;

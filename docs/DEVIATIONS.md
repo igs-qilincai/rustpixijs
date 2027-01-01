@@ -1064,8 +1064,15 @@ The tests are in `crates/rpixi/tests/assets/compressed.rs` and `crates/rpixi/tes
   formats and `COMPRESSED_RG11_EAC`, which PixiJS takes for the signed format and refuses.
 - **KTX2** is read without a worker and without `libktx`. PixiJS supports three formats besides Basis Universal, rpixi all
   those of BC, ETC2 and ASTC and the common ones without compression. With the `basis` feature, rpixi also accepts
-  2D UASTC LDR with a basic data format descriptor and explicit levels, with or without Zstandard supercompression.
-  As with standalone Basis files, encoded channels retain their layout and the block and output limits below apply.
+  single 2D textures with one basic data format descriptor and explicit mip levels. These can use UASTC LDR
+  with or without Zstandard supercompression, or ETC1S with BasisLZ. As with standalone Basis files, encoded channels
+  retain their layout and the block and output limits below apply.
+- **BasisLZ** uses the [KTX 2.0 global data layout](https://registry.khronos.org/KTX/specs/2.0/ktxspec.v2.html).
+  The loader accepts RGB or replicated red (RRR), optionally paired with AAA or GGG respectively. The second slice
+  goes into the alpha channel in either case. Zero `bytesPlane` fields from older encoders are accepted. Levels must
+  be contiguous after the global data, with each color slice immediately followed by its optional second slice.
+  Extended data, video frames and other supercompression schemes such as Zlib are unsupported. KTX2 with BasisLZ
+  has no per-slice checksum, so damage that leaves a valid stream may change the image without an error.
 - **Zstandard** in KTX2 is supported for UASTC only. Each level must have one complete frame without a dictionary,
   with a window up to 8 MiB. The decoder checks the content checksum when present. The frame must expand to the
   exact UASTC size. For a level of N uncompressed bytes, the loader accepts up to N + floor(N / 8) + 256 bytes
@@ -1082,7 +1089,12 @@ The tests are in `crates/rpixi/tests/assets/compressed.rs` and `crates/rpixi/tes
 - **ETC1S to ASTC** can encode colors differently from the PixiJS 8.24.0 transcoder. In a comparison on 30 synthetic
   images (10 with alpha, 124 mip levels), the encoded blocks differed in 74 levels. Across the 264,098 pixels
   inside the logical bounds, the largest absolute channel difference was 4 out of 255 and the mean was 0.518
-  across RGBA. Differences may be larger for other images. BC7, ETC2 and RGBA8 matched byte for byte.
+  across RGBA. The mean over alpha alone was 0.008. These differences were measured by decoding the ASTC blocks
+  on the CPU for both `.basis` and `.ktx2`. Differences may be larger for other images. BC7, ETC2 and RGBA8
+  matched byte for byte.
+- **Device checks** in `crates/rpixi/tests/assets/basis/etc1s.rs` draw a gray ETC1S image with alpha 157 on
+  Metal, WebGPU and WebGL2. They exercise each supported compression family and the uncompressed fallback.
+  The checks allow two channel values out of 255 for the conversion to premultiplied alpha and back.
 - **DDS:** mipmaps of textures with other sizes than 4 bytes per pixel have the right length. Both the original and DX10
   headers are checked for cube maps and 3D textures (dimension 4). Arrays and integer formats are also errors.
 - **Premultiplied alpha:** DXT2, DXT4, the alpha mode of the DX10 header and the flag of KTX2 count. PixiJS takes every file

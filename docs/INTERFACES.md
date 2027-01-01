@@ -506,7 +506,7 @@ present             once, if anything was drawn into the screen
 | `.astc` | | | all 14 sizes of blocks, sRGB with `data.srgb` | | |
 | `.dds` | all | | | 8 and 10 bits, floats | |
 | `.ktx` | all | all | all | RGBA with 8 bits | |
-| `.ktx2` | all | all | all | 8 and 10 bits, floats | UASTC LDR with `basis`, also with Zstd |
+| `.ktx2` | all | all | all | 8 and 10 bits, floats | UASTC LDR (raw or Zstd) and ETC1S (BasisLZ) with `basis` |
 | `.basis` | BC7 | ETC2 RGBA8 | 4 x 4 | RGBA8 | UASTC LDR and ETC1S with `basis` |
 | Metal | on Macs | with GPUs of Apple | with GPUs of Apple | yes | |
 | WebGPU | `texture-compression-bc` | `texture-compression-etc2` | `texture-compression-astc` | yes | |
@@ -515,11 +515,15 @@ present             once, if anything was drawn into the screen
 On an Apple M4 Pro, Metal and Chrome 159 with WebGPU and WebGL2 support all of them. Most GPUs of PCs only have BC, and
 most phones only ETC2 and ASTC.
 
-- **Basis Universal** needs the optional feature `basis` of `rpixi`, off by default on desktop and Web. Use
+- **Basis Universal** needs the optional feature `basis` of `rpixi`, off by default on desktop and Web. For example,
+  add `features = ["basis"]` to the `rpixi` dependency in `Cargo.toml`. For a workspace build use
+  `cargo build -p rpixi --features basis` and add `--target wasm32-unknown-unknown` for the browser.
+  Both platforms use the same Rust codecs. Load a single 2D texture with
   `assets.load::<Texture>("image.basis")` or `assets.load::<Texture>("image.ktx2")`. The parsers are `loadBasis` and
   `loadKTX2`. The loader converts all Basis mipmap levels to
   BC7, ASTC 4 x 4, ETC2 RGBA8 or uncompressed RGBA8, in that order of preference. Set the device capabilities as above
-  when using the loader outside an application. See [limits and file types](DEVIATIONS.md#files-with-compressed-textures).
+  when using the loader outside an application. Pass `&[]` to `Assets::set_texture_compressions` to request the RGBA8
+  fallback. Arrays, cube maps, video, HDR and external palettes are unsupported. See [limits and file types](DEVIATIONS.md#files-with-compressed-textures).
 - **Tests and tools** that drive an application step by step can use `App::context` instead of `App::with`.
 - **Without a GPU:** `App::with_renderer` takes `testing::TestRenderer`, which records what is drawn.
 
