@@ -143,6 +143,12 @@ Renderer::render    reads InstructionSet::pending, uploads what is new, divides 
 - **Parts of a target:** `RenderTarget::Texture` can have a frame, in logical units of the first mipmap level like
   `TextureFrame::frame`. `RenderTarget::from(&texture)` takes that of a `Texture`, as PixiJS does. The scene begins in
   the corner of the frame and is cut off at its edges, but clearing concerns the whole texture.
+- **Texture coordinates** for meshes and tiled sprites come from `TextureMatrix::new(&texture, &textures)`.
+  Its `map_coord` takes normalized coordinates of the original, untrimmed image into the source, including rotation.
+  `multiply_uvs` applies it in place. The default margin is half a source pixel, or zero for original widths below
+  ten logical units. `TextureMatrix::with_clamp` takes a margin and an offset in source pixels. Shaders use the
+  normalized `u_clamp_frame` and `u_clamp_offset`. Obtain a new snapshot after frame, size, resolution or clamp changes.
+  To retain an earlier margin across a resize, pass it explicitly. A missing source or empty trim gives `None`.
 - **Destroyed textures** have no layout, but `TextureLibrary::last_size` still knows how large they were, so that what
   shows them can keep its size as in PixiJS. It remembers the last 4,096.
 - **[Lost devices](#lost-devices):** the texture library keeps the pixels of all textures except those that only exist on

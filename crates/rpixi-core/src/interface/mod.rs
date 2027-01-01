@@ -60,6 +60,7 @@ pub use style::{
     ColorStop, FillStyle, Gradient, GradientKind, GradientOptions, LineCap, LineJoin, Paint,
     Pattern, Repetition, StrokeStyle, TextureSpace,
 };
+pub use texture::TextureMatrix;
 pub use texture::{
     AlphaMode, AstcBlock, BlockSize, CompareFunction, SamplerStyle, ScaleMode, Texture,
     TextureBorders, TextureCompression, TextureContent, TextureDescriptor, TextureError,

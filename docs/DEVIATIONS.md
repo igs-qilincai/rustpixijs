@@ -97,6 +97,12 @@ Every deviation is listed here and confirmed in review.
 - **Ported test:** none covers this. `depth_and_culling_follow_the_state` in `crates/rpixi-render/tests/gpu/shaders.rs`
   does.
 
+## Empty texture trim
+
+PixiJS `TextureMatrix.update` in `src/rendering/renderers/shared/texture/TextureMatrix.ts` divides by the trim
+width and height even if either is zero. That can send non-finite UV coordinates to the shader. In rpixi,
+`TextureMatrix` returns `None` for an empty trim. The test `empty_trim_has_no_uv_mapping` covers both axes.
+
 ## BGRA textures with WebGL2
 
 - **Upstream:** `mapFormatToGlFormat.ts` uploads `bgra8unorm` as RGBA, so red and blue are swapped on WebGL only.
