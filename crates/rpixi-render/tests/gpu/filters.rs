@@ -5,9 +5,9 @@ use std::rc::Rc;
 
 use rpixi_core::graphics::Graphics;
 use rpixi_core::interface::{
-    BlendMode, CaptureOptions, Effects, Filter, FilterProgram, FilterResolution, FrameInput,
-    NodeId, Payload, PipeId, RenderError, Shader, ShaderResource, ShaderSource, Texture,
-    TextureDescriptor, TextureFrame, TextureId, UniformGroup, UniformValue,
+    BlendMode, CaptureOptions, Effects, Filter, FilterAntialias, FilterProgram, FilterResolution,
+    FrameInput, NodeId, Payload, PipeId, RenderError, Shader, ShaderResource, ShaderSource,
+    Texture, TextureDescriptor, TextureFrame, TextureId, UniformGroup, UniformValue,
 };
 use rpixi_core::math::Point;
 use rpixi_core::scene::{RenderLayer, Sprite};
@@ -444,6 +444,34 @@ async fn blurs_do_not_read_what_others_left(backend: Backends) {
         }
         assert!(max_alpha > 0);
     }
+}
+
+/// An antialiased edge between two pixels of a coarse target reads a little more of the backdrop.
+async fn backdrops_do_not_read_what_others_left(backend: Backends) {
+    let draw = |world: &mut World, area, color| {
+        let coarse = world.container(world.root, 0.0, 0.0);
+        world.rect(coarse, [0.0, 0.0, 32.0, 32.0], color);
+        let node = world.rect(coarse, area, 0x000000);
+        world.scene.set_blend(node, BlendMode::Difference).unwrap();
+        let keep = Filter {
+            resolution: FilterResolution::Fixed(0.5),
+            antialias: FilterAntialias::On,
+            ..AlphaFilter::new(1.0).filter()
+        };
+        world.filter(coarse, [keep]);
+        coarse
+    };
+    let small = [5.0, 5.0, 10.0, 10.0];
+    let mut world = World::new(backend).await;
+    // Needs textures of the same size, and more of them.
+    let old = draw(&mut world, [4.0, 4.0, 16.0, 16.0], 0xff0000);
+    world.capture(32, 32).await;
+    world.scene.destroy(old).unwrap();
+    draw(&mut world, small, 0x0000ff);
+    let used = world.capture(32, 32).await;
+
+    // The difference to black is what was there.
+    assert_eq!(rows(&used), [&*"B".repeat(32); 32]);
 }
 
 async fn blurs_can_repeat_the_edge(backend: Backends) {
@@ -977,6 +1005,7 @@ on_all_backends!(
     filters_cover_what_layers_draw,
     empty_areas_leave_the_content_alone,
     blurs_do_not_read_what_others_left,
+    backdrops_do_not_read_what_others_left,
     blurs_can_repeat_the_edge,
     blurs_add_up_the_kernel,
     colors_go_through_the_matrix,

@@ -219,15 +219,19 @@ fn pixels(area: &Rectangle, target: &TargetInfo) -> [u32; 4] {
     [x + left, y + top, width, height]
 }
 
-/// Which pixels to copy in one direction: where they begin in the target and in the copy, and how many there are.
-fn overlap(start: f32, length: f32, resolution: f32, available: u32, max: u32) -> [u32; 3] {
+/// Which pixels to copy in one direction: where they begin in the target and in the copy, how many there are, and how
+/// many there should be. These are all that the area touches, even if it starts and ends between two of them: with
+/// antialiasing, the shader also runs for the last one.
+fn overlap(start: f32, length: f32, resolution: f32, available: u32, max: u32) -> [u32; 4] {
     // What is snapped to the pixels of a fractional resolution can end a little before or after a whole one.
-    let start = (start * resolution + 1e-3).floor() as i64;
-    let wanted = i64::from(((length * resolution - 1e-3).ceil() as u32).min(max));
+    // Casting to 32 bits first leaves room for what comes after it.
+    let end = i64::from(((start + length) * resolution - 1e-3).ceil() as i32);
+    let start = i64::from((start * resolution + 1e-3).floor() as i32);
+    let wanted = (end - start).clamp(0, i64::from(max));
     let skipped = (-start).clamp(0, wanted);
     let end = (start + wanted).min(i64::from(available));
     let count = (end - start - skipped).max(0);
-    [start.max(0) as u32, skipped as u32, count as u32]
+    [start.max(0), skipped, count, wanted].map(|pixels| pixels as u32)
 }
 
 /// Copies what is behind the section, so that the texture coordinates of the input lead to the same place in the copy.
@@ -258,25 +262,21 @@ fn backdrop(
 
     let Rectangle { x, y, .. } = area.rect;
     let resolution = target.resolution;
-    let [left, to_x, columns] = overlap(
+    let [left, to_x, columns, all_columns] = overlap(
         x - job.origin.x,
         area.rect.width,
         resolution,
         target.width,
         width,
     );
-    let [top, to_y, rows] = overlap(
+    let [top, to_y, rows, all_rows] = overlap(
         y - job.origin.y,
         area.rect.height,
         resolution,
         target.height,
         height,
     );
-    let covers = |skipped: u32, count: u32, length: f32| {
-        skipped == 0 && count as f32 >= length * resolution - 1e-3
-    };
-    let is_complete =
-        covers(to_x, columns, area.rect.width) && covers(to_y, rows, area.rect.height);
+    let is_complete = columns == all_columns && rows == all_rows;
     let has_content = output.has_content() && columns > 0 && rows > 0;
     if !is_complete || !has_content {
         // Otherwise something else would be left in the rest.
@@ -333,15 +333,22 @@ mod tests {
 
     #[test]
     fn backdrops_start_and_end_at_whole_pixels() {
-        assert_eq!(overlap(10.0, 20.0, 2.0, 100, 64), [20, 0, 40]);
+        assert_eq!(overlap(10.0, 20.0, 2.0, 100, 64), [20, 0, 40, 40]);
         // A hair under and over a whole pixel.
         assert_eq!(overlap(5.714_285_4, 100.0, 2.625, 999, 512)[0], 15);
-        assert_eq!(overlap(28.8, 102.4, 1.25, 999, 128), [36, 0, 128]);
+        assert_eq!(overlap(28.8, 102.4, 1.25, 999, 128), [36, 0, 128, 128]);
+        assert_eq!(overlap(28.8, 51.2, 1.25, 999, 128), [36, 0, 64, 64]);
+        // All that are touched.
+        assert_eq!(overlap(5.0, 10.0, 0.5, 99, 16), [2, 0, 6, 6]);
+        assert_eq!(overlap(5.0, 9.0, 0.5, 99, 16), [2, 0, 5, 5]);
+        assert_eq!(overlap(5.0, 10.0, 0.5, 99, 4), [2, 0, 4, 4]);
         // Parts outside of the target are left out.
-        assert_eq!(overlap(-3.0, 10.0, 1.0, 5, 16), [0, 3, 5]);
-        assert_eq!(overlap(2.0, 10.0, 1.0, 5, 16), [2, 0, 3]);
+        assert_eq!(overlap(-3.0, 10.0, 1.0, 5, 16), [0, 3, 5, 10]);
+        assert_eq!(overlap(2.0, 10.0, 1.0, 5, 16), [2, 0, 3, 10]);
         assert_eq!(overlap(-30.0, 10.0, 1.0, 5, 16)[2], 0);
         assert_eq!(overlap(30.0, 10.0, 1.0, 5, 16)[2], 0);
+        assert_eq!(overlap(-1e30, 10.0, 1.0, 5, 16)[2], 0);
+        assert_eq!(overlap(1e30, 10.0, 1.0, 5, 16)[2], 0);
     }
 
     #[test]
