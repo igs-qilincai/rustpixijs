@@ -184,14 +184,39 @@ impl Resources {
 /// one of them changes.
 pub struct TrackedResources<'a> {
     table: &'a Resources,
-    used: RefCell<Vec<ResourceKey>>,
+    used: RefCell<UsedKeys>,
+}
+
+/// Every changed view gets a list of its own, which allocates only for an unusual number of resources.
+#[derive(Default)]
+struct UsedKeys {
+    first: [Option<ResourceKey>; 4],
+    others: Vec<ResourceKey>,
+}
+
+impl UsedKeys {
+    fn add(&mut self, key: ResourceKey) {
+        for slot in &mut self.first {
+            match slot {
+                Some(used) if *used == key => return,
+                Some(_) => {}
+                None => {
+                    *slot = Some(key);
+                    return;
+                }
+            }
+        }
+        if !self.others.contains(&key) {
+            self.others.push(key);
+        }
+    }
 }
 
 impl<'a> TrackedResources<'a> {
-    pub(super) const fn new(table: &'a Resources) -> Self {
+    pub(super) fn new(table: &'a Resources) -> Self {
         Self {
             table,
-            used: RefCell::new(Vec::new()),
+            used: RefCell::default(),
         }
     }
 
@@ -211,15 +236,14 @@ impl<'a> TrackedResources<'a> {
         self.table.version(ResourceKey::of::<T>())
     }
 
-    pub(super) fn into_used(self) -> Vec<ResourceKey> {
-        self.used.into_inner()
+    /// In the order of the first use.
+    pub(super) fn into_used(self) -> impl Iterator<Item = ResourceKey> {
+        let UsedKeys { first, others } = self.used.into_inner();
+        first.into_iter().flatten().chain(others)
     }
 
     fn track(&self, key: ResourceKey) {
-        let mut used = self.used.borrow_mut();
-        if !used.contains(&key) {
-            used.push(key);
-        }
+        self.used.borrow_mut().add(key);
     }
 }
 
@@ -311,6 +335,24 @@ mod tests {
         let tracked = TrackedResources::new(&table);
         assert!(tracked.get::<Fonts>().is_err());
         assert!(tracked.get_mut::<Fonts>().is_err());
-        assert_eq!(tracked.into_used(), [ResourceKey::of::<Fonts>()]);
+        assert!(tracked.into_used().eq([ResourceKey::of::<Fonts>()]));
+    }
+
+    #[test]
+    fn any_number_of_resources_is_remembered_once_each() {
+        struct Numbered<const N: usize>;
+        impl<const N: usize> SharedResource for Numbered<N> {}
+
+        let table = Resources::default();
+        let tracked = TrackedResources::new(&table);
+        macro_rules! use_all {
+            ($($number:literal)*) => {{
+                $(assert!(tracked.get::<Numbered<$number>>().is_err());)*
+                $(assert_eq!(tracked.version::<Numbered<$number>>(), None);)*
+                [$(ResourceKey::of::<Numbered<$number>>()),*]
+            }};
+        }
+        let keys = use_all!(1 2 3 4 5 6 7);
+        assert!(tracked.into_used().eq(keys));
     }
 }
