@@ -637,7 +637,8 @@ fn prepare_sprite(
     let new = sprite
         .texture()
         .map(|texture| dependencies.sprite_texture(texture, old, textures));
-    sprite.arrange(new.and_then(|texture| dependencies.sprite_layout(texture)));
+    let layout = new.and_then(|texture| dependencies.sprite_layout(texture));
+    sprite.arrange(layout, textures);
     if new == old {
         return Inputs::None;
     }

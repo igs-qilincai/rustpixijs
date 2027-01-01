@@ -85,7 +85,7 @@ fn sprites_follow_the_resolution_and_the_end_of_their_texture() {
     stage.frame();
     stage.scene.textures.destroy(id);
     assert_eq!(stage.update().updated_views, [sprite]);
-    assert!(stage.scene.local_bounds(sprite).unwrap().is_empty());
+    assert_eq!(width(&mut stage), 4.0);
     assert!(stage.update().updated_views.is_empty());
 }
 

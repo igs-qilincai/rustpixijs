@@ -96,10 +96,15 @@ impl Sprite {
         let Some(texture) = &self.texture else {
             return Point::new(EMPTY_TEXTURE.width, EMPTY_TEXTURE.height);
         };
-        match remembered_size(texture) {
-            Some(size) => Point::new(size.width, size.height),
-            None => textures.size(texture.source()).unwrap_or(Point::ZERO),
-        }
+        let TextureFrame { frame, orig, .. } = texture.frame();
+        let size = match orig.or(frame) {
+            Some(size) => Some(Point::new(size.width, size.height)),
+            None => textures.size(texture.source()),
+        };
+        size.unwrap_or_else(|| {
+            let size = remembered_size(texture, textures).unwrap_or_default();
+            Point::new(size.width, size.height)
+        })
     }
 
     pub(super) const fn want_width(&mut self, width: f32) {
@@ -161,14 +166,14 @@ impl Sprite {
     }
 
     /// Finds out where to draw what. `layout` is that of the texture, if there is one and its source is not gone.
-    pub(super) fn arrange(&mut self, layout: Option<&TextureLayout>) {
+    pub(super) fn arrange(&mut self, layout: Option<&TextureLayout>, textures: &TextureLibrary) {
         self.has_source = layout.is_some();
         (self.area, self.quad) = if let Some(layout) = layout {
             self.uvs = layout.uvs;
             quad(&layout.orig, layout.trim, self.anchor)
         } else if let Some(texture) = &self.texture {
             let trim = texture.frame().trim;
-            remembered_size(texture)
+            remembered_size(texture, textures)
                 .map_or_else(Default::default, |orig| quad(&orig, trim, self.anchor))
         } else {
             quad(&EMPTY_TEXTURE, None, self.anchor)
@@ -204,11 +209,17 @@ pub(super) fn scale_for(wanted: f32, size: f32, scale: f32) -> f32 {
     }
 }
 
-/// What is known of the size of a texture whose source is gone. As in PixiJS, it stays the same. That of a whole
-/// source is not known any more.
-fn remembered_size(texture: &Texture) -> Option<Rectangle> {
+/// What is known of the size of a texture whose source is gone. As in PixiJS, it stays the same.
+// Updates of sprites would get several percent slower if this was a part of the functions that need it.
+#[cold]
+#[inline(never)]
+fn remembered_size(texture: &Texture, textures: &TextureLibrary) -> Option<Rectangle> {
     let TextureFrame { frame, orig, .. } = texture.frame();
-    orig.or(frame)
+    let whole = || {
+        let size = textures.last_size(texture.source())?;
+        Some(Rectangle::new(0.0, 0.0, size.x, size.y))
+    };
+    orig.or(frame).or_else(whole)
 }
 
 /// The untrimmed area of a texture around an anchor, and the part of it that is not transparent.
@@ -230,7 +241,7 @@ impl View for Sprite {
             self.observe(&texture, ctx);
             layout = ctx.textures().layout(&texture);
         }
-        self.arrange(layout.as_ref());
+        self.arrange(layout.as_ref(), ctx.textures());
     }
 
     fn bounds(&self) -> Bounds {
