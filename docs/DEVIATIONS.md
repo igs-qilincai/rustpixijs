@@ -542,8 +542,8 @@ Every deviation is listed here and confirmed in review.
   of the pixel, the WGSL version out of the place in the whole frame, from 0 to 1. So the same seed gives another pattern
   on each backend.
 - **rpixi:** uses the formula of the WGSL version on every backend.
-- **Example:** `new NoiseFilter({ noise: 0.5, seed: 0.25 })` looks alike everywhere. Upstream shows something else on
-  WebGL, where a pixel does not get the same number in a frame of another size.
+- **Example:** `new NoiseFilter({ noise: 0.5, seed: 0.25 })` looks alike everywhere, and a pixel gets another number in a
+  frame of another size. Upstream shows something else on WebGL, where the size does not matter.
 - **Ported test:** none covers this. `noise_follows_its_formula` in `crates/rpixi-render/tests/gpu/filters.rs` does.
 
 ## Zero in color matrices
