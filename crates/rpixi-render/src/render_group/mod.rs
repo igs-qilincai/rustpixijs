@@ -241,8 +241,8 @@ enum Closing {
     /// Go back to this part.
     Scissor(Option<[u32; 4]>),
     Stencil(StencilSection),
-    /// An alpha mask is drawn into a layer. The content comes later.
-    AlphaShapes(Area, MaskOptions),
+    /// An alpha mask is drawn into a layer. The content comes later, with this tint and alpha of the group.
+    AlphaShapes(Area, MaskOptions, ([u8; 3], f32)),
     /// The content of an alpha mask is drawn into a layer.
     AlphaMask(Area, AlphaMask),
     /// Draw the texture of the layer into the one below.
@@ -1162,8 +1162,11 @@ impl Plan {
                 self.close_filter(FilterSource::Section(group, section), area);
             }
             Closing::AlphaMask(area, mask) => self.end_alpha_mask(area, mask),
-            Closing::AlphaShapes(..) => {
+            Closing::AlphaShapes(.., colors) => {
                 // Without content.
+                if let Some(walk) = self.walks.last_mut() {
+                    walk.replace_colors(colors);
+                }
                 self.close_layer(true, true);
             }
             closing => self.restore(ctx, &closing),
@@ -1238,6 +1241,15 @@ impl Walk {
         } else {
             (self.tint, self.alpha)
         }
+    }
+
+    /// Changes the tint and alpha for what follows, and returns those until now.
+    const fn replace_colors(&mut self, (tint, alpha): ([u8; 3], f32)) -> ([u8; 3], f32) {
+        self.globals = None;
+        (
+            std::mem::replace(&mut self.tint, tint),
+            std::mem::replace(&mut self.alpha, alpha),
+        )
     }
 }
 

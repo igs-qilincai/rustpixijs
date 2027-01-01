@@ -249,6 +249,9 @@ impl Plan {
         }
         if !inverse {
             let pixels = if method == MaskMethod::Scissor {
+                if !section.mask_bounds.is_valid() {
+                    return self.hide(index);
+                }
                 let mut covered = Bounds::default();
                 covered.add_bounds(&section.mask_bounds, Some(&transform));
                 layer.grid(false).rectangle(corners_of(&covered))
@@ -353,7 +356,10 @@ impl Plan {
                 self.begin_content(&mut section);
                 Closing::Stencil(section)
             }
-            Closing::AlphaShapes(area, options) => {
+            Closing::AlphaShapes(area, options, colors) => {
+                if let Some(walk) = self.walks.last_mut() {
+                    walk.replace_colors(colors);
+                }
                 let Some(layer) = self.close_layer(true, true) else {
                     return;
                 };
@@ -515,12 +521,15 @@ impl Plan {
             }
             _ => None,
         };
-        let Some(mask) = mask else {
-            return Closing::AlphaShapes(area, options);
+        let Some(walk) = self.walks.last_mut() else {
+            return Closing::Nothing;
         };
-        if let Some(walk) = self.walks.last_mut() {
-            walk.skip = Some(ready);
-        }
+        let Some(mask) = mask else {
+            // As in PixiJS, the tint and alpha of the group only apply to the content.
+            let colors = walk.replace_colors(([255; 3], 1.0));
+            return Closing::AlphaShapes(area, options, colors);
+        };
+        walk.skip = Some(ready);
         Closing::AlphaMask(area, mask)
     }
 
