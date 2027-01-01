@@ -36,31 +36,34 @@ pub struct TestDevices {
     opening: Cell<Opening>,
     openings: Cell<u32>,
     lost: RefCell<Option<String>>,
-    wakers: RefCell<Vec<Waker>>,
+    /// Of whoever wants to hear of a loss.
+    watchers: RefCell<Vec<Waker>>,
+    /// Of whoever waits for a new device.
+    waiting: RefCell<Vec<Waker>>,
 }
 
 impl TestDevices {
     /// Everything that needs the device fails from now on.
     pub fn lose(&self, reason: &str) {
         *self.lost.borrow_mut() = Some(reason.to_owned());
-        self.wake();
+        wake(&self.watchers);
     }
 
     /// What happens with new devices from now on, including one that is waited for.
     pub fn set_opening(&self, opening: Opening) {
         self.opening.set(opening);
-        self.wake();
+        wake(&self.waiting);
     }
 
     /// How often a new device was asked for.
     pub fn openings(&self) -> u32 {
         self.openings.get()
     }
+}
 
-    fn wake(&self) {
-        for waker in self.wakers.take() {
-            waker.wake();
-        }
+fn wake(wakers: &RefCell<Vec<Waker>>) {
+    for waker in wakers.take() {
+        waker.wake();
     }
 }
 
@@ -200,7 +203,11 @@ impl AppRenderer for TestRenderer {
             transform: Some(Matrix::new(1.0, 0.0, 0.0, 1.0, -region.x, -region.y)),
         };
         self.update();
-        self.inner.render(frame, &options).map(|()| id)
+        let result = self.inner.render(frame, &options);
+        if result.is_err() {
+            frame.textures.destroy(id);
+        }
+        result.map(|()| id)
     }
 
     /// Everything is transparent.
@@ -230,9 +237,9 @@ impl AppRenderer for TestRenderer {
     }
 
     fn watch(&self, waker: &Waker) {
-        self.devices.wakers.borrow_mut().push(waker.clone());
+        self.devices.watchers.borrow_mut().push(waker.clone());
         if self.lost().is_some() {
-            self.devices.wake();
+            wake(&self.devices.watchers);
         }
     }
 
@@ -250,7 +257,7 @@ impl AppRenderer for TestRenderer {
                 Poll::Ready(Err(GpuError::NoBackend(vec![reason])))
             }
             Opening::Waits => {
-                devices.wakers.borrow_mut().push(cx.waker().clone());
+                devices.waiting.borrow_mut().push(cx.waker().clone());
                 Poll::Pending
             }
         }))
