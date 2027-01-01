@@ -417,6 +417,31 @@ fn sharp_corners_get_miters_up_to_the_limit() {
     assert!(covered(LineJoin::Miter, 10.0) > right_angles + 255);
 }
 
+/// The edges of "W" are short at 8 pixels, but have the same angles.
+#[test]
+fn small_strokes_have_the_shape_of_large_ones() {
+    let mut fonts = library(&["Sans"]);
+    let mut extent = |scale: f32| {
+        let style = TextStyle {
+            font_size: 8.0 * scale,
+            stroke: Some(stroke(7.0 * scale, LineJoin::Miter)),
+            ..style(&["Sans"])
+        };
+        let image = images(&mut fonts, "W", &style).remove(0).unwrap();
+        [
+            image.left,
+            image.top,
+            image.width as i32,
+            image.height as i32,
+        ]
+        .map(|value| value as f32 / scale)
+    };
+    let (small, large) = (extent(1.0), extent(20.0));
+    for (small, large) in small.iter().zip(large) {
+        assert!((small - large).abs() < 2.0, "{small}, {large}");
+    }
+}
+
 #[test]
 fn artificial_bold_grows_evenly() {
     let mut fonts = library(&["Sans"]);

@@ -1,5 +1,6 @@
 //! Glyph bitmaps for the atlas: coverage masks for outlines and strokes, RGBA for color glyphs.
 
+use cosmic_text::Font;
 use swash::scale::ScaleContext;
 use swash::scale::outline::Outline;
 use swash::zeno::{
@@ -139,7 +140,8 @@ pub fn rasterize(fonts: &mut FontLibrary, key: &GlyphKey) -> Option<GlyphImage> 
 
     // Chrome makes bold strokes by widening them, not by stroking the bold outline.
     let is_bold = key.synthetic_bold && key.stroke.is_none();
-    let outline = styled(scaler.scale_outline(key.glyph_id)?, key, is_bold, size)?;
+    let outline = scale_outline(context, &font, key, size)?;
+    let outline = styled(outline, key, is_bold, size)?;
     let (data, placement) = match key.stroke {
         None => coverage(outline.points(), outline.verbs(), offset),
         Some(mut stroke) => {
@@ -177,6 +179,26 @@ pub(crate) fn imitate_styles(outline: &mut Outline, is_bold: bool, is_italic: bo
     }
 }
 
+/// The outline as the font has it, at `size` pixels per em. Swash would round every point to 1/64 pixel. In small glyphs,
+/// that turns short edges so far that a miter between them can exceed the limit.
+fn scale_outline(
+    context: &mut ScaleContext,
+    font: &Font,
+    key: &GlyphKey,
+    size: f32,
+) -> Option<Outline> {
+    let mut scaler = context
+        .builder(font.as_swash())
+        .size(0.0)
+        .hint(false)
+        .normalized_coords(weight_coords(font, key.weight))
+        .build();
+    let mut outline = scaler.scale_outline(key.glyph_id)?;
+    let scale = size / f32::from(font.metrics().units_per_em);
+    outline.transform(&Transform::scale(scale, scale));
+    Some(outline)
+}
+
 fn styled(mut outline: Outline, key: &GlyphKey, is_bold: bool, size: f32) -> Option<Outline> {
     imitate_styles(&mut outline, is_bold, key.synthetic_italic, size);
     // There may be nothing to draw, or too much.
@@ -207,12 +229,8 @@ pub(crate) fn glyph_outline(fonts: &mut FontLibrary, key: &GlyphKey) -> Option<O
     if is_color {
         return None;
     }
-    styled(
-        scaler.scale_outline(key.glyph_id)?,
-        key,
-        key.synthetic_bold,
-        size,
-    )
+    let outline = scale_outline(&mut fonts.scale_context, &font, key, size)?;
+    styled(outline, key, key.synthetic_bold, size)
 }
 
 /// Whether an image of a path with these points stays within `MAX_GLYPH_SIZE`.

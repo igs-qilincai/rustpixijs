@@ -529,7 +529,16 @@ fn drawing() {
 fn trimming() {
     let mut fonts = library();
     let mut comparison = Comparison::default();
-    for case in cases("trimmed") {
+    // From a larger recording. The miters of the small "W" are almost as long as the limit allows.
+    let sharp = json!({
+        "text": "brown\nétat\tend",
+        "style": {
+            "fontFamily": ["Rpixi Test Sans", "Rpixi Test TC"], "fontSize": 12, "fontVariant": "small-caps",
+            "align": "justify", "stroke": { "width": 7, "color": "red" }, "padding": 3, "trim": true,
+        },
+        "frame": [3, 0, 44, 42],
+    });
+    for case in cases("trimmed").into_iter().chain([sharp]) {
         let errors = comparison.errors.len();
         let style = style(&case["style"]);
         if style.drop_shadow.is_some() && (style.leading > 0.0 || style.line_height > 0.0) {
