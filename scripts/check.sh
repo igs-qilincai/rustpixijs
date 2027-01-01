@@ -65,6 +65,9 @@ else
 fi
 # Some tests draw much more with optimizations.
 step cargo test --locked --release -p rpixi-core -p rpixi-text
+# Off by default, so no other step builds it.
+step cargo clippy --locked --all-targets -p rpixi-text --features distance-fields -- -D warnings
+step cargo test --locked --release -p rpixi-text --features distance-fields
 
 # Checked one crate at a time so that features enabled by one crate cannot hide a gap in another.
 wasm_check() {
