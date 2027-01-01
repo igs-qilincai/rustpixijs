@@ -157,6 +157,10 @@ pub struct WgpuRenderer {
     known_failures: u32,
     /// Pipes that were asked for but do not exist, each of which is only logged once.
     unknown_pipes: HashSet<PipeId>,
+    /// Whether something had to read a window that cannot be read.
+    reads_window: bool,
+    /// Whether it was logged that a target cannot be read.
+    reported_target: bool,
 }
 
 /// Where a call draws.
@@ -231,6 +235,8 @@ impl WgpuRenderer {
             last_idle_check_ms: 0.0,
             known_failures: 0,
             unknown_pipes: HashSet::new(),
+            reads_window: false,
+            reported_target: false,
         })
     }
 

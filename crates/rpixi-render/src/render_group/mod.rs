@@ -1079,6 +1079,13 @@ impl Plan {
         }
     }
 
+    /// Whether a filter needs to know what is in the target of the call.
+    pub fn reads_target(&self) -> bool {
+        let reads =
+            |job: &Job| matches!(job, Job::Filter(job) if job.area.backdrop && job.output == 0);
+        self.jobs.iter().any(reads)
+    }
+
     /// Returns the target of the call.
     pub fn take_target(&mut self) -> Option<Attachments> {
         self.targets

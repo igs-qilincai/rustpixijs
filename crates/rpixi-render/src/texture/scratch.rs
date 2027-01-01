@@ -117,13 +117,26 @@ impl ScratchPool {
                 return texture;
             }
         }
+        let descriptor = Self::descriptor(width, height, format, samples);
+        let texture = resources.create_scratch(gpu, &descriptor);
+        self.used.push(texture.clone());
+        texture
+    }
+
+    /// Of a texture to draw into, which can also be read if it has one sample and no depth.
+    pub(crate) fn descriptor(
+        width: u32,
+        height: u32,
+        format: wgpu::TextureFormat,
+        samples: u32,
+    ) -> wgpu::TextureDescriptor<'static> {
         let mut usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
         if samples == 1 && !format.has_depth_aspect() {
             usage |= wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::COPY_SRC
                 | wgpu::TextureUsages::COPY_DST;
         }
-        let descriptor = wgpu::TextureDescriptor {
+        wgpu::TextureDescriptor {
             label: Some("scratch"),
             size: wgpu::Extent3d {
                 width,
@@ -137,10 +150,7 @@ impl ScratchPool {
             format,
             usage,
             view_formats: &[],
-        };
-        let texture = resources.create_scratch(gpu, &descriptor);
-        self.used.push(texture.clone());
-        texture
+        }
     }
 
     /// Makes a texture available again before the end of the frame.

@@ -80,6 +80,10 @@ pub(crate) fn frame_pixels(
 #[derive(Debug)]
 pub(crate) struct Attachments {
     color: wgpu::TextureView,
+    /// Whether `color` is an image of a window.
+    is_window: bool,
+    /// The image of a window that cannot be read, and the texture that `color` is instead.
+    window: Option<(wgpu::TextureView, ScratchTexture)>,
     width: u32,
     height: u32,
     /// The part to draw into: left, top, width and height in pixels.
@@ -110,6 +114,8 @@ impl Attachments {
     ) -> Self {
         Self {
             color,
+            is_window: false,
+            window: None,
             width,
             height,
             viewport: [0, 0, width, height],
@@ -190,8 +196,74 @@ impl Attachments {
 
     /// Continues with another empty image of the same size and format, such as the next one of a window.
     pub fn replace_color(&mut self, color: wgpu::TextureView) {
-        self.color = color;
+        match &mut self.window {
+            Some((window, _)) => *window = color,
+            None => self.color = color,
+        }
         self.forget_content();
+    }
+
+    pub const fn set_window(&mut self) {
+        self.is_window = true;
+    }
+
+    /// Whether [`Attachments::make_readable`] can be used.
+    pub const fn is_window(&self) -> bool {
+        self.is_window
+    }
+
+    /// Whether the target can be drawn into after the call, without clearing.
+    pub const fn is_kept(&self) -> bool {
+        !self.once
+    }
+
+    /// Whether backdrops can be copied from it.
+    pub fn is_readable(&self) -> bool {
+        let usage = self.color.texture().usage();
+        usage.contains(wgpu::TextureUsages::COPY_SRC)
+    }
+
+    /// From now on, draws into a texture that can be read. It starts empty. [`Attachments::show`] has to copy it into
+    /// the image of the window.
+    ///
+    /// Like `useBackBuffer` of PixiJS, but only for windows that need it.
+    pub fn make_readable(
+        &mut self,
+        gpu: &Gpu,
+        resources: &mut GpuResources,
+        pool: &mut ScratchPool,
+    ) {
+        let format = self.color.texture().format();
+        let (width, height) = (self.width, self.height);
+        let texture = if self.once {
+            pool.exact(gpu, resources, width, height, format, 1)
+        } else {
+            resources.create_scratch(gpu, &ScratchPool::descriptor(width, height, format, 1))
+        };
+        let window = std::mem::replace(&mut self.color, texture.view.clone());
+        self.window = Some((window, texture));
+        self.forget_content();
+    }
+
+    /// Ends a call. Returns whether the window got a copy.
+    pub fn show(
+        &mut self,
+        gpu: &Gpu,
+        pool: &mut ScratchPool,
+        blitter: &mut Blitter,
+        encoder: &mut wgpu::CommandEncoder,
+    ) -> bool {
+        let Some((window, _)) = &self.window else {
+            return false;
+        };
+        blitter.copy(gpu, encoder, &self.color, window);
+        if self.once
+            && let Some((window, texture)) = self.window.take()
+        {
+            self.color = window;
+            pool.recycle(&texture);
+        }
+        true
     }
 
     /// Counts as if something had been drawn already.
@@ -223,18 +295,8 @@ impl Attachments {
             }
             let descriptor = wgpu::TextureDescriptor {
                 label: Some("attachment"),
-                size: wgpu::Extent3d {
-                    width,
-                    height,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: self.samples,
-                dimension: wgpu::TextureDimension::D2,
-                texture_binding_view_dimension: None,
-                format,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                view_formats: &[],
+                ..ScratchPool::descriptor(width, height, format, self.samples)
             };
             resources.create_scratch(gpu, &descriptor)
         };
@@ -390,7 +452,8 @@ impl Attachments {
     pub fn release(self, resources: &mut GpuResources) {
         // The pool owns the others.
         if !self.once {
-            for texture in [self.multisampled, self.depth_stencil]
+            let copied = self.window.map(|(_, texture)| texture);
+            for texture in [self.multisampled, self.depth_stencil, copied]
                 .into_iter()
                 .flatten()
             {

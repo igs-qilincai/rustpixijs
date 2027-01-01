@@ -295,6 +295,10 @@ Shaders and pipelines:
   view and then blended by a filter. Custom instructions are treated alike. `CustomPipe::bounds` can tell how large they
   are, otherwise the texture is as large as the target. `filter::blend_filter` returns the filter of a mode for a node
   whose children have to be blended as one picture.
+- **Canvases with WebGL2** cannot be read. If a filter or blend mode needs the backdrop, the renderer draws into a texture
+  and copies it into the canvas at the end of the call, like `useBackBuffer` of PixiJS but without being asked. With
+  `auto_present` off, this goes on for the next images, because a later call may read what an earlier one draws. Only
+  the image in which it is needed for the first time, by a call that does not clear, misses what was there.
 - **Uniforms:** WebGL2 only takes uniform structs whose size is a multiple of 16 bytes. On every backend, the renderer
   makes the last member of other structs larger before it compiles a shader. Nothing moves, buffers that end with the
   last member are enough, and errors have the line of the original source. Numbers and vectors that are not in a struct

@@ -116,6 +116,7 @@ impl WgpuRenderer {
         let planned = plan.build(&mut ctx, frame, transform, target, clear);
         self.plan = plan;
         planned?;
+        self.make_target_readable(clear.is_some());
 
         let prepared = self.prepare_customs(frame);
         let layout = self.batcher.pipelines.globals_layout(&self.gpu);
@@ -144,6 +145,17 @@ impl WgpuRenderer {
             result = result.and(done);
         }
         self.plan.jobs = jobs;
+        let target = self.plan.targets.first_mut();
+        if let Some(target) = target.and_then(PlanTarget::attachments) {
+            let store = &mut self.store;
+            let copied = target.show(
+                &self.gpu,
+                &mut store.scratch,
+                &mut store.blitter,
+                &mut encoder,
+            );
+            self.stats.passes += u32::from(copied);
+        }
         self.shaders
             .flush(&self.gpu, &self.resources, &mut self.stats);
         let finished = finish(
@@ -163,6 +175,30 @@ impl WgpuRenderer {
         }
         self.gpu.queue().submit([encoder.finish()]);
         result.and(finished)
+    }
+
+    /// Canvases with WebGL2 cannot be read, so they are replaced by a texture if a filter needs its backdrop.
+    fn make_target_readable(&mut self, clear: bool) {
+        let reads = self.plan.reads_target();
+        let target = self.plan.targets.first_mut();
+        let Some(target) = target.and_then(PlanTarget::attachments) else {
+            return;
+        };
+        if target.is_readable() {
+            return;
+        }
+        self.reads_window |= reads && target.is_window();
+        // The next call may need what this one draws.
+        let wanted = self.reads_window && target.is_window() && target.is_kept();
+        if wanted || reads {
+            if target.is_window() && (clear || !target.has_content()) {
+                target.make_readable(&self.gpu, &mut self.resources, &mut self.store.scratch);
+            } else if reads && !std::mem::replace(&mut self.reported_target, true) {
+                log::warn!(
+                    "blend modes and filters do not see what is in the target, which cannot be read"
+                );
+            }
+        }
     }
 
     /// Lets the pipes upload what the custom instructions need. One that fails is left out, and the first error is

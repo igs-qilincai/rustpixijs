@@ -145,6 +145,65 @@ async fn several_calls_can_share_an_image(backend: Backends) {
     }
 }
 
+/// Canvases with WebGL2 cannot be read, so they need a copy.
+async fn blend_modes_see_the_canvas(backend: Backends) {
+    for (antialias, auto_present) in [(false, true), (true, true), (false, false), (true, false)] {
+        let canvas = new_canvas();
+        let mut stage = on_canvas(backend, &canvas, |options| {
+            options.antialias = antialias;
+            options.auto_present = auto_present;
+        })
+        .await;
+        let green = Some([0.0, 1.0, 0.0, 1.0]);
+        let node = stage.builder.node();
+        let yellow = ElementDesc {
+            blend: BlendMode::Difference,
+            ..colored(0, [0.0, 0.0, 2.0, 1.0], [1.0, 1.0, 0.0, 1.0])
+        };
+        for size in [4, 4, 5] {
+            stage.renderer.resize(size as f32, 2.0, 1.0);
+            stage.write(|writer| draw(writer, node, &[yellow.clone()]));
+            draw_screen(&mut stage, green, 1.0).unwrap();
+            let mut expected = "GRRGG";
+            if !auto_present {
+                draw_screen(&mut stage, None, 2.0).unwrap();
+                expected = "GRGRG";
+                stage.renderer.present();
+            }
+            assert_eq!(rows(&shown(&canvas)), [&expected[..size], &"GGGGG"[..size]]);
+            // Nothing has to be read now.
+            red_dot(&mut stage);
+            draw_screen(&mut stage, green, 1.0).unwrap();
+            stage.renderer.present();
+            assert_eq!(rows(&shown(&canvas))[0], "GRGGG"[..size]);
+        }
+    }
+}
+
+/// Only the first image is drawn before it is known that it has to be read.
+#[wasm_bindgen_test]
+async fn canvases_can_be_read_after_the_first_image() {
+    let canvas = new_canvas();
+    let mut stage = on_canvas(Backends::GL, &canvas, |options| {
+        options.auto_present = false
+    })
+    .await;
+    let node = stage.builder.node();
+    let yellow = ElementDesc {
+        blend: BlendMode::Difference,
+        ..colored(0, [0.0, 0.0, 2.0, 1.0], [1.0, 1.0, 0.0, 1.0])
+    };
+    // At first, the yellow dot is blended with nothing.
+    for expected in ["R??G", "RRRG", "RRRG"] {
+        red_dot(&mut stage);
+        draw_screen(&mut stage, Some([0.0, 1.0, 0.0, 1.0]), 0.0).unwrap();
+        stage.write(|writer| draw(writer, node, &[yellow.clone()]));
+        draw_screen(&mut stage, None, 1.0).unwrap();
+        stage.renderer.present();
+        assert_eq!(rows(&shown(&canvas))[0], expected);
+    }
+}
+
 /// Only the canvas itself is shown in full.
 async fn other_calls_do_not_crop_the_canvas(backend: Backends) {
     for antialias in [false, true] {
@@ -294,6 +353,7 @@ on_all_backends!(
     the_canvas_has_the_format_asked_for,
     the_canvas_shows_what_was_drawn,
     several_calls_can_share_an_image,
+    blend_modes_see_the_canvas,
     other_calls_do_not_crop_the_canvas,
     the_size_of_a_canvas_can_change_outside,
     a_canvas_can_be_used_again,

@@ -62,6 +62,11 @@ impl PlanTarget {
         self.attachments.as_mut()
     }
 
+    /// `None` if there is no texture yet.
+    pub const fn attachments(&mut self) -> Option<&mut Attachments> {
+        self.attachments.as_mut()
+    }
+
     /// `None` if nothing was drawn yet.
     pub fn color(&self) -> Option<&wgpu::TextureView> {
         self.attachments.as_ref().map(Attachments::color)

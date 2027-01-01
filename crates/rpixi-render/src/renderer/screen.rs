@@ -98,7 +98,11 @@ impl ScreenSurface {
                 attachments.replace_color(view);
                 attachments
             }
-            None => Attachments::new(view, self.size(), samples, once),
+            None => {
+                let mut attachments = Attachments::new(view, self.size(), samples, once);
+                attachments.set_window();
+                attachments
+            }
         }))
     }
 
