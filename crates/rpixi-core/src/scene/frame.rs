@@ -146,6 +146,21 @@ impl Scene {
     /// reported is taken into account in the next frame.
     pub fn preload(&mut self, node: NodeId) -> Result<Preload, SceneError> {
         self.node(node)?;
+        Ok(self.collect_preload(node, false))
+    }
+
+    /// Like [`Self::preload`], but only uploads this view, without its children,
+    /// masks or effects. Pass the resolution of the intended first draw. This
+    /// leaves the resolution and instructions of the current frame unchanged.
+    pub fn preload_view(&mut self, node: NodeId, resolution: f32) -> Result<Preload, SceneError> {
+        self.node(node)?;
+        let previous = std::mem::replace(&mut self.resolution, resolution);
+        let preload = self.collect_preload(node, true);
+        self.resolution = previous;
+        Ok(preload)
+    }
+
+    fn collect_preload(&mut self, node: NodeId, single_view: bool) -> Preload {
         let mut report = FrameReport::default();
         self.collect_changes();
         self.prepare_parents(node, None, &mut report);
@@ -174,6 +189,9 @@ impl Scene {
             let state = around.inherited(&node.placed_state());
             states.insert(id, state);
             order.push(id);
+            if single_view {
+                break;
+            }
             let inner = self.inner_state(node, state);
             let children = node.children.as_slice().iter().rev();
             stack.extend(children.map(|child| (*child, inner)));
@@ -201,18 +219,19 @@ impl Scene {
 
         let mut emitter = Emitter::new(self, u32::MAX);
         emitter.states = Some(&states);
+        emitter.single_view = single_view;
         let instructions = emitter.write(InstructionSet::default(), node, &mut report);
         let mut groups = RenderGroups::default();
         let root = groups.insert(RenderGroup {
             instructions,
             ..RenderGroup::default()
         });
-        Ok(Preload {
+        Preload {
             report,
             groups,
             root,
             resolution: self.resolution,
-        })
+        }
     }
 
     fn run_callbacks(&mut self, input: &FrameInput) {

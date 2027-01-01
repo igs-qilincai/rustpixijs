@@ -290,6 +290,11 @@ pub struct GraphicsContext(Rc<Inner>);
 pub struct WeakGraphicsContext(Weak<Inner>);
 
 impl WeakGraphicsContext {
+    /// Borrows ownership again if the drawing still exists.
+    pub fn upgrade(&self) -> Option<GraphicsContext> {
+        self.0.upgrade().map(GraphicsContext)
+    }
+
     pub fn is_alive(&self) -> bool {
         self.0.strong_count() > 0
     }
@@ -330,7 +335,8 @@ impl GraphicsContext {
         Rc::ptr_eq(&self.0, &other.0)
     }
 
-    pub(super) fn downgrade(&self) -> WeakGraphicsContext {
+    /// A handle that can wait in an upload queue without keeping this drawing alive.
+    pub fn downgrade(&self) -> WeakGraphicsContext {
         WeakGraphicsContext(Rc::downgrade(&self.0))
     }
 

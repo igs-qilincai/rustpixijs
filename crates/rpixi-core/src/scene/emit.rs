@@ -180,6 +180,8 @@ pub(super) struct Emitter<'a> {
     /// The states of nodes that are written although they are not shown, together with everything around them.
     /// Render groups are merged.
     pub states: Option<&'a HashMap<NodeId, State>>,
+    /// A queue entry for a single view cannot also upload the next entries.
+    pub single_view: bool,
     copies: Vec<Copied>,
     relations: Vec<Relation>,
     known: Relations,
@@ -204,6 +206,7 @@ impl<'a> Emitter<'a> {
         Self {
             scene,
             states: None,
+            single_view: false,
             copies: Vec::new(),
             relations: vec![start],
             known: HashMap::new(),
@@ -222,7 +225,9 @@ impl<'a> Emitter<'a> {
         report: &mut FrameReport,
     ) -> InstructionSet {
         let mut writer = InstructionWriter::new(old);
-        if let Some(node) = self.scene.nodes.get(root) {
+        if let Some(node) = self.scene.nodes.get(root)
+            && (!self.single_view || node.has(Flags::VIEW))
+        {
             let position = Position {
                 relation: 0,
                 space: node.space,
@@ -527,6 +532,13 @@ impl<'a> Emitter<'a> {
         });
         if self.states.is_some() {
             // These instructions do not belong to the scene.
+            if self.single_view {
+                if let Some(view) = node.kind.view() {
+                    view.emit(&mut EmitContext::new(id, slot, writer, self));
+                }
+                writer.end_node();
+                return;
+            }
         } else if position.is_copy {
             self.copies.push(Copied {
                 node: id,
@@ -668,6 +680,9 @@ impl ChildEmitter for Emitter<'_> {
         let Some(node) = node.filter(|node| node.parent == Some(parent)) else {
             return Err(ContractError::NotAChild(child));
         };
+        if self.single_view {
+            return Ok(());
+        }
         let Some((position, inserted)) = self.views.last_mut() else {
             return Err(ContractError::NotAChild(child));
         };

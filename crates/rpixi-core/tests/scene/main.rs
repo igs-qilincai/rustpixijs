@@ -16,6 +16,7 @@ mod labels;
 mod layers;
 mod masks;
 mod points;
+mod preload;
 mod properties;
 mod random;
 mod random_graphics;
