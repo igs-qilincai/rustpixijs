@@ -1,6 +1,9 @@
 //! Canvases: what they show, and who may use their WebGL2 context.
 
+use std::task::{Context, Waker};
+
 use js_sys::{Function, Object, Promise, Reflect};
+use rpixi_core::interface::testing::FrameBuilder;
 use rpixi_core::interface::{
     Backend, BlendMode, CapturedImage, ElementDesc, RenderError, RenderOptions, Renderer,
     TextureDescriptor,
@@ -329,6 +332,45 @@ async fn a_lost_context_cannot_be_opened_until_it_is_restored() {
     assert_eq!(rows(&stage.capture(2, 1).await), ["R."]);
 }
 
+/// Only the browser restores a context that it took away, and it can take it away again at once.
+#[wasm_bindgen_test]
+async fn a_context_can_be_lost_again_before_anyone_uses_it() {
+    let canvas = OffscreenCanvas::new(4, 4).unwrap();
+    let screen = || Some(Screen::OffscreenCanvas(canvas.clone()));
+    let mut stage = Stage::with(offscreen(&canvas)).await;
+    red_dot(&mut stage);
+    // The renderer restores the context here, but not later.
+    stage.renderer.destroy();
+    stage.renderer.reopen(screen()).await.unwrap();
+    let context = canvas.get_context("webgl2").unwrap().unwrap();
+    let context: WebGl2RenderingContext = context.unchecked_into();
+    let extension = lose_context_extension(&canvas);
+    extension.lose_context();
+    sleep(20).await;
+    let mut opening = Box::pin(stage.renderer.start_reopening().open(screen()));
+    for _ in 0..3 {
+        let waiting = opening
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()));
+        assert!(waiting.is_pending());
+        sleep(20).await;
+        assert!(context.is_context_lost());
+        extension.restore_context();
+        sleep(20).await;
+        extension.lose_context();
+        sleep(20).await;
+    }
+    extension.restore_context();
+    sleep(20).await;
+    assert!(!context.is_context_lost());
+    stage
+        .renderer
+        .finish_reopening(opening.await.unwrap())
+        .unwrap();
+    draw_screen(&mut stage, None, 0.0).unwrap();
+    assert_eq!(rows(&stage.capture(2, 1).await), ["R."]);
+}
+
 /// It is a setting of the context, which starts from scratch.
 #[wasm_bindgen_test]
 async fn flat_values_are_the_same_in_a_restored_context() {
@@ -432,28 +474,61 @@ async fn destroyed_renderers_give_their_context_back() {
     assert_eq!(rows(&kept.capture(2, 1).await), ["R."]);
 }
 
-/// The type of the first context of a canvas is final, so the order of the attempts matters.
-#[wasm_bindgen_test]
-async fn webgl2_takes_over_if_webgpu_does_not_work() {
+/// Opens a renderer as in a browser that has no WebGPU.
+async fn without_webgpu(options: RendererOptions<'_>) -> WgpuRenderer {
     let navigator = Reflect::get(&js_sys::global(), &"navigator".into()).unwrap();
     let hidden = Object::new();
     Reflect::set(&hidden, &"value".into(), &wasm_bindgen::JsValue::UNDEFINED).unwrap();
     Reflect::set(&hidden, &"configurable".into(), &true.into()).unwrap();
     let navigator: Object = navigator.unchecked_into();
     Object::define_property(&navigator, &"gpu".into(), &hidden);
-    let canvas = new_canvas();
-    let opened = WgpuRenderer::new(RendererOptions {
-        screen: Some(Screen::Canvas(canvas)),
+    let opened = WgpuRenderer::new(options).await;
+    Reflect::delete_property(&navigator, &"gpu".into()).unwrap();
+    opened.unwrap()
+}
+
+/// The type of the first context of a canvas is final, so the order of the attempts matters.
+#[wasm_bindgen_test]
+async fn webgl2_takes_over_if_webgpu_does_not_work() {
+    let renderer = without_webgpu(RendererOptions {
+        screen: Some(Screen::Canvas(new_canvas())),
         ..RendererOptions::default()
     })
     .await;
-    Reflect::delete_property(&navigator, &"gpu".into()).unwrap();
-    let renderer = opened.unwrap();
     assert_eq!(renderer.info().backend, Backend::WebGl2);
     assert_eq!(renderer.info().skipped.len(), 1);
     let default = WgpuRenderer::new(RendererOptions::default()).await.unwrap();
     assert_eq!(default.info().backend, Backend::WebGpu);
     assert!(default.info().skipped.is_empty());
+}
+
+/// The canvas cannot change to WebGPU, even if that works by now.
+#[wasm_bindgen_test]
+async fn the_backend_stays_after_a_loss() {
+    let canvas = OffscreenCanvas::new(4, 4).unwrap();
+    let screen = || Some(Screen::OffscreenCanvas(canvas.clone()));
+    let renderer = without_webgpu(RendererOptions {
+        screen: screen(),
+        width: 4.0,
+        height: 4.0,
+        ..RendererOptions::default()
+    })
+    .await;
+    let mut stage = Stage {
+        builder: FrameBuilder::new(),
+        renderer,
+    };
+    red_dot(&mut stage);
+    let extension = lose_context_extension(&canvas);
+    extension.lose_context();
+    sleep(20).await;
+    extension.restore_context();
+    let device = stage.renderer.start_reopening().open(screen()).await;
+    stage.renderer.finish_reopening(device.unwrap()).unwrap();
+    assert_eq!(stage.renderer.info().backend, Backend::WebGl2);
+    assert_eq!(stage.renderer.info().skipped.len(), 1);
+    draw_screen(&mut stage, None, 0.0).unwrap();
+    assert_eq!(rows(&stage.capture(2, 1).await), ["R."]);
 }
 
 /// Textures are drawn upside down in WebGL2, so a copy into a canvas would show it.

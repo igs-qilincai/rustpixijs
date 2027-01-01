@@ -6,9 +6,9 @@ use std::rc::Rc;
 use js_sys::{Function, Promise};
 use rpixi::app::{App, DeviceEvent, UpdatePriority, WebApp};
 use rpixi_core::interface::CapturedImage;
-use rpixi_render::gpu::Screen;
+use rpixi_render::gpu::{CreateSurface, Screen};
 use rpixi_render::registry::{Clock, ManualClock, SystemClock};
-use rpixi_render::wgpu::Backends;
+use rpixi_render::wgpu::{self, Backends};
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{
@@ -245,6 +245,55 @@ async fn a_canvas_shows_its_picture_again_after_a_loss(backends: Backends) {
         }
         app.destroy();
     }
+}
+
+/// Only the application knows how it has created its surface.
+#[wasm_bindgen_test::wasm_bindgen_test]
+async fn a_surface_of_ones_own_needs_a_source() {
+    let canvas = new_canvas();
+    let create: Rc<CreateSurface<'static>> = {
+        let canvas = canvas.clone();
+        Rc::new(move |instance: &wgpu::Instance| {
+            instance.create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone()))
+        })
+    };
+    let mut options = options(Backends::BROWSER_WEBGPU);
+    options.renderer.screen = Some(Screen::Surface(&*create));
+    let mut app = App::open(options).await.unwrap();
+    let log = Log::default();
+    let events = log.clone();
+    app.with(|cx| {
+        square(cx.scene, cx.app.stage(), 1, [255, 0, 0, 255]);
+        cx.app.on_device(move |_, event| {
+            events.add(match event {
+                DeviceEvent::Lost(_) => "lost".to_owned(),
+                DeviceEvent::Restored => "restored".to_owned(),
+                other => format!("{other:?}"),
+            });
+        });
+    });
+    app.frame().unwrap();
+    app.with(|cx| cx.app.wgpu().unwrap().gpu().device().destroy());
+    let mut events = Vec::new();
+    while events.len() < 2 {
+        next_frame().await;
+        app.frame().unwrap();
+        events.extend(log.take());
+    }
+    assert!(events[1].contains("set_surface_source"), "{events:?}");
+
+    app.with(|cx| {
+        cx.app.set_surface_source(create.clone());
+        assert!(cx.app.recover());
+    });
+    while !events.contains(&"restored".to_owned()) {
+        next_frame().await;
+        app.frame().unwrap();
+        events.extend(log.take());
+    }
+    assert_eq!(events.len(), 3);
+    app.with(|cx| cx.render_stage()).unwrap();
+    assert_eq!(shown(&canvas), ["RBBB", "BBBB"]);
 }
 
 /// Neither the old nor the new device stays, and somebody else can use the canvas.

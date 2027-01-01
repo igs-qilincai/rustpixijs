@@ -8,7 +8,7 @@
 use rpixi_core::bounds::Bounds;
 use rpixi_core::interface::testing::FrameBuilder;
 use rpixi_core::interface::{
-    AlphaMode, BatchMaterial, BatchPlacement, BlendMode, CaptureOptions, ContractError,
+    AlphaMode, Backend, BatchMaterial, BatchPlacement, BlendMode, CaptureOptions, ContractError,
     ElementColor, ElementDesc, ElementKey, ElementRef, GeometryRef, InstructionWriter, MaterialId,
     NodeSlot, NodeState, Payload, RenderGroupId, Renderer, SectionKind, TextureDescriptor,
     TextureId, Topology, VertexFormat, VertexLayout,
@@ -400,8 +400,43 @@ async fn new_renderer(backends: Backends) -> WgpuRenderer {
     renderer
 }
 
-/// Returns the picture and the number of draw calls of each step.
-async fn play(backends: Backends, seed: u32) -> Vec<(Vec<u8>, u32)> {
+/// Goes on with another device. The textures, the groups and what was written into them stay as they are.
+async fn replace_device(stage: &mut Stage, moment: usize) {
+    let renderer = &mut stage.renderer;
+    let waiting =
+        (moment % 2 == 1).then(|| renderer.capture(&mut stage.builder.frame(), &image(SIZE, SIZE)));
+    if moment >= 2 {
+        if renderer.info().backend == Backend::WebGl2 {
+            // Without a canvas, nobody can take the context away.
+            renderer.gpu().destroy();
+        } else {
+            renderer.gpu().device().destroy();
+        }
+        // Parts of it are made with the lost device.
+        if moment >= 4 {
+            _ = renderer.upload(&mut stage.builder.frame());
+            drop(renderer.capture(&mut stage.builder.frame(), &image(SIZE, SIZE)));
+        }
+    }
+    if moment % 3 == 0 {
+        renderer.reopen(None).await.unwrap();
+    } else {
+        let device = renderer.start_reopening().open(None).await.unwrap();
+        if moment % 3 == 2 {
+            _ = renderer.upload(&mut stage.builder.frame());
+            let image = renderer.capture(&mut stage.builder.frame(), &image(1, 1));
+            image.await.unwrap_err();
+        }
+        renderer.finish_reopening(device).unwrap();
+    }
+    if let Some(waiting) = waiting {
+        _ = waiting.await;
+    }
+    assert_eq!(renderer.lost(), None);
+}
+
+/// Returns the picture and the number of draw calls of each step. With `losses`, the device does not last.
+async fn play(backends: Backends, seed: u32, losses: bool) -> Vec<(Vec<u8>, u32)> {
     let mut random = Random::new(seed);
     let mut stage = Stage {
         builder: FrameBuilder::new(),
@@ -432,6 +467,10 @@ async fn play(backends: Backends, seed: u32) -> Vec<(Vec<u8>, u32)> {
             play.write_scene();
         } else {
             play.change_scene();
+        }
+        if losses && play.random.chance(60) {
+            let moment = play.random.below(12);
+            replace_device(&mut play.stage, moment).await;
         }
         let stage = &mut play.stage;
         let first = stage.capture(SIZE, SIZE).await.pixels;
@@ -474,7 +513,7 @@ pub fn seeds(range: Option<&str>) -> std::ops::Range<u32> {
 fn changed_scenes_look_like_new_ones() {
     let mut most = 0;
     for seed in seeds(std::env::var("RPIXI_SEEDS").ok().as_deref()) {
-        let pictures = block_on(play(Backends::all(), seed));
+        let pictures = block_on(play(Backends::all(), seed, false));
         most = pictures
             .iter()
             .map(|picture| picture.1)
@@ -487,12 +526,32 @@ fn changed_scenes_look_like_new_ones() {
 #[wasm_bindgen_test::wasm_bindgen_test]
 async fn changed_scenes_look_like_new_ones() {
     for seed in seeds(option_env!("RPIXI_SEEDS")) {
-        let webgl = play(Backends::GL, seed).await;
-        let webgpu = play(Backends::BROWSER_WEBGPU, seed).await;
+        let webgl = play(Backends::GL, seed, false).await;
+        let webgpu = play(Backends::BROWSER_WEBGPU, seed, false).await;
         for (step, (a, b)) in webgl.iter().zip(&webgpu).enumerate() {
             assert_eq!(a.1, b.1, "seed {seed}, step {step}");
             let different = a.0.iter().zip(&b.0).filter(|(a, b)| a != b).count();
             assert_eq!(different, 0, "seed {seed}, step {step}");
+        }
+    }
+}
+
+/// Everything that the renderer keeps belongs to one device.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "needs a GPU")]
+fn changed_scenes_survive_losses() {
+    for seed in seeds(std::env::var("RPIXI_SEEDS").ok().as_deref()) {
+        block_on(play(Backends::all(), seed, true));
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen_test::wasm_bindgen_test]
+async fn changed_scenes_survive_losses() {
+    for seed in seeds(option_env!("RPIXI_SEEDS")) {
+        for backend in [Backends::GL, Backends::BROWSER_WEBGPU] {
+            play(backend, seed, true).await;
         }
     }
 }
