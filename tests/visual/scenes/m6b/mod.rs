@@ -8,9 +8,11 @@ use crate::scene::{Scene, SceneContext};
 mod faces;
 mod groups;
 mod levels;
+mod quad;
 mod shaders;
 mod surfaces;
 mod textures;
+mod volume;
 
 pub const SCENES: &[Scene] = &[
     groups::REPOINT,
@@ -31,6 +33,8 @@ pub const SCENES: &[Scene] = &[
     shaders::TRIANGLE,
     levels::FRAMED,
     levels::MIP,
+    volume::ARRAY,
+    volume::VOLUME,
 ];
 
 fn add(cx: &mut SceneContext, view: impl View) -> Result<NodeId, SceneError> {
