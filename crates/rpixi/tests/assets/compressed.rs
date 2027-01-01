@@ -970,6 +970,10 @@ async fn formats_that_the_gpu_lacks_are_errors() {
     // Files in these containers are not always compressed.
     world.site.add("b.ktx2", ktx2(37, (1, 1), &[4], false));
     world.load::<Texture>("b.ktx2").await;
+
+    world.assets.set_texture_compressions(&[]);
+    let error = error_of(&mut world, "no-bc.dds", dds(*b"DXT1", (4, 4), &[8])).await;
+    assert!(is_unsupported(&error, "Bc1"), "{error}");
 }
 
 /// The files of the upstream tests, which are only in the downloaded sources.

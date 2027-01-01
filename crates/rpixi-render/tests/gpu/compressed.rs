@@ -197,16 +197,42 @@ fn formats() -> Vec<TextureFormat> {
     formats
 }
 
-/// The formats for which there is hardware. Without any, the test has to say so.
-fn supported(stage: &Stage) -> Vec<TextureFormat> {
-    let compressions = &stage.renderer.info().texture_compressions;
-    let mut formats = formats();
-    formats.retain(|format| compressions.contains(&format.compression().unwrap()));
-    // All Apple GPUs that run macOS with Metal 3 and Chrome on top of them have all three.
-    if cfg!(target_os = "macos") || cfg!(target_arch = "wasm32") {
-        assert_eq!(formats.len(), 52, "{compressions:?}");
+fn supported(stage: &Stage, format: TextureFormat) -> bool {
+    let compression = format.compression().unwrap();
+    stage
+        .renderer
+        .info()
+        .texture_compressions
+        .contains(&compression)
+}
+
+/// Use the adapter as the reference so a missing feature request cannot silently reduce coverage.
+fn check_compressions(stage: &Stage, disabled: Features) {
+    let features = stage.renderer.gpu().adapter().features() - disabled;
+    let info = stage.renderer.info();
+    for (compression, feature) in [
+        (TextureCompression::Bc, Features::TEXTURE_COMPRESSION_BC),
+        (TextureCompression::Etc2, Features::TEXTURE_COMPRESSION_ETC2),
+        (TextureCompression::Astc, Features::TEXTURE_COMPRESSION_ASTC),
+    ] {
+        assert_eq!(
+            info.texture_compressions.contains(&compression),
+            features.contains(feature),
+            "{compression:?} on {info:?}"
+        );
     }
-    formats
+}
+
+/// A 4 x 4 format for each family. When none is available, exercise the rejection path.
+fn choose_4x4(stage: &Stage, bc: TextureFormat) -> TextureFormat {
+    let astc = TextureFormat::Astc {
+        block: AstcBlock::B4x4,
+        srgb: false,
+    };
+    [bc, astc, TextureFormat::Etc2Rgba8Unorm]
+        .into_iter()
+        .find(|&format| supported(stage, format))
+        .unwrap_or(bc)
 }
 
 /// A texture with blocks in some colors, a row after the other.
@@ -232,26 +258,34 @@ fn on_black([r, g, b, a]: [u8; 4]) -> [u8; 4] {
 
 async fn every_format_shows_its_colors(backend: Backends) {
     let mut stage = Stage::new(backend).await;
+    check_compressions(&stage, Features::empty());
     let colors = [
         [200, 0, 0, 255],
         [0, 130, 0, 255],
         [100, 100, 100, 255],
         [40, 90, 240, 136],
     ];
-    for format in supported(&stage) {
+    let formats = formats();
+    assert_eq!(formats.len(), 52);
+    for format in formats {
         let id = create(&mut stage, format, 2, &colors);
         let node = stage.builder.node();
         stage.write(|writer| draw(writer, node, &[sprite(0, [0.0, 0.0, 2.0, 2.0], id)]));
         let mut options = image(2, 2);
         options.clear = [0.0, 0.0, 0.0, 1.0];
         let shown = stage.capture_with(&options).await;
+        stage.builder.textures.destroy(id);
+        if !supported(&stage, format) {
+            assert_eq!(rows(&shown), ["KK", "KK"], "{format:?}");
+            assert_eq!(stage.renderer.stats().texture_uploads, 0, "{format:?}");
+            continue;
+        }
         for (index, color) in (0..).zip(colors) {
             let actual = pixel(&shown, index % 2, index / 2);
             let expected = on_black(block(format, color).1);
             let near = actual.iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 2);
             assert!(near, "{format:?}: {actual:?} instead of {expected:?}");
         }
-        stage.builder.textures.destroy(id);
     }
     assert_eq!(stage.renderer.gpu().take_errors(), [""; 0]);
 }
@@ -341,11 +375,15 @@ fn show_levels(stage: &mut Stage, id: TextureId, (width, height): (u32, u32)) ->
 
 async fn mipmap_levels_are_uploaded(backend: Backends) {
     let mut stage = Stage::new(backend).await;
-    supported(&stage);
     for (format, size) in MIPMAPPED {
         let id = with_mipmaps(&mut stage, format, size, &LEVELS);
         let tops = show_levels(&mut stage, id, size);
         let shown = stage.capture(16, 32).await;
+        if !supported(&stage, format) {
+            assert!(shown.pixels.iter().all(|&byte| byte == 0), "{format:?}");
+            assert_eq!(stage.renderer.stats().texture_uploads, 0, "{format:?}");
+            continue;
+        }
         for (top, color) in tops.into_iter().zip(LEVELS) {
             assert_near(pixel(&shown, 0, top), block(format, color).1, 1);
         }
@@ -356,7 +394,6 @@ async fn mipmap_levels_are_uploaded(backend: Backends) {
 
 async fn single_blocks_can_be_changed(backend: Backends) {
     let mut stage = Stage::new(backend).await;
-    supported(&stage);
     for (format, size) in MIPMAPPED {
         let id = with_mipmaps(&mut stage, format, size, &LEVELS);
         let tops = show_levels(&mut stage, id, size);
@@ -387,6 +424,11 @@ async fn single_blocks_can_be_changed(backend: Backends) {
         let shown = stage.capture(16, 32).await;
         let stats = stage.renderer.stats();
         let uploaded = (stats.texture_uploads, stats.uploaded_bytes as usize);
+        if !supported(&stage, format) {
+            assert!(shown.pixels.iter().all(|&byte| byte == 0), "{format:?}");
+            assert_eq!(stats.texture_uploads, 0, "{format:?}");
+            continue;
+        }
         assert_eq!(uploaded, (2, 2 * blocks.bytes), "{format:?}");
         assert_near(pixel(&shown, size.0 - 1, size.1 - 1), color, 1);
         let (right, bottom) = (level[0] - 1, tops[1] + level[1] - 1);
@@ -401,28 +443,41 @@ async fn single_blocks_can_be_changed(backend: Backends) {
 
 async fn alpha_of_blocks_is_used_as_it_is(backend: Backends) {
     let mut stage = Stage::new(backend).await;
-    supported(&stage);
+    let format = choose_4x4(&stage, TextureFormat::Bc7RgbaUnorm);
     let textures = [
         // Nothing can multiply it on the way, so this is the same as straight alpha.
         (AlphaMode::PremultiplyOnUpload, [100, 0, 0, 128]),
         (AlphaMode::Straight, [100, 0, 0, 128]),
         (AlphaMode::Premultiplied, [50, 0, 0, 128]),
     ];
-    let textures = textures.map(|(mode, color)| {
-        let id = create(&mut stage, TextureFormat::Bc7RgbaUnorm, 1, &[color]);
+    let ids = textures.map(|(mode, color)| {
+        let id = create(&mut stage, format, 1, &[color]);
         stage.builder.textures.set_alpha_mode(id, mode).unwrap();
         id
     });
     let node = stage.builder.node();
     let elements: Vec<_> = (0..)
-        .zip(textures)
+        .zip(ids)
         .map(|(index, id)| sprite(index, [index as f32, 0.0, 1.0, 1.0], id))
         .collect();
     stage.write(|writer| draw(writer, node, &elements));
     let shown = stage.capture(3, 1).await;
-    for x in 0..3 {
-        assert_near(pixel(&shown, x, 0), [100, 0, 0, 128], 2);
+    if !supported(&stage, format) {
+        assert_eq!(rows(&shown), ["..."]);
+        assert_eq!(stage.renderer.stats().texture_uploads, 0);
+    } else {
+        for (x, (mode, color)) in (0..).zip(textures) {
+            // ETC2 rounds each channel to five bits and adds a modifier.
+            let mut expected = block(format, color).1;
+            if mode == AlphaMode::Premultiplied {
+                for channel in &mut expected[..3] {
+                    *channel = (u16::from(*channel) * 255).div_ceil(128) as u8;
+                }
+            }
+            assert_near(pixel(&shown, x, 0), expected, 2);
+        }
     }
+    assert_eq!(stage.renderer.gpu().take_errors(), [""; 0]);
 }
 
 async fn blocks_come_back_on_a_new_device(backend: Backends) {
@@ -434,11 +489,20 @@ async fn blocks_come_back_on_a_new_device(backend: Backends) {
         ..options(backend)
     })
     .await;
-    supported(&stage);
-    let (format, size) = MIPMAPPED[5];
+    let (format, size) = [MIPMAPPED[5], MIPMAPPED[0], MIPMAPPED[3]]
+        .into_iter()
+        .find(|&(format, _)| supported(&stage, format))
+        .unwrap_or(MIPMAPPED[5]);
     let id = with_mipmaps(&mut stage, format, size, &LEVELS);
     show_levels(&mut stage, id, size);
     let before = stage.capture(16, 32).await;
+    let uploads = if supported(&stage, format) {
+        assert_near(pixel(&before, 0, 0), block(format, LEVELS[0]).1, 1);
+        4
+    } else {
+        assert!(before.pixels.iter().all(|&byte| byte == 0));
+        0
+    };
     let info = stage.renderer.info().clone();
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -451,7 +515,8 @@ async fn blocks_come_back_on_a_new_device(backend: Backends) {
     stage.renderer.reopen(device.screen()).await.unwrap();
     assert_eq!(*stage.renderer.info(), info);
     assert!(stage.capture(16, 32).await == before);
-    assert_eq!(stage.renderer.stats().texture_uploads, 4);
+    assert_eq!(stage.renderer.stats().texture_uploads, uploads);
+    assert_eq!(stage.renderer.gpu().take_errors(), [""; 0]);
 }
 
 /// As on a device that has none of it.
@@ -485,15 +550,14 @@ async fn formats_without_hardware_are_left_out(backend: Backends) {
     let mut without = options(backend);
     without.gpu.disabled_features = Features::TEXTURE_COMPRESSION_BC;
     let stage = Stage::with(without).await;
-    let compressions = &stage.renderer.info().texture_compressions;
-    assert!(!compressions.contains(&TextureCompression::Bc));
+    check_compressions(&stage, Features::TEXTURE_COMPRESSION_BC);
 }
 
 async fn blocks_cannot_be_drawn_into(backend: Backends) {
     let mut stage = Stage::new(backend).await;
-    supported(&stage);
+    let format = choose_4x4(&stage, TextureFormat::Bc1RgbaUnorm);
     let descriptor = TextureDescriptor {
-        format: TextureFormat::Bc1RgbaUnorm,
+        format,
         ..TextureDescriptor::new(4, 4)
     };
     let textures = &mut stage.builder.textures;
@@ -502,7 +566,9 @@ async fn blocks_cannot_be_drawn_into(backend: Backends) {
         shape: TextureShape::D3 { depth: 2 },
         ..descriptor
     };
-    let volume = textures.create(volume, vec![0; 16]).unwrap();
+    let volume = textures
+        .create(volume, vec![0; 2 * format.block_size().bytes])
+        .unwrap();
     assert!(stage.render_to(target, None, None).is_err());
     let node = stage.builder.node();
     stage.write(|writer| draw(writer, node, &[sprite(0, [0.0, 0.0, 1.0, 1.0], volume)]));

@@ -678,32 +678,44 @@ async fn losses_leave_nothing_behind(backends: Backends) {
     }
 }
 
-/// Which of the two files is loaded depends on what the GPU supports.
+/// Which file is loaded depends on what the GPU supports.
 async fn assets_know_the_formats_of_every_device(backends: Backends) {
     let mut device = Device::new(backends).await;
     let info = device.app.context().app.renderer().info().clone();
-    assert!(
-        info.texture_compressions.contains(&TextureCompression::Bc),
-        "{info:?}"
-    );
+    let expected = [
+        (TextureCompression::Bc, "image.bc7.dds"),
+        (TextureCompression::Astc, "image.astc"),
+        (TextureCompression::Etc2, "image.etc2.ktx"),
+    ]
+    .into_iter()
+    .find(|(family, _)| info.texture_compressions.contains(family))
+    .map_or("image.png", |(_, name)| name);
     device.app.with(|cx| {
         let assets = &cx.app.assets;
-        assets.add(("image", ["image.png", "image.bc7.dds"]));
+        assets.add((
+            "image",
+            ["image.png", "image.etc2.ktx", "image.astc", "image.bc7.dds"],
+        ));
         cx.spawn(assets.init(AssetsOptions::default()), |_, result| {
             result.unwrap();
         });
     });
-    assert!(file(&mut device).await.ends_with("image.bc7.dds"));
+    assert!(file(&mut device).await.ends_with(expected), "{info:?}");
 
     // As if that had been another GPU.
     let assets = &device.app.context().app.assets;
-    assets.set_texture_compressions(&[]);
-    assert!(file(&mut device).await.ends_with("image.png"));
+    if info.texture_compressions.is_empty() {
+        assets.set_texture_compressions(&[TextureCompression::Bc]);
+        assert!(file(&mut device).await.ends_with("image.bc7.dds"));
+    } else {
+        assets.set_texture_compressions(&[]);
+        assert!(file(&mut device).await.ends_with("image.png"));
+    }
 
     device.lose();
     device.notice_loss().await;
     device.recover().await;
-    assert!(file(&mut device).await.ends_with("image.bc7.dds"));
+    assert!(file(&mut device).await.ends_with(expected), "{info:?}");
 
     async fn file(device: &mut Device) -> String {
         // Whatever is loaded waits until it is known which files to prefer.
