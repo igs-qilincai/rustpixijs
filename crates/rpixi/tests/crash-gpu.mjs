@@ -37,37 +37,50 @@ async function waitForMotion(page) {
     return null;
 }
 
-const directory = await mkdtemp(join(tmpdir(), 'rpixi-crash-'));
-await runOrThrow('cargo', ['build', '--quiet', '-p', 'rpixi', '--example', EXAMPLE, '--target', TARGET]);
-const wasm = join(await targetDirectory(), TARGET, 'debug/examples', `${EXAMPLE}.wasm`);
-await runOrThrow(findWasmBindgen('wasm-bindgen'), [wasm, '--target', 'web', '--no-typescript', '--out-dir', directory]);
-await writeFile(join(directory, 'index.html'), `<!doctype html>
+/** Builds the page that loses its device. */
+async function build(directory) {
+    await runOrThrow('cargo', ['build', '--quiet', '-p', 'rpixi', '--example', EXAMPLE, '--target', TARGET]);
+    const wasm = join(await targetDirectory(), TARGET, 'debug/examples', `${EXAMPLE}.wasm`);
+    const options = ['--target', 'web', '--no-typescript', '--out-dir', directory];
+    await runOrThrow(findWasmBindgen('wasm-bindgen'), [wasm, ...options]);
+    await writeFile(join(directory, 'index.html'), `<!doctype html>
 <link rel="icon" href="data:,">
 <canvas></canvas>
 <script type="module">
     if (location.search === '?webgl2') Object.defineProperty(navigator, 'gpu', { value: undefined });
     (await import('./${EXAMPLE}.js')).default();
 </script>`);
-const server = await serve({ '/': directory }, '/.');
-let failures = 0;
-for (const backend of ['webgpu', 'webgl2']) {
+}
+
+/** Returns whether the picture came back. */
+async function crash(url, backend) {
     const chrome = await Chrome.launch();
     try {
         const page = await chrome.newPage();
-        await page.open(`${server.url}/index.html?${backend}`);
+        await page.open(`${url}/index.html?${backend}`);
         await page.send('Page.bringToFront');
         if ((await waitForMotion(page)) === null) throw new Error('there is nothing to lose');
         await chrome.send('Browser.crashGpuProcess').catch(() => {});
         // What the page shows until it hears of it does not count.
         await sleep(100);
         const time = await waitForMotion(page);
-        if (time === null) failures++;
         console.log(`${backend}: ${time === null ? 'FAILED, no picture' : `ok after ${Math.round(time)} ms`}`);
         if (page.errors.length > 0) console.log(page.errors.join('\n'));
+        return time !== null;
     } finally {
         await chrome.close();
     }
 }
-await server.close();
-await rm(directory, { recursive: true });
-process.exitCode = failures > 0 ? 1 : 0;
+
+const directory = await mkdtemp(join(tmpdir(), 'rpixi-crash-'));
+let server;
+try {
+    await build(directory);
+    server = await serve({ '/': directory }, '/.');
+    for (const backend of ['webgpu', 'webgl2']) {
+        if (!(await crash(server.url, backend))) process.exitCode = 1;
+    }
+} finally {
+    await server?.close();
+    await rm(directory, { recursive: true });
+}
