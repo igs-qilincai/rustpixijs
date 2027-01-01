@@ -27,9 +27,7 @@ fn vs_main(
 
 @fragment
 fn fs_main(in: Varying) -> @location(0) vec4f {
-    let dx = dpdx(in.uv);
-    let dy = dpdy(in.uv);
-    let field = sampleTexture(in.slot, in.uv, dx, dy);
+    let field = sampleTextureImplicit(in.slot, in.uv);
 
     // The median of three channels, which are equal if there is only one distance.
     var median = field.r + field.g + field.b - min(field.r, min(field.g, field.b)) -
