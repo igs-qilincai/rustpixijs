@@ -10,7 +10,7 @@ use rpixi_core::shapes::Rectangle;
 use crate::font::{BANDS, FontLibrary, GlyphProfile};
 use crate::layout::{PositionedGlyph, TextLayout, TextLine, TextSpan};
 use crate::raster::{GlyphImage, GlyphKey};
-use crate::style::{TextStyle, finite, letter_size, non_negative};
+use crate::style::{DropShadow, TextStyle, finite, letter_size, non_negative};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GlyphPart {
@@ -27,9 +27,8 @@ pub struct GlyphDraw<'a> {
     pub x: i32,
     pub y: i32,
     pub part: GlyphPart,
-    /// Belongs to the shadow, which is drawn in one color and moved by [`DropShadow::offset`].
-    ///
-    /// [`DropShadow::offset`]: crate::style::DropShadow::offset
+    /// Belongs to the shadow, which is drawn in one color. `x` and `y` include its offset, because the glyphs of shadows
+    /// stand on whole pixels as well.
     pub is_shadow: bool,
     /// What [`TextLayout::resolve_gradient`] needs.
     pub line: &'a TextLine,
@@ -81,11 +80,14 @@ impl TextLayout {
             });
             drawn.flat_map(move |(span, style)| {
                 let stroke = style.stroke.as_ref().filter(|_| part == GlyphPart::Stroke);
+                let shadow = style.drop_shadow.as_ref().filter(|_| is_shadow);
+                let offset = shadow.map_or(Point::ZERO, DropShadow::offset);
                 let glyphs = self.glyphs[span.glyphs.clone()].iter();
                 glyphs
                     .filter(|glyph| !self.is_space(glyph))
                     .map(move |glyph| {
-                        let (key, x, y) = glyph.raster(style.font_size, resolution, stroke);
+                        let size = style.font_size;
+                        let (key, x, y) = GlyphKey::new(glyph, offset, size, resolution, stroke);
                         GlyphDraw {
                             key,
                             x,
@@ -194,20 +196,19 @@ impl TextLayout {
             let Some(image) = image_of(&draw.key) else {
                 continue;
             };
-            let (mut offset, mut spread) = (Point::ZERO, 0.0);
-            if let Some(shadow) = draw.style.drop_shadow.as_ref().filter(|_| draw.is_shadow) {
-                offset = shadow.offset();
-                spread = (non_negative(shadow.blur) * 1.5 * resolution).ceil();
-            }
-            let left = draw.x as f32 + image.left as f32 + offset.x * resolution;
-            let top = draw.y as f32 + image.top as f32 + offset.y * resolution;
+            let shadow = draw.style.drop_shadow.as_ref().filter(|_| draw.is_shadow);
+            let spread = shadow.map_or(0.0, |shadow| {
+                (non_negative(shadow.blur) * 1.5 * resolution).ceil()
+            });
+            let left = draw.x as f32 + image.left as f32;
+            let top = draw.y as f32 + image.top as f32;
             let (right, bottom) = (left + image.width as f32, top + image.height as f32);
             let [x0, y0, x1, y1] = bounds.unwrap_or([left, top, right, bottom]);
             bounds = Some([
-                x0.min(left.floor() - spread),
-                y0.min(top.floor() - spread),
-                x1.max(right.ceil() + spread),
-                y1.max(bottom.ceil() + spread),
+                x0.min(left - spread),
+                y0.min(top - spread),
+                x1.max(right + spread),
+                y1.max(bottom + spread),
             ]);
         }
         bounds.map(|[x0, y0, x1, y1]| {

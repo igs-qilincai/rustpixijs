@@ -182,9 +182,6 @@ impl Painter {
     ) {
         let sigma = non_negative(shadow.blur) * resolution / 2.0;
         let spread = spread(sigma) as i32;
-        let offset = shadow.offset();
-        let (shift_x, part_x) = split(offset.x * resolution);
-        let (shift_y, part_y) = split(offset.y * resolution);
 
         // The part of the mask that matters, in pixels of the text.
         let (mut x0, mut y0, mut x1, mut y1) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
@@ -194,18 +191,16 @@ impl Painter {
             x1 = x1.max(left.saturating_add(image.width as i32));
             y1 = y1.max(top.saturating_add(image.height as i32));
         }
-        // What is not in the target can still get there by the blur, and one pixel more by the part of the offset.
-        let room = spread + 1;
-        let (left, top) = (
-            target.left.saturating_sub(shift_x),
-            target.top.saturating_sub(shift_y),
-        );
+        // What is not in the target can still get there by the blur.
+        let room = spread;
         let (right, bottom) = (
-            left.saturating_add(target.width as i32),
-            top.saturating_add(target.height as i32),
+            target.left.saturating_add(target.width as i32),
+            target.top.saturating_add(target.height as i32),
         );
-        x0 = x0.max(left.saturating_sub(room)).saturating_sub(room);
-        y0 = y0.max(top.saturating_sub(room)).saturating_sub(room);
+        x0 = x0
+            .max(target.left.saturating_sub(room))
+            .saturating_sub(room);
+        y0 = y0.max(target.top.saturating_sub(room)).saturating_sub(room);
         x1 = x1.min(right.saturating_add(room)).saturating_add(room);
         y1 = y1.min(bottom.saturating_add(room)).saturating_add(room);
         if x0.saturating_add(2 * room) >= x1 || y0.saturating_add(2 * room) >= y1 {
@@ -242,38 +237,26 @@ impl Painter {
         }
         self.blur.run(&mut self.mask, width, height, sigma);
 
-        // Each pixel of the target is between four of the mask. The first is the last of them. What is at the edge of
-        // the mask is empty or far from the target.
-        let (from_x, from_y) = (
-            (target.left - shift_x).saturating_sub(x0),
-            (target.top - shift_y).saturating_sub(y0),
+        let (x, y) = (
+            x0.saturating_sub(target.left),
+            y0.saturating_sub(target.top),
         );
         let (columns, rows) = (
-            reached(from_x, width, target.width),
-            reached(from_y, height, target.height),
+            inside(x, width as u32, target.width),
+            inside(y, height as u32, target.height),
         );
         if columns.is_empty() {
             return;
         }
         let color = premultiplied(shadow.color, shadow.alpha);
-        let is_whole = part_x == 0.0 && part_y == 0.0;
         for row in rows {
-            let to = row * target.width;
-            let to = &mut target.pixels[(to + columns.start) * 4..(to + columns.end) * 4];
-            let at = (from_y + row as i32) as usize * width;
-            let at = at + (from_x + columns.start as i32) as usize;
-            let (above, below) = (&self.mask[at - width - 1..], &self.mask[at - 1..]);
-            let pairs = above.array_windows().zip(below.array_windows());
-            for (to, ([a, b], [c, d])) in to.as_chunks_mut().0.iter_mut().zip(pairs) {
-                let coverage = if is_whole {
-                    *d
-                } else {
-                    let [a, b, c, d] = [a, b, c, d].map(|value| f32::from(*value));
-                    let (above, below) = (b + (a - b) * part_x, d + (c - d) * part_x);
-                    (below + (above - below) * part_y + 0.5) as u8
-                };
-                if coverage > 0 {
-                    over(to, scaled(color, coverage));
+            let to = (y + row as i32) as usize * target.width;
+            let to = (to + (x + columns.start as i32) as usize) * 4;
+            let to = &mut target.pixels[to..to + columns.len() * 4];
+            let from = &self.mask[row * width..][columns.clone()];
+            for (to, coverage) in to.as_chunks_mut().0.iter_mut().zip(from) {
+                if *coverage > 0 {
+                    over(to, scaled(color, *coverage));
                 }
             }
         }
@@ -293,16 +276,6 @@ fn inside(start: i32, length: u32, end: usize) -> Range<usize> {
     let end = i64::try_from(end).unwrap_or(i64::MAX);
     let start = i64::from(start);
     let (first, last) = ((-start).max(0), (end - start).min(i64::from(length)));
-    first as usize..last.max(first) as usize
-}
-
-/// Which of `end` pixels are between two of `length` values. The pixel 0 is between `from` and the value before.
-fn reached(from: i32, length: usize, end: usize) -> Range<usize> {
-    let from = i64::from(from);
-    let length = i64::try_from(length).unwrap_or(i64::MAX);
-    let end = i64::try_from(end).unwrap_or(i64::MAX);
-    let first = (1 - from).max(0);
-    let last = length.saturating_sub(from).min(end);
     first as usize..last.max(first) as usize
 }
 

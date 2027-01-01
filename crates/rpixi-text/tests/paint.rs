@@ -266,6 +266,38 @@ fn images_come_in_the_order_of_drawing() {
     assert_eq!(order, expected);
 }
 
+/// Chrome puts the glyphs of shadows on whole pixels as well, after adding the offset.
+#[test]
+fn glyphs_of_shadows_stand_on_whole_pixels() {
+    let mut fonts = library();
+    for distance in [0.0, 2.5, 5.0, 7.9] {
+        let style = TextStyle {
+            drop_shadow: shadow(0.0).map(|shadow| DropShadow {
+                distance,
+                angle: 0.5,
+                ..shadow
+            }),
+            ..style()
+        };
+        let layout = layout_text(&mut fonts, "ab\nc", &style).unwrap();
+        let offset = style.drop_shadow.as_ref().unwrap().offset();
+        for resolution in [1.0, 1.5] {
+            let draws: Vec<_> = layout.draws(resolution).collect();
+            let (shadows, letters) = draws.split_at(draws.len() / 2);
+            for (shadow, glyph) in shadows.iter().zip(&layout.glyphs) {
+                assert!(shadow.is_shadow);
+                let y = ((glyph.y + offset.y) * resolution).round();
+                assert_eq!(shadow.y as f32, y);
+                // Between two pixels, the image is another one.
+                let x = (glyph.x + offset.x) * resolution;
+                assert!((x - shadow.x as f32).abs() <= 1.0);
+            }
+            let has_same_images = shadows.iter().zip(letters).all(|(a, b)| a.key == b.key);
+            assert_eq!(has_same_images, distance == 0.0);
+        }
+    }
+}
+
 #[test]
 fn drawn_bounds_include_shadows_and_their_blur() {
     let mut fonts = library();

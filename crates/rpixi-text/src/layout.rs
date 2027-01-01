@@ -4,6 +4,7 @@
 
 use std::ops::Range;
 
+use rpixi_core::math::Point;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::error::TextError;
@@ -57,7 +58,7 @@ impl PositionedGlyph {
         resolution: f32,
         stroke: Option<&StrokeStyle>,
     ) -> (GlyphKey, i32, i32) {
-        GlyphKey::new(self, font_size, resolution, stroke)
+        GlyphKey::new(self, Point::ZERO, font_size, resolution, stroke)
     }
 }
 

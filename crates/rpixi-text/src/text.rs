@@ -350,12 +350,10 @@ impl Text {
 
             let style = draw.style;
             let shadow = style.drop_shadow.as_ref().filter(|_| draw.is_shadow);
-            let (color, alpha, offset) = match (shadow, draw.part, &style.stroke) {
-                (Some(shadow), ..) => (shadow.color, shadow.alpha, shadow.offset()),
-                (_, GlyphPart::Stroke, Some(stroke)) => {
-                    (stroke.fill.color, stroke.fill.alpha, Point::ZERO)
-                }
-                _ => (style.fill.color, style.fill.alpha, Point::ZERO),
+            let (color, alpha) = match (shadow, draw.part, &style.stroke) {
+                (Some(shadow), ..) => (shadow.color, shadow.alpha),
+                (_, GlyphPart::Stroke, Some(stroke)) => (stroke.fill.color, stroke.fill.alpha),
+                _ => (style.fill.color, style.fill.alpha),
             };
             let [red, green, blue] = match image.content {
                 GlyphContent::Color if !draw.is_shadow => [1.0; 3],
@@ -366,8 +364,8 @@ impl Text {
                 layer,
                 texture,
                 rect: Rectangle::new(
-                    place(draw.x.saturating_add(image.left)) + offset.x + origin.x,
-                    place(draw.y.saturating_add(image.top)) + offset.y + origin.y,
+                    place(draw.x.saturating_add(image.left)) + origin.x,
+                    place(draw.y.saturating_add(image.top)) + origin.y,
                     image.width as f32 / resolution,
                     image.height as f32 / resolution,
                 ),

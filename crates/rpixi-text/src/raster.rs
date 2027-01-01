@@ -7,6 +7,8 @@ use swash::zeno::{
     Bounds, Command, Format, Join, Mask, Origin, Placement, Stroke, Transform, Vector, Verb,
 };
 
+use rpixi_core::math::Point;
+
 use crate::color_bitmap;
 use crate::color_layers::{self, ColorLayer};
 use crate::font::{FaceId, FontLibrary, for_each_line};
@@ -60,12 +62,13 @@ enum Synthetic {
 impl GlyphKey {
     pub(crate) fn new(
         glyph: &PositionedGlyph,
+        offset: Point,
         font_size: f32,
         resolution: f32,
         stroke: Option<&StrokeStyle>,
     ) -> (Self, i32, i32) {
         let steps = f32::from(SUBPIXEL_STEPS);
-        let quantized = (glyph.x * resolution * steps).round();
+        let quantized = ((glyph.x + offset.x) * resolution * steps).round();
         let x = (quantized / steps).floor();
         let key = Self {
             face: glyph.face,
@@ -86,7 +89,8 @@ impl GlyphKey {
                 join: stroke.join,
             }),
         };
-        (key, x as i32, (glyph.y * resolution).round() as i32)
+        let y = ((glyph.y + offset.y) * resolution).round();
+        (key, x as i32, y as i32)
     }
 
     fn is_bold(&self) -> bool {
