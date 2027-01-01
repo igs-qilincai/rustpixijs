@@ -174,7 +174,8 @@ impl Shared {
         let textures = &mut *stores.textures;
         let releases = textures.release_revision();
         let mut lost = self.lost.borrow_mut();
-        if self.seen_releases.replace(Some(releases)) != Some(releases) {
+        let changed = self.seen_releases.replace(Some(releases)) != Some(releases);
+        if changed {
             self.origins.borrow_mut().retain(|id, _| {
                 let exists = textures.contains(*id);
                 if !exists {
@@ -191,7 +192,7 @@ impl Shared {
                 }
             }
         }
-        if lost.is_empty() {
+        if !changed && lost.is_empty() {
             return;
         }
         let is_destroyed = |asset: &Asset| asset.uses_texture(|id| lost.contains(&id));
@@ -207,11 +208,18 @@ impl Shared {
         for (url, _, _) in &dead {
             self.entries.borrow_mut().remove(url);
         }
-        self.cache.borrow_mut().remove_if(is_destroyed);
+        // Assets::set and cache parsers may have added a custom asset with no loader entry.
+        let removed = self.cache.borrow_mut().remove_if(|asset| {
+            is_destroyed(asset)
+                || (changed
+                    && matches!(asset, Asset::CustomWithTextures { .. })
+                    && asset.uses_texture(|id| !textures.contains(id)))
+        });
         if self.tasks.is_empty() {
             lost.clear();
         }
         drop(lost);
+        drop(removed);
         for (url, entry, asset) in dead {
             log::warn!(
                 "[Assets] a texture of {} was destroyed, use Assets::unload instead",

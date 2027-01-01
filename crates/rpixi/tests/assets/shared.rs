@@ -210,6 +210,36 @@ async fn texture_liveness_is_distinct_from_ownership() {
 }
 
 #[async_test]
+async fn manually_cached_textures_are_checked_and_released_outside_the_cache_borrow() {
+    struct Observe(rpixi::assets::Assets);
+    impl Drop for Observe {
+        fn drop(&mut self) {
+            assert!(!self.0.has("custom"));
+        }
+    }
+    let mut world = World::ready().await;
+    let id = world
+        .textures
+        .create(TextureDescriptor::new(1, 1), vec![255; 4])
+        .unwrap();
+    let register = |world: &World| {
+        let value = Observe(world.assets.clone());
+        world
+            .assets
+            .set("custom", &Asset::custom_with_textures(value, vec![id]));
+    };
+    register(&world);
+    world.update();
+    assert!(world.assets.has("custom"));
+    assert!(world.textures.destroy(id));
+    world.update();
+    assert!(!world.assets.has("custom"));
+    register(&world);
+    world.update();
+    assert!(!world.assets.has("custom"));
+}
+
+#[async_test]
 async fn cycles_fail_without_holding_the_parent() {
     let mut world = ready().await;
     world

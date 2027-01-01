@@ -100,12 +100,17 @@ impl Cache {
         }
     }
 
-    /// Forgets the assets that a test finds.
-    pub(super) fn remove_if(&mut self, mut test: impl FnMut(&Asset) -> bool) {
-        self.assets.retain(|_, asset| !test(asset));
+    /// Move matching assets out so a custom destructor can use the cache again.
+    pub(super) fn remove_if(&mut self, mut test: impl FnMut(&Asset) -> bool) -> Vec<Asset> {
+        let removed = self
+            .assets
+            .extract_if(|_, asset| test(asset))
+            .map(|(_, asset)| asset)
+            .collect();
         let assets = &self.assets;
         self.groups
             .retain(|_, group| group.cache_keys.iter().any(|key| assets.contains_key(key)));
+        removed
     }
 }
 

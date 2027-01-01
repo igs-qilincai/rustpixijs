@@ -431,6 +431,10 @@ impl Assets {
 
     /// Stores something under a name for [`Assets::get`]. It is not unloaded by [`Assets::unload`].
     pub fn set(&self, name: impl Into<String>, asset: &Asset) {
+        if matches!(asset, Asset::CustomWithTextures { .. }) {
+            // The caller may have destroyed one of the textures before registering the asset.
+            self.shared().seen_releases.set(None);
+        }
         self.shared().cache.borrow_mut().set(&[name.into()], asset);
     }
 
