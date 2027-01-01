@@ -261,6 +261,18 @@ Other lines only write pipes, filters and materials against it, from W3 on:
   a `DrawPass`, which dereferences to the pass of wgpu. `DrawPass::clear` clears color, depth and stencil, each only if
   asked. `CustomPipe::clears` has to announce it, because everything drawn before has to be stored then. Pipelines and
   bind groups have to be set again afterwards.
+- **The life of a pipe:** in every call that draws one of its instructions, a `CustomPipe` gets `begin`, `prepare` for
+  each instruction, `flush`, `draw` for each instruction and `end`. Two of its methods are for freeing resources. They
+  can do it at once, because all commands were submitted:
+  - `end` comes after every call, also without an instruction for the pipe and after an error. That is the place to free
+    what belongs to content that is gone, as graphics do with the drawings of contexts that nobody has any more.
+  - `release_idle` follows it about every 30 seconds, for what was not used for `RendererOptions::max_idle_ms`.
+
+  Calls that cannot begin, for example without a device or with an image that is too large, call nothing.
+- **Pipes and lost devices:** if the device is lost during a call, that call still goes on to `end`. From then on, no
+  call begins until there is a new device. `reset` comes before that, once or several times in a row, and also when the
+  renderer is destroyed. A pipe then drops everything that it has from the device, such as handles, pipelines and bind
+  groups, and keeps its settings. It is the same object afterwards, and the next `begin` may come with another device or backend.
 - **Parts of a target:** the viewport is set when a pass begins. Scissors and copies have to add `TargetInfo::origin`.
 - **Filters:** `FilterPass` has the backdrop, the area that the input covers and the size of the whole frame.
   `FilterPass::begin` takes care of clearing and of the masks around the filter.
@@ -536,3 +548,9 @@ W2.5 made the corrections that were planned before W3. Now the same holds for `C
 - `SceneError` has all errors of the scene, including those that were a `ChildError`.
 - `UniformGroup`, `Geometry`, `Filter` and the traits for pipes were enough as they are. `UniformValue` and
   `ShaderResource` can still get new variants.
+
+W3 added methods that do nothing unless somebody writes them:
+
+- `View::default_label` is what `Scene::label` returns for a node without a label, and what `child_by_label` finds. It
+  is the name of the class in PixiJS, such as `Sprite`, `SmoothGraphics`, `Text` or `Mesh`. Nodes without a view have none.
+- `CustomPipe::end` and `CustomPipe::release_idle`, see [The renderer](#the-renderer).

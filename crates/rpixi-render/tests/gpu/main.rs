@@ -17,6 +17,7 @@ mod harness;
 mod loss;
 mod meshes;
 mod owners;
+mod pipes;
 mod random;
 mod random_graphics;
 mod shaders;

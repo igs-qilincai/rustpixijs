@@ -21,7 +21,7 @@ use crate::batch::Batcher;
 use crate::buffer::Patches;
 use crate::extract::{Readback, Released, check_format};
 use crate::gpu::{Gpu, GpuError, GpuOptions, Screen};
-use crate::graphics::GraphicsPipe;
+use crate::graphics;
 use crate::registry::{Clock, Extensions, GpuResources, SystemClock};
 use crate::render_group::{Caches, Plan};
 use crate::shader::Shaders;
@@ -140,7 +140,6 @@ pub struct WgpuRenderer {
     resize_listeners: Vec<ResizeListener>,
     resources: GpuResources,
     extensions: Extensions,
-    graphics: GraphicsPipe,
     store: TextureStore,
     shaders: Shaders,
     batcher: Batcher,
@@ -196,7 +195,7 @@ impl WgpuRenderer {
         let mut store = TextureStore::default();
         store.scratch.set_screen(&mut resources, size);
         let mut extensions = Extensions::default();
-        let graphics = GraphicsPipe::register(&mut extensions, options.round_pixels);
+        graphics::register(&mut extensions, options.round_pixels);
         Ok(Self {
             info: gpu.info(),
             gpu,
@@ -215,7 +214,6 @@ impl WgpuRenderer {
             resize_listeners: Vec::new(),
             resources,
             extensions,
-            graphics,
             store,
             shaders: Shaders::default(),
             batcher: Batcher::default(),
@@ -573,7 +571,7 @@ impl WgpuRenderer {
         self.batcher.pipelines.release_bind_groups();
         let max = self.settings.max_idle_ms;
         self.shaders.release_idle(&mut self.resources, max);
-        self.graphics.release_idle(&mut self.resources, max);
+        self.extensions.release_idle(&mut self.resources, max);
         if let Some(max) = max {
             self.store.release_idle(&mut self.resources, max);
         }
@@ -764,7 +762,7 @@ impl WgpuRenderer {
     /// Ends a call after its commands were submitted.
     fn end(&mut self) {
         self.store.scratch.end_frame();
-        self.graphics.end(&mut self.resources);
+        self.extensions.end(&mut self.resources);
         self.release_idle();
         self.stats.finish(&self.resources);
     }

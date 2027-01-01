@@ -766,6 +766,36 @@ async fn three_large_rectangles_have_twelve_vertices(backends: Backends) {
     assert_eq!(stats.uploaded_bytes, 18 * 4 + 12 * 24 + uniforms);
 }
 
+async fn a_new_device_gets_all_drawings_again(backends: Backends) {
+    let mut play = Play::new(backends).await;
+    let texture = play.texture(GREEN);
+    for mode in [BatchMode::Batch, BatchMode::NoBatch] {
+        let context = GraphicsContext::new();
+        context.set_batch_mode(mode);
+        draw_all(&context, &texture);
+        play.add(Graphics::from_context(context.clone()));
+        play.add(SmoothGraphics::from_context(context));
+    }
+    let dashed = SmoothGraphics::new();
+    dashed.set_dash_line(Some(&DashLineShader::new(4.0, 3.0)));
+    dashed.move_to(0.0, 95.0).line_to(100.0, 95.0);
+    dashed.stroke(StrokeStyle::new(4.0, 0xff00ff));
+    play.add(dashed);
+    let first = play.capture().await;
+    let before = *play.renderer.stats();
+    for _ in 0..2 {
+        play.renderer.destroy();
+        play.renderer.reopen(None).await.unwrap();
+        assert_eq!(play.capture().await, first);
+        let after = play.renderer.stats();
+        assert_eq!(after.triangulations, 0);
+        assert_eq!(after.uploaded_bytes, before.uploaded_bytes);
+        assert_eq!(after.live_buffers, before.live_buffers);
+        assert_eq!(after.live_textures, before.live_textures);
+        assert_eq!(play.stats().await.uploaded_bytes, 0);
+    }
+}
+
 /// PixiJS fails with more than 2046 of them on WebGPU.
 async fn many_large_graphics_are_drawn(backends: Backends) {
     let mut play = Play::new(backends).await;
@@ -808,6 +838,7 @@ async fn another_renderer_draws_the_same(backends: Backends) {
 }
 
 on_all_backends!(
+    a_new_device_gets_all_drawings_again,
     alpha_is_applied_once,
     another_renderer_draws_the_same,
     both_ways_look_the_same,

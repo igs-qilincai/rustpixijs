@@ -520,7 +520,28 @@ pub trait CustomPipe {
         target: &TargetInfo,
     ) -> Result<(), RenderError>;
 
-    /// The renderer is destroyed. Handles of resources are invalid from now on.
+    /// A call of the renderer is over that has drawn or uploaded something, whether the pipe took part in it or not. The
+    /// place to free what belongs to content that is gone. It runs in every frame, so it should be quick if there is
+    /// nothing to do.
+    ///
+    /// Everything was submitted before, so resources can be freed even if the call used them. It also runs if the call
+    /// failed on the way, for example because the device was lost during it.
+    fn end(&mut self, resources: &mut GpuResources) {
+        _ = resources;
+    }
+
+    /// Comes after [`CustomPipe::end`] about every 30 seconds, as long as something is drawn. The place to free what can
+    /// be made again and was not used for more than `max_idle_ms`, as [`ResourceTable::idle`] tells. Without a limit, only
+    /// caches that are quick to fill should be freed.
+    fn release_idle(&mut self, resources: &mut GpuResources, max_idle_ms: Option<f64>) {
+        _ = (resources, max_idle_ms);
+    }
+
+    /// The device is gone, and everything that was made with it: all handles of resources are invalid from now on, and
+    /// objects of wgpu must not be used any more. What does not come from the device, such as settings, can stay.
+    ///
+    /// This happens when the renderer is destroyed or starts over after a lost device, and can happen several times in
+    /// a row. In between, no other method is called. The next one is `begin`, which may come with another device.
     fn reset(&mut self);
 }
 
@@ -677,6 +698,19 @@ impl Extensions {
 
     pub fn material(&self, id: MaterialId) -> Option<&Rc<dyn BatchMaterial>> {
         self.materials.get(&id)
+    }
+
+    /// Ends a call of the renderer.
+    pub(crate) fn end(&mut self, resources: &mut GpuResources) {
+        for pipe in self.pipes.values_mut() {
+            pipe.end(resources);
+        }
+    }
+
+    pub(crate) fn release_idle(&mut self, resources: &mut GpuResources, max_idle_ms: Option<f64>) {
+        for pipe in self.pipes.values_mut() {
+            pipe.release_idle(resources, max_idle_ms);
+        }
     }
 
     /// Tells everyone that the GPU resources are gone.

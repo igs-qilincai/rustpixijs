@@ -10,9 +10,7 @@ mod pipeline;
 mod smooth;
 mod upload;
 
-use std::cell::RefCell;
 use std::ops::Range;
-use std::rc::Rc;
 
 use rpixi_core::graphics::GraphicsDrawing;
 use rpixi_core::interface::RenderError;
@@ -57,13 +55,9 @@ struct Prepared {
     draws: Range<usize>,
 }
 
-/// The pipe for [`GraphicsDrawing`]. The renderer keeps a clone, because drawings also have to be freed when none is
-/// drawn.
-#[derive(Clone, Default)]
-pub(crate) struct GraphicsPipe(Rc<RefCell<State>>);
-
+/// The pipe for [`GraphicsDrawing`].
 #[derive(Default)]
-struct State {
+struct GraphicsPipe {
     /// Of the renderer.
     round_pixels: bool,
     pipelines: Pipelines,
@@ -83,40 +77,19 @@ struct State {
     keys: Vec<BindingKey>,
 }
 
-impl GraphicsPipe {
-    /// Adds the pipe and the materials of graphics to a new renderer.
-    pub fn register(extensions: &mut Extensions, round_pixels: bool) -> Self {
-        let pipe = Self::default();
-        pipe.0.borrow_mut().round_pixels = round_pixels;
-        extensions.add_pipe(GraphicsDrawing::PIPE, pipe.clone());
-        for is_textured in [false, true] {
-            extensions.add_material(SmoothMaterial { is_textured });
-        }
-        pipe
-    }
-
-    /// Ends a call of the renderer after its commands were submitted. Frees the drawings whose context is gone.
-    pub fn end(&self, resources: &mut GpuResources) {
-        let state = &mut *self.0.borrow_mut();
-        if state.used < state.drawings.len() {
-            state.release_if(resources, |drawing| !drawing.context.is_alive());
-        }
-        state.used = 0;
-        state.call += 1;
-    }
-
-    /// Frees what was not drawn for longer than `max_idle_ms`.
-    pub fn release_idle(&self, resources: &mut GpuResources, max_idle_ms: Option<f64>) {
-        let state = &mut *self.0.borrow_mut();
-        state.pipelines.release_bind_groups();
-        if let Some(max) = max_idle_ms {
-            let limit = resources.time().now_ms() - max;
-            state.release_if(resources, |drawing| drawing.last_used_ms < limit);
-        }
+/// Adds the pipe and the materials of graphics to a new renderer.
+pub(crate) fn register(extensions: &mut Extensions, round_pixels: bool) {
+    let pipe = GraphicsPipe {
+        round_pixels,
+        ..GraphicsPipe::default()
+    };
+    extensions.add_pipe(GraphicsDrawing::PIPE, pipe);
+    for is_textured in [false, true] {
+        extensions.add_material(SmoothMaterial { is_textured });
     }
 }
 
-impl State {
+impl GraphicsPipe {
     fn release_if(&mut self, resources: &mut GpuResources, is_over: impl Fn(&Drawing) -> bool) {
         let over = self.drawings.extract_if(|_, drawing| is_over(drawing));
         for (_, mut drawing) in over {
@@ -124,7 +97,7 @@ impl State {
         }
     }
 
-    fn prepare(
+    fn prepare_item(
         &mut self,
         ctx: &mut PipeContext<'_>,
         item: &CustomItem<'_>,
@@ -221,7 +194,7 @@ impl State {
     }
 
     /// Draws the next instruction that was prepared.
-    fn draw(&mut self, ctx: &mut PipeContext<'_>, pass: &mut DrawPass<'_>) {
+    fn draw_next(&mut self, ctx: &mut PipeContext<'_>, pass: &mut DrawPass<'_>) {
         let prepared = self.prepared.get(self.next);
         self.next += 1;
         let uniforms = self.uniforms.bind_group();
@@ -246,11 +219,10 @@ impl State {
 
 impl CustomPipe for GraphicsPipe {
     fn begin(&mut self, _: &mut PipeContext<'_>) -> Result<(), RenderError> {
-        let state = &mut *self.0.borrow_mut();
-        state.prepared.clear();
-        state.draws.clear();
-        state.uniforms.rewind();
-        state.next = 0;
+        self.prepared.clear();
+        self.draws.clear();
+        self.uniforms.rewind();
+        self.next = 0;
         Ok(())
     }
 
@@ -260,20 +232,16 @@ impl CustomPipe for GraphicsPipe {
         item: &CustomItem<'_>,
         target: &TargetInfo,
     ) -> Result<(), RenderError> {
-        let state = &mut *self.0.borrow_mut();
         // The renderer skips an instruction that failed, so there is no place for it in the list.
-        let prepared = state.prepare(ctx, item, target)?;
-        state.prepared.push(prepared);
+        let prepared = self.prepare_item(ctx, item, target)?;
+        self.prepared.push(prepared);
         Ok(())
     }
 
     fn flush(&mut self, ctx: &mut PipeContext<'_>) -> Result<(), RenderError> {
-        let State {
-            pipelines,
-            uniforms,
-            ..
-        } = &mut *self.0.borrow_mut();
-        uniforms.upload(ctx.gpu, ctx.resources, ctx.stats, pipelines)
+        let pipelines = &mut self.pipelines;
+        self.uniforms
+            .upload(ctx.gpu, ctx.resources, ctx.stats, pipelines)
     }
 
     fn draw(
@@ -283,15 +251,31 @@ impl CustomPipe for GraphicsPipe {
         _: &CustomItem<'_>,
         _: &TargetInfo,
     ) -> Result<(), RenderError> {
-        self.0.borrow_mut().draw(ctx, pass);
+        self.draw_next(ctx, pass);
         Ok(())
     }
 
+    /// Frees the drawings whose context is gone.
+    fn end(&mut self, resources: &mut GpuResources) {
+        if self.used < self.drawings.len() {
+            self.release_if(resources, |drawing| !drawing.context.is_alive());
+        }
+        self.used = 0;
+        self.call += 1;
+    }
+
+    fn release_idle(&mut self, resources: &mut GpuResources, max_idle_ms: Option<f64>) {
+        self.pipelines.release_bind_groups();
+        if let Some(max) = max_idle_ms {
+            let limit = resources.time().now_ms() - max;
+            self.release_if(resources, |drawing| drawing.last_used_ms < limit);
+        }
+    }
+
     fn reset(&mut self) {
-        let state = &mut *self.0.borrow_mut();
-        *state = State {
-            round_pixels: state.round_pixels,
-            ..State::default()
+        *self = Self {
+            round_pixels: self.round_pixels,
+            ..Self::default()
         };
     }
 }
