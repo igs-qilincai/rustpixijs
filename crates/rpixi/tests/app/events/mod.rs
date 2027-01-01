@@ -5,7 +5,7 @@ mod conformance;
 mod desk;
 mod system;
 #[cfg(target_arch = "wasm32")]
-mod web;
+pub mod web;
 #[cfg(not(target_arch = "wasm32"))]
 mod window;
 

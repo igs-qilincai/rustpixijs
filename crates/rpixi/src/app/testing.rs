@@ -2,11 +2,13 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use rpixi_core::interface::testing::RecordingRenderer;
 use rpixi_core::interface::{
     CaptureOptions, CapturedImage, LocalFuture, RenderError, RenderFrame, RenderOptions,
-    RenderTarget, Renderer, RendererInfo, TextureDescriptor, TextureId,
+    RenderTarget, Renderer, RendererInfo, TextureDescriptor, TextureId, TextureLibrary,
+    TextureRegion,
 };
 use rpixi_core::math::Matrix;
 use rpixi_core::shapes::Rectangle;
@@ -133,5 +135,28 @@ impl AppRenderer for TestRenderer {
             transform: Some(Matrix::new(1.0, 0.0, 0.0, 1.0, -region.x, -region.y)),
         };
         self.inner.render(frame, &options).map(|()| id)
+    }
+
+    /// Everything is transparent.
+    fn read_texture(
+        &mut self,
+        library: &TextureLibrary,
+        id: TextureId,
+        region: Option<TextureRegion>,
+        _: Duration,
+    ) -> LocalFuture<'static, Result<CapturedImage, RenderError>> {
+        let size = library.get(id).map(|source| {
+            let descriptor = source.descriptor();
+            region.map_or((descriptor.width, descriptor.height), |region| {
+                (region.width, region.height)
+            })
+        });
+        let image = size.map(|(width, height)| CapturedImage {
+            width,
+            height,
+            pixels: vec![0; 4 * width as usize * height as usize],
+        });
+        let image = image.ok_or_else(|| RenderError::Gpu(format!("{id:?} cannot be read")));
+        Box::pin(std::future::ready(image))
     }
 }

@@ -192,9 +192,20 @@ fn hidden_nodes_leave_the_target_as_it_is() {
         let stage = cx.app.stage();
         cx.scene.set_visible(stage, false).unwrap();
         cx.render_stage().unwrap();
+        // Where there has to be a result, it is transparent.
         let region = Rectangle::new(0.0, 0.0, 4.0, 4.0);
-        let texture = cx.generate_texture(stage, &GenerateTextureOptions::new(region));
+        let options = GenerateTextureOptions {
+            clear: [1.0; 4],
+            ..GenerateTextureOptions::new(region)
+        };
+        let texture = cx.generate_texture(stage, &options).unwrap();
+        assert_eq!(cx.scene.textures.size(texture).unwrap().x, 4.0);
+        assert_eq!(drawn(cx), []);
+        let gone = cx.scene.create(NodeKind::Container);
+        cx.scene.destroy(gone).unwrap();
+        let texture = cx.generate_texture(gone, &options);
         assert_eq!(texture, Err(RenderError::Hidden));
+        assert_eq!(cx.app.take_report().errors.len(), 1);
     });
     assert!(!stand.step(16.0).is_presented);
     assert_eq!(stand.frames.get(), 0);

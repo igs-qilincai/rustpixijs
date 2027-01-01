@@ -1,4 +1,6 @@
-use super::{Context, Services};
+//! Ported from PixiJS v8.24.0 src/app/ResizePlugin.ts (MIT, see THIRD_PARTY_NOTICES.md).
+
+use super::{Context, ResizeTo, Services};
 
 /// Identifies a listener for new sizes. Never used twice in an application.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -42,9 +44,63 @@ impl Services {
         list.retain(|(other, _)| *other != id);
         list.len() < count
     }
+
+    /// What the size of the screen follows. In a window of the desktop, this is always the window.
+    pub const fn resize_to(&self) -> Option<&ResizeTo> {
+        self.resize_to.as_ref()
+    }
+
+    /// Calls [`Context::fit`] before the next frame, however often this is called until then.
+    pub const fn queue_resize(&mut self) {
+        self.is_resize_queued = true;
+    }
+
+    /// Forgets [`Services::queue_resize`].
+    pub const fn cancel_resize(&mut self) {
+        self.is_resize_queued = false;
+    }
+
+    /// Width, height and resolution that the screen should have. `None` if it can stay as it is.
+    fn wanted_size(&self) -> Option<(f32, f32, f32)> {
+        let resize_to = self.resize_to.as_ref()?;
+        #[cfg(target_arch = "wasm32")]
+        let size = {
+            let (width, height) = resize_to.measure()?;
+            (width, height, self.resolution())
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let size = {
+            let ResizeTo::Window = resize_to;
+            super::desktop::measure(self.window()?)?
+        };
+        Some(size)
+    }
 }
 
 impl Context<'_> {
+    /// Lets the screen have the size of something else from now on, or leaves it as it is.
+    #[cfg(target_arch = "wasm32")]
+    pub fn set_resize_to(&mut self, resize_to: Option<ResizeTo>) {
+        self.app.page.watch_window(resize_to.is_some());
+        self.app.resize_to = resize_to;
+        self.fit();
+    }
+
+    /// Gives the screen the size that [`Services::resize_to`] has now. This is `resize` of the application in PixiJS. It
+    /// draws the stage at once if the ticker does not do so anyway.
+    pub fn fit(&mut self) {
+        self.app.cancel_resize();
+        let Some((width, height, resolution)) = self.app.wanted_size() else {
+            return;
+        };
+        self.resize(width, height, resolution);
+        if !self.app.ticker.is_started()
+            && let Err(error) = self.render_stage()
+        {
+            log::warn!("{error}");
+        }
+    }
+
     /// Changes the size of the screen, given in logical units, and its resolution. The stage has to be drawn again
     /// after that, which the next frame does if the ticker runs.
     pub fn resize(&mut self, width: f32, height: f32, resolution: f32) {

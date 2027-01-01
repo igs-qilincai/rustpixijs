@@ -68,7 +68,7 @@ fn element(name: &str) -> HtmlElement {
     document.create_element(name).unwrap().unchecked_into()
 }
 
-fn body() -> HtmlElement {
+pub fn body() -> HtmlElement {
     let document = web_sys::window().unwrap().document().unwrap();
     document.body().unwrap()
 }

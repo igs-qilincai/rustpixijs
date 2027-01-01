@@ -19,7 +19,7 @@ use winit::event::{StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::window::{Window, WindowId};
 
-use super::{App, AppOptions, Context, Services};
+use super::{App, AppOptions, Context, ResizeTo, Services};
 use cursor::WindowCursor;
 pub use input::WindowInput;
 
@@ -160,7 +160,7 @@ impl Running {
             .with_inner_size(LogicalSize::new(renderer.width, renderer.height));
         let window = Arc::new(event_loop.create_window(attributes)?);
         let create_surface = |instance: &wgpu::Instance| instance.create_surface(window.clone());
-        let (width, height, resolution) = measure(&window);
+        let (width, height, resolution) = measure(&window).unwrap_or((1.0, 1.0, 1.0));
         let mut app = pollster::block_on(App::open(AppOptions {
             renderer: RendererOptions {
                 screen: Some(Screen::Surface(&create_surface)),
@@ -172,6 +172,7 @@ impl Running {
             ..options.app
         }))?;
         app.services.window = Some(Arc::clone(&window));
+        app.services.resize_to = Some(ResizeTo::Window);
         app.with(start);
         let input = WindowInput::new(window.inner_size(), window.scale_factor());
         Ok(Self {
@@ -193,7 +194,8 @@ impl Running {
 
     /// Calls for the next frame if there should be one.
     fn go_on(&self) {
-        if !self.is_hidden() && self.app.services.ticker.is_started() {
+        let services = &self.app.services;
+        if !self.is_hidden() && (services.ticker.is_started() || services.is_resize_queued) {
             self.window.request_redraw();
         }
     }
@@ -226,21 +228,10 @@ impl Running {
         self.cursor.update(event_loop, &self.window);
     }
 
-    fn resize(&mut self) -> Result<(), RenderError> {
-        let (width, height, resolution) = measure(&self.window);
+    fn resize(&mut self) {
         // That is how Windows says that it is minimized.
-        self.is_minimized = width <= 0.0 || height <= 0.0;
-        if self.is_minimized {
-            return Ok(());
-        }
-        self.app.with(|cx| {
-            cx.resize(width, height, resolution);
-            if cx.app.ticker.is_started() {
-                Ok(())
-            } else {
-                cx.render_stage()
-            }
-        })
+        self.is_minimized = measure(&self.window).is_none();
+        self.app.with(|cx| cx.fit());
     }
 
     fn draw(&mut self, event_loop: &ActiveEventLoop) -> Result<(), RenderError> {
@@ -271,11 +262,15 @@ impl Running {
     }
 }
 
-/// The size in logical units, and the pixels per unit.
-fn measure(window: &Window) -> (f32, f32, f32) {
+/// The size in logical units, and the pixels per unit. `None` if there is no space at all.
+pub(super) fn measure(window: &Window) -> Option<(f32, f32, f32)> {
     let scale = window.scale_factor();
-    let size = window.inner_size().to_logical(scale);
-    (size.width, size.height, scale as f32)
+    let size = window.inner_size();
+    if size.width == 0 || size.height == 0 {
+        return None;
+    }
+    let size = size.to_logical(scale);
+    Some((size.width, size.height, scale as f32))
 }
 
 impl<F: FnOnce(&mut Context<'_>)> Runner<'_, F> {
@@ -358,7 +353,7 @@ impl<F: FnOnce(&mut Context<'_>)> ApplicationHandler for Runner<'_, F> {
                 WindowEvent::CloseRequested => running.app.with(|cx| cx.app.exit()),
                 WindowEvent::RedrawRequested => running.draw(event_loop)?,
                 WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
-                    running.resize()?;
+                    running.resize();
                 }
                 WindowEvent::Occluded(is_occluded) => {
                     running.is_occluded = is_occluded;

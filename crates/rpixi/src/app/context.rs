@@ -3,8 +3,8 @@ use std::rc::Rc;
 
 use rpixi_core::color::Color;
 use rpixi_core::interface::{
-    CaptureOptions, CapturedImage, FrameInput, FrameReport, LocalFuture, NodeId, RenderError,
-    RenderFrame, RenderOptions, RenderTarget, TextureId,
+    CaptureOptions, CapturedImage, FrameInput, FrameReport, LocalFuture, NodeId, NodeKind,
+    RenderError, RenderFrame, RenderOptions, RenderTarget, TextureId,
 };
 use rpixi_core::scene::Scene;
 use rpixi_core::shapes::Rectangle;
@@ -16,7 +16,7 @@ use rpixi_text::font::FontLibrary;
 
 use super::resize::ResizeListeners;
 use super::tasks::{Finish, Tasks};
-use super::{AppRenderer, TaskId, Ticker};
+use super::{AppRenderer, ResizeTo, TaskId, Ticker};
 use crate::assets::{AssetStores, Assets};
 use crate::events::EventSystem;
 
@@ -45,6 +45,8 @@ pub struct Services {
     pub(super) stage: NodeId,
     pub(super) drawn: Option<NodeId>,
     pub(super) resize_listeners: ResizeListeners,
+    pub(super) resize_to: Option<ResizeTo>,
+    pub(super) is_resize_queued: bool,
     #[cfg(target_arch = "wasm32")]
     pub(super) page: super::web::Page,
     #[cfg(not(target_arch = "wasm32"))]
@@ -174,7 +176,7 @@ impl Context<'_> {
         .unwrap_or(Ok(()))
     }
 
-    /// Draws a part of a node into a new texture. Fails if the node is hidden.
+    /// Draws a part of a node into a new texture. It is transparent if the node is hidden.
     ///
     /// Everything else is like [`Context::render`].
     pub fn generate_texture(
@@ -184,14 +186,21 @@ impl Context<'_> {
     ) -> Result<TextureId, RenderError> {
         let screen = self.app.renderer.resolution();
         let resolution = options.resolution.unwrap_or(screen);
-        self.with_frame(node, resolution, 0.0, |renderer, frame| {
+        self.with_picture(node, resolution, |renderer, frame, is_hidden| {
+            if is_hidden {
+                let options = GenerateTextureOptions {
+                    clear: [0.0; 4],
+                    ..options.clone()
+                };
+                return renderer.generate_texture(frame, &options);
+            }
             renderer.generate_texture(frame, options)
         })
         .unwrap_or(Err(RenderError::Hidden))
     }
 
     /// Draws a node into an image as it is now, with so many pixels per logical unit. The future only waits for the
-    /// pixels, so [`Context::spawn`] can take it. It fails if the node is hidden.
+    /// pixels, so [`Context::spawn`] can take it. The image of a hidden node is transparent.
     ///
     /// Everything else is like [`Context::render`].
     pub fn capture(
@@ -200,10 +209,33 @@ impl Context<'_> {
         resolution: f32,
         options: &CaptureOptions,
     ) -> LocalFuture<'static, Result<CapturedImage, RenderError>> {
-        self.with_frame(node, resolution, 0.0, |renderer, frame| {
-            renderer.capture(frame, options)
+        self.with_picture(node, resolution, |renderer, frame, is_hidden| {
+            let clear = if is_hidden { [0.0; 4] } else { options.clear };
+            renderer.capture(frame, &CaptureOptions { clear, ..*options })
         })
         .unwrap_or_else(|| Box::pin(std::future::ready(Err(RenderError::Hidden))))
+    }
+
+    /// Like `with_frame` for results that need a picture, even if the node is hidden. PixiJS creates a texture then and
+    /// does not touch it, not even to clear it. `None` if there is no such node.
+    fn with_picture<T>(
+        &mut self,
+        node: NodeId,
+        resolution: f32,
+        draw: impl FnOnce(&mut dyn AppRenderer, &mut RenderFrame<'_>, bool) -> T,
+    ) -> Option<T> {
+        if !self.scene.contains(node) || self.scene.visible(node) {
+            return self.with_frame(node, resolution, 0.0, |renderer, frame| {
+                draw(renderer, frame, false)
+            });
+        }
+        let nothing = self.scene.create(NodeKind::Container);
+        let result = self.with_frame(nothing, resolution, 0.0, |renderer, frame| {
+            draw(renderer, frame, true)
+        });
+        // It was just created.
+        _ = self.scene.destroy(nothing);
+        result
     }
 
     /// Updates the scene for a node. `None` if there is nothing to draw.

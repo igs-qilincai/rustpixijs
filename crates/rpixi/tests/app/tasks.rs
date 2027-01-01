@@ -10,7 +10,7 @@ use std::time::Duration;
 #[cfg(not(target_arch = "wasm32"))]
 use pollster::test as async_test;
 use rpixi::assets::AssetError;
-use rpixi_core::interface::{CaptureOptions, NodeKind, RenderError, Texture};
+use rpixi_core::interface::{CaptureOptions, NodeKind, Texture};
 use rpixi_core::scene::Sprite;
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::{wasm_bindgen_test as async_test, wasm_bindgen_test as test};
@@ -178,7 +178,7 @@ fn captures_wait_without_the_scene() {
     assert_eq!(log.take(), []);
     let mut cx = TaskContext::from_waker(Waker::noop());
     assert_eq!(stand.app.poll_settled(&mut cx), Poll::Ready(()));
-    let expected = [Ok([255, 0, 0, 255].repeat(2)), Err(RenderError::Hidden)];
+    let expected = [Ok([255, 0, 0, 255].repeat(2)), Ok(vec![0; 8])];
     assert_eq!(log.take(), expected);
 }
 

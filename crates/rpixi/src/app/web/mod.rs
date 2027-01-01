@@ -101,10 +101,12 @@ impl WebApp {
             }
         });
         let sink = listener.as_ref().unchecked_ref::<js_sys::Function>();
-        let page = Page::new(canvas, auto_density, resize_to, sink.clone());
+        let mut page = Page::new(canvas, auto_density, sink.clone());
+        page.watch_window(resize_to.is_some());
         let screen = app.services.screen();
         page.set_size(screen.width, screen.height);
         app.services.page = page;
+        app.services.resize_to = resize_to;
         *runner.listener.borrow_mut() = Some(listener);
         *runner.app.borrow_mut() = Some(app);
         let this = Self(runner);
@@ -205,7 +207,7 @@ impl Runner {
     fn go_on(&self) {
         let is_wanted = match self.app.try_borrow() {
             Ok(app) => app.as_ref().is_some_and(|app| {
-                app.services.ticker.is_started() || app.services.page.is_resize_queued
+                app.services.ticker.is_started() || app.services.is_resize_queued
             }),
             // Whoever uses it calls this afterwards.
             Err(_) => false,
@@ -222,12 +224,7 @@ impl Runner {
 
     fn draw(&self, now_ms: f64) {
         self.requested.set(None);
-        let result = self.with(|app| {
-            if app.services.page.is_resize_queued {
-                app.with(|cx| cx.fit());
-            }
-            app.frame_at(now_ms)
-        });
+        let result = self.with(|app| app.frame_at(now_ms));
         match result {
             Some(Ok(frame)) => {
                 for error in &frame.report.errors {

@@ -7,6 +7,7 @@
 mod context;
 #[cfg(not(target_arch = "wasm32"))]
 mod desktop;
+mod extract;
 mod renderer;
 mod resize;
 mod tasks;
@@ -20,6 +21,7 @@ use std::sync::Arc;
 use std::task::{Context as TaskContext, Poll, Waker};
 
 use rpixi_core::color::Color;
+use rpixi_core::graphics::set_default_bezier_smoothness;
 use rpixi_core::interface::{FrameReport, NodeKind, RenderError};
 use rpixi_core::scene::Scene;
 use rpixi_render::gpu::GpuError;
@@ -30,6 +32,7 @@ use rpixi_render::{RendererOptions, WgpuRenderer};
 pub use context::{Context, Services};
 #[cfg(not(target_arch = "wasm32"))]
 pub use desktop::{RunError, WindowInput, WindowOptions, run};
+pub use extract::{ExtractOptions, ExtractTarget};
 pub use renderer::AppRenderer;
 pub use resize::ResizeListenerId;
 pub use tasks::TaskId;
@@ -58,6 +61,9 @@ pub struct AppOptions<'a> {
     pub resize_to: Option<ResizeTo>,
     /// Gives a canvas the size on the page that fits its resolution. A window of the desktop always has it.
     pub auto_density: bool,
+    /// How smooth curves are that do not say it themselves, from 0 to 1. This also holds for other applications of this
+    /// thread and for graphics that are drawn later, as in PixiJS. `None` leaves it as it is, which is 0.5 at first.
+    pub bezier_smoothness: Option<f32>,
     /// For another platform or parsers of one's own. They serve one application at a time.
     pub assets: Assets,
 }
@@ -72,6 +78,7 @@ impl Default for AppOptions<'_> {
             event_features: EventFeatures::default(),
             resize_to: None,
             auto_density: false,
+            bezier_smoothness: None,
             assets: Assets::new(),
         }
     }
@@ -123,6 +130,9 @@ pub struct App {
 impl App {
     /// Opens a renderer and starts the ticker.
     pub async fn open(options: AppOptions<'_>) -> Result<Self, GpuError> {
+        if let Some(smoothness) = options.bezier_smoothness {
+            set_default_bezier_smoothness(smoothness);
+        }
         let clock = Rc::clone(&options.renderer.clock);
         let renderer = WgpuRenderer::new(RendererOptions {
             auto_present: false,
@@ -162,6 +172,8 @@ impl App {
                 stage,
                 drawn: None,
                 resize_listeners: ResizeListeners::default(),
+                resize_to: None,
+                is_resize_queued: false,
                 #[cfg(target_arch = "wasm32")]
                 page: web::Page::default(),
                 #[cfg(not(target_arch = "wasm32"))]
@@ -221,6 +233,9 @@ impl App {
     pub fn frame_at(&mut self, now_ms: f64) -> Result<Frame, RenderError> {
         if self.has_ended() {
             return Ok(Frame::default());
+        }
+        if self.services.is_resize_queued {
+            self.context().fit();
         }
         self.context().update_assets();
         self.run_tasks();

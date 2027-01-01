@@ -1,6 +1,10 @@
 use std::any::Any;
+use std::time::Duration;
 
-use rpixi_core::interface::{RenderError, RenderFrame, Renderer, TextureId};
+use rpixi_core::interface::{
+    CapturedImage, LocalFuture, RenderError, RenderFrame, Renderer, TextureId, TextureLibrary,
+    TextureRegion,
+};
 use rpixi_core::shapes::Rectangle;
 use rpixi_render::{GenerateTextureOptions, WgpuRenderer};
 
@@ -28,6 +32,15 @@ pub trait AppRenderer: Renderer + Any {
         frame: &mut RenderFrame<'_>,
         options: &GenerateTextureOptions,
     ) -> Result<TextureId, RenderError>;
+
+    /// Reads a texture back, or a part of it. Later changes do not matter.
+    fn read_texture(
+        &mut self,
+        library: &TextureLibrary,
+        id: TextureId,
+        region: Option<TextureRegion>,
+        timeout: Duration,
+    ) -> LocalFuture<'static, Result<CapturedImage, RenderError>>;
 }
 
 impl AppRenderer for WgpuRenderer {
@@ -57,5 +70,15 @@ impl AppRenderer for WgpuRenderer {
         options: &GenerateTextureOptions,
     ) -> Result<TextureId, RenderError> {
         self.generate_texture(frame, options)
+    }
+
+    fn read_texture(
+        &mut self,
+        library: &TextureLibrary,
+        id: TextureId,
+        region: Option<TextureRegion>,
+        timeout: Duration,
+    ) -> LocalFuture<'static, Result<CapturedImage, RenderError>> {
+        self.read_texture(library, id, region, timeout)
     }
 }

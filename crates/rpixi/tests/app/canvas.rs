@@ -18,17 +18,17 @@ use web_sys::{
 use crate::drawing::{on_all_backends, options, rows};
 use crate::support::{Log, square};
 
-fn window() -> Window {
+pub fn window() -> Window {
     web_sys::window().unwrap()
 }
 
-fn new_canvas() -> HtmlCanvasElement {
+pub fn new_canvas() -> HtmlCanvasElement {
     let document = window().document().unwrap();
     document.create_element("canvas").unwrap().unchecked_into()
 }
 
 /// What the page shows. Only complete in the task that presented it.
-fn shown(canvas: &HtmlCanvasElement) -> Vec<String> {
+pub fn shown(canvas: &HtmlCanvasElement) -> Vec<String> {
     let (width, height) = (canvas.width(), canvas.height());
     let copy = new_canvas();
     copy.set_width(width);

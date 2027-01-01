@@ -5,7 +5,7 @@ use js_sys::Function;
 use web_sys::{HtmlCanvasElement, HtmlElement};
 
 use super::input::{Listeners, Target};
-use crate::app::{Context, ResizeTo, Services};
+use crate::app::{ResizeTo, Services};
 use crate::events::CursorStyle;
 
 /// What an application has to do with the page that it is on.
@@ -14,9 +14,7 @@ pub(in crate::app) struct Page {
     /// Nothing for a canvas that is not an element.
     canvas: Option<HtmlCanvasElement>,
     auto_density: bool,
-    resize_to: Option<ResizeTo>,
     resize_listener: Option<ResizeListener>,
-    pub(super) is_resize_queued: bool,
     pub(super) input: Option<Listeners>,
     /// Gets the events of the page.
     sink: Option<Function>,
@@ -44,7 +42,7 @@ impl Drop for ResizeListener {
 
 impl ResizeTo {
     /// Width and height on the page.
-    pub(super) fn measure(&self) -> Option<(f32, f32)> {
+    pub(in crate::app) fn measure(&self) -> Option<(f32, f32)> {
         let (width, height) = match self {
             Self::Window => {
                 let window = web_sys::window()?;
@@ -64,20 +62,16 @@ impl Page {
     pub(super) fn new(
         canvas: Option<HtmlCanvasElement>,
         auto_density: bool,
-        resize_to: Option<ResizeTo>,
         sink: Function,
     ) -> Self {
         let target = match &canvas {
             Some(canvas) => Target::Element(canvas.clone().into()),
             None => Target::Offscreen,
         };
-        let listener = resize_to.as_ref().and_then(|_| ResizeListener::new(&sink));
         Self {
             canvas,
             auto_density,
-            resize_to,
-            resize_listener: listener,
-            is_resize_queued: false,
+            resize_listener: None,
             input: Some(Listeners::new(target, sink.clone())),
             sink: Some(sink),
         }
@@ -89,6 +83,14 @@ impl Page {
             let style = canvas.style();
             _ = style.set_property("width", &format!("{width}px"));
             _ = style.set_property("height", &format!("{height}px"));
+        }
+    }
+
+    /// Whether to tell when the window gets another size.
+    pub(in crate::app) fn watch_window(&mut self, is_wanted: bool) {
+        self.resize_listener = None;
+        if let Some(sink) = self.sink.as_ref().filter(|_| is_wanted) {
+            self.resize_listener = ResizeListener::new(sink);
         }
     }
 
@@ -132,52 +134,6 @@ impl Services {
         if let (Some(element), Some(sink)) = (element, &self.page.sink) {
             let input = Listeners::new(Target::Element(element), sink.clone());
             self.page.input = Some(input);
-        }
-    }
-
-    pub const fn resize_to(&self) -> Option<&ResizeTo> {
-        self.page.resize_to.as_ref()
-    }
-
-    /// Calls [`Context::fit`] before the next frame, however often this is called until then.
-    pub const fn queue_resize(&mut self) {
-        self.page.is_resize_queued = true;
-    }
-
-    /// Forgets [`Services::queue_resize`].
-    pub const fn cancel_resize(&mut self) {
-        self.page.is_resize_queued = false;
-    }
-}
-
-impl Context<'_> {
-    /// Lets the screen have the size of something else from now on, or leaves it as it is.
-    pub fn set_resize_to(&mut self, resize_to: Option<ResizeTo>) {
-        let page = &mut self.app.page;
-        page.resize_listener = None;
-        page.resize_to = resize_to;
-        if page.resize_to.is_some() {
-            page.resize_listener = page.sink.as_ref().and_then(ResizeListener::new);
-            self.fit();
-        }
-    }
-
-    /// Gives the screen the size that [`Services::resize_to`] has now. This is `resize` of the application in PixiJS. It
-    /// draws the stage at once if the ticker does not do so anyway.
-    pub fn fit(&mut self) {
-        let Some(resize_to) = &self.app.page.resize_to else {
-            return;
-        };
-        let size = resize_to.measure();
-        self.app.cancel_resize();
-        let Some((width, height)) = size else {
-            return;
-        };
-        self.resize(width, height, self.app.resolution());
-        if !self.app.ticker.is_started()
-            && let Err(error) = self.render_stage()
-        {
-            log::warn!("{error}");
         }
     }
 }

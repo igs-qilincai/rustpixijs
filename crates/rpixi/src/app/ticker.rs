@@ -67,6 +67,8 @@ pub struct Ticker {
     /// Those with the highest priority first.
     listeners: Vec<Listener>,
     last_id: u64,
+    /// Whether an update is going on.
+    is_updating: bool,
     /// The next of the listeners in the present update.
     next: usize,
     /// The callback that runs.
@@ -88,7 +90,12 @@ impl Ticker {
     /// How many frames there are in a millisecond if `delta_time` is 1.
     pub const TARGET_FPMS: f64 = 0.06;
 
-    pub(super) fn new(clock: Rc<dyn Clock>) -> Self {
+    /// For an application that should go on with another ticker. It has to be started. The clock must be that of the
+    /// application.
+    ///
+    /// An application has one ticker, which always draws the stage. An update that is going on ends when a callback
+    /// replaces its ticker.
+    pub fn new(clock: Rc<dyn Clock>) -> Self {
         let frame = 1.0 / Self::TARGET_FPMS;
         Self {
             clock,
@@ -99,6 +106,7 @@ impl Ticker {
                 action: Action::Draw,
             }],
             last_id: 0,
+            is_updating: false,
             next: 0,
             running: None,
             is_orphaned: false,
@@ -282,6 +290,7 @@ impl Ticker {
         }
         self.tick.delta_ms = elapsed.min(self.max_elapsed_ms) * self.speed;
         self.tick.delta_time = self.tick.delta_ms * Self::TARGET_FPMS;
+        self.is_updating = true;
         self.next = 0;
         Some(self.tick)
     }
@@ -300,7 +309,7 @@ impl Ticker {
 
     /// What comes next in an update that [`Ticker::begin`] has begun.
     pub(super) fn next_step(&mut self) -> Option<Step> {
-        loop {
+        while self.is_updating {
             let listener = self.listeners.get_mut(self.next)?;
             self.next += 1;
             self.is_orphaned = false;
@@ -316,10 +325,14 @@ impl Ticker {
                 Action::Running => {}
             }
         }
+        None
     }
 
     pub(super) fn put_back(&mut self, id: TickerId, callback: TickerCallback) {
-        self.running = None;
+        if self.running.take() != Some(id) {
+            // It belongs to the ticker that this one has replaced.
+            return;
+        }
         let mut listeners = self.listeners.iter_mut();
         if let Some(listener) = listeners.find(|listener| listener.id == id) {
             if listener.once {
@@ -331,6 +344,7 @@ impl Ticker {
     }
 
     pub(super) const fn end(&mut self, now_ms: f64) {
+        self.is_updating = false;
         self.is_orphaned = false;
         self.last_time_ms = now_ms;
     }
