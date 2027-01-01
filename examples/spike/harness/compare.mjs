@@ -5,26 +5,17 @@
 // regular expression for names, BACKENDS a list. Other programs can disturb, see quiet.mjs.
 import { buildWeb } from './build.mjs';
 import { withChrome } from './chrome.mjs';
+import * as sprites from './page/scenes/sprites.mjs';
 import { withQuiet } from './quiet.mjs';
 import { withServer } from './server.mjs';
 
-const MANY = { sprites: 100_000, change: 'nothing' };
-const CHANGING = { sprites: 10_000, change: 'textures' };
-const SOURCES = { ...CHANGING, textures: 16 };
-const ATLAS = { ...CHANGING, textures: 64, atlas: true };
-const CASES = {
-    'static, 64 textures': { ...MANY, textures: 64 },
-    'static, blend modes in turn': { ...MANY, sprites: 10_000, textures: 1, blendRun: 1 },
-    'static, 2 textures per batch': { ...MANY, sprites: 10_000, textures: 2, blendRun: 2 },
-    'static, 1000 render groups': { ...MANY, textures: 1, groups: 1000 },
-    'all move, 64 textures': { ...MANY, textures: 64, change: 'positions' },
-    'other source': SOURCES,
-    'other source, each its own': { ...SOURCES, spread: true },
-    'other part of an atlas': ATLAS,
-    'other part of an atlas, each its own': { ...ATLAS, spread: true },
-    'other source, same size': { ...SOURCES, sized: true },
-    'other source, same size, each its own': { ...SOURCES, sized: true, spread: true },
-};
+/** The files of page/scenes, by their names. */
+const SCENES = { sprites };
+const CASES = Object.fromEntries(
+    Object.entries(SCENES).flatMap(([scene, { CASES }]) =>
+        Object.entries(CASES).map(([name, options]) => [`${scene}: ${name}`, { scene, ...options }]),
+    ),
+);
 // JavaScript is only fast after a while.
 const COUNTS = { warmUp: 150, frames: 150 };
 const COLUMNS = ['change', 'update', 'render', 'cpu', 'frame'];

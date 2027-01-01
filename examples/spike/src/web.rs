@@ -8,7 +8,7 @@ use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
 
 use crate::bench::{Bench, CASES};
-use crate::live::{Change, Live, Options};
+use crate::live::{Live, Options};
 use crate::run::{Error, LoadedScene, check_screen_sizes, describe};
 use crate::scene;
 
@@ -161,7 +161,7 @@ impl BenchRun {
     }
 }
 
-/// A scene that changes, see `page/compare.js` for the same with PixiJS.
+/// A scene that changes, see `page/scenes` for the same with PixiJS.
 #[wasm_bindgen]
 pub struct LiveRun {
     live: Live,
@@ -169,31 +169,10 @@ pub struct LiveRun {
 
 #[wasm_bindgen]
 impl LiveRun {
-    /// `change` is `nothing`, `positions` or `textures`.
+    /// `options` has the name of the scene and what its case says.
     pub fn create(options: Object) -> Result<LiveRun, JsError> {
-        let get = |name: &str| Reflect::get(&options, &name.into()).unwrap_or_default();
-        let number = |name| get(name).as_f64().map_or(1, |number| number as usize);
-        let is = |name| get(name).is_truthy();
-        let change = match get("change").as_string().as_deref() {
-            Some("nothing") => Change::Nothing,
-            Some("positions") => Change::Positions,
-            Some("textures") => Change::Textures,
-            _ => return Err(JsError::new("unknown change")),
-        };
-        let blend_run = get("blendRun").as_f64();
-        let live = Live::new(Options {
-            sprites: number("sprites"),
-            textures: number("textures"),
-            atlas: is("atlas"),
-            change,
-            spread: is("spread"),
-            sized: is("sized"),
-            blend_run: blend_run.map_or(usize::MAX, |run| run as usize),
-            groups: number("groups"),
-        });
-        Ok(Self {
-            live: live.map_err(to_js)?,
-        })
+        let live = Live::new(&Options(options)).map_err(to_js)?;
+        Ok(Self { live })
     }
 
     pub fn change(&mut self) -> Result<(), JsError> {
