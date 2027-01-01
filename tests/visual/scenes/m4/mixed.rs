@@ -12,8 +12,8 @@ use rpixi_text::style::{FontStyle, TextAlign, TextStyle};
 use rpixi_text::text::Text;
 
 use super::{
-    OUTFIT, SANS, TC, add_bitmap, add_frame, add_test_fonts, add_view, failed, filled, load_outfit,
-    stroked, style,
+    LOADED, SANS, TC, add_bitmap, add_frame, add_test_fonts, add_view, failed, filled,
+    load_variable, stroked, style,
 };
 use crate::engine::{SceneError, Setup};
 use crate::rpixi::RpixiStage;
@@ -320,11 +320,11 @@ pub const LINE_HEIGHT: Scene = Scene::new("bitmap-text-lineheight", |cx| {
 pub const STROKE: Scene = Scene::new("bitmap-text-stroke", |cx| {
     Box::pin(async {
         let stage = &mut cx.stage;
-        load_outfit(stage).await?;
+        load_variable(stage).await?;
         let style = TextStyle {
             letter_spacing: 5.0,
             stroke: stroked("#ff0000", 4.0),
-            ..style(OUTFIT, 35.0)
+            ..style(LOADED, 35.0)
         };
         let view = Text::new(
             "Canvas",

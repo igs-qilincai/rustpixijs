@@ -15,19 +15,19 @@ use rpixi_text::dynamic_font::CharacterSet;
 use rpixi_text::style::{DropShadow, FontStyle, FontVariant, TextAlign, TextStyle, WhiteSpace};
 
 use super::{
-    OUTFIT, SANS, VARIABLE, add_anchored, add_bitmap, add_frame, add_test_fonts, add_view, failed,
-    filled, load_font, load_outfit, stroked, style,
+    LOADED, LOADED_SANS, SANS, VARIABLE, add_anchored, add_bitmap, add_frame, add_test_fonts,
+    add_view, failed, filled, load_sans, load_variable, stroked, style,
 };
 use crate::engine::{SceneError, Setup};
 use crate::rpixi::RpixiStage;
 use crate::scene::{Scene, SceneContext};
 
 /// A scene of bitmap texts in Outfit, each with its text, style and position.
-macro_rules! outfit {
+macro_rules! loaded {
     ($id:literal, [$(($text:expr, $style:expr, $position:expr)),* $(,)?]) => {
         Scene::new($id, |cx| {
             Box::pin(async {
-                load_outfit(&mut cx.stage).await?;
+                load_variable(&mut cx.stage).await?;
                 $(add_bitmap(&mut cx.stage, $text, $style, $position)?;)*
                 Ok(())
             })
@@ -73,7 +73,7 @@ fn wrapped(width: f32, break_words: bool, style: TextStyle) -> TextStyle {
 pub const INSTALL_FILL: Scene = Scene::new("bitmap-install-fill", |cx| {
     Box::pin(async {
         let stage = &mut cx.stage;
-        load_outfit(stage).await?;
+        load_variable(stage).await?;
         let stops = [
             (0.0, "#EE7536"),
             (0.2, "#EEA043"),
@@ -105,10 +105,10 @@ pub const INSTALL_FILL: Scene = Scene::new("bitmap-install-fill", |cx| {
         let with_gradient = TextStyle {
             fill,
             stroke: stroked("white", 4.0),
-            ..style(OUTFIT, 36.0)
+            ..style(LOADED, 36.0)
         };
         install(stage, "nonTint", with_gradient)?;
-        install(stage, "tint", style(OUTFIT, 36.0))?;
+        install(stage, "tint", style(LOADED, 36.0))?;
         // The color should be ignored here, because the font has its own.
         let text_style = colored("nonTint", 35.0, "green");
         let text = add_anchored(stage, "BitText", text_style, [0.5, 0.0], [64.0, 0.0])?;
@@ -128,11 +128,11 @@ pub const INSTALL_FILL: Scene = Scene::new("bitmap-install-fill", |cx| {
 pub const INSTALL_LAYOUT: Scene = Scene::new("bitmap-install-layout-text", |cx| {
     Box::pin(async {
         let stage = &mut cx.stage;
-        load_outfit(stage).await?;
+        load_variable(stage).await?;
         let font = TextStyle {
             letter_spacing: 5.0,
             stroke: stroked("white", 4.0),
-            ..colored(OUTFIT, 36.0, "blue")
+            ..colored(LOADED, 36.0, "blue")
         };
         install(stage, "normal-stroke-font", font)?;
         let text = "Bitmap\nText,\n so cool!";
@@ -144,7 +144,7 @@ pub const INSTALL_LAYOUT: Scene = Scene::new("bitmap-install-layout-text", |cx| 
 pub const INSTALL_SIZES: Scene = Scene::new("bitmap-install-text", |cx| {
     Box::pin(async {
         let stage = &mut cx.stage;
-        load_outfit(stage).await?;
+        load_variable(stage).await?;
         for (name, factor, y) in [
             ("normal", 1.0, 0.0),
             ("small", 0.5, 30.0),
@@ -154,7 +154,7 @@ pub const INSTALL_SIZES: Scene = Scene::new("bitmap-install-text", |cx| {
                 letter_spacing: 5.0,
                 line_height: 20.0,
                 stroke: stroked("yellow", 4.0 * factor),
-                ..colored(OUTFIT, 35.0 * factor, "green")
+                ..colored(LOADED, 35.0 * factor, "green")
             };
             install(stage, name, font)?;
             add_bitmap(stage, "Canvas", style(name, 35.0), [0.0, y])?;
@@ -167,7 +167,7 @@ pub const ALIGNMENT: Scene =
     Scene::new("bitmap-text-alignment", |cx| Box::pin(alignment(cx))).setup(Setup::sized(800, 128));
 
 async fn alignment(cx: &mut SceneContext) -> Result<(), SceneError> {
-    load_outfit(&mut cx.stage).await?;
+    load_variable(&mut cx.stage).await?;
     let alignments = [
         TextAlign::Left,
         TextAlign::Center,
@@ -183,7 +183,7 @@ async fn alignment(cx: &mut SceneContext) -> Result<(), SceneError> {
         cx.stage.add(lines)?;
         let style = TextStyle {
             align,
-            ..wrapped(160.0, false, colored(OUTFIT, 24.0, "black"))
+            ..wrapped(160.0, false, colored(LOADED, 24.0, "black"))
         };
         let text = "Hello world test alignment test alignment";
         add_bitmap(&mut cx.stage, text, style, [x, 10.0])?;
@@ -223,12 +223,12 @@ pub const BASIC: Scene = Scene::new("bitmap-text-basic", |cx| {
 pub const BOUNDS: Scene = Scene::new("bitmap-text-bounds", |cx| {
     Box::pin(async {
         let stage = &mut cx.stage;
-        load_font(stage, "fonts/msdf/pinyon/PinyonScript-Regular.ttf").await?;
+        load_sans(stage).await?;
         add_test_fonts(stage)?;
         let text = "aff fi if fl";
         let style = TextStyle {
             letter_spacing: 2.0,
-            ..colored("PinyonScript Regular", 24.0, "red")
+            ..colored(LOADED_SANS, 24.0, "red")
         };
         let first = add_anchored(stage, text, style, [0.5; 2], [0.0; 2])?;
         let bounds = stage.scene().local_bounds(first)?;
@@ -249,17 +249,17 @@ pub const BOUNDS: Scene = Scene::new("bitmap-text-bounds", |cx| {
 })
 .setup(Setup::sized(128, 64));
 
-pub const BREAK_ALL: Scene = outfit!(
+pub const BREAK_ALL: Scene = loaded!(
     "bitmap-text-break-all",
     [
         (
             "Thiswillbreak",
-            wrapped(80.0, true, style(OUTFIT, 20.0)),
+            wrapped(80.0, true, style(LOADED, 20.0)),
             [0.0; 2]
         ),
         (
             "Hello World Test",
-            wrapped(80.0, true, style(OUTFIT, 20.0)),
+            wrapped(80.0, true, style(LOADED, 20.0)),
             [0.0, 50.0]
         ),
     ]
@@ -286,22 +286,22 @@ pub const BREAK_WORD_AT_START: Scene = test_fonts!(
 .setup(Setup::sized(250, 300));
 
 /// Long words are broken as a last resort, and others after their hyphen.
-pub const BREAK_WORD: Scene = outfit!(
+pub const BREAK_WORD: Scene = loaded!(
     "bitmap-text-break-word",
     [
         (
             "Hello World",
-            wrapped(70.0, false, style(OUTFIT, 18.0)),
+            wrapped(70.0, false, style(LOADED, 18.0)),
             [0.0; 2]
         ),
         (
             "Superlongword",
-            wrapped(70.0, false, style(OUTFIT, 18.0)),
+            wrapped(70.0, false, style(LOADED, 18.0)),
             [0.0, 45.0]
         ),
         (
             "self-aware",
-            wrapped(70.0, false, style(OUTFIT, 18.0)),
+            wrapped(70.0, false, style(LOADED, 18.0)),
             [0.0, 90.0]
         ),
     ]
@@ -321,11 +321,11 @@ fn shadowed(
             alpha,
             ..DropShadow::default()
         }),
-        ..wrapped(width, false, style(OUTFIT, font_size))
+        ..wrapped(width, false, style(LOADED, font_size))
     }
 }
 
-pub const DROP_SHADOW_WORD_WRAP: Scene = outfit!(
+pub const DROP_SHADOW_WORD_WRAP: Scene = loaded!(
     "bitmap-text-drop-shadow-word-wrap",
     [
         (
@@ -436,11 +436,11 @@ pub const DYNAMIC: Scene = test_fonts!(
 pub const EMOJI: Scene = Scene::new("bitmap-text-emoji", |cx| {
     Box::pin(async {
         let stage = &mut cx.stage;
-        load_outfit(stage).await?;
+        load_variable(stage).await?;
         add_test_fonts(stage)?;
-        install(stage, "outfit-emoji", style(OUTFIT, 50.0))?;
+        install(stage, "loaded-emoji", style(LOADED, 50.0))?;
         let text = "🔥👍\u{1F3FD}\n👨\u{200D}👩\u{200D}👧🇹🇼";
-        add_bitmap(stage, text, style("outfit-emoji", 50.0), [0.0; 2]).map(drop)
+        add_bitmap(stage, text, style("loaded-emoji", 50.0), [0.0; 2]).map(drop)
     })
 });
 
@@ -448,13 +448,13 @@ pub const EMOJI: Scene = Scene::new("bitmap-text-emoji", |cx| {
 pub const FILL: Scene = Scene::new("bitmap-text-fill", |cx| {
     Box::pin(async {
         let stage = &mut cx.stage;
-        load_outfit(stage).await?;
+        load_variable(stage).await?;
         add_test_fonts(stage)?;
         for (text, style, y) in [
-            ("Im fill 0x0", colored(OUTFIT, 26.0, "black"), 0.0),
+            ("Im fill 0x0", colored(LOADED, 26.0, "black"), 0.0),
             ("Im fill null", style(SANS, 26.0), 30.0),
-            ("Im fill undefined", style(OUTFIT, 26.0), 60.0),
-            ("Im fill red", colored(OUTFIT, 26.0, "red"), 90.0),
+            ("Im fill undefined", style(LOADED, 26.0), 60.0),
+            ("Im fill red", colored(LOADED, 26.0, "red"), 90.0),
         ] {
             add_bitmap(stage, text, style, [0.0, y])?;
         }
@@ -466,11 +466,11 @@ fn slanted(font_style: FontStyle, font_variant: FontVariant) -> TextStyle {
     TextStyle {
         font_style,
         font_variant,
-        ..colored(OUTFIT, 36.0, "black")
+        ..colored(LOADED, 36.0, "black")
     }
 }
 
-pub const FONT_STYLES: Scene = outfit!(
+pub const FONT_STYLES: Scene = loaded!(
     "bitmap-text-font-styles",
     [
         (
@@ -545,17 +545,11 @@ pub const INSTALL_NUMERIC: Scene = Scene::new("bitmap-text-install", |cx| {
                 mipmap_filter: ScaleMode::Nearest,
                 ..SamplerStyle::default()
             },
-            ..BitmapFontInstallOptions::new("big-outfit", font)
+            ..BitmapFontInstallOptions::new("big", font)
         };
         let installed = stage.app.context().install_bitmap_font(&options);
         installed.map_err(failed)?;
-        let text = add_anchored(
-            stage,
-            "1234",
-            style("big-outfit", 20.0),
-            [0.5; 2],
-            [64.0; 2],
-        )?;
+        let text = add_anchored(stage, "1234", style("big", 20.0), [0.5; 2], [64.0; 2])?;
         Ok(stage.scene().set_scale(text, [8.0; 2])?)
     })
 });
@@ -580,11 +574,11 @@ pub const ITALICS: Scene = test_fonts!(
 
 pub const LETTER_SPACING: Scene = Scene::new("bitmap-text-letter-spacing", |cx| {
     Box::pin(async {
-        load_outfit(&mut cx.stage).await?;
+        load_variable(&mut cx.stage).await?;
         for (letter_spacing, x) in [(0.0, 10.0), (5.0, 130.0), (10.0, 250.0), (-2.0, 370.0)] {
             let style = TextStyle {
                 letter_spacing,
-                ..colored(OUTFIT, 24.0, "black")
+                ..colored(LOADED, 24.0, "black")
             };
             add_bitmap(
                 &mut cx.stage,
@@ -601,11 +595,11 @@ pub const LETTER_SPACING: Scene = Scene::new("bitmap-text-letter-spacing", |cx| 
 fn spaced(line_height: f32) -> TextStyle {
     TextStyle {
         line_height,
-        ..colored(OUTFIT, 24.0, "black")
+        ..colored(LOADED, 24.0, "black")
     }
 }
 
-pub const LINE_HEIGHT: Scene = outfit!(
+pub const LINE_HEIGHT: Scene = loaded!(
     "bitmap-text-line-height",
     [
         ("default\nLine2", spaced(0.0), [10.0, 10.0]),
@@ -617,7 +611,7 @@ pub const LINE_HEIGHT: Scene = outfit!(
 
 pub const LOAD_TTF: Scene = Scene::new("bitmap-text-load-ttf-font", |cx| {
     Box::pin(async {
-        load_font(&mut cx.stage, "fonts/Herborn.ttf").await?;
+        load_sans(&mut cx.stage).await?;
         for (font_weight, font_style, color, y) in [
             (900, FontStyle::Normal, "blue", 55.0),
             (100, FontStyle::Normal, "white", 20.0),
@@ -626,7 +620,7 @@ pub const LOAD_TTF: Scene = Scene::new("bitmap-text-load-ttf-font", |cx| {
             let style = TextStyle {
                 font_weight,
                 font_style,
-                ..colored("Herborn", 24.0, color)
+                ..colored(LOADED_SANS, 24.0, color)
             };
             add_bitmap(&mut cx.stage, "Herborn", style, [10.0, y])?;
         }
@@ -669,11 +663,11 @@ fn joined(join: LineJoin) -> TextStyle {
             width: 16.0,
             ..StrokeStyle::default()
         }),
-        ..style(OUTFIT, 64.0)
+        ..style(LOADED, 64.0)
     }
 }
 
-pub const STROKE_LINE_JOIN: Scene = outfit!(
+pub const STROKE_LINE_JOIN: Scene = loaded!(
     "bitmap-text-stroke-linejoin",
     [
         ("MWV", joined(LineJoin::Miter), [20.0, 20.0]),
@@ -706,7 +700,7 @@ async fn white_space(cx: &mut SceneContext) -> Result<(), SceneError> {
          all this text is just to check the wrapping abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz. I \
          \u{2764} text. 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1 2     ";
     let stage = &mut cx.stage;
-    load_outfit(stage).await?;
+    load_variable(stage).await?;
     add_test_fonts(stage)?;
     let modes = [WhiteSpace::Normal, WhiteSpace::Pre, WhiteSpace::PreLine];
     let column = 700.0 / 3.0;
@@ -716,18 +710,18 @@ async fn white_space(cx: &mut SceneContext) -> Result<(), SceneError> {
         .enumerate()
     {
         let x = (index as f32 + 0.5) * column;
-        let label = colored(OUTFIT, 28.0, "black");
+        let label = colored(LOADED, 28.0, "black");
         add_anchored(stage, name, label, [0.5, 0.0], [x, 10.0])?;
         let short = TextStyle {
             white_space,
-            ..wrapped(column - 20.0, false, style(OUTFIT, 28.0))
+            ..wrapped(column - 20.0, false, style(LOADED, 28.0))
         };
         let text = "Hello    World\n\nNew Line";
         add_anchored(stage, text, short, [0.5, 0.0], [x, 50.0])?;
         let small = TextStyle {
             white_space,
             letter_spacing: 4.0,
-            ..wrapped(column - 20.0, true, style(OUTFIT, 20.0))
+            ..wrapped(column - 20.0, true, style(LOADED, 20.0))
         };
         add_anchored(stage, long, small, [0.5, 0.0], [x, 200.0])?;
     }
@@ -736,7 +730,7 @@ async fn white_space(cx: &mut SceneContext) -> Result<(), SceneError> {
 
 pub const WORD_WRAP_LONG: Scene = Scene::new("bitmap-text-word-wrap-long", |cx| {
     Box::pin(async {
-        load_outfit(&mut cx.stage).await?;
+        load_variable(&mut cx.stage).await?;
         for (text, y) in [
             ("Long words are problematic.", 0.0),
             ("This has only short words.", 210.0),
@@ -747,7 +741,7 @@ pub const WORD_WRAP_LONG: Scene = Scene::new("bitmap-text-word-wrap-long", |cx| 
             let style = TextStyle {
                 font_weight: 700,
                 align: TextAlign::Center,
-                ..wrapped(100.0, false, style(OUTFIT, 30.0))
+                ..wrapped(100.0, false, style(LOADED, 30.0))
             };
             add_anchored(&mut cx.stage, text, style, [0.5; 2], [100.0, y + 100.0])?;
         }
@@ -758,22 +752,22 @@ pub const WORD_WRAP_LONG: Scene = Scene::new("bitmap-text-word-wrap-long", |cx| 
 
 const LONG_WORD: &str = "Supercalifragilisticexpialidocious";
 
-pub const WORD_WRAP: Scene = outfit!(
+pub const WORD_WRAP: Scene = loaded!(
     "bitmap-text-word-wrap",
     [
         (
             "Hello world this is a test",
-            wrapped(200.0, false, colored(OUTFIT, 28.0, "black")),
+            wrapped(200.0, false, colored(LOADED, 28.0, "black")),
             [10.0, 10.0]
         ),
         (
             LONG_WORD,
-            wrapped(200.0, false, colored(OUTFIT, 28.0, "black")),
+            wrapped(200.0, false, colored(LOADED, 28.0, "black")),
             [10.0, 110.0]
         ),
         (
             LONG_WORD,
-            wrapped(200.0, true, colored(OUTFIT, 28.0, "black")),
+            wrapped(200.0, true, colored(LOADED, 28.0, "black")),
             [10.0, 200.0]
         ),
     ]
@@ -782,8 +776,8 @@ pub const WORD_WRAP: Scene = outfit!(
 
 pub const WRAP: Scene = Scene::new("bitmap-text-wrap", |cx| {
     Box::pin(async {
-        load_outfit(&mut cx.stage).await?;
-        let style = |break_words| wrapped(72.0, break_words, style(OUTFIT, 24.0));
+        load_variable(&mut cx.stage).await?;
+        let style = |break_words| wrapped(72.0, break_words, style(LOADED, 24.0));
         let first = add_bitmap(&mut cx.stage, "thiswillbreak", style(true), [0.0; 2])?;
         let height = cx.stage.scene().local_bounds(first)?.bottom();
         let position = [0.0, height + 10.0];
@@ -791,15 +785,15 @@ pub const WRAP: Scene = Scene::new("bitmap-text-wrap", |cx| {
     })
 });
 
-pub const SIMPLE: Scene = outfit!(
+pub const SIMPLE: Scene = loaded!(
     "dynamic-bitmap-text",
     [
-        ("hello!", style(OUTFIT, 32.0), [0.0; 2]),
+        ("hello!", style(LOADED, 32.0), [0.0; 2]),
         (
             "hello!",
             TextStyle {
                 stroke: stroked("blue", 5.0),
-                ..style(OUTFIT, 40.0)
+                ..style(LOADED, 40.0)
             },
             [0.0, 30.0]
         ),
@@ -807,7 +801,7 @@ pub const SIMPLE: Scene = outfit!(
             "hello!",
             TextStyle {
                 stroke: stroked("red", 4.0),
-                ..colored(OUTFIT, 32.0, "blue")
+                ..colored(LOADED, 32.0, "blue")
             },
             [0.0, 80.0]
         ),

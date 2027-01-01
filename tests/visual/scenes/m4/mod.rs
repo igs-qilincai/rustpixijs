@@ -1,11 +1,13 @@
 //! M4: text.
 //!
-//! Where upstream uses a font of the system or emoji, these scenes use the fonts of the tests of `rpixi-text`. The
-//! others load the same files as upstream, so their pictures can be held against its snapshots.
+//! The scenes with pictures of their own only use the fonts of the tests of `rpixi-text`, and colors instead of images:
+//! nothing that belongs to PixiJS may be in the repository. Those in [`prebuilt`] are compared with upstream and load
+//! the same files.
 
+use std::fmt::Write;
 use std::rc::Rc;
 
-use rpixi::assets::FontAsset;
+use rpixi::assets::{AssetData, FontAsset, UnresolvedAsset};
 use rpixi_core::color::Color;
 use rpixi_core::graphics::Graphics;
 use rpixi_core::interface::{FillStyle, NodeId, StrokeStyle, View};
@@ -70,8 +72,10 @@ pub const SCENES: &[Scene] = &[
     mixed::STROKE,
 ];
 
-/// From `fonts/outfit.woff2`, which has all weights.
-const OUTFIT: &str = "Outfit";
+/// In place of Outfit: [`VARIABLE`], but loaded as a file like there, for one weight.
+const LOADED: &str = "Loaded Variable";
+/// In place of the other files that upstream loads.
+const LOADED_SANS: &str = "Loaded Sans";
 /// In place of Arial. It only has the regular weight, so bold letters are made from it.
 const SANS: &str = "Rpixi Test Sans";
 /// With weights from 400 to 900.
@@ -83,20 +87,45 @@ fn failed(error: impl std::fmt::Display) -> SceneError {
     SceneError::Engine(error.to_string())
 }
 
-async fn load_font(stage: &mut RpixiStage, name: &str) -> Result<(), SceneError> {
-    let _: Rc<FontAsset> = stage.load(name).await?;
+const SANS_FILE: &[u8] =
+    include_bytes!("../../../../crates/rpixi-text/tests/fonts/RpixiTestSans.ttf");
+const VARIABLE_FILE: &[u8] =
+    include_bytes!("../../../../crates/rpixi-text/tests/fonts/RpixiTestVariable.ttf");
+
+/// Loads a font through the assets, as upstream does. The file is one of ours, because the pictures of these scenes are
+/// in the repository and may not show anything that belongs to PixiJS.
+async fn load_font(
+    stage: &mut RpixiStage,
+    family: &str,
+    file: &[u8],
+    weights: &[&str],
+) -> Result<(), SceneError> {
+    let mut url = "data:font/ttf,".to_owned();
+    for byte in file {
+        write!(url, "%{byte:02x}").map_err(failed)?;
+    }
+    let data = AssetData::new()
+        .with("family", family)
+        .with("weights", weights.to_vec());
+    let _: Rc<FontAsset> = stage
+        .load(UnresolvedAsset::new(url).with_data(data))
+        .await?;
     Ok(())
 }
 
-async fn load_outfit(stage: &mut RpixiStage) -> Result<(), SceneError> {
-    load_font(stage, "fonts/outfit.woff2").await
+async fn load_variable(stage: &mut RpixiStage) -> Result<(), SceneError> {
+    load_font(stage, LOADED, VARIABLE_FILE, &["normal"]).await
+}
+
+async fn load_sans(stage: &mut RpixiStage) -> Result<(), SceneError> {
+    load_font(stage, LOADED_SANS, SANS_FILE, &["normal"]).await
 }
 
 /// Adds the fonts of the tests of `rpixi-text`, including those with Chinese and a few emoji.
 fn add_test_fonts(stage: &mut RpixiStage) -> Result<(), SceneError> {
     let files: [&[u8]; 4] = [
-        include_bytes!("../../../../crates/rpixi-text/tests/fonts/RpixiTestSans.ttf"),
-        include_bytes!("../../../../crates/rpixi-text/tests/fonts/RpixiTestVariable.ttf"),
+        SANS_FILE,
+        VARIABLE_FILE,
         include_bytes!("../../../../crates/rpixi-text/tests/fonts/RpixiTestTC.otf"),
         include_bytes!("../../../../crates/rpixi-text/tests/fonts/RpixiTestEmoji.ttf"),
     ];

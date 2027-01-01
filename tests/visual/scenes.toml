@@ -2228,9 +2228,8 @@ backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
 strict = { tolerance = 4, max_diff = 10 }
-unnoticed = { shapes = 1, largest = 8 }
 reason = "Glyphs are rasterized by the browser from the web font outfit.woff2 into installed bitmap fonts."
-note = "The gradient font must ignore the BitmapText fill; the white font must be tintable (blue). Unnoticed: an 8 px speck below the text, the edge of a neighbor in the glyph page, which PixiJS shows as well. Every glyph is noticed."
+note = "The gradient font must ignore the BitmapText fill; the white font must be tintable (blue)."
 
 [[scene]]
 id = "bitmap-install-layout-text"
@@ -2252,7 +2251,9 @@ backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
 strict = { tolerance = 4, max_diff = 10 }
+unnoticed = { blocks = 2, largest = 11 }
 reason = "Glyphs are rasterized by the browser from the web font outfit.woff2 into installed bitmap fonts."
+note = "Unnoticed: 11 px each within the strokes of two letters, at most 12 levels off. The letters are noticed."
 
 [[scene]]
 id = "bitmap-text-alignment"
@@ -2263,8 +2264,9 @@ backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
 strict = { tolerance = 4, max_diff = 10 }
+unnoticed = { blocks = 4, largest = 11 }
 reason = "Glyphs are rasterized by the browser from the web font outfit.woff2."
-note = "Renderer size 800x128."
+note = "Renderer size 800x128. Unnoticed: 11 antialiased px within the same letter of each text, at most 11 levels off. The letter is noticed."
 
 [[scene]]
 id = "bitmap-text-basic"
@@ -2288,9 +2290,8 @@ backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
 strict = { tolerance = 4, max_diff = 10 }
-unnoticed = { shapes = 2, largest = 8 }
 reason = "Glyphs are rasterized by the browser from PinyonScript-Regular.ttf, and the second text uses the default system font Arial (italic)."
-note = "Loads the .ttf, not the prebuilt Pinyon .fnt next to it. Renderer size 128x64; upstream pixelMatch 258. Unnoticed: two specks of 8 and 5 px beside the script, edges of neighbors in the glyph page, which PixiJS shows as well. Every glyph is noticed."
+note = "Loads the .ttf, not the prebuilt Pinyon .fnt next to it. Renderer size 128x64; upstream pixelMatch 258."
 
 [[scene]]
 id = "bitmap-text-break-all"
@@ -2301,9 +2302,7 @@ backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
 strict = { tolerance = 4, max_diff = 10 }
-unnoticed = { blocks = 1, largest = 12 }
 reason = "Glyphs are rasterized by the browser from the web font outfit.woff2."
-note = "Unnoticed: 12 antialiased px inside of one b, at most 14 levels off. The letter is noticed."
 
 [[scene]]
 id = "bitmap-text-break-word-at-start"
@@ -2327,7 +2326,9 @@ backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
 strict = { tolerance = 4, max_diff = 10 }
+unnoticed = { shapes = 2, largest = 3 }
 reason = "Glyphs are rasterized by the browser from the web font outfit.woff2."
+note = "Unnoticed: two specks of 3 px that are 2 levels from the background, as in PixiJS."
 
 [[scene]]
 id = "bitmap-text-drop-shadow-word-wrap"
@@ -2338,9 +2339,9 @@ backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
 strict = { tolerance = 4, max_diff = 10 }
-unnoticed = { blocks = 4, largest = 17 }
+unnoticed = { blocks = 5, largest = 13 }
 reason = "Glyphs are rasterized by the browser from the web font outfit.woff2."
-note = "Renderer size 300x400. Unnoticed: 4 bands of 11 to 17 px within blurred shadows, at most 23 levels from the shadow around them. The shadows are noticed."
+note = "Renderer size 300x400. Unnoticed: 4 parts of 11 to 13 px within blurred shadows and one within a letter, at most 16 levels off. The shadows and letters are noticed."
 
 [[scene]]
 id = "bitmap-text-drop-shadow"
@@ -2639,9 +2640,9 @@ backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
 strict = { tolerance = 4, max_diff = 10 }
-unnoticed = { shapes = 92, blocks = 12, largest = 12 }
+unnoticed = { shapes = 16, blocks = 1, largest = 17 }
 reason = "Glyphs are rasterized by the browser from the web font outfit.woff2."
-note = "Renderer size 700x850. Uses U+2003, U+2000, U+3000 and U+2665: check that the fixed font covers them or define the fallback. Unnoticed: 92 specks of at most 8 px and 11 levels from the background, mostly edges of neighbors in the glyph pages, which PixiJS shows as well, and 12 parts of at most 12 px within letters, at most 16 levels off. Every letter is noticed."
+note = "Renderer size 700x850. Uses U+2003, U+2000, U+3000 and U+2665: check that the fixed font covers them or define the fallback. Unnoticed: 16 specks of at most 4 px and 2 levels from the background, edges of neighbors in the glyph pages, which PixiJS shows as well, and 17 px within a letter, at most 21 levels off. Every letter is noticed."
 
 [[scene]]
 id = "bitmap-text-word-wrap-long"
@@ -2652,9 +2653,8 @@ backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
 strict = { tolerance = 4, max_diff = 10 }
-unnoticed = { blocks = 1, largest = 11 }
 reason = "Glyphs are rasterized by the browser from the web font outfit.woff2."
-note = "Renderer size 200x420. Unnoticed: 11 antialiased px at the top of one c, at most 10 levels off. The letter is noticed."
+note = "Renderer size 200x420."
 
 [[scene]]
 id = "bitmap-text-word-wrap"
@@ -2677,9 +2677,8 @@ backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
 strict = { tolerance = 4, max_diff = 10 }
-unnoticed = { shapes = 1, largest = 4 }
 reason = "Glyphs are rasterized by the browser from the web font outfit.woff2."
-note = "The second text is placed from the first one's measured height. Unnoticed: 4 px at the right edge that are a single level from the background, as in PixiJS."
+note = "The second text is placed from the first one's measured height."
 
 [[scene]]
 id = "bitmap-text"
@@ -2703,7 +2702,7 @@ max_diff = 100
 strict = { tolerance = 4, max_diff = 10 }
 unnoticed = { blocks = 1, largest = 11 }
 reason = "Glyphs are rasterized by the browser from the web font outfit.woff2."
-note = "Unnoticed: 11 px where the strokes of two letters meet, at most 12 levels off. The letters are noticed."
+note = "Unnoticed: 11 px within a letter, at most 12 levels off. The letter is noticed."
 
 [[scene]]
 id = "msdf-text"
