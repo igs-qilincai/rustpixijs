@@ -1094,7 +1094,8 @@ The tests are in `crates/rpixi/tests/assets/compressed.rs` and `crates/rpixi/tes
   matched byte for byte.
 - **Device checks** in `crates/rpixi/tests/assets/basis/etc1s.rs` draw a gray ETC1S image with alpha 157 on
   Metal, WebGPU and WebGL2. They exercise each supported compression family and the uncompressed fallback.
-  The checks allow two channel values out of 255 for the conversion to premultiplied alpha and back.
+  After multiplying the captured RGB values by alpha, each channel must fall within one step of the expected
+  premultiplied value. The additional straight RGB check allows two steps for both conversions together.
 - **DDS:** mipmaps of textures with other sizes than 4 bytes per pixel have the right length. Both the original and DX10
   headers are checked for cube maps and 3D textures (dimension 4). Arrays and integer formats are also errors.
 - **Premultiplied alpha:** DXT2, DXT4, the alpha mode of the DX10 header and the flag of KTX2 count. PixiJS takes every file

@@ -472,10 +472,19 @@ async fn draw(backends: rpixi_render::wgpu::Backends) {
                 .unwrap();
             assert_eq!(result.pixels.len(), 128);
             for pixel in result.pixels.as_chunks::<4>().0 {
-                // The render target stores premultiplied colors. Conversion
-                // back to straight alpha rounds a second time.
-                for (&value, expected) in pixel.iter().zip([124, 124, 124, 157]) {
-                    assert!(value.abs_diff(expected) <= 2, "{family:?}: {pixel:?}");
+                // At the target, 124 with alpha 157 gives 76 after
+                // multiplication. Check that stored value before also
+                // checking the straight-alpha result of readback.
+                let [r, g, b, a] = *pixel;
+                let premultiplied =
+                    [r, g, b].map(|v| ((u16::from(v) * u16::from(a) + 127) / 255) as u8);
+                assert!(a.abs_diff(157) <= 1, "{family:?}: {pixel:?}");
+                for value in premultiplied {
+                    assert!(value.abs_diff(76) <= 1, "{family:?}: {pixel:?}");
+                }
+                // Dividing by alpha on readback rounds a second time.
+                for value in [r, g, b] {
+                    assert!(value.abs_diff(124) <= 2, "{family:?}: {pixel:?}");
                 }
             }
             assert!(renderer.gpu().take_errors().is_empty());
