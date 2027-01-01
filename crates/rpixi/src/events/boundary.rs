@@ -474,7 +474,7 @@ impl EventBoundary {
         self.has_global_moves.get() && listeners.is_ok_and(|listeners| listeners.has_any(kinds))
     }
 
-    /// Sends an event to all nodes that have listeners for it, those below first.
+    /// Sends an event to all nodes that have listeners for it, parents before their children.
     fn notify_all(
         &self,
         cx: &mut Context<'_>,

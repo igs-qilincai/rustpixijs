@@ -558,3 +558,27 @@ fn a_dynamic_node_can_move_below_the_pointer() {
         0
     );
 }
+
+/// The search for the target of a movement ends before it gets to the node behind it.
+#[test]
+fn a_dynamic_node_can_be_uncovered() {
+    let mut stand = Stand::new();
+    let over = Count::default();
+    let cover = stand.app.with(|cx| {
+        let stage = cx.app.stage();
+        let [behind, cover] = [(); 2].map(|()| rect(cx, stage, [0.0, 0.0, 50.0, 50.0]));
+        set_modes(cx, EventMode::Dynamic, [behind]);
+        set_modes(cx, EventMode::Static, [cover]);
+        over.on(cx, behind, EventType::PointerOver);
+        cx.render_stage().unwrap();
+        cx.send_event(&input(EventType::PointerMove, 25.0, 25.0));
+        cover
+    });
+    stand
+        .app
+        .with(|cx| cx.scene.set_visible(cover, false).unwrap());
+    for _ in 0..22 {
+        stand.step(1000.0 / 60.0);
+    }
+    assert_eq!(over.get(), 1);
+}

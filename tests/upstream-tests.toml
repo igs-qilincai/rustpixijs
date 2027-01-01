@@ -40,7 +40,7 @@ milestone = "M5"
 handling = "partial"
 platform = "both"
 cases = 15
-note = "Null fields after destroy become observable results: a second application can be created after the first is destroyed, child nodes stay valid or their NodeId lookups fail depending on the destroy option, and RenderStats shows no live textures or buffers instead of the GlobalResourceRegistry.release spy. The resizeTo cases use the window on the desktop and a container element on the web, counting resize notifications; canvas removal from the document and the CSS size under autoDensity are web only, and so is the case with an OffscreenCanvas, which stays on the main thread."
+note = "Null fields after destroy become observable results: a second application can be created after the first is destroyed, child nodes stay valid or their NodeId lookups fail depending on the destroy option, and RenderStats shows no live textures or buffers instead of the GlobalResourceRegistry.release spy. Children are always destroyed with all that is below them, so the cases about one child and about several kinds of nodes differ in the nodes only; text is missing until there is a node for it. The resizeTo cases count the calls of Services::on_resize, with a container element in Chrome (tests/app/application.rs) and with real windows on the desktop (tests/window.rs, which needs a display and only runs with --ignored). Canvas removal from the document and the CSS size under autoDensity are web only, and so is the case with an OffscreenCanvas, which stays on the main thread."
 
 [[test.drop]]
 cases = ["Application > LifeCycle > register a new plugin, then destroy it"]
@@ -308,14 +308,10 @@ reason = "Only checks that destroy() sets the JS fields element and _anchor to n
 path = "src/events/__tests__/EventBoundary.test.ts"
 owner = "W3d"
 milestone = "M5"
-handling = "partial"
+handling = "port"
 platform = "both"
 cases = 22
-note = "Handler properties (onclick, onglobalmousemove) and handleEvent objects become ordinary registered handlers with the same order and count. Private state is observed through delivered events: the notifyTarget case records eventPhase inside capture, target and bubble handlers, and the prune case checks that nothing is hit while each interactive node still gets exactly one globalpointermove in the order c, b, a, stage (the prune call count is not checked)."
-
-[[test.drop]]
-cases = ["EventBoundary > should expose a persistentDeviceId property defaulting to 0"]
-reason = "Reads and writes a field that exists only to satisfy the TypeScript PointerEvent interface; EventSystem never fills it from the native event."
+note = "Handler properties (onclick, onglobalmousemove) and handleEvent objects become ordinary registered handlers with the same order and count; that a property runs after the listeners of the same node has no counterpart. Private state is observed through delivered events: the notifyTarget case records eventPhase inside capture, target and bubble handlers, and the prune case checks that nothing is hit while each interactive node still gets exactly one globalpointermove, the stage first (upstream collects them in the order c, b, a, stage and delivers them backwards). The prune call count is not checked; tests/measure-events.mjs shows the cost of a movement."
 
 [[test]]
 path = "src/events/__tests__/EventSystem.test.ts"
@@ -324,7 +320,7 @@ milestone = "M5"
 handling = "partial"
 platform = "both"
 cases = 34
-note = "Inject events through the winit translation layer on the desktop and as real DOM events on the web instead of calling private handlers. The shadow DOM variant, the native contextmenu default action and setTargetElement are web only. The click-count case uses an injectable clock instead of an 800 ms wait. The resolution cases also check that pointer coordinates map correctly after the change. The default event mode is read from newly created nodes. The two AbortController cases become removal by handler id, once from outside and once from inside the running handler."
+note = "Events go through the winit translation layer on the desktop and arrive as real DOM events on the web instead of calling private handlers. The shadow DOM variant, the native contextmenu default action and setTargetElement are web only. The click-count case uses an injectable clock instead of an 800 ms wait. The resolution cases also check that pointer coordinates map correctly after the change. 'should use passive for the default interaction when undefined' reads the mode of a new node. 'should set the default interaction state' is not ported: a scene has no option for the mode of new nodes yet, and adding one changes rpixi-core. The two AbortController cases become removal by handler id, once from outside and once from inside the running handler."
 
 [[test.drop]]
 cases = ["EventSystem > should dispatch contextmenu when pointer events are not supported"]
@@ -3442,7 +3438,7 @@ milestone = "M5"
 handling = "port"
 platform = "both"
 cases = 4
-note = "Replace the mock tickers with real ones: after assigning a new ticker only the new one renders the application, at LOW priority after other listeners; after assigning none, no ticker renders it. The autoStart case also runs the platform frame loop."
+note = "Real tickers replace the mocks: after assigning a new ticker only the new one renders the application, at LOW priority after other listeners. There is always a ticker, so the case without one stops it, and nothing renders the application. The autoStart case also runs the platform frame loop, in Chrome and with a real window (tests/window.rs, only with --ignored)."
 
 [[test]]
 path = "src/unsafe-eval/shader/__tests__/generateShaderSyncPolyfill.test.ts"
