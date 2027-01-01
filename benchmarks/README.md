@@ -1,19 +1,21 @@
 # Benchmarks
 
 Compares the speed of rpixi and PixiJS 8.24.0. `PLAN.md`, section 8, says what is measured and when a result counts.
-This file says how it is done. There are no conclusions here; they will be in `REPORT.md`.
+This file says how it is done. There are no conclusions here; they will be in `REPORT.md` and `DEMOS.md`.
 
     node benchmarks/run.mjs all                                 everything; go on with the same command after a stop
     node benchmarks/run.mjs build                               what is measured. Needed once before each of these:
     node benchmarks/run.mjs calibrate                           known differences have to be found
     node benchmarks/run.mjs scenes --scene sprites/moving       some scenes
     node benchmarks/run.mjs scenes --group P-GL,R-GL --metric time
+    node benchmarks/run.mjs demos --demo container_tinting      some demos of the website
     node benchmarks/run.mjs report                              tables of what is there
     node benchmarks/run.mjs scenes --smoke --headless           seconds instead of hours, only to try things out
 
 It needs the tools and the reference directory that `scripts/fetch-reference.sh` and the visual tests use, and
-`wasm-opt`. Everything is written to `target/benchmarks/runs/<name>/`: `runs.jsonl` has every run, also those
-that did not count, `data.json` those of the present build, and `REPORT.md` what follows from them.
+`wasm-opt`. Everything is written to `target/benchmarks/runs/<name>/`: `runs.jsonl` and `demos.jsonl` have every run,
+also those that did not count, `data.json` and `demos.json` those of the present build, and `REPORT.md` and `DEMOS.md`
+what follows from them.
 
 | Group | What runs |
 | --- | --- |
@@ -84,6 +86,29 @@ and take several times as long for the same work.
 
 Objects at 60 frames per second are interpolated between the two measured numbers around 16.7 ms. The numbers in
 `bracket` are only measured for groups whose median has not reached this time with the number before.
+
+## The demos of the website
+
+`tests/demos` has the pages that run the original demos and the ports step by step, and its README explains what belongs
+to `prepare`, `frame` and `settled`. `page/demo.js` adds the same measurements to these pages, and `src/demo.rs` does so
+on the desktop.
+
+- Each is measured **as it is**, and **enlarged**: as many copies at once as `demos.toml` says, or a larger canvas. Only
+  the enlarged ones lead to conclusions.
+- Steps 1 to 300 are for warming up, and 301 to 600 are measured, unless `demos.toml` has other numbers.
+- There are 3 repetitions. If enlarged demos overlap or are apart by 5 to 15 %, 5 others decide.
+- In browsers, they draw to the canvas as usual. The desktop draws into a texture of the same size.
+- Input, loading and seeking in videos are not part of the time. Both pages let other tasks run equally often in the
+  meantime. If something really has to be waited for, the frames that are with the GPU are waited for first, and that
+  counts. Otherwise the GPU would finish them for free.
+- A group is only measured if its pictures pass the comparison of `tests/demos`, with the builds that are measured.
+  Those of PixiJS have to be there already (`node tests/demos/run.mjs pixi`). The others are drawn again, so `run.mjs
+  compare` of `tests/demos` calls its own build out of date afterwards.
+
+`copies` finds out how many copies there have to be: the first number with which P-GL needs 4 ms per frame, or less if
+PixiJS fails with so many. With `--write`, it sets `copies` in `demos.toml`, before rpixi is measured for the first
+time. `check-demos` then runs all ports with these numbers once. What fails has to be corrected before measuring,
+because a new build means that everything is measured again.
 
 ## Another scene
 

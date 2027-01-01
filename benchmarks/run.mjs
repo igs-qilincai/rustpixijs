@@ -5,10 +5,14 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { buildAll, nativeProgram, readBuild, webDirectory } from './driver/build.mjs';
+import { recordCopies } from '../tests/demos/driver/copies.mjs';
+import { COPIES, MANIFEST, readManifest } from '../tests/demos/driver/inventory.mjs';
+import { DEMOS, buildAll, nativeProgram, readBuild, webDirectory } from './driver/build.mjs';
 import { calibrate, calibrationFingerprint, problemOf } from './driver/calibrate.mjs';
 import { casesOf, readScenes, writtenScenes } from './driver/cases.mjs';
 import { Watcher, stayAwake } from './driver/conditions.mjs';
+import { renderDemos } from './driver/demo-report.mjs';
+import { DemoBench, DemoSession, FULL_DEMOS, SMOKE_DEMOS, demoFingerprint } from './driver/demos.mjs';
 import { readEnvironment } from './driver/environment.mjs';
 import { GROUPS } from './driver/groups.mjs';
 import { Bench } from './driver/measure.mjs';
@@ -26,12 +30,19 @@ const USAGE = `usage: node benchmarks/run.mjs <command> [options]
   calibrate          check that known differences are found, and as large as they are
   scenes             measure scenes
   start              measure the time until the first frame, and the size of downloads
-  report             write the data and the report of what was measured so far
-  all                build, calibrate, measure, and report
+  check-demos        only run the demos of rpixi, each with as many copies as will be measured
+  copies             find out how many copies of each demo have to be measured, which only PixiJS decides
+  demos              measure the demos of the website
+  report             write the data and the reports of what was measured so far
+  all                build, calibrate, measure scenes and demos, and report
 
   --scene <names>    only these, such as sprites or sprites/moving/1000,tree
+  --demo <ids>       only these
+  --demo-group <g>   only those of these groups in tests/demos.toml, such as objects
   --group <names>    only these of ${Object.keys(GROUPS).join(', ')}
   --metric <names>   scenes: only these of ${METRICS.join(', ')}
+  --copies <n>       demos: instead of the number in tests/demos.toml. Only for trying things out
+  --write            copies: write the result to tests/demos.toml
   --name <name>      where to keep the data, below target/benchmarks. What is there is not measured again
   --smoke            only try out whether everything works
   --headless         without a window. Only for trying things out
@@ -42,8 +53,12 @@ const { values: flags, positionals } = parseArgs({
     allowPositionals: true,
     options: {
         scene: { type: 'string' },
+        demo: { type: 'string' },
+        'demo-group': { type: 'string' },
         group: { type: 'string' },
         metric: { type: 'string' },
+        copies: { type: 'string' },
+        write: { type: 'boolean', default: false },
         name: { type: 'string' },
         smoke: { type: 'boolean', default: false },
         headless: { type: 'boolean', default: false },
@@ -123,6 +138,27 @@ const measureScenes = (use) =>
         return session.failures;
     });
 
+const measureDemos = (use) =>
+    measure(async ({ versions, shared }) => {
+        const manifest = await readManifest();
+        const ported = JSON.parse(await readFile(join(DEMOS, 'ported.json'), 'utf8'));
+        const options = { ...(flags.smoke ? SMOKE_DEMOS : FULL_DEMOS), ...versions };
+        const bench = await DemoBench.open({ manifest, headless: flags.headless });
+        try {
+            const session = new DemoSession({ bench, store: openStore('demos.jsonl'), options, manifest, ported, ...shared });
+            await use(session, chooseDemos(manifest));
+            return session.failures;
+        } finally {
+            await bench.close();
+        }
+    });
+
+function chooseDemos({ demo }) {
+    const own = choose(flags['demo-group'], [...new Set(demo.map(({ group }) => group))]);
+    const ids = choose(flags.demo, demo.map(({ id }) => id));
+    return demo.filter(({ id, group }) => ids.includes(id) && own.includes(group));
+}
+
 const commands = {
     list() {
         const scenes = readScenes();
@@ -156,6 +192,24 @@ const commands = {
             await session.size();
             await session.start(groups);
         }),
+    'check-demos': () => measureDemos((session, demos) => session.check(demos, groups)),
+    copies: () =>
+        measureDemos(async (session, demos) => {
+            const found = await session.copies(demos);
+            console.log(`The result is ${await saveJson('copies.json', found)}`);
+            if (!flags.write) return;
+            if (!isFormal) throw new Error('what was only tried out is not written to tests/demos.toml');
+            let text = await readFile(MANIFEST, 'utf8');
+            for (const [id, { copies, failed }] of Object.entries(found)) text = recordCopies(text, id, { copies: copies ?? undefined, failed });
+            await writeFile(MANIFEST, text);
+        }),
+    demos: () =>
+        measureDemos((session, demos) => {
+            const copies = flags.copies && Number(flags.copies);
+            if (copies && !COPIES.includes(copies)) throw new Error(`there can be ${COPIES.join(', ')} copies`);
+            if (copies && isFormal) throw new Error('the number of copies is that of tests/demos.toml, unless it is only tried out');
+            return session.demos(demos, groups, { copies });
+        }),
     async report() {
         const environment = await readJson('environment.json');
         if (!environment) throw new Error(`nothing was measured as ${name}`);
@@ -169,9 +223,24 @@ const commands = {
             calibration,
             fingerprints: await currentFingerprints(scenes),
         });
-        if (!data.options) throw new Error('nothing was measured with the present build');
-        await saveJson('data.json', data);
-        console.log(`The report is ${await save('REPORT.md', renderReport(data, scenes))}`);
+        if (data.options) {
+            await saveJson('data.json', data);
+            console.log(`The report is ${await save('REPORT.md', renderReport(data, scenes))}`);
+        }
+        const manifest = await readManifest();
+        const { runs } = openStore('demos.jsonl');
+        const demos = chooseDemos(manifest);
+        const fingerprints = new Map();
+        for (const demo of demos.filter(({ id }) => runs.some((run) => run.id === id))) {
+            const fingerprint = await demoFingerprint(manifest, demo);
+            for (const end of ['', ...COPIES.map((copies) => `/${copies}`)]) fingerprints.set(demo.id + end, fingerprint);
+        }
+        const demoData = exportData({ runs, environment, calibration, fingerprints });
+        if (demoData.options) {
+            await saveJson('demos.json', demoData);
+            console.log(`The report about the demos is ${await save('DEMOS.md', renderDemos(demoData, demos))}`);
+        }
+        if (!data.options && !demoData.options) throw new Error('nothing was measured with the present build');
     },
     async all() {
         if (!flags['no-build']) await commands.build();
@@ -181,6 +250,7 @@ const commands = {
         if (!isCalibrated) await commands.calibrate();
         await commands.scenes();
         await commands.start();
+        await commands.demos();
         await commands.report();
     },
 };

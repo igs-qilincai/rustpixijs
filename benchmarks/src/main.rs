@@ -7,6 +7,8 @@ mod scenes;
 mod textures;
 
 #[cfg(not(target_arch = "wasm32"))]
+mod demo;
+#[cfg(not(target_arch = "wasm32"))]
 mod desktop;
 #[cfg(target_arch = "wasm32")]
 mod web;

@@ -3,8 +3,9 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { brotliCompressSync, gzipSync } from 'node:zlib';
 
 import { findWasmBindgen, runOrThrow, targetDirectory } from '../../tests/visual/driver/tools.mjs';
@@ -26,6 +27,8 @@ const WASM_OPT = [
 /** A debug build is only good for tests, which do not look at times. */
 export const webDirectory = (isDebug) => join(OUTPUT, isDebug ? 'web-debug' : 'web');
 
+/** The web build of examples/demos. `tests/demos` has one as well, but without the optimizations of a release. */
+export const DEMOS = join(OUTPUT, 'demos-web');
 const BUILD = join(OUTPUT, 'build.json');
 
 /** What decides how something is measured, besides the page. */
@@ -46,6 +49,8 @@ export async function buildAll(log = console.log) {
     };
     log('Building the scenes for browsers');
     await buildWeb({ directory: webDirectory(false) });
+    log('Building the demos for browsers');
+    await buildDemos();
     log('Building for the desktop');
     await buildNative();
     await writeFile(BUILD, JSON.stringify(build));
@@ -55,6 +60,14 @@ export async function buildAll(log = console.log) {
 export async function readBuild() {
     if (!existsSync(BUILD)) throw new Error('there is no complete build; run the command build first');
     return JSON.parse(await readFile(BUILD, 'utf8'));
+}
+
+async function buildDemos() {
+    await buildWeb({ crate: 'demos', directory: DEMOS });
+    await cp(join(ROOT, 'examples/demos/web'), DEMOS, { recursive: true });
+    const { initSync, ported } = await import(pathToFileURL(join(DEMOS, 'demos.js')));
+    initSync({ module: await readFile(join(DEMOS, 'demos_bg.wasm')) });
+    await writeFile(join(DEMOS, 'ported.json'), JSON.stringify(ported()));
 }
 
 export async function buildWeb({ crate = 'benchmarks', directory, isDebug = false }) {

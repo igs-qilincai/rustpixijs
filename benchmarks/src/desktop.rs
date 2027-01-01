@@ -9,10 +9,12 @@ use rpixi_render::wgpu;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::demo;
 use crate::scene::{Error, Options, Run, app_options, draw_calls, gpu_errors};
 use crate::scenes;
 
-const USAGE: &str = "usage: benchmarks scenes | benchmarks <job as JSON>";
+const USAGE: &str =
+    "usage: benchmarks scenes | benchmarks <job as JSON> | benchmarks demo <job as JSON>";
 
 /// What `page/main.js` gets as well.
 #[derive(Deserialize)]
@@ -74,6 +76,7 @@ pub fn main() -> Result<(), Error> {
             let written = scenes::ALL.iter().filter(|(_, create)| create.is_some());
             json!(written.map(|(name, _)| *name).collect::<Vec<_>>())
         }
+        ["demo", job] => pollster::block_on(demo::run(serde_json::from_str(job)?))?,
         [job] => pollster::block_on(run(serde_json::from_str(job)?, start))?,
         _ => return Err(USAGE.into()),
     };
