@@ -223,7 +223,7 @@ impl Pipelines {
         target: &TargetFormat,
     ) -> Option<wgpu::RenderPipeline> {
         let material = materials.get_mut(batch.material)?;
-        let module = material.module(gpu, batch.class).clone();
+        let module = material.module(gpu, batch.class, target.samples).clone();
         let topology = primitive_topology(batch.topology);
         let blendable = wgpu::TextureFormatFeatureFlags::BLENDABLE;
         let can_blend = gpu.format_features(target.format).flags.contains(blendable);

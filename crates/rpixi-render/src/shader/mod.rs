@@ -77,11 +77,17 @@ impl GlobalUniforms {
     }
 }
 
+/// With a single texture, the shader only has to use the slot for this reason: otherwise, Apple GPUs shade pixels with
+/// samples on both sides of the diagonal of a quad only once. It makes filling areas 12 % slower there, so targets with
+/// one sample per pixel go without it.
+pub(crate) const USE_OF_SLOT: &str = "        case 1u: { return vec4f(0.0); }\n";
+
 /// WGSL that the shader of a [`BatchMaterial`](rpixi_core::interface::BatchMaterial) starts with. It declares
 /// [`GLOBAL_UNIFORMS_WGSL`], the textures of the batch and these functions:
 ///
 /// - `sampleTexture(slot: u32, uv: vec2f, dx: vec2f, dy: vec2f) -> vec4f` reads the texture with the number that
-///   [`BatchPlacement::texture_slot`](rpixi_core::interface::BatchPlacement) has. The derivatives of `uv` have to be
+///   [`BatchPlacement::texture_slot`](rpixi_core::interface::BatchPlacement) has. That has to get here through the
+///   vertices, even if there is only one texture: other numbers may show nothing. The derivatives of `uv` have to be
 ///   taken before any branch.
 /// - `toClipSpace(position: vec2f, roundPixels: bool) -> vec4f` applies the transform of the render group and the
 ///   projection.
@@ -94,9 +100,7 @@ pub fn batch_prelude(max_textures: usize) -> String {
     for slot in 0..max_textures {
         let (texture, sampler) = (slot * 2, slot * 2 + 1);
         let label = if max_textures == 1 {
-            // The shader has to use the slot, or Apple GPUs shade pixels with samples on both sides of the diagonal
-            // of a quad only once.
-            cases.push_str("        case 1u: { return vec4f(0.0); }\n");
+            cases.push_str(USE_OF_SLOT);
             "default".to_owned()
         } else if slot + 1 == max_textures {
             "default".to_owned()

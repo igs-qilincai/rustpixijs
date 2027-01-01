@@ -276,21 +276,23 @@ async fn diagonals_look_the_same_in_every_batch(backend: Backends) {
         )
     };
     let node = stage.builder.node();
-    let mut shown = Vec::new();
-    for count in 0..=others.len() {
-        let outside = (1..).zip(&others[..count]);
-        let outside = outside.map(|(key, id)| sprite(key, [-9.0, 0.0, 1.0, 1.0], *id));
-        let elements: Vec<_> = std::iter::once(bent).chain(outside).collect();
-        stage.write(|writer| draw(writer, node, &elements));
-        let options = CaptureOptions {
-            antialias: true,
-            ..crate::harness::image(16, 16)
-        };
-        shown.push(stage.capture_with(&options).await.pixels);
-        assert_eq!(stage.renderer.stats().draw_calls, 1);
+    for antialias in [true, false] {
+        let mut shown = Vec::new();
+        for count in 0..=others.len() {
+            let outside = (1..).zip(&others[..count]);
+            let outside = outside.map(|(key, id)| sprite(key, [-9.0, 0.0, 1.0, 1.0], *id));
+            let elements: Vec<_> = std::iter::once(bent).chain(outside).collect();
+            stage.write(|writer| draw(writer, node, &elements));
+            let options = CaptureOptions {
+                antialias,
+                ..crate::harness::image(16, 16)
+            };
+            shown.push(stage.capture_with(&options).await.pixels);
+            assert_eq!(stage.renderer.stats().draw_calls, 1);
+        }
+        assert!(shown[1] == shown[0], "with two textures, {antialias}");
+        assert!(shown[2] == shown[0], "with three textures, {antialias}");
     }
-    assert!(shown[1] == shown[0], "with two textures");
-    assert!(shown[2] == shown[0], "with three textures");
 }
 
 async fn blend_modes_use_their_equations(backend: Backends) {

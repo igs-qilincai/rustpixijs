@@ -12,7 +12,7 @@ use rpixi_core::math::Matrix;
 use super::pipeline::TEXTURE_CLASSES;
 use crate::gpu::Gpu;
 use crate::registry::Extensions;
-use crate::shader::default_batch_shader;
+use crate::shader::{USE_OF_SLOT, default_batch_shader};
 
 /// The 24 bytes of the default batcher of PixiJS.
 ///
@@ -117,8 +117,8 @@ pub(super) struct Loaded {
     pub stride: usize,
     pub extra_stride: usize,
     attributes: Vec<wgpu::VertexAttribute>,
-    /// For each of [`TEXTURE_CLASSES`].
-    modules: [Option<wgpu::ShaderModule>; TEXTURE_CLASSES.len()],
+    /// For each of [`TEXTURE_CLASSES`], for one sample per pixel and for more.
+    modules: [[Option<wgpu::ShaderModule>; 2]; TEXTURE_CLASSES.len()],
 }
 
 impl Loaded {
@@ -157,15 +157,19 @@ impl Loaded {
     }
 
     /// The compiled shader for batches with as many textures as this one of [`TEXTURE_CLASSES`] has.
-    pub fn module(&mut self, gpu: &Gpu, class: u8) -> &wgpu::ShaderModule {
+    pub fn module(&mut self, gpu: &Gpu, class: u8, samples: u32) -> &wgpu::ShaderModule {
         let material = &self.material;
-        let class = usize::from(class);
-        self.modules[class].get_or_insert_with(|| {
-            let max_textures = TEXTURE_CLASSES[class];
+        let max_textures = TEXTURE_CLASSES[usize::from(class)];
+        let needs_slot = samples > 1 || max_textures > 1;
+        self.modules[usize::from(class)][usize::from(needs_slot)].get_or_insert_with(|| {
+            let mut wgsl = material.wgsl(max_textures);
+            if !needs_slot {
+                wgsl = wgsl.replace(USE_OF_SLOT, "");
+            }
             gpu.device()
                 .create_shader_module(wgpu::ShaderModuleDescriptor {
                     label: Some(material.id().0),
-                    source: wgpu::ShaderSource::Wgsl(material.wgsl(max_textures).into()),
+                    source: wgpu::ShaderSource::Wgsl(wgsl.into()),
                 })
         })
     }
