@@ -310,6 +310,19 @@ impl TextStyle {
         stroke_width(self.stroke.as_ref())
     }
 
+    /// Takes over everything but what [`StyleChange::Layout`] stands for.
+    #[cfg(feature = "text")]
+    pub(crate) fn copy_paint(&mut self, from: &Self) {
+        self.fill.clone_from(&from.fill);
+        self.stroke.clone_from(&from.stroke);
+        self.drop_shadow = from.drop_shadow;
+        self.padding = from.padding;
+        self.trim = from.trim;
+        self.filters.clone_from(&from.filters);
+        self.tag_styles.clone_from(&from.tag_styles);
+        self.gradient_area = from.gradient_area;
+    }
+
     /// Compares with the style a text was laid out with.
     pub fn change_from(&self, previous: &Self) -> StyleChange {
         let same_layout = self.font_family == previous.font_family

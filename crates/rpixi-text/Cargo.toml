@@ -57,6 +57,10 @@ name = "dynamic_font"
 required-features = ["bitmap-text", "text"]
 
 [[test]]
+name = "paint"
+required-features = ["text"]
+
+[[test]]
 name = "pixi"
 required-features = ["bitmap-text", "text"]
 
@@ -77,6 +81,10 @@ required-features = ["text"]
 name = "text_eval"
 required-features = ["text"]
 
+[[example]]
+name = "update_bench"
+required-features = ["bitmap-text", "text"]
+
 # See EVALUATION.md. The next two compile to nothing useful on the other target.
 [[example]]
 name = "text_eval_web"
@@ -86,4 +94,3 @@ required-features = ["text"]
 [[example]]
 name = "size_probe"
 crate-type = ["cdylib"]
-required-features = ["bitmap-text", "text"]

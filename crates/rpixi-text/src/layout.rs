@@ -168,16 +168,25 @@ impl TextLayout {
     /// Takes over a style that only differs in how the glyphs are painted.
     fn repaint(&mut self, style: &TextStyle) {
         for index in 0..self.styles.len() {
-            let (parent, tag) = self.styles[index].origin;
-            self.styles[index].style = if index == 0 {
-                style.clone()
-            } else {
-                let mut merged = self.styles[parent].style.clone();
-                if let Some((_, tag)) = style.tag_styles.as_ref().and_then(|tags| tags.get(tag)) {
-                    merged.apply(tag);
-                }
-                merged
+            let (before, rest) = self.styles.split_at_mut(index);
+            let Some(SpanStyle {
+                style: own, origin, ..
+            }) = rest.first_mut()
+            else {
+                continue;
             };
+            let Some(parent) = before.get(origin.0) else {
+                own.copy_paint(style);
+                continue;
+            };
+            own.copy_paint(&parent.style);
+            if let Some((_, tag)) = style
+                .tag_styles
+                .as_ref()
+                .and_then(|tags| tags.get(origin.1))
+            {
+                own.apply(tag);
+            }
         }
     }
 

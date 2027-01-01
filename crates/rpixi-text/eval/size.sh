@@ -12,10 +12,14 @@ wasm_bindgen=${WASM_BINDGEN:-.tools/bin/wasm-bindgen}
 wasm_opt=${WASM_OPT:-.tools/binaryen/bin/wasm-opt}
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target}/text-size"
 
-for probe in none bitmap_font layout raster all; do
+# The name of the probe and the features of the crate.
+for entry in none: bitmap_font:bitmap-text bitmap_text:bitmap-text layout:text text:text both:bitmap-text,text \
+    fields:bitmap-text,text; do
+    probe=${entry%%:*}
     out="$CARGO_TARGET_DIR/$probe"
     RUSTFLAGS="--cfg probe=\"$probe\"" cargo build --locked --quiet --profile wasm-size \
-        --target wasm32-unknown-unknown -p rpixi-text --example size_probe
+        --target wasm32-unknown-unknown -p rpixi-text --no-default-features --features "${entry#*:}" \
+        --example size_probe
     "$wasm_bindgen" --target web --out-dir "$out" \
         "$CARGO_TARGET_DIR/wasm32-unknown-unknown/wasm-size/examples/size_probe.wasm"
     "$wasm_opt" -Oz --all-features "$out/size_probe_bg.wasm" -o "$out/probe.wasm"
