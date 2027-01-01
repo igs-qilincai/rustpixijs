@@ -2,4 +2,6 @@
 
 use crate::scene::Scene;
 
-pub const SCENES: &[Scene] = &[];
+mod nine_slice;
+
+pub const SCENES: &[Scene] = &[nine_slice::FULL, nine_slice::TRIM, nine_slice::NORMAL];

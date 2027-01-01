@@ -23,6 +23,7 @@ mod layers;
 mod loss;
 mod masks;
 mod meshes;
+mod nine_slice;
 mod owners;
 mod passes;
 mod pipes;
