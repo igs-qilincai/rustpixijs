@@ -269,14 +269,18 @@ impl Slot {
                 "`{name}` needs a {view_dimension:?} view, got {actual:?}"
             ));
         }
-        let matches = |aspect| format.sample_type(aspect, Some(features)) == Some(sample_type);
+        let matches = |aspect| {
+            format
+                .aspect_specific_format(aspect)
+                .and_then(|resolved| resolved.sample_type(Some(aspect), Some(features)))
+                == Some(sample_type)
+        };
         let compatible = if dimension.is_none() && format.is_combined_depth_stencil_format() {
-            matches(Some(wgpu::TextureAspect::DepthOnly))
-                || matches(Some(wgpu::TextureAspect::StencilOnly))
+            matches(wgpu::TextureAspect::DepthOnly) || matches(wgpu::TextureAspect::StencilOnly)
         } else if dimension.is_none() && format.is_multi_planar_format() {
-            matches(Some(wgpu::TextureAspect::Plane0)) || matches(Some(wgpu::TextureAspect::Plane1))
+            matches(wgpu::TextureAspect::Plane0) || matches(wgpu::TextureAspect::Plane1)
         } else {
-            matches(None)
+            matches(wgpu::TextureAspect::All)
         };
         if !compatible {
             return Err(format!(
@@ -560,6 +564,15 @@ mod tests {
                 assert_eq!(check(None).is_ok(), allowed);
                 assert!(check(Some(wgpu::TextureViewDimension::D2)).is_err());
             }
+        }
+    }
+
+    #[test]
+    fn raw_plane_views_have_the_sample_type_of_the_resolved_format() {
+        for format in [wgpu::TextureFormat::NV12, wgpu::TextureFormat::P010] {
+            let check = |ty| slot(ty).check_texture(format, None, wgpu::Features::empty());
+            assert!(check("texture_2d<f32>").is_ok());
+            assert!(check("texture_2d<u32>").is_err());
         }
     }
 

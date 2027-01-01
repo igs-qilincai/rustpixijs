@@ -15,6 +15,24 @@ use crate::gpu::Gpu;
 use crate::registry::{CustomItem, GpuResources, Handle, PipeContext, TargetInfo};
 use crate::stats::RenderStats;
 
+/// An adapter can allow filtering one of the float formats without allowing all of them.
+/// Only use these effective features when asking for the sample type of this format.
+fn sampling_features(gpu: &Gpu, format: wgpu::TextureFormat) -> wgpu::Features {
+    let mut features = gpu.features();
+    if features.contains(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES)
+        && format.sample_type(None, Some(features))
+            == Some(wgpu::TextureSampleType::Float { filterable: false })
+        && gpu
+            .adapter()
+            .get_texture_format_features(format)
+            .flags
+            .contains(wgpu::TextureFormatFeatureFlags::FILTERABLE)
+    {
+        features |= wgpu::Features::FLOAT32_FILTERABLE;
+    }
+    features
+}
+
 /// What meshes have for themselves, laid out like the struct of the same name in PixiJS.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
@@ -325,7 +343,8 @@ impl PipeContext<'_> {
                         bound_buffer(self.resources, entries, handle, offset, size)?
                     }
                     Some(ShaderInput::Texture(view)) => {
-                        slot.check_raw_texture(view.texture(), self.gpu.features())?;
+                        let features = sampling_features(self.gpu, view.texture().format());
+                        slot.check_raw_texture(view.texture(), features)?;
                         entries.push(GIVEN);
                         views.push(view.clone());
                         Bound::GivenTexture(views.len() - 1)
@@ -380,7 +399,7 @@ impl PipeContext<'_> {
                                     slot.check_texture(
                                         format,
                                         Some(dimension),
-                                        self.gpu.features(),
+                                        sampling_features(self.gpu, format),
                                     )?;
                                     Bound::Texture(texture.view.clone())
                                 }
