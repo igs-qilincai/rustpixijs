@@ -7,6 +7,7 @@ use crate::scene::{Scene, SceneContext};
 
 mod faces;
 mod groups;
+mod layers;
 mod levels;
 mod quad;
 mod shaders;
@@ -31,6 +32,9 @@ pub const SCENES: &[Scene] = &[
     groups::LAYOUTS,
     surfaces::SHEET,
     shaders::TRIANGLE,
+    layers::ARRAY,
+    layers::CUBE_DEPTH,
+    layers::CUBE,
     levels::FRAMED,
     levels::MIP,
     volume::ARRAY,
