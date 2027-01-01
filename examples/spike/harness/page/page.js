@@ -3,7 +3,10 @@
 /** Counts the draw calls that reach the browser API, whichever backend makes them. */
 const drawCalls = { count: 0 };
 for (const [type, name] of [
+    [globalThis.GPURenderPassEncoder, 'draw'],
     [globalThis.GPURenderPassEncoder, 'drawIndexed'],
+    [globalThis.WebGL2RenderingContext, 'drawArrays'],
+    [globalThis.WebGL2RenderingContext, 'drawArraysInstanced'],
     [globalThis.WebGL2RenderingContext, 'drawElements'],
     [globalThis.WebGL2RenderingContext, 'drawElementsInstanced'],
 ]) {
