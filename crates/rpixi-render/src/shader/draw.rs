@@ -325,6 +325,8 @@ impl PipeContext<'_> {
                         bound_buffer(self.resources, entries, handle, offset, size)?
                     }
                     Some(ShaderInput::Texture(view)) => {
+                        // A raw view can cover only one layer of a larger texture.
+                        slot.check_texture(view.texture().format(), None, self.gpu.features())?;
                         entries.push(GIVEN);
                         views.push(view.clone());
                         Bound::GivenTexture(views.len() - 1)
@@ -349,9 +351,10 @@ impl PipeContext<'_> {
                                 bound_buffer(self.resources, entries, handle, 0, size)?
                             }
                             Some(ShaderResource::Texture(id)) => {
-                                if !self.textures.contains(*id) {
-                                    return Err(format!("the texture `{name}` was destroyed"));
-                                }
+                                let source = self
+                                    .textures
+                                    .get(*id)
+                                    .ok_or_else(|| format!("the texture `{name}` was destroyed"))?;
                                 let state = self.store.prepare(
                                     self.gpu,
                                     self.resources,
@@ -364,13 +367,27 @@ impl PipeContext<'_> {
                                     return Ok(None);
                                 };
                                 entries.push(state.key.number());
+                                let format = texture.view.texture().format();
+                                let descriptor = source.descriptor();
                                 if slot.variable.ty.starts_with("sampler") {
+                                    slot.check_sampler(
+                                        descriptor.style.compare.is_some()
+                                            && !crate::texture::integer_format(format),
+                                    )?;
                                     Bound::Sampler(texture.sampler.clone())
                                 } else {
+                                    let dimension =
+                                        crate::texture::view_dimension(descriptor.shape);
+                                    slot.check_texture(
+                                        format,
+                                        Some(dimension),
+                                        self.gpu.features(),
+                                    )?;
                                     Bound::Texture(texture.view.clone())
                                 }
                             }
                             Some(ShaderResource::Sampler(style)) => {
+                                slot.check_sampler(style.compare.is_some())?;
                                 let (number, sampler) = self.store.sampler(self.gpu, style);
                                 entries.push(number);
                                 Bound::Sampler(sampler)

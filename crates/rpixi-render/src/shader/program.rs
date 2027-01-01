@@ -64,8 +64,8 @@ pub(super) struct Slot {
     /// Bytes that a uniform has in the source, if it could be computed. What is bound has a multiple of
     /// [`UNIFORM_UNIT`].
     pub size: Option<u32>,
-    /// Whether WebGL2 could not use this uniform.
-    is_too_small: bool,
+    /// Shared by the layout and the draw-time checks. Uniform offsets depend on the layout.
+    binding: Result<wgpu::BindingType, String>,
 }
 
 /// The bind groups for one way of using a program.
@@ -122,15 +122,19 @@ pub(super) struct Program {
 /// WebGL2 allows no more.
 pub(super) const MAX_GROUPS: usize = 4;
 
-fn binding_type(slot: &Slot, dynamic: bool) -> Result<wgpu::BindingType, String> {
+fn binding_type(
+    variable: &Variable,
+    size: Option<u32>,
+    is_too_small: bool,
+) -> Result<wgpu::BindingType, String> {
     let Variable {
         name,
         address_space,
         ty,
         ..
-    } = &slot.variable;
+    } = variable;
     if address_space == "uniform" {
-        if slot.is_too_small {
+        if is_too_small {
             return Err(format!(
                 "`{name}` is a `{ty}`, but WebGL2 needs uniforms with a multiple of {UNIFORM_UNIT} bytes: put it into a \
                  struct, which is filled up"
@@ -138,9 +142,8 @@ fn binding_type(slot: &Slot, dynamic: bool) -> Result<wgpu::BindingType, String>
         }
         return Ok(wgpu::BindingType::Buffer {
             ty: wgpu::BufferBindingType::Uniform,
-            has_dynamic_offset: dynamic,
-            min_binding_size: slot
-                .size
+            has_dynamic_offset: false,
+            min_binding_size: size
                 .and_then(|size| size.checked_next_multiple_of(UNIFORM_UNIT))
                 .and_then(|size| wgpu::BufferSize::new(size.into())),
         });
@@ -190,6 +193,77 @@ fn binding_type(slot: &Slot, dynamic: bool) -> Result<wgpu::BindingType, String>
     })
 }
 
+impl Slot {
+    fn new(variable: Variable, size: Option<u32>, is_too_small: bool) -> Self {
+        let binding = binding_type(&variable, size, is_too_small);
+        Self {
+            variable,
+            size,
+            binding,
+        }
+    }
+
+    fn layout_type(&self, dynamic: bool) -> Result<wgpu::BindingType, String> {
+        let mut ty = self.binding.clone()?;
+        if let wgpu::BindingType::Buffer {
+            has_dynamic_offset, ..
+        } = &mut ty
+        {
+            *has_dynamic_offset = dynamic;
+        }
+        Ok(ty)
+    }
+
+    /// Reject mismatches before creating a bind group. In browsers the device might otherwise
+    /// only report the error long after the call that supplied the texture.
+    pub fn check_texture(
+        &self,
+        format: wgpu::TextureFormat,
+        dimension: Option<wgpu::TextureViewDimension>,
+        features: wgpu::Features,
+    ) -> Result<(), String> {
+        let name = &self.variable.name;
+        let wgpu::BindingType::Texture {
+            sample_type,
+            view_dimension,
+            ..
+        } = self.binding.clone()?
+        else {
+            return Err(format!(
+                "`{name}` has another type than the texture given for it"
+            ));
+        };
+        if let Some(actual) = dimension
+            && actual != view_dimension
+        {
+            return Err(format!(
+                "`{name}` needs a {view_dimension:?} view, got {actual:?}"
+            ));
+        }
+        if format.sample_type(None, Some(features)) != Some(sample_type) {
+            return Err(format!(
+                "`{name}` needs {sample_type:?} samples, got {format:?}"
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn check_sampler(&self, comparison: bool) -> Result<(), String> {
+        let expected = if comparison {
+            "sampler_comparison"
+        } else {
+            "sampler"
+        };
+        if self.variable.ty != expected {
+            return Err(format!(
+                "`{}` needs {}, got {expected}",
+                self.variable.name, self.variable.ty
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// Adds what is wrong and in which line. Only browsers with WebGPU have that in the error itself, and there this is not
 /// known at once.
 fn with_details(mut error: String, module: &wgpu::ShaderModule) -> String {
@@ -210,11 +284,12 @@ impl Program {
         let mut slots: Vec<_> = declarations
             .variables
             .iter()
-            .map(|variable| Slot {
-                size: declarations.size_of(&variable.ty),
-                is_too_small: variable.address_space == "uniform"
-                    && declarations.is_too_small(&variable.ty),
-                variable: variable.clone(),
+            .map(|variable| {
+                Slot::new(
+                    variable.clone(),
+                    declarations.size_of(&variable.ty),
+                    variable.address_space == "uniform" && declarations.is_too_small(&variable.ty),
+                )
             })
             .collect();
         slots.sort_by_key(|slot| (slot.variable.group, slot.variable.binding));
@@ -270,7 +345,7 @@ impl Program {
             entries[slot.variable.group as usize].push(wgpu::BindGroupLayoutEntry {
                 binding: slot.variable.binding,
                 visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                ty: binding_type(slot, is_dynamic)?,
+                ty: slot.layout_type(is_dynamic)?,
                 count: None,
             });
         }
@@ -375,7 +450,11 @@ impl Program {
                 compilation_options,
                 targets: &[Some(wgpu::ColorTargetState {
                     format: key.target.format,
-                    blend: key.blend.state(),
+                    blend: if crate::texture::integer_format(key.target.format) {
+                        None
+                    } else {
+                        key.blend.state()
+                    },
                     write_mask: key.target.write_mask,
                 })],
             }),
@@ -408,5 +487,58 @@ impl Programs {
         self.programs.retain(|_, program| {
             !crate::registry::expired(now_ms, program.last_used_ms, max_idle_ms)
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn slot(ty: &str) -> Slot {
+        Slot::new(
+            Variable {
+                name: "image".into(),
+                group: 1,
+                binding: 2,
+                address_space: String::new(),
+                ty: ty.into(),
+            },
+            None,
+            false,
+        )
+    }
+
+    #[test]
+    fn texture_types_must_match_the_view_and_sample_type() {
+        use wgpu::TextureFormat as F;
+        use wgpu::TextureViewDimension::{Cube, D2, D2Array, D3};
+        let none = wgpu::Features::empty();
+        let formats = [
+            ("texture_2d<u32>", F::Rgba32Uint, D2),
+            ("texture_2d_array<i32>", F::Rg8Sint, D2Array),
+            ("texture_cube<f32>", F::Rg11b10Ufloat, Cube),
+            ("texture_3d<f32>", F::R16Float, D3),
+        ];
+        for (expected, _, _) in formats {
+            for (ty, actual, view) in formats {
+                let result = slot(expected).check_texture(actual, Some(view), none);
+                assert_eq!(result.is_ok(), expected == ty);
+            }
+        }
+        let image = slot("texture_2d<u32>");
+        assert!(image.check_texture(F::R8Sint, Some(D2), none).is_err());
+        assert!(image.check_texture(F::R8Unorm, Some(D2), none).is_err());
+        let float = slot("texture_2d<f32>");
+        assert!(float.check_texture(F::R32Float, Some(D2), none).is_err());
+        float
+            .check_texture(F::R32Float, Some(D2), wgpu::Features::FLOAT32_FILTERABLE)
+            .unwrap();
+        for compare in [false, true] {
+            assert_eq!(slot("sampler").check_sampler(compare).is_ok(), !compare);
+            assert_eq!(
+                slot("sampler_comparison").check_sampler(compare).is_ok(),
+                compare
+            );
+        }
     }
 }

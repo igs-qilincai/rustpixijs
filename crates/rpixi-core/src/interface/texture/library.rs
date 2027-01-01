@@ -61,7 +61,7 @@ pub struct TextureDescriptor {
     pub alpha_mode: AlphaMode,
     pub shape: TextureShape,
     pub mip_level_count: u32,
-    /// Lets the renderer compute the levels after the first one. Compressed textures have to bring them along.
+    /// Lets the renderer compute the levels after the first one. Supply compressed and integer levels explicitly.
     pub generate_mipmaps: bool,
     /// Lets the renderer draw into the texture with multisampling.
     pub antialias: bool,

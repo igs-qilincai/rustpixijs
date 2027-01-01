@@ -19,6 +19,27 @@ pub enum TextureFormat {
     Rg32Float,
     Rgba32Float,
     Rgba8Snorm,
+    /// Packed unsigned floating point. Red and green take eleven bits each, blue takes ten.
+    Rg11b10Ufloat,
+    // Integer data is used verbatim, including the fourth component.
+    R8Uint,
+    R8Sint,
+    Rg8Uint,
+    Rg8Sint,
+    Rgba8Uint,
+    Rgba8Sint,
+    R16Uint,
+    R16Sint,
+    Rg16Uint,
+    Rg16Sint,
+    Rgba16Uint,
+    Rgba16Sint,
+    R32Uint,
+    R32Sint,
+    Rg32Uint,
+    Rg32Sint,
+    Rgba32Uint,
+    Rgba32Sint,
     /// Red is in the lowest bits.
     Rgb10a2Unorm,
     Bc1RgbaUnorm,
@@ -146,9 +167,21 @@ impl BlockSize {
 impl TextureFormat {
     pub const fn block_size(self) -> BlockSize {
         let (width, height, bytes) = match self {
-            Self::R8Unorm => (1, 1, 1),
-            Self::Rg8Unorm | Self::R16Float => (1, 1, 2),
+            Self::R8Unorm | Self::R8Uint | Self::R8Sint => (1, 1, 1),
+            Self::Rg8Unorm
+            | Self::Rg8Uint
+            | Self::Rg8Sint
+            | Self::R16Float
+            | Self::R16Uint
+            | Self::R16Sint => (1, 1, 2),
             Self::Rgba8Unorm
+            | Self::Rgba8Uint
+            | Self::Rgba8Sint
+            | Self::Rg16Uint
+            | Self::Rg16Sint
+            | Self::R32Uint
+            | Self::R32Sint
+            | Self::Rg11b10Ufloat
             | Self::Rgba8UnormSrgb
             | Self::Rgba8Snorm
             | Self::Bgra8Unorm
@@ -156,8 +189,13 @@ impl TextureFormat {
             | Self::Rgb10a2Unorm
             | Self::Rg16Float
             | Self::R32Float => (1, 1, 4),
-            Self::Rgba16Float | Self::Rg32Float => (1, 1, 8),
-            Self::Rgba32Float => (1, 1, 16),
+            Self::Rgba16Float
+            | Self::Rgba16Uint
+            | Self::Rgba16Sint
+            | Self::Rg32Float
+            | Self::Rg32Uint
+            | Self::Rg32Sint => (1, 1, 8),
+            Self::Rgba32Float | Self::Rgba32Uint | Self::Rgba32Sint => (1, 1, 16),
             Self::Bc1RgbaUnorm
             | Self::Bc1RgbaUnormSrgb
             | Self::Bc4RUnorm

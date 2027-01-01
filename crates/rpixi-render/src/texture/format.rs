@@ -18,6 +18,25 @@ pub fn gpu_format(format: TextureFormat) -> Option<wgpu::TextureFormat> {
         TextureFormat::Rg32Float => wgpu::TextureFormat::Rg32Float,
         TextureFormat::Rgba32Float => wgpu::TextureFormat::Rgba32Float,
         TextureFormat::Rgba8Snorm => wgpu::TextureFormat::Rgba8Snorm,
+        TextureFormat::Rg11b10Ufloat => wgpu::TextureFormat::Rg11b10Ufloat,
+        TextureFormat::R8Uint => wgpu::TextureFormat::R8Uint,
+        TextureFormat::R8Sint => wgpu::TextureFormat::R8Sint,
+        TextureFormat::Rg8Uint => wgpu::TextureFormat::Rg8Uint,
+        TextureFormat::Rg8Sint => wgpu::TextureFormat::Rg8Sint,
+        TextureFormat::Rgba8Uint => wgpu::TextureFormat::Rgba8Uint,
+        TextureFormat::Rgba8Sint => wgpu::TextureFormat::Rgba8Sint,
+        TextureFormat::R16Uint => wgpu::TextureFormat::R16Uint,
+        TextureFormat::R16Sint => wgpu::TextureFormat::R16Sint,
+        TextureFormat::Rg16Uint => wgpu::TextureFormat::Rg16Uint,
+        TextureFormat::Rg16Sint => wgpu::TextureFormat::Rg16Sint,
+        TextureFormat::Rgba16Uint => wgpu::TextureFormat::Rgba16Uint,
+        TextureFormat::Rgba16Sint => wgpu::TextureFormat::Rgba16Sint,
+        TextureFormat::R32Uint => wgpu::TextureFormat::R32Uint,
+        TextureFormat::R32Sint => wgpu::TextureFormat::R32Sint,
+        TextureFormat::Rg32Uint => wgpu::TextureFormat::Rg32Uint,
+        TextureFormat::Rg32Sint => wgpu::TextureFormat::Rg32Sint,
+        TextureFormat::Rgba32Uint => wgpu::TextureFormat::Rgba32Uint,
+        TextureFormat::Rgba32Sint => wgpu::TextureFormat::Rgba32Sint,
         TextureFormat::Rgb10a2Unorm => wgpu::TextureFormat::Rgb10a2Unorm,
         TextureFormat::Bc1RgbaUnorm => wgpu::TextureFormat::Bc1RgbaUnorm,
         TextureFormat::Bc1RgbaUnormSrgb => wgpu::TextureFormat::Bc1RgbaUnormSrgb,
@@ -76,15 +95,17 @@ const fn astc_block(block: AstcBlock) -> wgpu::AstcBlock {
 
 /// Whether pixels have an alpha that [`premultiply`] can multiply in.
 pub(crate) const fn has_alpha(format: TextureFormat) -> bool {
-    !matches!(
+    matches!(
         format,
-        TextureFormat::R8Unorm
-            | TextureFormat::Rg8Unorm
-            | TextureFormat::R16Float
-            | TextureFormat::Rg16Float
-            | TextureFormat::R32Float
-            | TextureFormat::Rg32Float
-    ) && format.compression().is_none()
+        TextureFormat::Rgba8Unorm
+            | TextureFormat::Rgba8UnormSrgb
+            | TextureFormat::Bgra8Unorm
+            | TextureFormat::Bgra8UnormSrgb
+            | TextureFormat::Rgba8Snorm
+            | TextureFormat::Rgb10a2Unorm
+            | TextureFormat::Rgba16Float
+            | TextureFormat::Rgba32Float
+    )
 }
 
 /// Multiplies the colors of tightly packed pixels by their alpha.
@@ -204,6 +225,49 @@ mod tests {
             let mut pixels = pack([1023, 512, 3]);
             premultiply(TextureFormat::Rgb10a2Unorm, &mut pixels);
             assert_eq!(pixels, pack(expected));
+        }
+    }
+
+    #[test]
+    fn integer_and_packed_float_texels_keep_all_their_bits() {
+        use TextureFormat as F;
+        use wgpu::TextureSampleType::{Float, Sint, Uint};
+        for (format, sample) in [
+            (F::Rg11b10Ufloat, Float { filterable: true }),
+            (F::R8Uint, Uint),
+            (F::R8Sint, Sint),
+            (F::Rg8Uint, Uint),
+            (F::Rg8Sint, Sint),
+            (F::Rgba8Uint, Uint),
+            (F::Rgba8Sint, Sint),
+            (F::R16Uint, Uint),
+            (F::R16Sint, Sint),
+            (F::Rg16Uint, Uint),
+            (F::Rg16Sint, Sint),
+            (F::Rgba16Uint, Uint),
+            (F::Rgba16Sint, Sint),
+            (F::R32Uint, Uint),
+            (F::R32Sint, Sint),
+            (F::Rg32Uint, Uint),
+            (F::Rg32Sint, Sint),
+            (F::Rgba32Uint, Uint),
+            (F::Rgba32Sint, Sint),
+        ] {
+            let gpu = gpu_format(format).unwrap();
+            assert_eq!(format!("{gpu:?}"), format!("{format:?}"));
+            let block = format.block_size();
+            assert_eq!((block.width, block.height), (1, 1));
+            assert_eq!(
+                block.byte_length(5, 3),
+                Some(15 * gpu.block_copy_size(None).unwrap() as usize)
+            );
+            assert_eq!(format.compression(), None);
+            assert_eq!(gpu.sample_type(None, None), Some(sample));
+            assert!(!has_alpha(format));
+            let original = [0xfe, 0x67, 0xff, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+            let mut data = original;
+            premultiply(format, &mut data);
+            assert_eq!(data, original);
         }
     }
 

@@ -11,8 +11,9 @@ mod screens;
 use std::collections::HashSet;
 
 use rpixi_core::interface::{
-    AlphaMode, Pending, RenderError, Revision, SamplerStyle, TextureContent, TextureDescriptor,
-    TextureFormat, TextureId, TextureLibrary, TextureRegion, TextureShape, TextureSource,
+    AlphaMode, Pending, RenderError, Revision, SamplerStyle, ScaleMode, TextureContent,
+    TextureDescriptor, TextureFormat, TextureId, TextureLibrary, TextureRegion, TextureShape,
+    TextureSource,
 };
 
 pub(crate) use bind_groups::TextureBindGroups;
@@ -421,8 +422,11 @@ impl TextureStore {
             }
             _ => self.replace(gpu, resources, source, stats, id)?,
         }
-        if self.copies.entries.get(&id)?.style != descriptor.style {
-            let (_, sampler) = self.samplers.get(gpu, &descriptor.style);
+        let entry = self.copies.entries.get(&id)?;
+        if entry.style != descriptor.style {
+            let format = entry.texture.format();
+            let style = texture_style(descriptor.style, format);
+            let (_, sampler) = self.samplers.get(gpu, &style);
             let key = self.next_key();
             let entry = self.copies.entries.get_mut(&id)?;
             entry.binding.sampler = sampler;
@@ -479,11 +483,12 @@ impl TextureStore {
                 dimension: Some(view_dimension(descriptor.shape)),
                 ..Default::default()
             });
+            let style = texture_style(descriptor.style, texture.format());
             let entry = Entry {
                 handle,
                 binding: TextureBinding {
                     view,
-                    sampler: self.samplers.get(gpu, &descriptor.style).1,
+                    sampler: self.samplers.get(gpu, &style).1,
                 },
                 state: TextureState {
                     key: self.next_key(),
@@ -598,13 +603,54 @@ const fn is_straight(descriptor: &TextureDescriptor) -> bool {
     }
 }
 
-const fn view_dimension(shape: TextureShape) -> wgpu::TextureViewDimension {
+pub(crate) const fn view_dimension(shape: TextureShape) -> wgpu::TextureViewDimension {
     match shape {
         TextureShape::D2 => wgpu::TextureViewDimension::D2,
         TextureShape::D2Array { .. } => wgpu::TextureViewDimension::D2Array,
         TextureShape::Cube => wgpu::TextureViewDimension::Cube,
         TextureShape::D3 { .. } => wgpu::TextureViewDimension::D3,
     }
+}
+
+pub(crate) fn integer_format(format: wgpu::TextureFormat) -> bool {
+    matches!(
+        format.sample_type(None, None),
+        Some(wgpu::TextureSampleType::Uint | wgpu::TextureSampleType::Sint)
+    )
+}
+
+/// Integer texels always use nearest filtering, including when the style changes after upload.
+/// In particular a WebGL2 texture with a linear sampler would be incomplete even for texelFetch.
+fn texture_style(mut style: SamplerStyle, format: wgpu::TextureFormat) -> SamplerStyle {
+    if integer_format(format) {
+        style.mag_filter = ScaleMode::Nearest;
+        style.min_filter = ScaleMode::Nearest;
+        style.mipmap_filter = ScaleMode::Nearest;
+        style.max_anisotropy = 1;
+        style.compare = None;
+    }
+    style
+}
+
+#[test]
+fn integer_samplers_use_nearest_filtering_even_when_the_style_changes() {
+    use rpixi_core::interface::{CompareFunction, WrapMode};
+    let style = SamplerStyle {
+        max_anisotropy: 8,
+        compare: Some(CompareFunction::Less),
+        ..SamplerStyle::new(WrapMode::Repeat, ScaleMode::Linear)
+    };
+    let nearest = SamplerStyle::new(WrapMode::Repeat, ScaleMode::Nearest);
+    assert_eq!(
+        texture_style(style, wgpu::TextureFormat::Rgba8Uint),
+        nearest
+    );
+    assert_eq!(texture_style(style, wgpu::TextureFormat::Rg16Sint), nearest);
+    assert_eq!(texture_style(style, wgpu::TextureFormat::Rgba8Unorm), style);
+    assert_eq!(
+        texture_style(style, wgpu::TextureFormat::Rg11b10Ufloat),
+        style
+    );
 }
 
 fn is_batchable(gpu: &Gpu, texture: &wgpu::Texture, descriptor: &TextureDescriptor) -> bool {
@@ -614,6 +660,9 @@ fn is_batchable(gpu: &Gpu, texture: &wgpu::Texture, descriptor: &TextureDescript
 }
 
 fn is_filterable(gpu: &Gpu, texture: &wgpu::Texture) -> bool {
+    if integer_format(texture.format()) {
+        return false;
+    }
     let filterable = wgpu::TextureFormatFeatureFlags::FILTERABLE;
     let features = gpu.format_features(texture.format());
     features.flags.contains(filterable)
@@ -686,6 +735,9 @@ fn allocation(
     let (width, height) = (descriptor.width, descriptor.height);
     if format.is_compressed() && dimension == wgpu::TextureDimension::D3 {
         return Err(format!("a 3D texture cannot have the format {format:?}"));
+    }
+    if generates_mipmaps(descriptor) && integer_format(format) {
+        return Err(format!("integer mipmaps must be supplied for {format:?}"));
     }
     if width.max(height) > max_size || layers > max_layers {
         return Err(format!(
