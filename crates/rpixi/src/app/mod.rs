@@ -202,6 +202,7 @@ impl App {
         let tasks = Tasks::default();
         let work = Arc::clone(tasks.work());
         assets.wake_app(move || work.notify());
+        assets.set_texture_compressions(&renderer.info().texture_compressions);
         let mut app = Self {
             scene,
             services: Services {

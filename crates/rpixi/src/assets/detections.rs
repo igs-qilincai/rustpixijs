@@ -1,5 +1,11 @@
 // Ported from PixiJS v8.24.0 src/assets/detections (MIT, see THIRD_PARTY_NOTICES.md).
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use rpixi_core::interface::TextureCompression;
+
+use super::compressed::format_names;
 use super::image::ImageFormat;
 use super::{LocalFuture, Platform};
 
@@ -44,5 +50,49 @@ impl FormatDetection for DetectImage {
     fn remove(&self, mut formats: Vec<String>) -> Vec<String> {
         formats.retain(|format| !self.names.contains(&format.as_str()));
         formats
+    }
+}
+
+/// The compressed textures that the renderer can show. `None` as long as nobody has told. Clones are the same ones.
+#[derive(Clone, Default)]
+pub(super) struct SupportedCompressions(Rc<RefCell<Option<Vec<TextureCompression>>>>);
+
+impl SupportedCompressions {
+    /// Returns whether that is new.
+    pub fn set(&self, supported: &[TextureCompression]) -> bool {
+        let is_new = self.0.borrow().as_deref() != Some(supported);
+        if is_new {
+            self.0.replace(Some(supported.to_vec()));
+        }
+        is_new
+    }
+
+    /// What nobody knows may work.
+    pub fn allow(&self, compression: TextureCompression) -> bool {
+        let supported = self.0.borrow();
+        supported
+            .as_ref()
+            .is_none_or(|supported| supported.contains(&compression))
+    }
+}
+
+// Ported from src/compressed-textures/shared/detectCompressed.ts
+
+/// Prefers compressed textures to images, without asking the platform.
+pub(super) struct DetectCompressed(pub SupportedCompressions);
+
+impl FormatDetection for DetectCompressed {
+    fn priority(&self) -> i32 {
+        2
+    }
+
+    fn test(&self, _: &dyn Platform) -> LocalFuture<bool> {
+        Box::pin(std::future::ready(true))
+    }
+
+    fn add(&self, formats: Vec<String>) -> Vec<String> {
+        let supported = self.0.0.borrow();
+        let names = format_names(supported.as_deref().unwrap_or_default());
+        names.map(str::to_owned).chain(formats).collect()
     }
 }

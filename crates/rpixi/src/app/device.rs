@@ -199,7 +199,12 @@ impl Context<'_> {
         let result = opened.and_then(|device| self.app.renderer.use_device(device));
         let event = match result {
             Ok(()) => {
-                log::info!("there is a new device: {:?}", self.app.renderer.info());
+                let info = self.app.renderer.info();
+                log::info!("there is a new device: {info:?}");
+                // It can be another GPU.
+                self.app
+                    .assets
+                    .set_texture_compressions(&info.texture_compressions);
                 self.app.device.state = State::Works;
                 self.app.device.is_redraw_due = self.app.drawn.is_some();
                 // It can be lost already.

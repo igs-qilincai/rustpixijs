@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use indexmap::IndexMap;
-use rpixi_core::interface::{Texture, TextureDescriptor};
+use rpixi_core::interface::{Texture, TextureDescriptor, TextureFormat};
 
 use super::image::ImageData;
 use super::state::Shared;
@@ -546,6 +546,12 @@ impl LoadContext {
 
     pub fn limits(&self) -> AssetLimits {
         self.shared.limits.get()
+    }
+
+    /// Whether the renderer can show textures in this format. `true` if it has not told what it can do.
+    pub fn supports_format(&self, format: TextureFormat) -> bool {
+        let compression = format.compression();
+        compression.is_none_or(|compression| self.shared.compressions.allow(compression))
     }
 
     /// Runs a function with the texture library as soon as the application calls

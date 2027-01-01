@@ -7,6 +7,7 @@ use super::{Asset, AssetError, LoadContext, LoaderParser, LocalFuture, ResolvedA
 
 #[cfg(feature = "bitmap-text")]
 mod bitmap_font;
+mod compressed;
 #[cfg(feature = "text")]
 mod font;
 mod spritesheet;
@@ -17,6 +18,7 @@ mod texture;
 pub use bitmap_font::{BitmapFont, BitmapFontChar};
 #[cfg(feature = "bitmap-text")]
 pub(super) use bitmap_font::{CacheBitmapFont, LoadBitmapFont};
+pub(super) use compressed::{LoadCompressed, ResolveCompressed};
 #[cfg(feature = "text")]
 pub(super) use font::LoadFont;
 #[cfg(feature = "text")]

@@ -6,6 +6,7 @@ use std::rc::Rc;
 use indexmap::IndexMap;
 use serde_json::Value;
 
+use super::parsers::ResolveCompressed;
 use super::types::{AssetSrc, AssetsBundle, AssetsManifest, ResolvedAsset, ResolvedSrc};
 use super::url::{
     encode_component, has_extension, is_data_url_of, retina_prefix, shorten, string_variations,
@@ -111,6 +112,7 @@ impl Resolver {
     pub(super) fn with_default_parsers(page: String) -> Self {
         let mut resolver = Self::new(page);
         resolver.add_parser(Rc::new(ResolveTexture));
+        resolver.add_parser(Rc::new(ResolveCompressed));
         resolver.add_parser(Rc::new(ResolveJson));
         resolver.add_parser(Rc::new(ResolveSpritesheet));
         resolver
@@ -205,6 +207,16 @@ impl Resolver {
     pub fn prefer(&mut self, order: PreferOrder) {
         self.preferences.push(order);
         self.resolved.clear();
+    }
+
+    /// Adds preferences, or replaces those that were added as number `at`. Returns their number.
+    pub(super) fn prefer_at(&mut self, at: Option<usize>, order: PreferOrder) -> usize {
+        match at.and_then(|at| self.preferences.get_mut(at)) {
+            Some(known) => *known = order,
+            None => self.preferences.push(order),
+        }
+        self.resolved.clear();
+        at.unwrap_or(self.preferences.len() - 1)
     }
 
     /// The names under which an asset is added.

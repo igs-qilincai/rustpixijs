@@ -9,12 +9,13 @@ use std::task::{Wake, Waker};
 
 use rpixi::app::testing::Opening;
 use rpixi::app::{App, Context, DestroyOptions, DeviceEvent};
+use rpixi::assets::AssetsOptions;
 use rpixi::events::{EventPhase, EventType, FederatedEvent, SceneEvents, notify_listeners};
 use rpixi_core::graphics::{BatchMode, DashLineShader, Graphics, GraphicsContext, SmoothGraphics};
 use rpixi_core::interface::{
     CacheOptions, CaptureOptions, CapturedImage, ColorStop, Gradient, GradientKind,
     GradientOptions, NodeId, NodeKind, RenderError, RenderOptions, RenderTarget, StrokeStyle,
-    Texture, TextureDescriptor,
+    Texture, TextureCompression, TextureDescriptor,
 };
 use rpixi_core::math::Point;
 use rpixi_core::scene::Sprite;
@@ -677,6 +678,45 @@ async fn losses_leave_nothing_behind(backends: Backends) {
     }
 }
 
+/// Which of the two files is loaded depends on what the GPU supports.
+async fn assets_know_the_formats_of_every_device(backends: Backends) {
+    let mut device = Device::new(backends).await;
+    let info = device.app.context().app.renderer().info().clone();
+    assert!(
+        info.texture_compressions.contains(&TextureCompression::Bc),
+        "{info:?}"
+    );
+    device.app.with(|cx| {
+        let assets = &cx.app.assets;
+        assets.add(("image", ["image.png", "image.bc7.dds"]));
+        cx.spawn(assets.init(AssetsOptions::default()), |_, result| {
+            result.unwrap();
+        });
+    });
+    assert!(file(&mut device).await.ends_with("image.bc7.dds"));
+
+    // As if that had been another GPU.
+    let assets = &device.app.context().app.assets;
+    assets.set_texture_compressions(&[]);
+    assert!(file(&mut device).await.ends_with("image.png"));
+
+    device.lose();
+    device.notice_loss().await;
+    device.recover().await;
+    assert!(file(&mut device).await.ends_with("image.bc7.dds"));
+
+    async fn file(device: &mut Device) -> String {
+        // Whatever is loaded waits until it is known which files to prefer.
+        device.app.with(|cx| {
+            let image = cx.app.assets.load::<Texture>(RED_IMAGE);
+            cx.spawn(image, |_, image| _ = image.unwrap());
+        });
+        device.app.settled().await;
+        let resolved = device.app.context().app.assets.resolve("image");
+        resolved.src.clone()
+    }
+}
+
 /// Sizes that came while there was no device are those of the new one.
 async fn the_size_can_change_without_a_device(backends: Backends) {
     let mut device = Device::new(backends).await;
@@ -711,5 +751,6 @@ on_all_backends!(
     graphics_are_the_same_on_a_new_device,
     a_device_can_be_lost_at_any_time,
     losses_leave_nothing_behind,
+    assets_know_the_formats_of_every_device,
     the_size_can_change_without_a_device,
 );

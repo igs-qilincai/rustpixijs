@@ -9,7 +9,7 @@ use rpixi_text::bitmap_library::BitmapFontLibrary;
 use rpixi_text::font::FontLibrary;
 
 use super::background::Background;
-use super::detections::FormatDetection;
+use super::detections::{FormatDetection, SupportedCompressions};
 use super::loader::{Entry, Waits};
 use super::task::{Executor, Promise};
 use super::url::shorten;
@@ -61,6 +61,16 @@ impl<'a> From<&'a mut TextureLibrary> for AssetStores<'a> {
 
 pub(super) type Commit = Box<dyn FnOnce(&mut AssetStores<'_>)>;
 
+/// What the preferred formats are made from.
+#[derive(Clone, Default)]
+pub(super) struct Detection {
+    pub formats: Vec<String>,
+    pub resolutions: Vec<f64>,
+    pub skip_tests: bool,
+    /// Where the resolver has the result.
+    pub preferences: Option<usize>,
+}
+
 /// Everything behind [`Assets`](super::Assets). Tasks share it. Nothing here stays borrowed while code of
 /// the application or another task runs.
 pub(super) struct Shared {
@@ -72,6 +82,8 @@ pub(super) struct Shared {
     pub cache: RefCell<Cache>,
     pub parsers: RefCell<Vec<Rc<dyn LoaderParser>>>,
     pub detections: RefCell<Vec<Rc<dyn FormatDetection>>>,
+    pub detection: RefCell<Detection>,
+    pub compressions: SupportedCompressions,
     pub load_options: RefCell<LoadOptions>,
     pub preferences: Cell<AssetsPreferences>,
     pub limits: Cell<AssetLimits>,
@@ -104,6 +116,8 @@ impl Shared {
             cache: RefCell::default(),
             parsers: RefCell::default(),
             detections: RefCell::default(),
+            detection: RefCell::default(),
+            compressions: SupportedCompressions::default(),
             load_options: RefCell::default(),
             preferences: Cell::default(),
             limits: Cell::default(),

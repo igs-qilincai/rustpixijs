@@ -32,10 +32,12 @@ use std::rc::Rc;
 use std::task::{Context, Poll};
 
 use indexmap::IndexMap;
+use rpixi_core::interface::TextureCompression;
 
 mod asset;
 mod background;
 mod cache;
+mod compressed;
 mod detections;
 mod error;
 mod image;
@@ -81,8 +83,9 @@ pub use url::{
     copy_search_params, has_extension, is_data_url_of, resolution_of_url, string_variations,
 };
 
-use detections::DetectImage;
-use state::Shared;
+use compressed::ContainerKind;
+use detections::{DetectCompressed, DetectImage};
+use state::{Detection, Shared};
 use task::{Promise, all};
 
 /// Where the bundles are listed.
@@ -241,6 +244,9 @@ impl Assets {
             shared: Rc::new(Shared::new(Rc::new(platform))),
         }));
         assets.add_parser(parsers::LoadTexture);
+        for kind in ContainerKind::ALL {
+            assets.add_parser(parsers::LoadCompressed(kind));
+        }
         #[cfg(feature = "bitmap-text")]
         assets.add_parser(parsers::LoadBitmapFont);
         assets.add_parser(parsers::LoadSpritesheet);
@@ -253,6 +259,8 @@ impl Assets {
         assets.add_cache_parser(parsers::CacheSpritesheet);
         #[cfg(feature = "bitmap-text")]
         assets.add_cache_parser(parsers::CacheBitmapFont);
+        let compressions = assets.shared().compressions.clone();
+        assets.add_detection(DetectCompressed(compressions));
         for (format, names, priority) in [
             (ImageFormat::Avif, &["avif"][..], 1),
             (ImageFormat::Webp, &["webp"], 0),
@@ -467,6 +475,7 @@ impl Assets {
         shared.cache.borrow_mut().reset();
         shared.load_options.take();
         shared.init.take();
+        shared.detection.take();
         shared.unload_everything();
         #[cfg(target_arch = "wasm32")]
         shared.start_pump();
@@ -609,6 +618,32 @@ impl Assets {
         detections.insert(at, Rc::new(detection));
     }
 
+    /// Tells which compressed textures the renderer can show. From then on, assets that have files with such textures use
+    /// these before all others, and files with other ones fail to load. Nobody else needs to call this, because an
+    /// [`App`](crate::app::App) does it, also when it gets a new device.
+    ///
+    /// Assets that are loaded already stay as they are.
+    pub fn set_texture_compressions(&self, supported: &[TextureCompression]) {
+        let shared = self.shared();
+        if !shared.compressions.set(supported) {
+            return;
+        }
+        // Whatever is loaded next waits for this.
+        let previous = shared.init.borrow().clone();
+        if let Some(previous) = previous {
+            let (completer, promise) = Promise::new();
+            shared.init.replace(Some(promise));
+            let detecting = shared.clone();
+            shared.tasks.spawn_into(completer, async move {
+                let result = previous.await;
+                detecting.detect().await;
+                result
+            });
+            #[cfg(target_arch = "wasm32")]
+            shared.start_pump();
+        }
+    }
+
     /// Adds preferences for files, see [`Resolver::prefer`].
     pub fn prefer(&self, order: PreferOrder) {
         self.shared().resolver.borrow_mut().prefer(order);
@@ -676,12 +711,13 @@ impl Shared {
         if resolutions.is_empty() {
             resolutions.push(1.0);
         }
-        let formats = options.texture_preference.format;
-        let formats = self.detect_formats(formats, options.skip_detections).await;
-        let order = PreferOrder::default()
-            .with("format", formats)
-            .with("resolution", resolutions);
-        self.resolver.borrow_mut().prefer(order);
+        self.detection.replace(Detection {
+            formats: options.texture_preference.format,
+            resolutions,
+            skip_tests: options.skip_detections,
+            preferences: None,
+        });
+        self.detect().await;
         if let Some(preferences) = options.preferences {
             self.preferences.set(preferences);
         }
@@ -702,6 +738,20 @@ impl Shared {
         };
         self.resolver.borrow_mut().add_manifest(manifest);
         Ok(())
+    }
+
+    /// Tells the resolver which files to prefer. Replaces what it was told before.
+    async fn detect(&self) {
+        let detection = self.detection.borrow().clone();
+        let formats = self
+            .detect_formats(detection.formats, detection.skip_tests)
+            .await;
+        let order = PreferOrder::default()
+            .with("format", formats)
+            .with("resolution", detection.resolutions);
+        let mut resolver = self.resolver.borrow_mut();
+        let at = resolver.prefer_at(detection.preferences, order);
+        self.detection.borrow_mut().preferences = Some(at);
     }
 
     /// The formats to prefer, best first.
