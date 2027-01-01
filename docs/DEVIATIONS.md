@@ -103,6 +103,13 @@ PixiJS `TextureMatrix.update` in `src/rendering/renderers/shared/texture/Texture
 width and height even if either is zero. That can send non-finite UV coordinates to the shader. In rpixi,
 `TextureMatrix` returns `None` for an empty trim. The test `empty_trim_has_no_uv_mapping` covers both axes.
 
+## Clamping a tiled atlas frame
+
+In PixiJS, two tiling sprites with the same texture share its `textureMatrix`, including `clampMargin` and
+`clampOffset`. In rpixi each `TilingSprite` computes a snapshot with its own `clamp_margin` and `clamp_offset`.
+Set both fields on each view to share a setting. Whole images use the source's repeat sampler in both engines.
+The test `tiling_offset_and_mip_bias_are_local_to_each_view` draws two views of one atlas frame.
+
 ## BGRA textures with WebGL2
 
 - **Upstream:** `mapFormatToGlFormat.ts` uploads `bgra8unorm` as RGBA, so red and blue are swapped on WebGL only.

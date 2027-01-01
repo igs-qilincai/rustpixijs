@@ -23,6 +23,8 @@ pub const ATLAS_MATERIAL: MaterialId = MaterialId("tiling-sprite");
 ///
 /// A whole, unrotated frame switches its source sampler to repeat, including for other views
 /// that share the source. A frame in an atlas wraps in the shader and leaves the sampler alone.
+/// Each view computes its own `clamp_margin` and `clamp_offset`. Two views of the same
+/// atlas frame can use different settings. PixiJS stores both settings on the shared texture.
 #[derive(Debug)]
 pub struct TilingSprite {
     texture: Option<Texture>,

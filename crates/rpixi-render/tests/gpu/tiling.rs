@@ -2,7 +2,7 @@
 //! including the Canvas checks (MIT, see THIRD_PARTY_NOTICES.md).
 
 use rpixi_core::interface::{
-    SamplerStyle, ScaleMode, Texture, TextureDescriptor, TextureFrame, WrapMode,
+    Backend, Renderer, SamplerStyle, ScaleMode, Texture, TextureDescriptor, TextureFrame, WrapMode,
 };
 use rpixi_core::math::Point;
 use rpixi_core::objects::TilingSprite;
@@ -125,7 +125,67 @@ async fn tiling_position_at_double_resolution(backend: Backends) {
     }
 }
 
+async fn tiling_offset_and_mip_bias_are_local_to_each_view(backend: Backends) {
+    let mut world = World::new(backend).await;
+    let descriptor = TextureDescriptor {
+        mip_level_count: 2,
+        style: SamplerStyle::new(WrapMode::ClampToEdge, ScaleMode::Nearest),
+        ..TextureDescriptor::new(32, 16)
+    };
+    let stripe = |x: u8| [x * 7, 0, 0, 255];
+    let level_one = [0, 255, 0, 255];
+    let base = (0..32 * 16).flat_map(|i| stripe((i % 32) as u8)).collect();
+    let source = world
+        .scene
+        .textures
+        .create_with_mipmaps(descriptor, vec![base, level_one.repeat(16 * 8)])
+        .unwrap();
+    let texture = Texture::new(
+        source,
+        TextureFrame {
+            frame: Some(Rectangle::new(8.0, 4.0, 16.0, 8.0)),
+            ..TextureFrame::default()
+        },
+    );
+    let mut shifted = TilingSprite::new(texture.clone(), 32.0, 8.0);
+    shifted.clamp_margin = Some(1.5);
+    shifted.clamp_offset = 2.0;
+    let a = world.scene.create_view(shifted);
+    let b = world
+        .scene
+        .create_view(TilingSprite::new(texture, 32.0, 8.0));
+    world.scene.set_position(b, [0.0, 8.0]).unwrap();
+    world.scene.add_child(world.root, a).unwrap();
+    world.scene.add_child(world.root, b).unwrap();
+    let shown = world.capture(32, 16).await;
+    let gl = matches!(world.renderer.info().backend, Backend::WebGl2 | Backend::Gl);
+    // At the offset seam, the two neighboring pixels read x = 24.5 and x = 11.5
+    // (clamped from 9.5). The jump in the derivative selects the green mip except
+    // on the side where PixiJS applies the -32 bias. WGSL and GLSL disagree there.
+    for x in [0, 16] {
+        assert_eq!(pixel(&shown, x, 4), if gl { level_one } else { stripe(24) });
+        assert_eq!(
+            pixel(&shown, x + 1, 4),
+            if gl { stripe(11) } else { level_one }
+        );
+        assert_eq!(pixel(&shown, x + 2, 4), stripe(11));
+        assert_eq!(pixel(&shown, x + 15, 4), stripe(23));
+    }
+    for x in 0..32 {
+        assert_eq!(pixel(&shown, x, 12), stripe(8 + (x % 16) as u8));
+    }
+    let sprite = world.scene.view_mut::<TilingSprite>(a).unwrap();
+    sprite.clamp_margin = None;
+    sprite.clamp_offset = 0.0;
+    let reset = world.capture(32, 16).await;
+    for x in 0..32 {
+        assert_eq!(pixel(&reset, x, 4), pixel(&shown, x, 12));
+        assert_eq!(pixel(&reset, x, 12), pixel(&shown, x, 12));
+    }
+}
+
 on_all_backends!(
+    tiling_offset_and_mip_bias_are_local_to_each_view,
     tiling_alpha_and_tint,
     tiling_whole_source_and_atlas_share_a_sampler_after_recovery,
     tiling_position_at_double_resolution,
