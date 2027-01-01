@@ -273,15 +273,13 @@ fn in_a_scene(fonts: FontLibrary, style: &TextStyle) -> Result<(), Box<dyn std::
         delta_ms: 16.0,
     };
     let mut frames = |name: &str, change: &mut dyn FnMut(&mut Scene, usize)| {
-        let mut frame = 0;
         let (mut fastest, mut allocations) = (f64::INFINITY, 0);
-        for _ in 0..200 {
+        for frame in 0..200 {
             let (before, start) = (COUNT.load(Relaxed), Instant::now());
             change(&mut scene, frame);
             black_box(scene.update(&input));
             fastest = fastest.min(start.elapsed().as_secs_f64());
             allocations = COUNT.load(Relaxed) - before;
-            frame += 1;
         }
         println!(
             "{name:<46} {:>8.2} µs {:>8.3} allocations",
