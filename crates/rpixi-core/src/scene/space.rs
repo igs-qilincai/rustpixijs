@@ -557,7 +557,11 @@ impl Scene {
                 space.moved.push(id);
             }
         }
-        if node.has(Flags::VIEW) && !node.has(Flags::PREPARED | Flags::VALIDATED) {
+        // A question about a sprite prepares and validates it, but those who draw it elsewhere have not seen it yet.
+        const UP_TO_DATE: Flags = Flags::PREPARED
+            .union(Flags::VALIDATED)
+            .union(Flags::WRITTEN);
+        if node.has(Flags::VIEW) && !node.has(UP_TO_DATE) {
             self.queue_view(id);
         }
         Some(force)

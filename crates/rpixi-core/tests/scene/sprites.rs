@@ -524,6 +524,54 @@ fn a_texture_can_have_a_default_anchor() {
     assert_eq!(Sprite::new(texture).anchor(), Point::splat(0.5));
 }
 
+/// Checked with the real PixiJS.
+#[test]
+fn a_destroyed_texture_keeps_its_size() {
+    let trimmed = TextureFrame {
+        frame: Some(Rectangle::new(2.0, 2.0, 8.0, 4.0)),
+        orig: Some(Rectangle::new(0.0, 0.0, 12.0, 6.0)),
+        trim: Some(Rectangle::new(1.0, 1.0, 8.0, 4.0)),
+        ..TextureFrame::default()
+    };
+    for (frame, size) in [
+        (TextureFrame::default(), [20.0, 10.0]),
+        (trimmed, [12.0, 6.0]),
+    ] {
+        for with_frames in [false, true] {
+            let mut world = World::new();
+            let root = world.container();
+            let source = world.texture(20, 10).source();
+            let texture = Texture::new(source, frame);
+            let node = world.create(Sprite::new(texture.clone()));
+            world.add(root, [node]);
+            world.set_scale(node, (2.0, 3.0)).unwrap();
+            let check = |world: &mut World, node, [x, y]: [f32; 2]| {
+                if with_frames {
+                    world.frame(root);
+                }
+                let shown = [world.width(node), world.height(node)].map(Result::unwrap);
+                assert_eq!(shown, [size[0] * x, size[1] * y]);
+                assert_eq!(world.scale(node), Point::new(x, y));
+                assert_bounds(
+                    &world.local_bounds(node).unwrap(),
+                    [0.0, 0.0, size[0], size[1]],
+                );
+            };
+            check(&mut world, node, [2.0, 3.0]);
+            world.textures.destroy(source);
+            // It takes the same place in the library.
+            world.texture(7, 8);
+            check(&mut world, node, [2.0, 3.0]);
+            world.set_width(node, size[0] * 4.0).unwrap();
+            check(&mut world, node, [4.0, 3.0]);
+
+            let late = world.create(Sprite::new(texture));
+            world.add(root, [late]);
+            check(&mut world, late, [1.0, 1.0]);
+        }
+    }
+}
+
 /// The scene remembers textures for a while, because animations come back to them.
 #[test]
 fn a_texture_can_change_while_nobody_shows_it() {

@@ -416,6 +416,33 @@ fn sprites_mask_with_their_texture_wherever_they_are_hidden() {
     }
 }
 
+/// Questions prepare sprites before the next frame does.
+#[test]
+fn a_mask_shows_its_new_texture_after_a_question() {
+    let mut world = World::new();
+    let [root, holder, user] = world.containers();
+    let square = world.square();
+    let texture = world.texture(8, 8);
+    let mask = world.create(Sprite::new(texture));
+    world.add(root, [holder]);
+    world.add(holder, [user, mask]);
+    world.add(user, [square]);
+    world.set_mask(user, Some(Mask::new(mask))).unwrap();
+    for node in [holder, user] {
+        world.set_render_group(node, true).unwrap();
+    }
+    let corners = |world: &mut World| sprite_mask(world, root, mask).unwrap().0;
+    assert_eq!(corners(&mut world), [[0.0, 0.0], [8.0, 8.0]]);
+
+    let other = world.texture(4, 4);
+    world.view_mut::<Sprite>(mask).unwrap().set_texture(other);
+    assert_bounds(&world.local_bounds(mask).unwrap(), [0.0, 0.0, 4.0, 4.0]);
+    for is_group in [false, true] {
+        world.set_render_group(holder, is_group).unwrap();
+    }
+    assert_eq!(corners(&mut world), [[0.0, 0.0], [4.0, 4.0]]);
+}
+
 /// Nobody walks through hidden groups, so the mask has to notice itself what is around it.
 #[test]
 fn a_hidden_sprite_masks_at_its_place_when_groups_around_it_disappear() {
