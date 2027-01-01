@@ -5,7 +5,7 @@ use rpixi_core::interface::{
 };
 use rpixi_core::math::Matrix;
 
-use super::bindings::{BindGroupKey, BindGroups, Buffers, MAX_UNIFORM_SIZE};
+use super::bindings::{BindGroupKey, BindGroups, Buffers, GIVEN, MAX_UNIFORM_SIZE};
 use super::geometry::{SlotSource, VertexSlots, draw_range};
 use super::program::{MAX_GROUPS, PipelineKey, Programs};
 use super::wgsl::UNIFORM_UNIT;
@@ -163,7 +163,7 @@ pub struct Shaders {
     // Kept to not allocate them for every instruction.
     sources: Vec<SlotSource>,
     vertices: VertexSlots,
-    entries: Vec<u64>,
+    key: BindGroupKey,
 }
 
 /// What is bound to a slot.
@@ -175,12 +175,16 @@ enum Bound {
     },
     Texture(wgpu::TextureView),
     Sampler(wgpu::Sampler),
+    /// Positions in the key.
+    GivenTexture(usize),
+    GivenSampler(usize),
 }
 
 impl Shaders {
     /// Uploads what was collected for the current call.
     pub(crate) fn flush(&mut self, gpu: &Gpu, resources: &GpuResources, stats: &mut RenderStats) {
         self.buffers.flush(gpu, resources, stats);
+        self.bind_groups.end_call();
     }
 
     pub(crate) fn release_idle(&mut self, resources: &mut GpuResources, max_idle_ms: Option<f64>) {
@@ -232,8 +236,7 @@ impl PipeContext<'_> {
             bind_groups,
             sources,
             vertices,
-            entries,
-            ..
+            key: group_key,
         } = &mut *self.shaders;
         let now = self.resources.time().now_ms();
         let (program, next_layout) = programs.get(self.gpu, &call.shader.source);
@@ -262,8 +265,15 @@ impl PipeContext<'_> {
         let mut bound = Vec::new();
         for (index, group_layout) in program.layouts[layout].groups.iter().enumerate() {
             bound.clear();
+            let BindGroupKey {
+                entries,
+                views,
+                samplers,
+                ..
+            } = &mut *group_key;
             entries.clear();
-            let mut is_lasting = true;
+            views.clear();
+            samplers.clear();
             while let Some(slot) = slots.next_if(|slot| slot.variable.group as usize == index) {
                 let name = slot.variable.name.as_str();
                 let binding = slot.variable.binding;
@@ -312,12 +322,14 @@ impl PipeContext<'_> {
                         bound_buffer(self.resources, entries, handle, offset, size)?
                     }
                     Some(ShaderInput::Texture(view)) => {
-                        is_lasting = false;
-                        Bound::Texture(view.clone())
+                        entries.push(GIVEN);
+                        views.push(view.clone());
+                        Bound::GivenTexture(views.len() - 1)
                     }
                     Some(ShaderInput::Sampler(sampler)) => {
-                        is_lasting = false;
-                        Bound::Sampler(sampler.clone())
+                        entries.push(GIVEN);
+                        samplers.push(sampler.clone());
+                        Bound::GivenSampler(samplers.len() - 1)
                     }
                     None => {
                         let shared = own.or_else(|| {
@@ -367,6 +379,7 @@ impl PipeContext<'_> {
                 check_kind(&slot.variable, &resource)?;
                 bound.push((binding, resource));
             }
+            group_key.layout = program.layouts[layout].id + index as u32;
             let create = || {
                 let entries: Vec<_> = bound
                     .iter()
@@ -384,6 +397,12 @@ impl PipeContext<'_> {
                             }),
                             Bound::Texture(view) => wgpu::BindingResource::TextureView(view),
                             Bound::Sampler(sampler) => wgpu::BindingResource::Sampler(sampler),
+                            Bound::GivenTexture(position) => {
+                                wgpu::BindingResource::TextureView(&group_key.views[*position])
+                            }
+                            Bound::GivenSampler(position) => {
+                                wgpu::BindingResource::Sampler(&group_key.samplers[*position])
+                            }
                         },
                     })
                     .collect();
@@ -395,17 +414,7 @@ impl PipeContext<'_> {
                         entries: &entries,
                     })
             };
-            groups[index] = Some(if is_lasting {
-                let mut key = BindGroupKey {
-                    layout: program.layouts[layout].id + index as u32,
-                    entries: std::mem::take(entries),
-                };
-                let group = bind_groups.get(&key, now, create);
-                *entries = std::mem::take(&mut key.entries);
-                group
-            } else {
-                create()
-            });
+            groups[index] = Some(bind_groups.get(group_key, now, create));
         }
 
         vertices.update(call.geometry, &program.inputs, sources)?;
@@ -541,8 +550,8 @@ fn bound_buffer(
 fn check_kind(variable: &super::wgsl::Variable, bound: &Bound) -> Result<(), String> {
     let fits = match bound {
         Bound::Buffer { .. } => variable.address_space == "uniform",
-        Bound::Texture(_) => variable.ty.starts_with("texture"),
-        Bound::Sampler(_) => variable.ty.starts_with("sampler"),
+        Bound::Texture(_) | Bound::GivenTexture(_) => variable.ty.starts_with("texture"),
+        Bound::Sampler(_) | Bound::GivenSampler(_) => variable.ty.starts_with("sampler"),
     };
     if fits {
         Ok(())

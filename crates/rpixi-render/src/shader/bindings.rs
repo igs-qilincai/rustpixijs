@@ -249,9 +249,13 @@ impl Buffers {
     }
 }
 
+/// For how many calls of the renderer bind groups with views are kept. Views can be new every time.
+const MAX_IDLE_CALLS: u32 = 16;
+
 struct CachedBindGroup {
     bind_group: wgpu::BindGroup,
     last_used_ms: f64,
+    last_call: u32,
 }
 
 /// Names a bind group: its layout, and what is bound in the order of the layout.
@@ -259,11 +263,19 @@ struct CachedBindGroup {
 pub(super) struct BindGroupKey {
     pub layout: u32,
     pub entries: Vec<u64>,
+    /// What has no number, in the order of the [`GIVEN`] entries.
+    pub views: Vec<wgpu::TextureView>,
+    pub samplers: Vec<wgpu::Sampler>,
 }
+
+/// Stands for a view or a sampler among the entries of a key.
+pub(super) const GIVEN: u64 = u64::MAX;
 
 #[derive(Default)]
 pub(super) struct BindGroups {
     cached: HashMap<BindGroupKey, CachedBindGroup>,
+    /// Counts the calls of the renderer.
+    call: u32,
 }
 
 impl BindGroups {
@@ -275,15 +287,28 @@ impl BindGroups {
     ) -> wgpu::BindGroup {
         if let Some(cached) = self.cached.get_mut(key) {
             cached.last_used_ms = now_ms;
+            cached.last_call = self.call;
             return cached.bind_group.clone();
         }
         let bind_group = create();
         let cached = CachedBindGroup {
             bind_group: bind_group.clone(),
             last_used_ms: now_ms,
+            last_call: self.call,
         };
         self.cached.insert(key.clone(), cached);
         bind_group
+    }
+
+    /// Ends a call of the renderer.
+    pub fn end_call(&mut self) {
+        self.call = self.call.wrapping_add(1);
+        let call = self.call;
+        if call.is_multiple_of(MAX_IDLE_CALLS) {
+            self.cached.retain(|key, cached| {
+                key.views.is_empty() || call.wrapping_sub(cached.last_call) <= MAX_IDLE_CALLS
+            });
+        }
     }
 
     /// Keys never come back once a buffer or texture was replaced, so all of them go sooner or later.

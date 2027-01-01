@@ -7,7 +7,7 @@ use rpixi_core::graphics::Graphics;
 use rpixi_core::interface::{
     CaptureOptions, Effects, Filter, FilterProgram, FilterResolution, FrameInput, NodeId, Payload,
     PipeId, RenderError, Shader, ShaderResource, ShaderSource, Texture, TextureDescriptor,
-    TextureFrame, UniformGroup, UniformValue,
+    TextureFrame, TextureId, UniformGroup, UniformValue,
 };
 use rpixi_core::math::Point;
 use rpixi_core::scene::Sprite;
@@ -18,6 +18,7 @@ use rpixi_render::filter::{
     fragment_source,
 };
 use rpixi_render::registry::{FilterPass, FilterPipe, PipeContext};
+use rpixi_render::shader::ShaderInput;
 use rpixi_render::wgpu::{Backends, CommandEncoder};
 
 use crate::harness::*;
@@ -62,6 +63,32 @@ impl FilterPipe for Probe {
     ) -> Result<(), RenderError> {
         self.seen.borrow_mut().push(pass.uniforms);
         ctx.draw_filter(encoder, pass, &self.shader, pass.filter.blend, &[])
+    }
+
+    fn reset(&mut self) {}
+}
+
+/// Shows the red of `uFirst` and the blue of `uSecond`. One of them is the input, and the other one a texture of the shader.
+struct Pair {
+    source: ShaderSource,
+    other: TextureId,
+}
+
+impl FilterPipe for Pair {
+    fn apply(
+        &mut self,
+        ctx: &mut PipeContext<'_>,
+        encoder: &mut CommandEncoder,
+        pass: &FilterPass<'_>,
+    ) -> Result<(), RenderError> {
+        let names = match pass.parameters.get() {
+            Some(true) => ["uSecond", "uFirst"],
+            _ => ["uFirst", "uSecond"],
+        };
+        let shader =
+            Shader::new(self.source.clone()).with(names[1], ShaderResource::Texture(self.other));
+        let inputs = [(names[0], ShaderInput::Texture(pass.input))];
+        ctx.draw_filter(encoder, pass, &shader, pass.filter.blend, &inputs)
     }
 
     fn reset(&mut self) {}
@@ -757,7 +784,35 @@ async fn textures_can_be_filtered(backend: Backends) {
     assert_near(pixel(&shown, 199, 100), [255, 0, 0, 128], 1);
 }
 
+/// Bind groups are used again. Whether a texture is passed in or belongs to the shader must not be mixed up.
+async fn textures_of_filters_can_trade_places(backend: Backends) {
+    let mut world = World::new(backend).await;
+    let other = texture(&mut world.scene.textures, 1, &[[0, 0, 255, 255]]);
+    let show = "
+        @group(1) @binding(0) var uFirst: texture_2d<f32>;
+        @group(1) @binding(1) var uSecond: texture_2d<f32>;
+        @fragment fn mainFragment(@location(0) uv: vec2f) -> @location(0) vec4f {
+            let red = textureSample(uFirst, uSampler, uv).r;
+            return vec4f(red, 0.0, textureSample(uSecond, uSampler, uv).b, 1.0);
+        }";
+    let pipe = PipeId("pair");
+    let source = fragment_source("pair", show);
+    let extensions = world.renderer.extensions();
+    extensions.add_filter(pipe, Pair { source, other });
+    let content = world.rect(world.root, [0.0, 0.0, 8.0, 8.0], 0xff0000);
+    for _ in 0..2 {
+        for (is_swapped, expected) in [(false, [255, 0, 255, 255]), (true, [0, 0, 0, 255])] {
+            let parameters = Payload::new(is_swapped);
+            let filter = Filter::new(FilterProgram::Pipe { pipe, parameters });
+            world.filter(content, [filter]);
+            let picture = world.capture(8, 8).await;
+            assert_near(pixel(&picture, 4, 4), expected, 0);
+        }
+    }
+}
+
 on_all_backends!(
+    textures_of_filters_can_trade_places,
     antialiased_images_survive_a_filter,
     instructions_are_only_written_again_if_filters_begin_or_end,
     sharp_filters_do_not_cut_those_inside,
