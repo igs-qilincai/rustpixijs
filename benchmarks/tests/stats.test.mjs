@@ -82,6 +82,8 @@ test('the mean has the few frames that take much longer', () => {
 test('a main thread that takes clearly longer than its process works has waited', () => {
     assert.equal(waitingShare(4, 2), 0.5);
     assert.equal(waitingShare(10, 8), 0.2);
+    assert.equal(waitingShare(0.35, 0.28), 0.2);
+    assert.equal(waitingShare(0.35, 0.280000000001), undefined);
     assert.equal(waitingShare(10, 8.001), undefined);
     // The process also does other things, so it usually uses more.
     for (const [thread, ofProcess] of [[4, 5], [4, 3.5], [0.04, 0.01]]) assert.equal(waitingShare(thread, ofProcess), undefined);

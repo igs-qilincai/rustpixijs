@@ -55,8 +55,12 @@ export function meanOf(counted) {
  * @returns a share, or `undefined` if it is too small to tell
  */
 export function waitingShare(threadMs, processMs) {
-    // Compare times first. Subtracting 0.8 from 1 would put exactly 20 % just below the threshold.
-    return threadMs >= SHORT_MS && processMs <= (1 - WAITING) * threadMs ? (threadMs - processMs) / threadMs : undefined;
+    // Allow for rounding at exactly 20 %. For example, 0.35 * 0.8 is slightly below 0.28.
+    const limit = (1 - WAITING) * threadMs;
+    if (threadMs >= SHORT_MS && processMs <= limit + Number.EPSILON * threadMs) {
+        return Math.max(WAITING, (threadMs - processMs) / threadMs);
+    }
+    return undefined;
 }
 
 /** The frames of several runs together. */
