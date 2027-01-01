@@ -464,8 +464,8 @@ Lines (c) and (d) are done as well. Assets return an SVG file as a `Texture` or,
    names the seed.
 2. **Static scenes are not walked.** The cost of a frame depends on what changed, not on the number of nodes. In Chrome
    on an Apple M4 Pro, 100,000 sprites take 0.0 ms if nothing changed, 0.07 ms if 1 % moved, 3.5 ms if all moved and
-   7 ms if 1 % was deleted and as many added. Another texture for 10,000 sprites takes 0.6 ms, or 1 ms if they keep
-   their size. These are the times of the changes and of `Scene::update`. To measure them again, run
+   7 ms if 1 % was deleted and as many added. Another texture for 10,000 sprites takes 0.6 ms, or 0.9 ms if they
+   keep their size. These are the times of the changes and of `Scene::update`. To measure them again, run
    `node tests/visual/run.mjs test --release -p rpixi-core --test scene_speed -- --include-ignored`.
 3. **Masks of another render group** are drawn in the right place, with transform, tint and alpha relative to the group
    of the node that uses them. The same goes for nodes in layers.

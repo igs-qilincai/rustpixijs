@@ -1,7 +1,8 @@
 // Compares whole frames with those of PixiJS: what an application changes, the scene graph and the renderer.
 //
 // scripts/fetch-reference.sh downloads PixiJS. ROUNDS is how often everything is measured, OPT_LEVELS a list of levels
-// for the whole WASM build, such as z,3. BUILDS adds directories of target/spike/web that exist already.
+// for the WASM builds, such as mixed,z. BUILDS adds directories of target/spike/web that exist already. CASES is a
+// regular expression for names, BACKENDS a list. Other programs can disturb, see quiet.mjs.
 import { buildWeb } from './build.mjs';
 import { withChrome } from './chrome.mjs';
 import { withQuiet } from './quiet.mjs';
@@ -32,7 +33,7 @@ const median = (list) => list.toSorted((a, b) => a - b)[Math.floor(list.length /
 
 export async function compare() {
     const engines = process.env.BUILDS?.split(',') ?? [];
-    for (const optLevel of (process.env.OPT_LEVELS ?? 'z').split(',').filter(Boolean)) {
+    for (const optLevel of (process.env.OPT_LEVELS ?? 'mixed,z').split(',').filter(Boolean)) {
         engines.push((await buildWeb('both', { optLevel })).id);
     }
     engines.push('pixi');

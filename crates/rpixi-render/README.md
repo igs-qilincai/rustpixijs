@@ -12,11 +12,15 @@ macOS. Other GPUs, Vulkan and DirectX 12 are untested.
 ```sh
 cargo test -p rpixi-render                                    # Metal
 node tests/visual/run.mjs test -p rpixi-render --test gpu     # Chrome, WebGPU and WebGL2
-node examples/spike/harness/run.mjs [render] [fallback] [probe] [size] [bench]
+node examples/spike/harness/run.mjs [render] [fallback] [probe] [size] [bench] [compare]
 ```
 
 The last one compares the backends with each other, tries what happens if parts of WebGPU are missing or the device is
 lost, and makes the measurements below. Set `HEADLESS_ONLY=1` while the screen is locked.
+
+After changes of `gpu/webgl_filter.js` or an update of wgpu, run the tests in Chrome in two more ways:
+`RPIXI_WEBGL_CALLS=check` compares the real state of WebGL2 with the recorded one before every draw call, and
+`RPIXI_WEBGL_CALLS=all` drops no calls. All pictures have to stay the same.
 
 ## Pictures
 
@@ -36,48 +40,98 @@ pixel. The texture coordinates and positions are rounded in another order there.
 ## Speed
 
 Milliseconds per frame with 100,000 sprites, unless the case says otherwise. The first number is the CPU time of the
-renderer, the median of 200 frames. The second is what a frame takes in total, including the GPU, if 60 of them follow
-each other as fast as possible:
+renderer, the median of 200 frames. The second is what a frame takes in total, including the GPU, if they follow each
+other as fast as possible:
 
 | Case | Metal | WebGPU | WebGL2 | Draw calls | Uploaded bytes |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| nothing changes | 0.013 / 0.3 | 0.035 / 0.47 | 0.07 / 0.7 | 1 | 0 |
-| nothing changes, 16 textures | 0.017 / 0.37 | 0.035 / 0.7 | 0.075 / 0.75 | 1 | 0 |
-| nothing changes, 64 textures in turn | 3.95 / 4.07 | 0.46 / 4.26 | 16.8 / 17.0 | 6,250 | 0 |
-| nothing changes, 10,000 sprites with two blend modes in turn | 2.04 / 3.55 | 0.88 / 3.96 | 9.79 / 9.77 | 10,000 | 0 |
-| nothing changes, 10,000 sprites, 2 textures per batch | 0.99 / 1.75 | 0.46 / 1.96 | 4.96 / 5.07 | 5,000 | 0 |
-| nothing changes, 1,000 render groups | 0.47 / 0.69 | 0.66 / 1.03 | 1.70 / 1.50 | 1,000 | 0 |
-| the whole group moves | 0.028 / 0.19 | 0.035 / 0.49 | 0.075 / 0.63 | 1 | 128 |
-| 1 % move | 0.46 / 0.5 | 0.4 / 0.8 | 0.61 / 0.89 | 1 | 256,000 |
-| all move | 2.73 / 3.27 | 4.08 / 4.86 | 4.24 / 4.71 | 1 | 9,600,000 |
-| all move, 64 textures in turn | 6.78 / 7.41 | 4.55 / 5.45 | 20.6 / 21.3 | 6,250 | 9,600,000 |
-| 1 % get another of 64 textures | 5.37 / 5.55 | 2.77 / 4.70 | 19.3 / 19.8 | 6,188 | 256,000 |
-| the instructions are written again | 6.58 / 10.3 | 10.0 / 12.9 | 9.75 / 12.7 | 1 | 12,000,000 |
+| nothing changes | 0.031 / 0.31 | 0.015 / 0.21 | 0.030 / 0.32 | 1 | 0 |
+| nothing changes, 16 textures | 0.015 / 0.24 | 0.010 / 0.28 | 0.035 / 0.36 | 1 | 0 |
+| nothing changes, 64 textures in turn | 3.09 / 3.17 | 0.015 / 3.39 | 10.4 / 10.7 | 6,250 | 0 |
+| nothing changes, 10,000 sprites with two blend modes in turn | 1.44 / 2.22 | 0.015 / 1.86 | 3.26 / 6.30 | 10,000 | 0 |
+| nothing changes, 10,000 sprites, 2 textures per batch | 0.74 / 0.91 | 0.015 / 1.65 | 1.61 / 3.32 | 5,000 | 0 |
+| nothing changes, 1,000 render groups | 0.49 / 0.66 | 0.53 / 0.98 | 1.13 / 1.34 | 1,000 | 0 |
+| the whole group moves | 0.032 / 0.19 | 0.010 / 0.33 | 0.025 / 0.31 | 1 | 128 |
+| 1 % move | 0.41 / 0.48 | 0.26 / 0.59 | 0.56 / 0.72 | 1 | 256,000 |
+| all move | 2.22 / 2.81 | 2.15 / 2.97 | 2.39 / 3.21 | 1 | 9,600,000 |
+| all move, 64 textures in turn | 5.39 / 5.96 | 2.19 / 4.18 | 12.1 / 12.8 | 6,250 | 9,600,000 |
+| 1 % get another of 64 textures | 5.54 / 5.79 | 1.88 / 4.58 | 13.9 / 14.1 | 6,188 | 256,000 |
+| the instructions are written again | 5.27 / 8.91 | 6.53 / 9.48 | 5.79 / 8.85 | 1 | 12,000,000 |
 
 This is the renderer alone, without the scene that writes the instructions. A batch has at most 16 textures and one blend
-mode, which is why some cases need so many draw calls. The browser builds are optimized for size (opt-level z).
+mode, which is why some cases need so many draw calls. The browser builds use the profile `wasm-release`.
+
+### Compared with PixiJS
+
+Milliseconds per frame of a whole `Scene`, with the changes, its update and the renderer. PixiJS 8.24.0 draws the same,
+also with its scene graph. Medians of three runs that took turns, 150 frames each after 150 to warm up:
+
+| Case | WebGPU | PixiJS | WebGL2 | PixiJS |
+| --- | ---: | ---: | ---: | ---: |
+| 100,000 sprites, 64 textures in turn | 2.99 | 5.34 | 10.96 | 10.95 |
+| the same, and all move | 5.09 | 9.01 | 13.94 | 14.41 |
+| 10,000 sprites with two blend modes in turn | 1.83 | 4.50 | 6.62 | 7.53 |
+| 10,000 sprites, 2 textures per batch | 2.00 | 2.25 | 3.37 | 3.79 |
+| 100,000 sprites in 1,000 render groups | 0.97 | 1.13 | 1.42 | 1.21 |
+| 10,000 sprites get another texture | 0.92 | 0.88 | 0.74 | 0.62 |
+| 10,000 sprites get another part of an atlas | 0.88 | 0.75 | 0.69 | 0.68 |
+| 10,000 sprites of fixed size get another texture | 1.23 | 1.00 | 1.05 | 0.70 |
+
+With WebGL2, rpixi keeps the CPU busy for longer: 3.2 instead of 0.9 ms with two blend modes in turn, and 1.6 instead of
+0.4 ms with 2 textures per batch. Nearly all of that is wgpu and its calls into JavaScript. To repeat this, run
+`scripts/fetch-reference.sh` and `node examples/spike/harness/run.mjs compare`.
+
+## Profile for the web
+
+Cargo only reads profiles from the workspace at the top, so an application has to copy the one it wants. This is what
+the profile `wasm-release` in the [Cargo.toml](../../Cargo.toml) of this repository does. It optimizes everything for
+size, except what runs for every object or draw call of a frame:
+
+```toml
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[profile.release.package]
+rpixi-core.opt-level = 3
+rpixi-render.opt-level = 3
+wgpu-hal.opt-level = "s"
+```
+
+Compared to `opt-level = "z"` for everything, this adds 0.1 MB to the download. With WebGL2, a frame in which 100,000
+sprites with 64 textures move takes 13.9 instead of 17.1 ms, and another texture for 10,000 sprites costs 0.7 instead of
+1.0 ms of CPU time.
+
+With WebGL2, this crate brings a JavaScript module. `wasm-bindgen` supports these with the targets `web`, `bundler` and
+others, but not with `no-modules`.
 
 ## Size
 
-The renderer and `rpixi-core` without text, fonts, image decoding, assets and events. Bytes, with the `wasm-size`
-profile, `wasm-opt`, gzip 9 and brotli 11:
+The renderer and `rpixi-core` without text, fonts, image decoding, assets and events. Bytes, with the profile
+`wasm-release` or one level for everything, `wasm-opt`, gzip 9 and brotli 11:
 
-| Build | opt-level | WASM | gzip | brotli | JS gzip |
+| Build | Profile or level | WASM | gzip | brotli | JS gzip |
 | --- | --- | ---: | ---: | ---: | ---: |
-| WebGPU and WebGL2 | z | 2,123,355 | 862,861 | 680,562 | 21,576 |
-| WebGL2 only | z | 2,041,973 | 826,283 | 654,716 | 13,334 |
-| WebGPU only | z | 346,888 | 156,585 | 130,647 | 15,379 |
-| WebGPU and WebGL2 | s | 2,487,710 | 970,527 | 746,648 | 21,565 |
-| WebGL2 only | s | 2,392,510 | 930,384 | 716,879 | 13,333 |
-| WebGPU only | s | 389,002 | 169,173 | 137,599 | 15,370 |
-| WebGPU and WebGL2 | 3 | 3,241,474 | 1,176,803 | 862,567 | 21,567 |
-| WebGL2 only | 3 | 3,129,015 | 1,129,095 | 828,386 | 13,326 |
-| WebGPU only | 3 | 485,938 | 194,388 | 152,844 | 15,347 |
+| WebGPU and WebGL2 | `wasm-release` | 2,690,326 | 1,094,276 | 843,301 | 26,995 |
+| WebGL2 only | `wasm-release` | 2,630,363 | 1,055,772 | 813,604 | 18,126 |
+| WebGPU only | `wasm-release` | 793,498 | 337,833 | 263,192 | 16,057 |
+| WebGPU and WebGL2 | z | 2,394,465 | 988,923 | 778,342 | 27,001 |
+| WebGL2 only | z | 2,308,532 | 951,245 | 750,868 | 18,128 |
+| WebGPU only | z | 594,989 | 270,682 | 223,558 | 16,250 |
+| WebGPU and WebGL2 | s | 2,816,137 | 1,121,735 | 856,755 | 26,983 |
+| WebGL2 only | s | 2,713,599 | 1,078,608 | 825,145 | 18,127 |
+| WebGPU only | s | 683,474 | 299,080 | 240,364 | 16,241 |
+| WebGPU and WebGL2 | 3 | 3,680,869 | 1,362,303 | 992,949 | 26,986 |
+| WebGL2 only | 3 | 3,557,387 | 1,310,146 | 957,212 | 18,120 |
+| WebGPU only | 3 | 884,423 | 359,534 | 274,768 | 16,211 |
 
-- This crate itself has 99 KB of code. WebGL2 costs so much because wgpu then brings its own validation and shader
+- This crate itself has 212 KB of code with `wasm-release`, and `rpixi-core` 315 KB. WebGL2 costs so much because wgpu then brings its own validation and shader
   translation: naga, wgpu-core and the GLES backend.
 - That is why shaders are only scanned for their bindings here and not parsed with naga. A test compares both.
-- Two separate builds would save WebGPU users 81 % of the download (gzip, with JS), and WebGL2 users 5 %.
+- Two separate builds would save WebGPU users 68 % of the download (gzip, with JS), and WebGL2 users 4 %.
 - The files contain paths of the machine that built them, from panic messages of dependencies. Remap them before
   publishing a build.
 
@@ -89,6 +143,11 @@ profile, `wasm-opt`, gzip 9 and brotli 11:
 - **wgpu does not report that a WebGL2 context was lost.** Drawing appears to succeed and reading back never ends.
   `Gpu` listens to `webglcontextlost` and cancels it, so that the browser restores the context. Until then, a new
   renderer on the same canvas is refused, because glow 0.18.0 panics on a lost context.
+- **wgpu sets the whole state of WebGL2 for every draw call.** `gpu/webgl_filter.js` drops the calls that change
+  nothing, and uses one program for all pipelines that only differ in their state.
+  `GpuOptions::filter_webgl_calls` turns it off. It has no effect on `Screen::Surface`.
+- **Render bundles** hold the draw calls of a group from the second frame on in which its batches stay the same, if there
+  are at least eight. Vertices may change meanwhile.
 - **WebGL2 takes flat values from the last corner of a triangle**, all others from the first. `Gpu::open` changes that
   with `WEBGL_provoking_vertex`, also for a context that was restored. It matters for the speed too: otherwise Chrome
   takes about twice as long for thousands of draw calls. Without the extension, batches still look right, because all

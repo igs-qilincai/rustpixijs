@@ -16,7 +16,8 @@ export const VARIANTS = {
     webgl: ['webgl'],
 };
 
-export const WASM_OPT_LEVEL = { z: '-Oz', s: '-Os', 3: '-O3' };
+/** `mixed` is the profile for applications, in which the level depends on the crate. */
+export const WASM_OPT_LEVEL = { z: '-Oz', mixed: '-Oz', s: '-Os', 3: '-O3' };
 const WASM_FEATURES = [
     '--enable-bulk-memory',
     '--enable-multivalue',
@@ -46,30 +47,33 @@ export async function runDesktop(...args) {
 export const buildDesktop = () => run('cargo', ['build', '--release', '--locked', '-p', 'spike']);
 
 /**
- * Builds one variant with the wasm-size profile and returns the files of each stage.
+ * Builds one variant and returns the files of each stage. `optLevel` is one of {@link WASM_OPT_LEVEL}.
  * `names` keeps function names, which the size breakdown needs.
  */
-export async function buildWeb(variant, { optLevel = 'z', names = false } = {}) {
+export async function buildWeb(variant, { optLevel = 'mixed', names = false } = {}) {
     const id = [variant, `o${optLevel}`, ...(names ? ['names'] : [])].join('-');
     const directory = join(WEB_BUILDS, id);
     // Scripts of crates are stored under names that can change.
     await rm(directory, { recursive: true, force: true });
     await mkdir(directory, { recursive: true });
     const target = 'wasm32-unknown-unknown';
+    const isMixed = optLevel === 'mixed';
+    const profile = isMixed ? 'wasm-release' : 'wasm-size';
+    const setting = `CARGO_PROFILE_${profile.toUpperCase().replace('-', '_')}`;
     await run(
         'cargo',
         [
-            'build', '--locked', '-p', 'spike', '--target', target, '--profile', 'wasm-size',
+            'build', '--locked', '-p', 'spike', '--target', target, '--profile', profile,
             '--no-default-features', '--features', VARIANTS[variant].join(','),
         ],
         {
-            CARGO_PROFILE_WASM_SIZE_OPT_LEVEL: optLevel,
-            CARGO_PROFILE_WASM_SIZE_STRIP: names ? 'none' : 'symbols',
+            ...(isMixed ? {} : { [`${setting}_OPT_LEVEL`]: optLevel }),
+            [`${setting}_STRIP`]: names ? 'none' : 'symbols',
         },
     );
     await run(join(TOOLS, 'bin/wasm-bindgen'), [
         '--target', 'web', '--no-typescript', '--out-dir', directory, '--out-name', 'spike',
-        join(ROOT, 'target', target, 'wasm-size/spike.wasm'),
+        join(ROOT, 'target', target, profile, 'spike.wasm'),
     ]);
     const bindgen = join(directory, 'spike_bg.wasm');
     const optimized = join(directory, 'spike_opt.wasm');
