@@ -305,3 +305,32 @@ fn invalid_buffer_layouts_do_not_draw_or_hit() {
         }
     }
 }
+
+#[test]
+fn removing_one_observer_keeps_the_other_mesh_up_to_date() {
+    let mut scene = Scene::new();
+    let texture = texture(&mut scene);
+    let root = scene.create(crate::interface::NodeKind::Container);
+    let geometry = quad();
+    let positions = geometry.attributes[0].buffer.clone();
+    let first = scene.create_view(Mesh::new(geometry.clone(), texture.clone()));
+    let second = scene.create_view(Mesh::new(geometry, texture));
+    scene.add_child(root, first).unwrap();
+    scene.add_child(root, second).unwrap();
+    update(&mut scene, root);
+    positions.write(0, &(-4_f32).to_ne_bytes()).unwrap();
+    let updated = update(&mut scene, root).updated_views;
+    assert_eq!(updated.len(), 2);
+    assert!(updated.contains(&first) && updated.contains(&second));
+    for node in [first, second] {
+        assert_eq!(
+            scene.local_bounds(node).unwrap(),
+            Bounds::new(-4., 0., 10., 10.)
+        );
+    }
+    scene.destroy(first).unwrap();
+    update(&mut scene, root);
+    positions.write(0, &(-8_f32).to_ne_bytes()).unwrap();
+    assert_eq!(update(&mut scene, root).updated_views, [second]);
+    assert_eq!(batch(&scene).vertex(0).unwrap().0, [-8., 0.]);
+}
