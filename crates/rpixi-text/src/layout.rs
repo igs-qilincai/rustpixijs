@@ -196,6 +196,24 @@ impl TextLayout {
         self.styles.iter().map(|style| &style.style)
     }
 
+    /// Moves everything, so that the text begins somewhere else than at the top left corner.
+    pub fn move_by(&mut self, x: f32, y: f32) {
+        for line in &mut self.lines {
+            line.x += x;
+            line.top += y;
+            line.baseline += y;
+        }
+        for span in &mut self.spans {
+            span.x += x;
+        }
+        for glyph in &mut self.glyphs {
+            glyph.x += x;
+            glyph.y += y;
+        }
+        // The next update has to start again.
+        self.version = None;
+    }
+
     pub fn line_text(&self, line: &TextLine) -> &str {
         self.text.get(line.text.clone()).unwrap_or_default()
     }

@@ -137,19 +137,7 @@ pub fn rasterize(fonts: &mut FontLibrary, key: &GlyphKey) -> Option<GlyphImage> 
         };
     }
 
-    let mut outline = scaler.scale_outline(key.glyph_id)?;
-    if key.synthetic_bold {
-        let strength = size * synthetic_bold_ratio(size);
-        outline.embolden(strength, strength);
-    }
-    if key.synthetic_italic {
-        let skew = Transform::skew(Angle::from_degrees(14.0), Angle::from_degrees(0.0));
-        outline.transform(&skew);
-    }
-
-    if outline.is_empty() || !fits(outline.points().iter()) {
-        return None;
-    }
+    let outline = imitate_styles(scaler.scale_outline(key.glyph_id)?, key, size)?;
     let (data, placement) = match key.stroke {
         None => coverage(outline.points(), outline.verbs(), offset),
         Some(stroke) => {
@@ -168,6 +156,46 @@ pub fn rasterize(fonts: &mut FontLibrary, key: &GlyphKey) -> Option<GlyphImage> 
         height: placement.height,
         data,
     })
+}
+
+/// Makes the outline bold or italic if its font is not. `None` if there is nothing to draw, or too much.
+fn imitate_styles(mut outline: Outline, key: &GlyphKey, size: f32) -> Option<Outline> {
+    if key.synthetic_bold {
+        let strength = size * synthetic_bold_ratio(size);
+        outline.embolden(strength, strength);
+    }
+    if key.synthetic_italic {
+        let skew = Transform::skew(Angle::from_degrees(14.0), Angle::from_degrees(0.0));
+        outline.transform(&skew);
+    }
+    let is_drawn = !outline.is_empty() && fits(outline.points().iter());
+    is_drawn.then_some(outline)
+}
+
+/// The filled outline of a glyph relative to its origin, in pixels, y up. `None` for color glyphs as well.
+#[cfg(feature = "bitmap-text")]
+pub(crate) fn glyph_outline(fonts: &mut FontLibrary, key: &GlyphKey) -> Option<Outline> {
+    let size = f32::from_bits(key.size);
+    if !size.is_finite() || size <= 0.0 {
+        return None;
+    }
+    let font = fonts.font(key.face, key.weight)?;
+    let face_index = fonts.face_index(key.face)?;
+    let mut scaler = fonts
+        .scale_context
+        .builder(font.as_swash())
+        .size(size)
+        .hint(false)
+        .normalized_coords(weight_coords(&font, key.weight))
+        .build();
+    let is_color = color_layers::scale(font.data(), face_index, key.glyph_id, &mut scaler)
+        .is_some()
+        || (scaler.has_color_bitmaps()
+            && color_bitmap::find(font.data(), face_index, key.glyph_id, size).is_some());
+    if is_color {
+        return None;
+    }
+    imitate_styles(scaler.scale_outline(key.glyph_id)?, key, size)
 }
 
 /// Whether an image of a path with these points stays within `MAX_GLYPH_SIZE`.

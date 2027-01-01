@@ -502,12 +502,61 @@ impl FontLibrary {
         words.recent.get(text).unwrap_or(&NOTHING)
     }
 
-    fn shape_word(&mut self, text: &str, faces: &[ResolvedFace], lettering: Lettering) -> Word {
-        let mut word = if lettering.small_caps && text.contains(char::is_lowercase) {
+    /// By how many ems each pair of `texts` is narrower or wider than its parts, unless it is the same. The first one is
+    /// from `known` on, the second one any. Nothing connects to spaces.
+    #[cfg(feature = "bitmap-text")]
+    pub(crate) fn pair_kerning(
+        &mut self,
+        chain: ChainId,
+        lettering: Lettering,
+        texts: &[Box<str>],
+        known: usize,
+    ) -> Vec<(u32, u32, f32)> {
+        let widths: Vec<Option<f32>> = texts
+            .iter()
+            .map(|text| {
+                let connects = !text.contains(char::is_whitespace);
+                connects.then(|| self.word(chain, lettering, text).advance)
+            })
+            .collect();
+        let Some(faces) = self.chains.get_mut(chain.0) else {
+            return Vec::new();
+        };
+        let faces = std::mem::take(&mut faces.faces);
+        let mut found = Vec::new();
+        let mut pair = String::new();
+        for (first, first_width) in widths.iter().enumerate().skip(known) {
+            for (second, second_width) in widths.iter().enumerate() {
+                let (Some(a), Some(b)) = (first_width, second_width) else {
+                    continue;
+                };
+                // There can be thousands of them, and fonts do not kern them with each other.
+                if is_ideograph(&texts[first]) && is_ideograph(&texts[second]) {
+                    continue;
+                }
+                pair.clear();
+                pair.push_str(&texts[first]);
+                pair.push_str(&texts[second]);
+                let amount = self.shape_letters(&pair, &faces, lettering).advance - (a + b);
+                if amount.abs() > 1e-5 {
+                    found.push((first as u32, second as u32, amount));
+                }
+            }
+        }
+        self.chains[chain.0].faces = faces;
+        found
+    }
+
+    fn shape_letters(&mut self, text: &str, faces: &[ResolvedFace], lettering: Lettering) -> Word {
+        if lettering.small_caps && text.contains(char::is_lowercase) {
             self.shape_small_caps(text, faces, lettering.spaced)
         } else {
             self.shape(text, faces, lettering.spaced, 1.0)
-        };
+        }
+    }
+
+    fn shape_word(&mut self, text: &str, faces: &[ResolvedFace], lettering: Lettering) -> Word {
+        let mut word = self.shape_letters(text, faces, lettering);
 
         let starts: Vec<usize> = text
             .grapheme_indices(true)
@@ -792,6 +841,11 @@ impl FontLibrary {
         });
         Some(profile)
     }
+}
+
+#[cfg(feature = "bitmap-text")]
+fn is_ideograph(text: &str) -> bool {
+    text.starts_with(|c| matches!(c, '\u{3400}'..='\u{9FFF}' | '\u{20000}'..='\u{3FFFF}'))
 }
 
 /// Visits the outline with its curves cut into lines.

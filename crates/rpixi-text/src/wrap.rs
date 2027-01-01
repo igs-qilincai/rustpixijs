@@ -6,28 +6,9 @@ use std::ops::Range;
 use unicode_linebreak::{BreakClass, break_property};
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::chars::is_break_after;
+pub use crate::chars::{is_breaking_space, is_newline};
 use crate::style::{BreakRules, LineBreak, TextStyle, finite, non_negative};
-
-pub fn is_newline(c: char) -> bool {
-    matches!(c, '\n' | '\r')
-}
-
-/// Whitespace a line can break at. Excludes no-break spaces.
-pub fn is_breaking_space(c: char) -> bool {
-    matches!(
-        c,
-        '\t' | ' '
-            | '\u{2000}'..='\u{2006}'
-            | '\u{2008}'..='\u{200A}'
-            | '\u{205F}'
-            | '\u{3000}'
-    )
-}
-
-/// Characters that stay on the line and allow a break after them.
-fn is_break_after(c: char) -> bool {
-    matches!(c, '-' | '\u{2010}' | '\u{2013}' | '\u{2014}' | '\u{00AD}')
-}
 
 /// Breaks between `before` and `after` that UAX #14 allows but `unicode-linebreak` misses. It
 /// implements neither the exception of LB30 for full-width brackets nor the condition of LB25 that the

@@ -267,39 +267,56 @@ impl TextLayout {
                 inner_radius,
                 outer_center,
                 outer_radius,
-                ..
+                scale,
+                rotation,
             } => GradientKind::Radial {
                 center: place(center),
                 inner_radius: inner_radius * width,
                 outer_center: place(outer_center),
                 outer_radius: outer_radius * width,
-                // Canvas gradients have neither, and upstream ignores them.
-                scale: 1.0,
-                rotation: 0.0,
+                scale,
+                rotation,
             },
         };
 
-        let opaque = |offset: f32, stop: &ColorStop| ColorStop {
+        if !(repeats && height > 0.0) {
+            return ResolvedGradient::new(gradient, kind);
+        }
+        let rows = (0..rows).flat_map(|row| {
+            let start = (row as f32 * line_height + space / 2.0) / height;
+            gradient.stops().iter().map(move |stop| {
+                let offset = (start + stop.offset * line_height / height).clamp(0.0, 1.0);
+                ((offset * 100_000.0).floor() / 100_000.0, stop)
+            })
+        });
+        ResolvedGradient::with_stops(kind, rows)
+    }
+}
+
+impl ResolvedGradient {
+    pub(crate) fn new(gradient: &Gradient, kind: GradientKind) -> Self {
+        let stops = gradient.stops().iter();
+        Self::with_stops(kind, stops.map(|stop| (stop.offset.clamp(0.0, 1.0), stop)))
+    }
+
+    fn with_stops<'a>(
+        mut kind: GradientKind,
+        stops: impl Iterator<Item = (f32, &'a ColorStop)>,
+    ) -> Self {
+        // Canvas gradients have neither, and upstream ignores them.
+        if let GradientKind::Radial {
+            scale, rotation, ..
+        } = &mut kind
+        {
+            (*scale, *rotation) = (1.0, 0.0);
+        }
+        let opaque = |(offset, stop): (f32, &ColorStop)| ColorStop {
             offset,
             color: [stop.color[0], stop.color[1], stop.color[2], 1.0],
         };
-        let mut stops: Vec<ColorStop> = if repeats && height > 0.0 {
-            let rows = (0..rows).flat_map(|row| {
-                let start = (row as f32 * line_height + space / 2.0) / height;
-                gradient.stops().iter().map(move |stop| {
-                    let offset = (start + stop.offset * line_height / height).clamp(0.0, 1.0);
-                    opaque((offset * 100_000.0).floor() / 100_000.0, stop)
-                })
-            });
-            rows.collect()
-        } else {
-            let stops = gradient.stops().iter();
-            stops
-                .map(|stop| opaque(stop.offset.clamp(0.0, 1.0), stop))
-                .collect()
-        };
+        let mut stops: Vec<ColorStop> = stops.map(opaque).collect();
         stops.sort_by(|a, b| a.offset.total_cmp(&b.offset));
-        ResolvedGradient { kind, stops }
+        Self { kind, stops }
     }
 }
 

@@ -1,11 +1,14 @@
 //! Reader for AngelCode BMFont files in the text and XML flavors.
 
+mod face;
 mod text;
 mod xml;
 
 use std::collections::HashMap;
 
 use crate::error::TextError;
+
+pub use face::{BitmapFace, BitmapGlyph, BitmapMetrics};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DistanceFieldKind {

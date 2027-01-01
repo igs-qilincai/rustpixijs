@@ -20,7 +20,7 @@ text = [
     "dep:unicode-segmentation",
 ]
 # Fonts prepared as images. Needs none of the above.
-bitmap-text = ["dep:roxmltree"]
+bitmap-text = ["dep:roxmltree", "dep:unicode-segmentation"]
 
 [dependencies]
 cosmic-text = { version = "=0.19.0", default-features = false, features = ["std", "swash"], optional = true }
@@ -44,6 +44,14 @@ wasm-bindgen.workspace = true
 [[test]]
 name = "text"
 required-features = ["text"]
+
+[[test]]
+name = "bitmap_layout"
+required-features = ["bitmap-text"]
+
+[[test]]
+name = "dynamic_font"
+required-features = ["bitmap-text", "text"]
 
 [[test]]
 name = "upstream"

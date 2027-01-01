@@ -9,6 +9,12 @@
 
 #[cfg(feature = "bitmap-text")]
 pub mod bitmap_font;
+#[cfg(feature = "bitmap-text")]
+pub mod bitmap_layout;
+#[cfg(any(feature = "bitmap-text", feature = "text"))]
+mod chars;
+#[cfg(all(feature = "bitmap-text", feature = "text"))]
+pub mod dynamic_font;
 #[cfg(feature = "text")]
 pub mod font;
 #[cfg(feature = "text")]
@@ -27,6 +33,8 @@ pub mod wrap;
 mod color_bitmap;
 #[cfg(feature = "text")]
 mod color_layers;
+#[cfg(all(feature = "bitmap-text", feature = "text"))]
+mod distance_field;
 mod error;
 
 pub use error::TextError;
