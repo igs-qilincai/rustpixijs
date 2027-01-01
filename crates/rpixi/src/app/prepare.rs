@@ -158,23 +158,39 @@ impl Context<'_> {
             return;
         }
         queue.dedupe();
-        let renderer = &mut *self.app.renderer;
-        let resolution = renderer.resolution();
         for _ in 0..queue.per_frame.get() {
-            let Some(item) = queue.items.pop_front() else {
+            let Some(item) = self.app.prepare.items.pop_front() else {
                 break;
             };
-            if let Err(error) = item.upload(renderer, self.scene, resolution) {
-                queue.finish(Err(error));
+            if let Err(error) = self.upload_item(&item) {
+                self.app.prepare.finish(Err(error));
                 return;
             }
             if let PrepareItem::Graphics(context) = item {
-                queue.drawings.remove(&context.id());
+                self.app.prepare.drawings.remove(&context.id());
             }
         }
-        if queue.items.is_empty() {
-            queue.finish(Ok(()));
+        if self.app.prepare.items.is_empty() {
+            self.app.prepare.finish(Ok(()));
         }
+    }
+
+    fn upload_item(&mut self, item: &PrepareItem) -> UploadResult {
+        if let PrepareItem::Texture(id) = *item
+            && let Some(renderer) = self.app.wgpu()
+        {
+            if !self.scene.textures.contains(id) {
+                return Ok(());
+            }
+            // A source can also belong to a custom shader. Uploading it
+            // requires neither a 2D view nor a filterable sample type.
+            let texture = renderer.texture(&self.scene.textures, id);
+            renderer.gpu().check_errors()?;
+            return texture.map(|_| ()).ok_or(PrepareError::Texture(id));
+        }
+        let renderer = self.app.renderer();
+        let resolution = renderer.resolution();
+        item.upload(renderer, self.scene, resolution)
     }
 }
 

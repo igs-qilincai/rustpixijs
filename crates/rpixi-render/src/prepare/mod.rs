@@ -30,6 +30,8 @@ pub enum PrepareError {
     View(Rc<FrameError>),
     #[error(transparent)]
     Render(#[from] RenderError),
+    #[error("the GPU could not allocate texture {0:?}")]
+    Texture(TextureId),
     #[error("the pending uploads were cancelled")]
     Cancelled,
 }

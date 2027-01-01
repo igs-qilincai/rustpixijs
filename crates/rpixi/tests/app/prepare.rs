@@ -370,7 +370,55 @@ mod gpu {
         }
     }
 
-    on_all_backends!(all_frames_are_uploaded_in_three_ticks);
+    async fn source_uploads_do_not_require_sprite_sampling(backends: Backends) {
+        use rpixi_core::interface::{TextureFormat, TextureShape};
+
+        let (mut app, clock) = open(backends).await;
+        let mut cx = app.context();
+        // R32Float can be uploaded even on devices where it cannot use linear sampling.
+        let float = TextureDescriptor {
+            format: TextureFormat::R32Float,
+            ..TextureDescriptor::new(1, 1)
+        };
+        let array = TextureDescriptor {
+            shape: TextureShape::D2Array { layers: 2 },
+            ..TextureDescriptor::new(1, 1)
+        };
+        let a = cx
+            .scene
+            .textures
+            .create(float, 1_f32.to_ne_bytes().to_vec())
+            .unwrap();
+        let b = cx.scene.textures.create(array, vec![255; 8]).unwrap();
+        let mut done = cx.prepare().add(a).add(b).upload();
+        let stats = tick(&mut app, &clock);
+        assert!(matches!(poll(&mut done), Poll::Ready(Ok(()))));
+        assert_eq!(stats.texture_uploads, 2, "{stats:?}");
+        let mut done = app.context().prepare().add(a).add(b).upload();
+        let stats = tick(&mut app, &clock);
+        assert!(matches!(poll(&mut done), Poll::Ready(Ok(()))));
+        assert_eq!(stats.texture_uploads, 0, "{stats:?}");
+
+        // Safe to describe on the CPU but the renderer must reject the
+        // allocation before it can issue an invalid command on this device.
+        let mut cx = app.context();
+        let width = cx.app.wgpu().unwrap().gpu().max_texture_size() + 1;
+        let oversized = cx
+            .scene
+            .textures
+            .create_target(TextureDescriptor::new(width, 1))
+            .unwrap();
+        let mut done = cx.prepare().add(oversized).upload();
+        tick(&mut app, &clock);
+        assert!(
+            matches!(poll(&mut done), Poll::Ready(Err(PrepareError::Texture(id))) if id == oversized)
+        );
+    }
+
+    on_all_backends!(
+        all_frames_are_uploaded_in_three_ticks,
+        source_uploads_do_not_require_sprite_sampling
+    );
 
     #[cfg(feature = "text")]
     mod text {
