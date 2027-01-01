@@ -503,9 +503,18 @@ Every deviation is listed here and confirmed in review.
     italics,
   - tabs are spaces when the words of right-to-left text are put in order. In Chrome, those on both sides of a tab stay
     there,
+  - two punctuation marks side by side in right-to-left text are kerned as in other text. Chrome does not do that,
+  - Latin, Greek and Cyrillic letters are also kerned with each other, if the font has values for them. Chrome only kerns
+    letters of the same alphabet,
+  - some fonts, such as Arial, Times and Trebuchet, kern letters with spaces. Next to no-break spaces and wide ones, rpixi
+    and Chrome do not always do so at the same places,
+  - Arabic vowel marks that follow a space or a punctuation mark instead of a letter can make tagged texts wider. In
+    `SplitText`, the last letter of an Arabic word is where it is in the whole word. Upstream adds up the widths of pairs,
+    which can move it a little,
   - variable fonts only follow the weight. Chrome also sets the axis `opsz`, if a font has it, to the font size.
-- **Examples:** at 26 px, 繁體中文，測試「標點」。 is 312 px wide. Upstream measures 299 px. "The quick brown fox jumps" in
-  the variable Inter, which has `opsz`, is as wide as upstream at 14 px, but 409 px instead of 375 px at 32 px.
+- **Examples:** at 26 px, 繁體中文，測試「標點」。 is 312 px wide. Upstream measures 299 px. A Latin "A" and a Cyrillic "Т" in
+  Inter take 125 px instead of 134 px at 100 px. "The quick brown fox jumps" in the variable Inter, which has `opsz`, is as
+  wide as upstream at 14 px, but 409 px instead of 375 px at 32 px.
 - **Ported test:** none expects exact widths. `crates/rpixi-text/tests/pixi.rs` compares rpixi with a recording of PixiJS in
   Chrome, and `crates/rpixi-text/EVALUATION.md` has the results.
 
