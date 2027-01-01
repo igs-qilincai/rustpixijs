@@ -2695,6 +2695,7 @@ needs = "AlphaFilter, tint, Text, dynamic BitmapText, letterSpacing, emoji"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
 reason = "Glyphs are rasterized by the browser from the web font outfit.woff2, and the fire emoji from the system colour emoji font."
 note = "Needs a fixed colour emoji font."
 

@@ -1,0 +1,1093 @@
+# Scenes of M4 that scenes.toml does not have: those of `text` and `text-split`, whose letters the browser draws, and
+# some with Chinese. The names are those of upstream with `m4-` in front. Arial, Times and `monospace` are replaced by
+# fonts of the tests of `rpixi-text`, and so are the fonts that upstream loads from files.
+#
+# Of the 140 scenes of upstream, these have no picture of their own.
+#
+# It needs HTML text, which is not part of rpixi, and a renderer whose resolution changes, which the random tests of
+# `rpixi-text` do with `FrameInput::resolution`:
+# - text/text-dynamic-res
+#
+# What they show is in other scenes:
+# - text/text-baseline: m4-text-baselines-full
+# - text/text-stroke-anchor: bitmap-text-stroke-anchor, because it only has a BitmapText
+# - text/tagged/text-baseline-tagged: m4-text-baselines-full-tagged
+# - text/tagged/text-bounds-tagged: m4-text-bounds and m4-text-trim-bounds-tagged
+# - text/tagged/text-break-word-at-start-tagged: m4-text-break-word-at-start and m4-text-break-all-tagged
+# - text/tagged/text-break-word-tagged: m4-text-break-word and m4-text-word-wrap-tagged
+# - text/tagged/text-drop-shadow-low-res-tagged: m4-text-drop-shadow-low-res and m4-text-drop-shadow-tagged
+# - text/tagged/text-fill-gradient-tagged: m4-text-multi-gradient-tagged
+# - text/tagged/text-stroke-linejoin-tagged: m4-text-stroke-linejoin and m4-text-stroke-fills-tagged
+# - text/tagged/text-trim-dynamic-tagged: m4-text-trim-dynamic and m4-text-trim-bounds-tagged
+# - text/tagged/text-word-wrap-long-tagged: m4-text-word-wrap-long and m4-text-word-wrap-tagged
+# - text-split/bitmap-text-break-all-split: m4-bitmap-text-break-word-split
+# - text-split/bitmap-text-break-word-at-start-split: m4-bitmap-text-break-word-split
+# - text-split/text-baseline-split: m4-text-baselines-full-split
+# - text-split/text-whitespace-split, which PixiJS fails to draw: m4-bitmap-text-whitespace-split and
+#   m4-text-leading-whitespace-split
+#
+# Their texts as a whole have a picture, or the same for these. A `SplitText` has a `Text` with the style of its tag for
+# each character, and what is special about that is in the other scenes that end with `-split`: places, bounds, anchors,
+# gradients through all characters, shadows, strokes, tags, spaces and styles that change.
+# `crates/rpixi-text/tests/split_text.rs` compares cut texts with whole ones:
+# - text-split/text-baseline-tagged-split
+# - text-split/text-baselines-full-tagged-split
+# - text-split/text-bounds-tagged-split
+# - text-split/text-break-all-split
+# - text-split/text-break-all-tagged-split
+# - text-split/text-break-word-at-start-split
+# - text-split/text-break-word-at-start-tagged-split
+# - text-split/text-break-word-split
+# - text-split/text-break-word-tagged-split
+# - text-split/text-drop-shadow-low-res-tagged-split
+# - text-split/text-drop-shadow-tagged-split
+# - text-split/text-drop-shadow-word-wrap-split
+# - text-split/text-drop-shadow-word-wrap-tagged-split
+# - text-split/text-fill-gradient-tagged-split
+# - text-split/text-font-styles-split
+# - text-split/text-font-weights-split
+# - text-split/text-font-weights-tagged-split
+# - text-split/text-multi-gradient-split
+# - text-split/text-stroke-alpha-tagged-split
+# - text-split/text-stroke-anchor-tagged-split
+# - text-split/text-stroke-linejoin-split
+# - text-split/text-stroke-linejoin-tagged-split
+# - text-split/text-stroke-shadow-tagged-split
+# - text-split/text-stroke-split
+# - text-split/text-stroke-tagged-split
+# - text-split/text-trim-bounds-tagged-split
+# - text-split/text-trim-dynamic-tagged-split
+# - text-split/text-whitespace-tagged-split
+# - text-split/text-word-wrap-long-tagged-split
+# - text-split/text-word-wrap-split
+# - text-split/text-word-wrap-tagged-split
+#
+# `strict` allows 10 pixels, as for the other pictures of texts. Where that would miss parts of the picture, it is the
+# largest of 4, 2 and 0 that notices all of them, and what is still missed then has a note. The three backends differ by
+# at most 7 pixels.
+
+[[scene]]
+id = "m4-text-alignment"
+milestone = "M4"
+needs = "align left, center, right and justify, wordWrap"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text/text-alignment.scene.ts."
+
+[[scene]]
+id = "m4-text-alignment-split"
+milestone = "M4"
+needs = "the same as SplitText"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 4 }
+reason = "The browser draws the letters of text-split/text-alignment-split.scene.ts."
+
+[[scene]]
+id = "m4-text-baselines-full"
+milestone = "M4"
+needs = "all values of textBaseline, padding"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 4 }
+reason = "The browser draws the letters of text/text-baselines-full.scene.ts."
+
+[[scene]]
+id = "m4-text-baselines-full-split"
+milestone = "M4"
+needs = "the same as SplitText"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 4 }
+reason = "The browser draws the letters of text-split/text-baselines-full-split.scene.ts."
+
+[[scene]]
+id = "m4-text-basic"
+milestone = "M4"
+needs = "a style that changes: wordWrap, fill, stroke, blurred dropShadow, letterSpacing, lineHeight, emoji"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 2 }
+reason = "The browser draws the letters of text/text-basic.scene.ts."
+
+[[scene]]
+id = "m4-text-basic-split"
+milestone = "M4"
+needs = "the same as SplitText, whose lines are made again"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 2 }
+reason = "The browser draws the letters of text-split/text-basic-split.scene.ts."
+
+[[scene]]
+id = "m4-text-bounds"
+milestone = "M4"
+needs = "bounds of a loaded font, anchor, letterSpacing, synthetic italics"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text/text-bounds.scene.ts."
+
+[[scene]]
+id = "m4-text-bounds-split"
+milestone = "M4"
+needs = "bounds of SplitText, the anchor as its pivot"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text-split/text-bounds-split.scene.ts."
+
+[[scene]]
+id = "m4-text-break-all"
+milestone = "M4"
+needs = "breakWords"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 4 }
+reason = "The browser draws the letters of text/text-break-all.scene.ts."
+
+[[scene]]
+id = "m4-text-break-word-at-start"
+milestone = "M4"
+needs = "breakWords with letterSpacing in a large paragraph"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 2 }
+reason = "The browser draws the letters of text/text-break-word-at-start.scene.ts."
+
+[[scene]]
+id = "m4-text-break-word"
+milestone = "M4"
+needs = "long words without breakWords, hyphens"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 0 }
+reason = "The browser draws the letters of text/text-break-word.scene.ts."
+
+[[scene]]
+id = "m4-bitmap-text-break-word-split"
+milestone = "M4"
+needs = "SplitBitmapText with wordWrap"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 4 }
+unnoticed = { shapes = 2, largest = 3 }
+reason = "The browser draws the letters of text-split/bitmap-text-break-word-split.scene.ts."
+note = "Unnoticed: two specks of 3 px that are 2 levels from the background, as in PixiJS."
+
+[[scene]]
+id = "m4-text-drop-shadow-word-wrap"
+milestone = "M4"
+needs = "dropShadow with and without blur in wrapped texts"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 4 }
+unnoticed = { blocks = 4, largest = 5 }
+reason = "The browser draws the letters of text/text-drop-shadow-word-wrap.scene.ts."
+note = "Unnoticed: 4 parts of 5 px within letters and shadows, at most 15 levels off. All letters and shadows are noticed."
+
+[[scene]]
+id = "m4-text-drop-shadow"
+milestone = "M4"
+needs = "a transparent dropShadow that gets another color"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text/text-drop-shadow.scene.ts."
+
+[[scene]]
+id = "m4-text-drop-shadow-split"
+milestone = "M4"
+needs = "the same as SplitText"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text-split/text-drop-shadow-split.scene.ts."
+
+[[scene]]
+id = "m4-text-drop-shadow-low-res"
+milestone = "M4"
+needs = "resolution below 1, dropShadow"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 2 }
+reason = "The browser draws the letters of text/text-drop-shadow-low-res.scene.ts."
+
+[[scene]]
+id = "m4-text-drop-shadow-low-res-split"
+milestone = "M4"
+needs = "the resolution of the characters of SplitText"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 4 }
+reason = "The browser draws the letters of text-split/text-drop-shadow-low-res-split.scene.ts."
+
+[[scene]]
+id = "m4-text-dynamic-destroy"
+milestone = "M4"
+needs = "texts that take the place of destroyed ones"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text/text-dynamic-destroy.scene.ts."
+
+[[scene]]
+id = "m4-text-dynamic-update"
+milestone = "M4"
+needs = "a text that changes"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text/text-dynamic-update.scene.ts."
+
+[[scene]]
+id = "m4-text-dynamic"
+milestone = "M4"
+needs = "a resolution that changes"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 0 }
+reason = "The browser draws the letters of text/text-dynamic.scene.ts."
+
+[[scene]]
+id = "m4-text-fill-gradient"
+milestone = "M4"
+needs = "linear gradients in local and global space, as fill and as stroke"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 4 }
+reason = "The browser draws the letters of text/text-fill-gradient.scene.ts."
+
+[[scene]]
+id = "m4-text-fill-gradient-split"
+milestone = "M4"
+needs = "the same through all characters of SplitText"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text-split/text-fill-gradient-split.scene.ts."
+
+[[scene]]
+id = "m4-text-fill-padding"
+milestone = "M4"
+needs = "gradients with a padding of 0 and 1000"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text/text-fill-padding.scene.ts."
+
+[[scene]]
+id = "m4-text-fill-pattern"
+milestone = "M4"
+needs = "FillPattern as fill"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text/text-fill-pattern.scene.ts."
+
+[[scene]]
+id = "m4-text-filter-style"
+milestone = "M4"
+needs = "a BlurFilter in the style"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text/text-filter-style.scene.ts."
+
+[[scene]]
+id = "m4-text-filter-style-split"
+milestone = "M4"
+needs = "the same as SplitText"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text-split/text-filter-style-split.scene.ts."
+
+[[scene]]
+id = "m4-text-font-styles"
+milestone = "M4"
+needs = "italic, oblique, small-caps"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text/text-font-styles.scene.ts."
+
+[[scene]]
+id = "m4-text-font-weights"
+milestone = "M4"
+needs = "fontWeight 100 to 900 of a variable font"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text/text-font-weights.scene.ts."
+
+[[scene]]
+id = "m4-text-invisible-value-update"
+milestone = "M4"
+needs = "texts that change while they are invisible"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text/text-invisible-value-update.scene.ts."
+
+[[scene]]
+id = "m4-italics"
+milestone = "M4"
+needs = "synthetic italics of BitmapText and Text"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 4 }
+reason = "The browser draws the letters of text/italics.scene.ts."
+
+[[scene]]
+id = "m4-italics-large"
+milestone = "M4"
+needs = "synthetic bold italics of BitmapText and Text"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text/italics-large.scene.ts."
+
+[[scene]]
+id = "m4-text-leading"
+milestone = "M4"
+needs = "leading"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 4 }
+reason = "The browser draws the letters of text/text-leading.scene.ts."
+
+[[scene]]
+id = "m4-text-letter-spacing"
+milestone = "M4"
+needs = "letterSpacing, also below 0"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text/text-letter-spacing.scene.ts."
+
+[[scene]]
+id = "m4-text-line-height"
+milestone = "M4"
+needs = "lineHeight"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 4 }
+reason = "The browser draws the letters of text/text-line-height.scene.ts."
+
+[[scene]]
+id = "m4-text-load-ttf-font"
+milestone = "M4"
+needs = "a loaded font without bold and italic letters"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text/load-ttf-font.scene.ts."
+
+[[scene]]
+id = "m4-text-multi-gradient"
+milestone = "M4"
+needs = "linear and radial gradients, also as stroke"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 4 }
+reason = "The browser draws the letters of text/text-multi-gradient.scene.ts."
+
+[[scene]]
+id = "m4-text-multiline-gradient"
+milestone = "M4"
+needs = "gradients of a text with several lines"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text/text-multiline-gradient.scene.ts."
+
+[[scene]]
+id = "m4-text-pattern-gradient"
+milestone = "M4"
+needs = "gradient and FillPattern as stroke"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text/text-pattern-gradient.scene.ts."
+
+[[scene]]
+id = "m4-text-stroke"
+milestone = "M4"
+needs = "a stroke without width, which may not be visible"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+control_min_diff = 500
+reason = "The browser draws the letters of text/text-stroke.scene.ts."
+
+[[scene]]
+id = "m4-text-stroke-alpha"
+milestone = "M4"
+needs = "a transparent fill over an opaque stroke, Text and BitmapText"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text/text-stroke-alpha.scene.ts."
+
+[[scene]]
+id = "m4-text-stroke-alpha-split"
+milestone = "M4"
+needs = "the same as SplitText"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text-split/text-stroke-alpha-split.scene.ts."
+
+[[scene]]
+id = "m4-text-stroke-anchor-split"
+milestone = "M4"
+needs = "stroke and anchor of SplitText"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text-split/text-stroke-anchor-split.scene.ts."
+
+[[scene]]
+id = "m4-text-stroke-fills"
+milestone = "M4"
+needs = "strokes and fills that change"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text/text-stroke-fills.scene.ts."
+
+[[scene]]
+id = "m4-text-stroke-fills-split"
+milestone = "M4"
+needs = "the same as SplitText"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text-split/text-stroke-fills-split.scene.ts."
+
+[[scene]]
+id = "m4-text-stroke-linejoin"
+milestone = "M4"
+needs = "miter, round and bevel joins of strokes"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text/text-stroke-linejoin.scene.ts."
+
+[[scene]]
+id = "m4-text-stroke-shadow"
+milestone = "M4"
+needs = "stroke and dropShadow, Text and BitmapText"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text/text-stroke-shadow.scene.ts."
+
+[[scene]]
+id = "m4-text-stroke-shadow-split"
+milestone = "M4"
+needs = "the same as SplitText"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text-split/text-stroke-shadow-split.scene.ts."
+
+[[scene]]
+id = "m4-create-text"
+milestone = "M4"
+needs = "a texture made from a text, with stroke, blurred dropShadow and emoji"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 2 }
+reason = "The browser draws the letters of text/create-text.scene.ts."
+
+[[scene]]
+id = "m4-text-texture-style"
+milestone = "M4"
+needs = "textureStyle with nearest, enlarged"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text/text-texture-style.scene.ts."
+
+[[scene]]
+id = "m4-text-trim"
+milestone = "M4"
+needs = "trim"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text/text-trim.scene.ts."
+
+[[scene]]
+id = "m4-text-trim-bounds"
+milestone = "M4"
+needs = "bounds with and without trim"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text/text-trim-bounds.scene.ts."
+
+[[scene]]
+id = "m4-text-trim-bounds-split"
+milestone = "M4"
+needs = "the same as SplitText"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text-split/text-trim-bounds-split.scene.ts."
+
+[[scene]]
+id = "m4-text-trim-dynamic"
+milestone = "M4"
+needs = "trim of a text that changes"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text/text-trim-dynamic.scene.ts."
+
+[[scene]]
+id = "m4-text-trim-dynamic-split"
+milestone = "M4"
+needs = "the same as SplitText"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text-split/text-trim-dynamic-split.scene.ts."
+
+[[scene]]
+id = "m4-text-trim-res"
+milestone = "M4"
+needs = "trim at resolution 1 and 4"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text/text-trim-res.scene.ts."
+
+[[scene]]
+id = "m4-text-whitespace"
+milestone = "M4"
+needs = "whiteSpace normal, pre and pre-line, rare spaces"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 4 }
+unnoticed = { blocks = 1, largest = 7 }
+reason = "The browser draws the letters of text/text-whitespace.scene.ts."
+note = "U+2764 instead of U+2665. Unnoticed: 7 px within a letter, at most 11 levels off. Every letter is noticed."
+
+[[scene]]
+id = "m4-bitmap-text-whitespace-split"
+milestone = "M4"
+needs = "the same as SplitBitmapText"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+unnoticed = { shapes = 26, blocks = 16, largest = 17 }
+reason = "The browser draws the letters of text-split/bitmap-text-whitespace-split.scene.ts."
+note = "U+2764 instead of U+2665. Unnoticed: 26 specks of at most 5 px and 8 levels from the background, edges of neighbors in the glyph pages, which PixiJS shows as well, and 16 parts of at most 17 px within letters, at most 25 levels off. Every letter is noticed."
+
+[[scene]]
+id = "m4-text-word-wrap-long"
+milestone = "M4"
+needs = "centered lines with words that are too long"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text/text-word-wrap-long.scene.ts."
+
+[[scene]]
+id = "m4-text-word-wrap-long-split"
+milestone = "M4"
+needs = "the same as SplitText"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text-split/text-word-wrap-long-split.scene.ts."
+
+[[scene]]
+id = "m4-text-word-wrap"
+milestone = "M4"
+needs = "wordWrap with and without breakWords"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text/text-word-wrap.scene.ts."
+
+[[scene]]
+id = "m4-text-word-wrap-no-premature-break"
+milestone = "M4"
+needs = "wordWrapWidth that is just enough"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 4 }
+reason = "The browser draws the letters of text/text-word-wrap-no-premature-break.scene.ts."
+
+[[scene]]
+id = "m4-text-split"
+milestone = "M4"
+needs = "characters of SplitText that are moved one by one"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text-split/text-split.scene.ts."
+
+[[scene]]
+id = "m4-bitmap-split"
+milestone = "M4"
+needs = "characters of SplitBitmapText that are moved one by one"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 0 }
+reason = "The browser draws the letters of text-split/bitmap-split.scene.ts."
+
+[[scene]]
+id = "m4-text-leading-whitespace-split"
+milestone = "M4"
+needs = "spaces at the beginning, cut and as a whole, with and without tags"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 4 }
+reason = "The browser draws the letters of text-split/text-leading-whitespace-split.scene.ts."
+note = "Without the column of HTML text."
+
+[[scene]]
+id = "m4-text-alignment-tagged"
+milestone = "M4"
+needs = "tagStyles with weights and italics in every alignment"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text/tagged/text-alignment-tagged.scene.ts."
+
+[[scene]]
+id = "m4-text-alignment-tagged-split"
+milestone = "M4"
+needs = "the same as SplitText"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 4 }
+reason = "The browser draws the letters of text-split/text-alignment-tagged-split.scene.ts."
+
+[[scene]]
+id = "m4-text-baseline-individual-tagged"
+milestone = "M4"
+needs = "textBaseline with a tag of another size"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 4 }
+reason = "The browser draws the letters of text/tagged/text-baseline-individual-tagged.scene.ts."
+
+[[scene]]
+id = "m4-text-baseline-individual-tagged-split"
+milestone = "M4"
+needs = "the same as SplitText, whose characters begin at the top of the line"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 4 }
+reason = "The browser draws the letters of text-split/text-baseline-individual-tagged-split.scene.ts."
+
+[[scene]]
+id = "m4-text-baselines-full-tagged"
+milestone = "M4"
+needs = "a tag for each textBaseline"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 4 }
+reason = "The browser draws the letters of text/tagged/text-baselines-full-tagged.scene.ts."
+
+[[scene]]
+id = "m4-text-break-all-tagged"
+milestone = "M4"
+needs = "tags with breakWords"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 4 }
+reason = "The browser draws the letters of text/tagged/text-break-all-tagged.scene.ts."
+
+[[scene]]
+id = "m4-text-drop-shadow-tagged"
+milestone = "M4"
+needs = "tags with their own dropShadow"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text/tagged/text-drop-shadow-tagged.scene.ts."
+
+[[scene]]
+id = "m4-text-drop-shadow-word-wrap-tagged"
+milestone = "M4"
+needs = "the same in wrapped texts, with blur"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 4 }
+unnoticed = { blocks = 4, largest = 5 }
+reason = "The browser draws the letters of text/tagged/text-drop-shadow-word-wrap-tagged.scene.ts."
+note = "Unnoticed: 4 parts of 5 px within letters and shadows, at most 13 levels off. All letters and shadows are noticed."
+
+[[scene]]
+id = "m4-text-filter-style-tagged"
+milestone = "M4"
+needs = "a BlurFilter in the style of a text with tags"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text/tagged/text-filter-style-tagged.scene.ts."
+
+[[scene]]
+id = "m4-text-filter-style-tagged-split"
+milestone = "M4"
+needs = "the same as SplitText"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text-split/text-filter-style-tagged-split.scene.ts."
+
+[[scene]]
+id = "m4-text-font-styles-tagged"
+milestone = "M4"
+needs = "tags with italic, oblique and small-caps, nested"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text/tagged/text-font-styles-tagged.scene.ts."
+
+[[scene]]
+id = "m4-text-font-styles-tagged-split"
+milestone = "M4"
+needs = "the same as SplitText"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text-split/text-font-styles-tagged-split.scene.ts."
+
+[[scene]]
+id = "m4-text-font-weights-tagged"
+milestone = "M4"
+needs = "tags with fontWeight 100 to 900"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text/tagged/text-font-weights-tagged.scene.ts."
+
+[[scene]]
+id = "m4-text-multi-gradient-tagged"
+milestone = "M4"
+needs = "tags with gradients"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 4 }
+reason = "The browser draws the letters of text/tagged/text-multi-gradient-tagged.scene.ts."
+
+[[scene]]
+id = "m4-text-multi-gradient-tagged-split"
+milestone = "M4"
+needs = "the same as SplitText"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text-split/text-multi-gradient-tagged-split.scene.ts."
+
+[[scene]]
+id = "m4-text-stroke-alpha-tagged"
+milestone = "M4"
+needs = "tags with transparent fills and strokes"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text/tagged/text-stroke-alpha-tagged.scene.ts."
+
+[[scene]]
+id = "m4-text-stroke-anchor-tagged"
+milestone = "M4"
+needs = "tags with strokes of different width, anchor"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text/tagged/text-stroke-anchor-tagged.scene.ts."
+
+[[scene]]
+id = "m4-text-stroke-fills-tagged"
+milestone = "M4"
+needs = "tags with strokes and fills, also with a gradient"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text/tagged/text-stroke-fills-tagged.scene.ts."
+
+[[scene]]
+id = "m4-text-stroke-fills-tagged-split"
+milestone = "M4"
+needs = "the same as SplitText"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 2 }
+reason = "The browser draws the letters of text-split/text-stroke-fills-tagged-split.scene.ts."
+
+[[scene]]
+id = "m4-text-stroke-shadow-tagged"
+milestone = "M4"
+needs = "the dropShadow of the text with strokes of tags"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text/tagged/text-stroke-shadow-tagged.scene.ts."
+
+[[scene]]
+id = "m4-text-stroke-tagged"
+milestone = "M4"
+needs = "a tag whose stroke has no width, next to one that has"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text/tagged/text-stroke-tagged.scene.ts."
+
+[[scene]]
+id = "m4-text-style-inheritance-tagged"
+milestone = "M4"
+needs = "tags over a gradient, nested tags"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text/tagged/text-style-inheritance-tagged.scene.ts."
+
+[[scene]]
+id = "m4-text-style-inheritance-tagged-split"
+milestone = "M4"
+needs = "the same as SplitText"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 4 }
+unnoticed = { blocks = 2, largest = 7 }
+reason = "The browser draws the letters of text-split/text-style-inheritance-tagged-split.scene.ts."
+note = "Unnoticed: 2 parts of 5 and 7 px within letters, at most 11 levels off. The letters are noticed."
+
+[[scene]]
+id = "m4-text-tagged"
+milestone = "M4"
+needs = "tagStyles that change"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 2 }
+reason = "The browser draws the letters of text/tagged/text-tagged.scene.ts."
+
+[[scene]]
+id = "m4-text-tagged-split"
+milestone = "M4"
+needs = "the same as SplitText"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 2 }
+reason = "The browser draws the letters of text-split/text-tagged-split.scene.ts."
+
+[[scene]]
+id = "m4-text-trim-bounds-tagged"
+milestone = "M4"
+needs = "trim with tags"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text/tagged/text-trim-bounds-tagged.scene.ts."
+
+[[scene]]
+id = "m4-text-whitespace-tagged"
+milestone = "M4"
+needs = "whiteSpace with tags"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 4 }
+unnoticed = { blocks = 22, largest = 8 }
+reason = "The browser draws the letters of text/tagged/text-whitespace-tagged.scene.ts."
+note = "U+2764 instead of U+2665. The long text is not bold italic. Unnoticed: 22 parts of at most 8 px within letters, at most 17 levels off. Every letter is noticed."
+
+[[scene]]
+id = "m4-text-word-wrap-tagged"
+milestone = "M4"
+needs = "words that begin in one tag and end in another"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "The browser draws the letters of text/tagged/text-word-wrap-tagged.scene.ts."
+
+[[scene]]
+id = "m4-text-tagged-line-height-split"
+milestone = "M4"
+needs = "lineHeight with tags, cut and as a whole"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 2 }
+reason = "The browser draws the letters of text-split/text-tagged-line-height-split.scene.ts."
+
+[[scene]]
+id = "m4-text-effects"
+milestone = "M4"
+needs = "each kind of text with blend modes that read the backdrop, and with a BlurFilter and alpha on its node"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 4 }
+reason = "Upstream has no scene with texts like these."
+
+[[scene]]
+id = "m4-chinese-wrapping"
+milestone = "M4"
+needs = "Chinese lines: breakWords as in PixiJS, line breaks of Unicode, justified"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 4 }
+reason = "Upstream has no scene with Chinese."
+
+[[scene]]
+id = "m4-chinese-punctuation"
+milestone = "M4"
+needs = "full-width punctuation marks at the edges of lines"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 2 }
+reason = "Upstream has no scene with Chinese."
+
+[[scene]]
+id = "m4-chinese-mixed"
+milestone = "M4"
+needs = "Chinese, Latin and digits in one line, order of fonts, tags with other sizes"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 4 }
+reason = "Upstream has no scene with Chinese."
+
+[[scene]]
+id = "m4-chinese-sizes"
+milestone = "M4"
+needs = "Chinese in seven sizes"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 4 }
+reason = "Upstream has no scene with Chinese."
+
+[[scene]]
+id = "m4-chinese-styles"
+milestone = "M4"
+needs = "Chinese with stroke, shadows, gradient, bold and italics, and a transparent text whose letters overlap"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 4 }
+reason = "Upstream has no scene with Chinese."
+
+[[scene]]
+id = "m4-chinese-split"
+milestone = "M4"
+needs = "SplitText and SplitBitmapText in Chinese, each character turned and scaled"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "Upstream has no scene with Chinese."
+
+[[scene]]
+id = "m4-bitmap-chinese"
+milestone = "M4"
+needs = "BitmapText in Chinese"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+reason = "Upstream has no scene with Chinese."

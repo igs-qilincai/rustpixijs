@@ -62,7 +62,7 @@ const CALIBRATED: [(&str, u8, u32); 8] = [
 ];
 
 /// Strict limits below the default number of pixels, without which more shapes could be missing.
-const TIGHTENED: [(&str, u32); 52] = [
+const TIGHTENED: [(&str, u32); 53] = [
     ("cache-as-texture", 10),
     ("display-status-visual", 10),
     ("visible-stage-control", 10),
@@ -112,6 +112,7 @@ const TIGHTENED: [(&str, u32); 52] = [
     ("bitmap-text-word-wrap-long", 10),
     ("bitmap-text-word-wrap", 10),
     ("bitmap-text-wrap", 10),
+    ("bitmap-text", 10),
     ("dynamic-bitmap-text", 10),
     ("mipmap", 60),
     ("premultiplied-alpha", 30),

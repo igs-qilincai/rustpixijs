@@ -608,6 +608,10 @@ Every deviation is listed here and confirmed in review.
   `Text` in black has 87 % to 88 % at 24 px. The color makes no difference for `BitmapText`, because PixiJS draws the
   glyphs in one color and tints them: at 26 px, it is 89 % in black, red and white. The scenes are
   `bitmap-text-dynamic-scaling`, `m4-text-alignment` and `bitmap-text-fill`.
+- **Shadows and synthetic bold:** Chrome gives every shadow the weight of black letters. If a font has no bold face, it makes
+  the letters bolder itself, but black ones by less: at 20 px, they have 79 % of the ink of white ones. rpixi treats all
+  of them alike, so that such shadows have 119 % of the ink of Chrome at 20 px and 106 % at 40 px. The scene
+  `m4-text-drop-shadow-low-res` shows it.
 - **Ported test:** none covers this. The comparison of the demos gives all texts of PixiJS the glyphs of black ones, and
   lists for every text how much ink rpixi has compared to unchanged ones.
 
