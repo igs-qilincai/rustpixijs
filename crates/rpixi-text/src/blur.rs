@@ -39,27 +39,27 @@ impl Blur {
         if sigma == 0.0 || width == 0 || height == 0 {
             return;
         }
+        if sigma < MIN_BOX_SIGMA {
+            self.make_kernel(sigma);
+            self.convolve_rows(mask, width);
+            self.convolve_columns(mask, width);
+            return;
+        }
+        let window = sigma * 3.0 * std::f32::consts::TAU.sqrt() / 4.0;
+        let window = (window + 0.5) as usize;
         let mut turned = std::mem::take(&mut self.turned);
         turned.clear();
         turned.resize(mask.len(), 0);
-        self.rows(mask, width, sigma);
+        self.box_rows(mask, width, window);
         transpose(mask, width, &mut turned);
-        self.rows(&mut turned, height, sigma);
+        self.box_rows(&mut turned, height, window);
         transpose(&turned, height, mask);
         self.turned = turned;
     }
 
-    fn rows(&mut self, mask: &mut [u8], width: usize, sigma: f32) {
-        let rows = mask.chunks_exact_mut(width);
-        // Most of the room around the text is empty.
-        let rows = rows.filter(|row| row.iter().any(|value| *value != 0));
-        if sigma < MIN_BOX_SIGMA {
-            self.make_kernel(sigma);
-            rows.for_each(|row| self.convolve(row));
-        } else {
-            let window = sigma * 3.0 * std::f32::consts::TAU.sqrt() / 4.0;
-            let window = (window + 0.5) as usize;
-            rows.for_each(|row| self.boxes(row, window));
+    fn box_rows(&mut self, mask: &mut [u8], width: usize, window: usize) {
+        for row in mask.chunks_exact_mut(width).filter(|row| !is_empty(row)) {
+            self.boxes(row, window);
         }
     }
 
@@ -84,23 +84,44 @@ impl Blur {
             .extend((-radius..=radius).map(|x| weight(x) / total));
     }
 
-    fn convolve(&mut self, row: &mut [u8]) {
-        let around = std::iter::repeat_n(0.0, self.kernel.len() / 2);
+    fn convolve_rows(&mut self, mask: &mut [u8], width: usize) {
+        let radius = self.kernel.len() / 2;
         self.padded.clear();
-        self.padded.extend(around.clone());
-        self.padded
-            .extend(row.iter().map(|value| f32::from(*value)));
-        self.padded.extend(around);
-        // One weight after the other, so that several pixels can be done at once.
-        self.blurred.clear();
-        self.blurred.resize(row.len(), 0.0);
-        for (at, weight) in self.kernel.iter().enumerate() {
-            for (sum, value) in self.blurred.iter_mut().zip(&self.padded[at..]) {
-                *sum += value * weight;
+        self.padded.resize(width + 2 * radius, 0.0);
+        for row in mask.chunks_exact_mut(width).filter(|row| !is_empty(row)) {
+            for (to, value) in self.padded[radius..].iter_mut().zip(&*row) {
+                *to = f32::from(*value);
+            }
+            for (out, around) in row.iter_mut().zip(self.padded.windows(self.kernel.len())) {
+                let products = around
+                    .iter()
+                    .zip(&self.kernel)
+                    .map(|(value, weight)| value * weight);
+                *out = (products.sum::<f32>() + 0.5) as u8;
             }
         }
-        for (out, sum) in row.iter_mut().zip(&self.blurred) {
-            *out = (sum + 0.5) as u8;
+    }
+
+    /// Adds up whole rows, so that the columns are done at once.
+    fn convolve_columns(&mut self, mask: &mut [u8], width: usize) {
+        let radius = self.kernel.len() / 2;
+        self.padded.clear();
+        self.padded.resize(radius * width, 0.0);
+        self.padded
+            .extend(mask.iter().map(|value| f32::from(*value)));
+        self.padded.resize(self.padded.len() + radius * width, 0.0);
+        for (y, row) in mask.chunks_exact_mut(width).enumerate() {
+            self.blurred.clear();
+            self.blurred.resize(width, 0.0);
+            let around = self.padded[y * width..].chunks_exact(width);
+            for (values, weight) in around.zip(&self.kernel) {
+                for (sum, value) in self.blurred.iter_mut().zip(values) {
+                    *sum += value * weight;
+                }
+            }
+            for (out, sum) in row.iter_mut().zip(&self.blurred) {
+                *out = (sum + 0.5) as u8;
+            }
         }
     }
 
@@ -136,6 +157,11 @@ impl Blur {
             *out = ((value + divisor / 2) / divisor) as u8;
         }
     }
+}
+
+/// Most of the room around the text.
+fn is_empty(row: &[u8]) -> bool {
+    row.iter().all(|value| *value == 0)
 }
 
 fn transpose(from: &[u8], width: usize, to: &mut [u8]) {

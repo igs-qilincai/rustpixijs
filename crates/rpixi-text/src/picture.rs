@@ -306,6 +306,11 @@ fn scaled(color: [u8; 4], by: u8) -> [u8; 4] {
 }
 
 fn over(below: &mut [u8; 4], color: [u8; 4]) {
+    // Saves time, because most of what shadows cover is empty.
+    if *below == [0; 4] {
+        *below = color;
+        return;
+    }
     let rest = 255 - color[3];
     for (below, value) in below.iter_mut().zip(color) {
         *below = value.saturating_add(multiply(*below, rest));
