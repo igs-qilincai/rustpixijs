@@ -9,7 +9,7 @@ use rpixi::app::{
 };
 use rpixi_core::graphics::{GraphicsContext, GraphicsPath, default_bezier_smoothness};
 use rpixi_core::interface::{
-    CaptureOptions, Mask, NodeKind, RenderError, SamplerStyle, ScaleMode, Texture,
+    CaptureOptions, EventMode, Mask, NodeKind, RenderError, SamplerStyle, ScaleMode, Texture,
     TextureDescriptor, TextureFrame, WrapMode,
 };
 use rpixi_core::scene::Sprite;
@@ -143,6 +143,19 @@ async fn round_pixels_is_an_option(backends: Backends) {
     }
 }
 
+async fn the_mode_of_nodes_is_an_option(backends: Backends) {
+    for mode in [EventMode::Passive, EventMode::Dynamic] {
+        let (mut app, _) = open(|options| options.event_mode = mode, backends).await;
+        app.with(|cx| {
+            let node = cx.scene.create(NodeKind::Container);
+            for node in [cx.app.stage(), node] {
+                assert_eq!(cx.scene.event_mode(node), mode);
+                assert_eq!(cx.scene.is_interactive(node), mode.is_interactive());
+            }
+        });
+    }
+}
+
 /// How high curves reach that are drawn as lines: the higher, the more points they have.
 fn height_of_curves() -> f32 {
     let curves = (1..40).map(|i| {
@@ -243,6 +256,7 @@ on_all_backends!(
     nothing_is_drawn_before_the_start,
     pictures_can_be_extracted,
     round_pixels_is_an_option,
+    the_mode_of_nodes_is_an_option,
 );
 
 async fn nothing_is_drawn_before_the_start(backends: Backends) {

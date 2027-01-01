@@ -758,17 +758,27 @@ fn update_effect_flags(node: &mut Node) {
 
 /// What events look at.
 impl Scene {
+    /// What nodes have that were not given a mode with [`Scene::set_event_mode`], which is [`EventMode::Passive`] at
+    /// first. As in PixiJS, this includes those that exist already.
+    pub const fn set_default_event_mode(&mut self, mode: EventMode) {
+        self.default_event_mode = mode;
+    }
+
+    pub const fn default_event_mode(&self) -> EventMode {
+        self.default_event_mode
+    }
+
     pub fn set_event_mode(&mut self, node: NodeId, mode: EventMode) -> Result<(), SceneError> {
-        let entry = self.node_mut(node)?;
-        if mode != EventMode::default() || entry.extras.is_some() {
-            entry.extras_mut().event_mode = mode;
-        }
+        // Also if it is the default, which may be another one later.
+        self.node_mut(node)?.extras_mut().event_mode = Some(mode);
         Ok(())
     }
 
     pub fn event_mode(&self, node: NodeId) -> EventMode {
-        let extras = self.nodes.get(node).and_then(|node| node.extras.as_ref());
-        extras.map_or_else(EventMode::default, |extras| extras.event_mode)
+        let node = self.nodes.get(node);
+        node.map_or_else(EventMode::default, |node| {
+            node.event_mode(self.default_event_mode)
+        })
     }
 
     /// Whether a node can be the target of events itself.

@@ -320,7 +320,7 @@ milestone = "M5"
 handling = "partial"
 platform = "both"
 cases = 34
-note = "Events go through the winit translation layer on the desktop and arrive as real DOM events on the web instead of calling private handlers. The shadow DOM variant, the native contextmenu default action and setTargetElement are web only. The click-count case uses an injectable clock instead of an 800 ms wait. The resolution cases also check that pointer coordinates map correctly after the change. 'should use passive for the default interaction when undefined' reads the mode of a new node. 'should set the default interaction state' is not ported: a scene has no option for the mode of new nodes yet, and adding one changes rpixi-core. The two AbortController cases become removal by handler id, once from outside and once from inside the running handler."
+note = "Events go through the winit translation layer on the desktop and arrive as real DOM events on the web instead of calling private handlers. The shadow DOM variant, the native contextmenu default action and setTargetElement are web only. The click-count case uses an injectable clock instead of an 800 ms wait. The resolution cases also check that pointer coordinates map correctly after the change. The two cases about the default interaction state read the mode of new nodes; the option itself is tested in tests/app/application.rs, where there is a GPU. The two AbortController cases become removal by handler id, once from outside and once from inside the running handler."
 
 [[test.drop]]
 cases = ["EventSystem > should dispatch contextmenu when pointer events are not supported"]

@@ -439,8 +439,13 @@ fn random_scenes_give_the_same_as_the_algorithm_of_pixijs() {
             }
         }
         let mut masks = Vec::new();
+        if random.one_in(3) {
+            world.set_default_event_mode(random.pick(&modes));
+        }
         for &node in &nodes {
-            world.set_event_mode(node, random.pick(&modes)).unwrap();
+            if !random.one_in(4) {
+                world.set_event_mode(node, random.pick(&modes)).unwrap();
+            }
             if random.one_in(2) {
                 let [x, y] = [(); 2].map(|()| random.below(6) as f32 * 10.0 - 20.0);
                 world.move_to(node, x, y);

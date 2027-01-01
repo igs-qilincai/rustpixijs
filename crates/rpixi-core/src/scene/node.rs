@@ -271,7 +271,8 @@ pub(super) struct Extras {
     pub label: Option<Box<str>>,
     pub z_index: f32,
     pub bounds_area: Option<Rectangle>,
-    pub event_mode: EventMode,
+    /// `None` as long as nobody has set it.
+    pub event_mode: Option<EventMode>,
     pub hit_area: Option<HitArea>,
     pub ignores_children: bool,
     /// Whether it is among the nodes with filters that follow others.
@@ -379,6 +380,14 @@ impl Node {
 
     pub fn z_index(&self) -> f32 {
         self.extras.as_ref().map_or(0.0, |extras| extras.z_index)
+    }
+
+    /// `default` is that of the scene.
+    pub fn event_mode(&self, default: EventMode) -> EventMode {
+        let extras = self.extras.as_ref();
+        extras
+            .and_then(|extras| extras.event_mode)
+            .unwrap_or(default)
     }
 
     pub fn effects(&self) -> Option<&Effects> {

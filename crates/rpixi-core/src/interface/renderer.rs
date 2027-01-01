@@ -146,8 +146,9 @@ pub enum RenderError {
     Destroyed,
     #[error("the renderer has no window or canvas")]
     NoScreen,
-    /// Only for results that need a picture. A target simply stays as it is.
-    #[error("there is nothing to draw because the node is hidden or was deleted")]
+    /// Only for results that need a picture, which a node has as long as it exists, even while it is hidden. A target
+    /// simply stays as it is.
+    #[error("there is nothing to draw because the node was deleted")]
     Hidden,
     #[error("{0:?} is no texture that can be drawn into")]
     Target(TextureId),

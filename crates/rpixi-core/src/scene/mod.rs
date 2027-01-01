@@ -38,7 +38,8 @@ use self::node::Node;
 use self::space::Spaces;
 use crate::graphics::GradientTextures;
 use crate::interface::{
-    ChangeQueue, FrameReport, NodeId, RenderGroups, Resources, TextureLibrary, ViewInputs,
+    ChangeQueue, EventMode, FrameReport, NodeId, RenderGroups, Resources, TextureLibrary,
+    ViewInputs,
 };
 
 /// All nodes of an application, and the instructions for drawing them.
@@ -65,6 +66,8 @@ pub struct Scene {
     frame: Option<CurrentFrame>,
     root: Option<NodeId>,
     resolution: f32,
+    /// For nodes that were not given one themselves.
+    default_event_mode: EventMode,
     /// Counts the frames that had something to do.
     run: u64,
     /// Whether anything changed since the last frame.
@@ -146,6 +149,7 @@ impl Default for Scene {
             frame: None,
             root: None,
             resolution: 1.0,
+            default_event_mode: EventMode::default(),
             run: 0,
             work: true,
             tree_revision: 0,

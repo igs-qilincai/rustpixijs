@@ -202,16 +202,18 @@ impl Scene {
 
 /// A node as hit tests see it.
 #[derive(Clone, Copy)]
-pub(crate) struct Candidate<'a>(&'a Node);
+pub(crate) struct Candidate<'a> {
+    node: &'a Node,
+    event_mode: EventMode,
+}
 
 impl<'a> Candidate<'a> {
-    pub fn event_mode(&self) -> EventMode {
-        let extras = self.0.extras.as_ref();
-        extras.map_or_else(EventMode::default, |extras| extras.event_mode)
+    pub const fn event_mode(&self) -> EventMode {
+        self.event_mode
     }
 
     pub fn interactive_children(&self) -> bool {
-        let extras = self.0.extras.as_ref();
+        let extras = self.node.extras.as_ref();
         extras.is_none_or(|extras| !extras.ignores_children)
     }
 
@@ -219,10 +221,10 @@ impl<'a> Candidate<'a> {
     pub fn can_be_hit(&self, mode: EventMode) -> bool {
         const SHOWN: Flags = Flags::VISIBLE.union(Flags::RENDERABLE);
         const HIDDEN: Flags = Flags::PLACED_HIDDEN.union(Flags::IS_MASK);
-        if !self.0.has(SHOWN) || self.0.flags.intersects(HIDDEN) {
+        if !self.node.has(SHOWN) || self.node.flags.intersects(HIDDEN) {
             return false;
         }
-        let has_children = self.interactive_children() && !self.0.children.is_empty();
+        let has_children = self.interactive_children() && !self.node.children.is_empty();
         match self.event_mode() {
             EventMode::None => false,
             EventMode::Passive if !self.interactive_children() => false,
@@ -231,27 +233,32 @@ impl<'a> Candidate<'a> {
     }
 
     pub const fn needs_prepare(&self) -> bool {
-        self.0.has(Flags::VIEW) && (!self.0.has(Flags::PREPARED) || self.0.has(Flags::READER))
+        self.node.has(Flags::VIEW)
+            && (!self.node.has(Flags::PREPARED) || self.node.has(Flags::READER))
     }
 
     /// From its coordinates to those of its parent.
     pub fn transform(&self) -> Matrix {
-        self.0.placed_transform()
+        self.node.placed_transform()
     }
 
     pub fn hit_area(&self) -> Option<&'a HitArea> {
-        self.0.extras.as_ref()?.hit_area.as_ref()
+        self.node.extras.as_ref()?.hit_area.as_ref()
     }
 
     pub fn view(&self) -> Option<&'a dyn View> {
-        self.0.kind.view()
+        self.node.kind.view()
     }
 }
 
 /// For hit tests.
 impl Scene {
     pub(crate) fn candidate(&self, node: NodeId) -> Option<Candidate<'_>> {
-        self.nodes.get(node).map(Candidate)
+        let node = self.nodes.get(node)?;
+        Some(Candidate {
+            node,
+            event_mode: node.event_mode(self.default_event_mode),
+        })
     }
 
     /// Takes note of everything that changed outside of the scene.

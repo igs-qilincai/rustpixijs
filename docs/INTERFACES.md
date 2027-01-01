@@ -314,6 +314,8 @@ present             once, if anything was drawn into the screen
 - **The ticker** has the rules of PixiJS: callbacks are told of at most 100 ms unless `Ticker::set_min_fps` changes that,
   the time before `Ticker::start` does not count, and new callbacks come after those with the same priority.
   `Ticker::count` leaves out the drawing of the stage.
+- **Clearing:** `Services::clear_before_render` is `clearBeforeRender`, and says what `Services::screen_options` does.
+  Without it, a frame starts out transparent and keeps what callbacks drew into the screen before the stage.
 - **Another ticker** can replace `Services::ticker`. It draws the stage, and nothing else of the old one goes on. There
   is always one: `Ticker::stop` stands for `app.ticker = null`.
 - **The screen:** `Context::resize` changes it and tells the texture pool. Then the stage has to be drawn, which the
@@ -357,6 +359,9 @@ DOM event of the canvas        WindowEvent of winit
 - **Listeners:** the trait `SceneEvents` adds `on`, `on_with`, `off` and `replace_handler` to the scene, and
   `set_cursor` to its nodes. `eventMode`, `hitArea` and `interactiveChildren` are properties of the scene itself.
   Listeners go away together with their node.
+- **The mode of nodes that were not given one** is `AppOptions::event_mode` or `Scene::set_default_event_mode`, the
+  option `eventMode` of PixiJS. Changing it also counts for nodes that exist already, because PixiJS only looks it up
+  when it needs the mode.
 - **Changes while an event is on its way** are all allowed: adding and removing listeners, also the one that runs,
   moving and deleting nodes, drawing, and sending other events. The path of an event is fixed when it starts, as in the
   DOM, and nodes that are deleted in the meantime are left out. Listeners that are added at the node where the event is
@@ -398,12 +403,16 @@ all captures with an error and can be opened again with `WgpuRenderer::reopen`.
   the application. If it fails, the next try comes after 0.1 s, and then after twice the time up to 5 s. With WebGL2,
   the event `webglcontextrestored` starts a try at once. There is no last try: a page in the background can be without a
   GPU for hours.
+- **The application is told** of everything by listeners of `Services::on_device`, which get the context and one of
+  these: `Lost` with the reason, `Failed` after every try, with its number, the error and the time until the next one,
+  and `Restored`. It can end the tries with `Services::stop_recovery`, from such a listener or at any other time, and go
+  on without drawing, show a message or call `exit`. `Services::recover` tries again at once.
 - **The surface** comes from the window or canvas again, which `Runner` and `Page` keep for that. A canvas that had a
   WebGL2 context cannot get a WebGPU one, so only the backend that was used before is tried for a canvas.
 - **Without frames** nobody would notice a loss. The `Condition` in `gpu/mod.rs` therefore wakes the loop, and `WebApp`
   and `run` draw the stage once after the new device is there, even if the ticker stands still.
-- **Content that only existed on the GPU** is gone: render textures, and textures of other code. `Services::on_restored`
-  tells the application that it has to draw them again. Cached groups do that by themselves.
+- **Content that only existed on the GPU** is gone: render textures, and textures of other code. The application draws
+  them again when it hears of `Restored`, before the stage is drawn. Cached groups do that by themselves.
 
 The tests, each on Metal, WebGPU and WebGL2 unless it says otherwise:
 
@@ -418,6 +427,8 @@ The tests, each on Metal, WebGPU and WebGL2 unless it says otherwise:
 7. In Chrome, losses that the page does not cause: `Browser.crashGpuProcess` of the DevTools protocol, and
    `WEBGL_lose_context` without `restoreContext` for a while.
 8. Without a GPU: `TestRenderer` loses its device, opening fails twice, and the clock shows that the waits get longer.
+   The listeners hear of each failure, and nothing is tried any more after `stop_recovery`, also if that is called by a
+   listener or while a device is being opened.
 
 ## Work lines of W2
 

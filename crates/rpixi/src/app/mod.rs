@@ -22,7 +22,7 @@ use std::task::{Context as TaskContext, Poll, Waker};
 
 use rpixi_core::color::Color;
 use rpixi_core::graphics::set_default_bezier_smoothness;
-use rpixi_core::interface::{FrameReport, NodeKind, RenderError};
+use rpixi_core::interface::{EventMode, FrameReport, NodeKind, RenderError};
 use rpixi_core::scene::Scene;
 use rpixi_render::gpu::GpuError;
 use rpixi_render::registry::Clock;
@@ -53,9 +53,13 @@ pub struct AppOptions<'a> {
     pub renderer: RendererOptions<'a>,
     /// What the screen is filled with before the stage is drawn.
     pub background: Color,
+    /// See [`Services::clear_before_render`].
+    pub clear_before_render: bool,
     /// Otherwise nothing is drawn until [`Ticker::start`] is called.
     pub auto_start: bool,
     pub event_features: EventFeatures,
+    /// What nodes have that are not given a mode themselves, as with [`Scene::set_default_event_mode`].
+    pub event_mode: EventMode,
     /// What the screen gets its size from, instead of the width and height of the renderer. In a window of the desktop,
     /// it always follows the window.
     pub resize_to: Option<ResizeTo>,
@@ -74,8 +78,10 @@ impl Default for AppOptions<'_> {
         Self {
             renderer: RendererOptions::default(),
             background: default_background(),
+            clear_before_render: true,
             auto_start: true,
             event_features: EventFeatures::default(),
+            event_mode: EventMode::default(),
             resize_to: None,
             auto_density: false,
             bezier_smoothness: None,
@@ -140,7 +146,9 @@ impl App {
         })
         .await?;
         let mut app = Self::with_parts(renderer, clock, options.assets);
+        app.scene.set_default_event_mode(options.event_mode);
         app.services.background = options.background;
+        app.services.clear_before_render = options.clear_before_render;
         app.services.events.features = options.event_features;
         if options.auto_start {
             app.services.ticker.start();
@@ -168,6 +176,7 @@ impl App {
                 assets,
                 pool: TexturePool::default(),
                 background: default_background(),
+                clear_before_render: true,
                 events: EventSystem::new(EventFeatures::default()),
                 stage,
                 drawn: None,

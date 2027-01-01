@@ -91,6 +91,33 @@ async fn a_step_draws_everything_at_once(backends: Backends) {
     assert!(!app.frame().unwrap().is_presented);
 }
 
+/// Without clearing, the stage leaves what was drawn before it in the same frame, but nothing of earlier ones.
+async fn the_stage_can_be_drawn_on_top(backends: Backends) {
+    let canvas = new_canvas();
+    let clock = ManualClock::default();
+    let mut options = options(backends);
+    options.clear_before_render = false;
+    options.renderer.clock = Rc::new(clock.clone());
+    options.renderer.screen = Some(Screen::Canvas(canvas.clone()));
+    let mut app = App::open(options).await.unwrap();
+    let red = app.with(|cx| {
+        let red = square(cx.scene, cx.app.stage(), 1, [255, 0, 0, 255]);
+        let below = cx.scene.create(rpixi_core::interface::NodeKind::Container);
+        let green = square(cx.scene, below, 1, [0, 255, 0, 255]);
+        cx.scene.set_position(green, (3.0, 1.0)).unwrap();
+        cx.app.ticker.add(move |cx, _| {
+            cx.render(below, &cx.app.screen_options()).unwrap();
+        });
+        red
+    });
+    for (x, expected) in [(0.0, ["R...", "...G"]), (1.0, [".R..", "...G"])] {
+        app.with(|cx| cx.scene.set_position(red, (x, 0.0)).unwrap());
+        clock.advance(16.0);
+        assert!(app.frame().unwrap().is_presented);
+        assert_eq!(shown(&canvas), expected);
+    }
+}
+
 async fn the_browser_calls_for_frames(backends: Backends) {
     let canvas = new_canvas();
     let count = Rc::new(Cell::new(0));
@@ -201,6 +228,7 @@ async fn a_callback_can_destroy_the_application_from_outside(backends: Backends)
 
 on_all_backends!(
     a_step_draws_everything_at_once,
+    the_stage_can_be_drawn_on_top,
     the_browser_calls_for_frames,
     a_lost_device_ends_the_application,
     a_callback_can_destroy_the_application_from_outside,

@@ -287,6 +287,23 @@ fn nodes_are_passive_by_default() {
 }
 
 #[test]
+fn nodes_can_have_another_mode_by_default() {
+    let (mut desk, stage, square) = Desk::with_square();
+    let count = Count::default();
+    desk.with(|cx| {
+        cx.scene.set_default_event_mode(EventMode::Dynamic);
+        let node = rect(cx, stage, [0.0, 0.0, 50.0, 50.0]);
+        assert_eq!(cx.scene.event_mode(node), EventMode::Dynamic);
+        assert!(cx.scene.is_interactive(node));
+        // It was given another one.
+        assert_eq!(cx.scene.event_mode(square), EventMode::Static);
+        count.on(cx, node, EventType::PointerTap);
+    });
+    desk.click(25.0, 25.0);
+    assert_eq!(count.get(), 1);
+}
+
+#[test]
 fn features_can_be_turned_off() {
     let (mut desk, _, square) = Desk::with_square();
     let count = Count::default();

@@ -242,6 +242,8 @@ fn another_node_can_become_the_stage() {
         cx.app.set_stage(stage);
         cx.app.background = Color::new("red").unwrap();
         assert_eq!(cx.app.screen_options().clear, Some([1.0, 0.0, 0.0, 1.0]));
+        cx.app.clear_before_render = false;
+        assert_eq!(cx.app.screen_options().clear, None);
         square(cx.scene, stage, 4, [255; 4])
     });
     stand.step(16.0);

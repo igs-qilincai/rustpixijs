@@ -26,6 +26,25 @@ fn a_new_node_has_the_defaults_of_pixi() {
     assert_eq!(world.mask(node), None);
 }
 
+#[test]
+fn nodes_without_a_mode_have_that_of_the_scene() {
+    let mut world = World::new();
+    let [old, passive, labeled] = world.containers();
+    world.set_event_mode(passive, EventMode::Passive).unwrap();
+    world.set_label(labeled, "label").unwrap();
+    assert_eq!(world.default_event_mode(), EventMode::Passive);
+    assert!(!world.is_interactive(old));
+    world.set_default_event_mode(EventMode::Dynamic);
+    let new = world.container();
+    for node in [old, labeled, new] {
+        assert_eq!(world.event_mode(node), EventMode::Dynamic);
+        assert!(world.is_interactive(node));
+    }
+    assert_eq!(world.event_mode(passive), EventMode::Passive);
+    world.destroy(old).unwrap();
+    assert!(!world.is_interactive(old));
+}
+
 /// "should set correct properties", "should apply zero scale exactly", "should accept constructor arguments",
 /// "should be included in updateTransform method", "should accept origin in constructor options",
 /// "should accept numeric origin in constructor options"

@@ -97,7 +97,7 @@ pub enum Input {
     TouchMove {
         points: Vec<TouchPoint>,
     },
-    /// The points that remain.
+    /// The points that are lifted, or none for all of them.
     TouchEnd {
         points: Vec<TouchPoint>,
     },

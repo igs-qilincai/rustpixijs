@@ -40,6 +40,9 @@ pub struct Services {
     pub pool: TexturePool,
     /// What the screen is filled with before the stage is drawn.
     pub background: Color,
+    /// Whether to do that. Otherwise the stage is drawn on top of what was drawn into the screen since it was last
+    /// shown, and the rest is transparent, which looks black without a page behind it.
+    pub clear_before_render: bool,
     /// Input and the mouse cursor.
     pub events: EventSystem,
     pub(super) stage: NodeId,
@@ -104,11 +107,16 @@ impl Services {
         renderer.downcast_mut()
     }
 
-    /// How to draw something into the screen like the stage: on top of the background.
+    /// How to draw something into the screen like the stage: on top of the background, or of what is there if
+    /// [`Services::clear_before_render`] is off.
     pub const fn screen_options(&self) -> RenderOptions {
         RenderOptions {
             target: RenderTarget::Screen,
-            clear: Some(self.background.to_array()),
+            clear: if self.clear_before_render {
+                Some(self.background.to_array())
+            } else {
+                None
+            },
             transform: None,
         }
     }
