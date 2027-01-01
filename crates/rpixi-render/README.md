@@ -243,4 +243,6 @@ The renderer and `rpixi-core` without text, fonts, image decoding, assets and ev
   prove that the renderer stays within them.
 - **The format of the target is a part of every pipeline.** A WebGPU canvas has BGRA8 on macOS, and WebGL2 has RGBA8.
 - **Timestamps** work on Metal and in Chrome with WebGPU, but Chrome rounds them to 65.5 µs unless it runs with
-  `--enable-webgpu-developer-features`. wgpu has no timer for WebGL2.
+  `--enable-webgpu-developer-features`. wgpu has no timer for WebGL2. On the desktop, `Gpu::time_passes` and
+  `Gpu::take_pass_times` tell when each pass began and ended. Metal allows 32 sets of queries, and wgpu reports the
+  device as lost when there are more. So these never use more than 24, which is enough for 49,152 passes.

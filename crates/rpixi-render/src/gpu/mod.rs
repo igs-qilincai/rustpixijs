@@ -1,11 +1,12 @@
 //! Backend selection, device creation and what happens when the device is lost.
 
+mod timing;
 #[cfg(all(target_arch = "wasm32", feature = "webgl"))]
 mod webgl;
 #[cfg(all(target_arch = "wasm32", feature = "webgl"))]
 pub(crate) use webgl::restored;
 
-use std::cell::{Cell, OnceCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::ops::Deref;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -14,6 +15,9 @@ use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
 use rpixi_core::interface::{Backend, RenderError, RendererInfo};
+
+pub use timing::PassTimes;
+use timing::Timing;
 
 /// Creates the surface to present to. It may run once per backend that is tried.
 pub type CreateSurface<'a> =
@@ -150,6 +154,8 @@ struct Inner {
     condition: Arc<Condition>,
     #[cfg(all(target_arch = "wasm32", feature = "webgl"))]
     context: Option<webgl::Context>,
+    /// Only there while passes are timed.
+    timing: RefCell<Option<Timing>>,
     /// How many [`User`]s were not destroyed yet.
     users: Cell<usize>,
 }
@@ -684,6 +690,7 @@ async fn request_device(
         condition,
         #[cfg(all(target_arch = "wasm32", feature = "webgl"))]
         context: None,
+        timing: RefCell::default(),
         users: Cell::new(0),
     })
 }

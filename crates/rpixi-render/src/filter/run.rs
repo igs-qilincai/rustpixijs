@@ -7,6 +7,7 @@ use rpixi_core::math::Matrix;
 use rpixi_core::shapes::Rectangle;
 
 use super::{FilterUniforms, Recording, blend_filters, usable};
+use crate::gpu::PassTimes;
 use crate::mask::alpha::{self, AlphaMask, MaskImage};
 use crate::mask::scissor::intersect;
 use crate::registry::{
@@ -125,6 +126,7 @@ pub(crate) fn run(
             )
         },
         clear,
+        gpu: ctx.gpu,
         recording: Some(recording),
     };
 
@@ -358,9 +360,11 @@ fn backdrop(
                 store: wgpu::StoreOp::Store,
             },
         };
+        let times = ctx.gpu.pass_times();
         encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("clear backdrop"),
             color_attachments: &[Some(attachment)],
+            timestamp_writes: times.as_ref().map(PassTimes::writes),
             ..Default::default()
         });
         ctx.stats.passes += 1;

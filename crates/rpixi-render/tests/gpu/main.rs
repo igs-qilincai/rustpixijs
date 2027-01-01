@@ -32,6 +32,8 @@ mod shaders;
 mod targets;
 mod text;
 mod textures;
+#[cfg(not(target_arch = "wasm32"))]
+mod timing;
 #[cfg(target_arch = "wasm32")]
 mod webgl;
 mod world;

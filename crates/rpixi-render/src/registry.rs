@@ -18,7 +18,7 @@ use rpixi_core::shapes::Rectangle;
 
 use crate::batch::TargetFormat;
 use crate::filter::{FilterTools, FilterUniforms, Recording};
-use crate::gpu::Gpu;
+use crate::gpu::{Gpu, PassTimes};
 use crate::mask::StencilUse;
 use crate::shader::Shaders;
 use crate::stats::RenderStats;
@@ -599,6 +599,7 @@ pub struct FilterPass<'a> {
     pub scissor: Option<[u32; 4]>,
     /// Whether the output has to be cleared before.
     pub clear: bool,
+    pub(crate) gpu: &'a Gpu,
     /// Only there if the output is not just for the next filter.
     pub(crate) recording: Option<&'a Recording>,
 }
@@ -616,6 +617,7 @@ impl FilterPass<'_> {
             wgpu::LoadOp::Load
         };
         let store = wgpu::StoreOp::Store;
+        let times = self.gpu.pass_times();
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("filter"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -631,7 +633,7 @@ impl FilterPass<'_> {
                     stencil_ops: None,
                 }
             }),
-            timestamp_writes: None,
+            timestamp_writes: times.as_ref().map(PassTimes::writes),
             occlusion_query_set: None,
             multiview_mask: None,
         });

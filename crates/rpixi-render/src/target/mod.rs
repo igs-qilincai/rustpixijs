@@ -6,7 +6,7 @@ use rpixi_core::shapes::Rectangle;
 
 pub use pass::{Clear, DrawPass};
 
-use crate::gpu::Gpu;
+use crate::gpu::{Gpu, PassTimes};
 use crate::registry::{GpuResources, ScratchTexture};
 use crate::texture::{Blitter, ScratchPool};
 
@@ -434,11 +434,12 @@ impl Attachments {
         self.stencil_kept = if is_attached { keep } else { stencil_kept };
         self.samples_kept = self.multisampled.is_some() && keep;
         self.drawn = true;
+        let times = gpu.pass_times();
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("rpixi"),
             color_attachments: &[Some(color)],
             depth_stencil_attachment: depth_stencil,
-            timestamp_writes: None,
+            timestamp_writes: times.as_ref().map(PassTimes::writes),
             occlusion_query_set: None,
             multiview_mask: None,
         });

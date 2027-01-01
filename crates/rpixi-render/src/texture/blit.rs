@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use crate::gpu::Gpu;
+use crate::gpu::{Gpu, PassTimes};
 
 const SHADER: &str = "
 @group(0) @binding(0) var source: texture_2d<f32>;
@@ -136,6 +136,7 @@ impl Blitter {
                 },
             ],
         });
+        let times = gpu.pass_times();
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("blit"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -148,7 +149,7 @@ impl Blitter {
                 },
             })],
             depth_stencil_attachment: None,
-            timestamp_writes: None,
+            timestamp_writes: times.as_ref().map(PassTimes::writes),
             occlusion_query_set: None,
             multiview_mask: None,
         });
