@@ -487,6 +487,37 @@ Every deviation is listed here and confirmed in review.
 - **Ported test:** none covers this. The comparison of the demos gives all texts of PixiJS the glyphs of black ones, and
   lists for every text how much ink rpixi has compared to unchanged ones.
 
+## Texts without a browser
+
+- **Upstream:** the browser measures and draws texts (`src/scene/text/canvas/CanvasTextMetrics.ts`,
+  `CanvasTextGenerator.ts`), with the fonts of the system and its own rules.
+- **rpixi:** does both itself and only knows fonts that were loaded. A family that is not loaded, or only `sans-serif`
+  and so on, falls back to the loaded ones in the order in which they were added. Without any font, a text is an error.
+  In loaded fonts, lines and widths are those of Chrome, except that
+  - full-width punctuation marks keep their width, while Chrome sets them closer to each other,
+  - there is no kerning across hyphens and dashes, as in "–T",
+  - a line that fills the width up to less than about 0.1 px can break elsewhere in variable fonts.
+- **Example:** at 26 px, 繁體中文，測試「標點」。 is 312 px wide. Upstream measures 299 px.
+- **Ported test:** none expects exact widths. `crates/rpixi-text/tests/pixi.rs` compares rpixi with a recording of PixiJS in
+  Chrome, and `crates/rpixi-text/EVALUATION.md` has the results.
+
+## Splitting texts with collapsed spaces
+
+- **Upstream:** `SplitText` counts the characters of the original text to find out where the measured lines end
+  (`src/scene/text/utils/canvasTextSplit.ts`). If spaces or newlines were collapsed, or left out at the end of a line, it
+  throws, loses the last characters or puts them into other lines.
+- **rpixi:** splits the measured lines, so that every character is where it is in an ordinary text.
+- **Example:** "a   b" with `wordWrap`. Upstream throws a `TypeError`.
+- **Ported test:** none covers this. The tests in `crates/rpixi-text/tests/split.rs` do.
+
+## Bitmap fonts made of ideographs
+
+- **Upstream:** `DynamicBitmapFont` measures the kerning between all characters that a font has
+  (`src/scene/text-bitmap/DynamicBitmapFont.ts`), which takes longer the more there are.
+- **rpixi:** leaves out pairs of two ideographs, which have none.
+- **Example:** adding 200 Chinese characters takes 40,000 measurements upstream.
+- **Ported test:** none covers this. `crates/rpixi-text/tests/pixi.rs` compares the kerning of other pairs.
+
 ## Loading before Assets.init is done
 
 - **Upstream:** `Assets.init` in `src/assets/Assets.ts` marks the assets as initialized before it has loaded the manifest

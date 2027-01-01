@@ -19,7 +19,7 @@ text = [
     "dep:unicode-linebreak",
     "dep:unicode-segmentation",
 ]
-# Fonts prepared as images. Needs none of the above.
+# Fonts prepared as images. Needs no fonts, shaping or rasterizer.
 bitmap-text = ["dep:roxmltree", "dep:unicode-segmentation"]
 
 [dependencies]

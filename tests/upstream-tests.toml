@@ -3212,7 +3212,7 @@ milestone = "M4"
 handling = "partial"
 platform = "native"
 cases = 54
-note = "Unlike the port suggested by PLAN 4.1 some cases only pass wrong types; widths and line starts are recomputed with the fixed test font, and the overridable split and break functions become closures passed to the layout."
+note = "Unlike the port suggested by PLAN 4.1 some cases only pass wrong types; widths and line starts are recomputed with the fixed test font, and the overridable split and break functions become a trait object in the style. Tested in part: 'text is wrapped in a platform-specific way' and the line numbers of the pre-line cases name lines of Arial, so the letters after each newline are checked instead; 'width should be within a character width' allows the width of the next character instead of 4 px; the split callback returns parts of the word, because text that is not in the source cannot be laid out."
 
 [[test.drop]]
 cases = [
@@ -3289,7 +3289,7 @@ milestone = "M4"
 handling = "partial"
 platform = "native"
 cases = 45
-note = "Widths are recomputed with fixed test fonts, and the two cases about different cache keys are rephrased to assert that a changed tag style or text gives a fresh result."
+note = "Widths are recomputed with fixed test fonts, and the two cases about different cache keys are rephrased to assert that a changed tag style or text gives a fresh result. 'should keep adjacent tagged words together when breakWords is false' wraps at 400 px instead of 300, because the test font is wider than Arial."
 
 [[test.drop]]
 cases = ["CanvasTextMetrics tagged text > caching with tagStyles > should cache tagged text measurements"]

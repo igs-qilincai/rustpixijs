@@ -1,11 +1,14 @@
 //! Fonts, text layout, glyph rasterization and bitmap font parsing.
 //!
-//! A [`layout::TextLayout`] turns a string and a [`style::TextStyle`] into lines and glyphs, following PixiJS. `paint`
-//! tells how to draw them, and `raster` makes their images. `bitmap_font` reads every format PixiJS reads.
-//! `EVALUATION.md` has the measurements behind the choice of libraries.
+//! A `TextLayout` turns a string and a [`style::TextStyle`] into lines and glyphs, following PixiJS. `paint` tells how to
+//! draw them, and `raster` makes their images. `bitmap_font` reads every format PixiJS reads, `bitmap_layout` lays out
+//! text with it, and `dynamic_font` makes such fonts from vector fonts. `split` cuts both kinds of text into lines, words
+//! and characters. Everything that is laid out can be updated in place, which reuses its memory.
 //!
-//! The Cargo feature `bitmap-text` has `bitmap_font`, `text` everything else but the types in `style`. Both
-//! are on by default. A game that only uses bitmap fonts saves most of the download without `text`.
+//! `EVALUATION.md` has the measurements behind the choice of libraries, and comparisons with PixiJS.
+//!
+//! The Cargo feature `bitmap-text` has `bitmap_font`, `bitmap_layout` and its part of `split`, `text` everything else but
+//! the types in `style`. `dynamic_font` needs both. Both are on by default. A game that only uses bitmap fonts saves most of the download without `text`.
 
 #[cfg(feature = "bitmap-text")]
 pub mod bitmap_font;

@@ -18,18 +18,21 @@ same result on desktop and in WASM, and what does that mean for the shared inter
 5. Rasterize glyphs directly into an atlas and draw them as quads. Two cases need something else: text whose
    parts overlap while it is translucent has to be composited first, and very large text suits the vector
    pipeline better.
-6. Text adds about 498 KB to a gzipped WASM build, bitmap font parsing alone about 26 KB. Each has a Cargo
-   feature, `text` and `bitmap-text`.
+6. Text adds about 521 KB to a gzipped WASM build, bitmap text alone about 42 KB. Each has a Cargo feature, `text`
+   and `bitmap-text`.
 7. A real Traditional Chinese font confirms these results. Its glyphs are complete, correct and not clipped,
    and loading it takes no noticeable time, even with all 20,950 glyphs.
 
 ## How to run it
 
 ```sh
-cargo test -p rpixi-text                             # unit, layout, raster and damaged font tests
+cargo test -p rpixi-text                             # all tests, with a recording of PixiJS
+node crates/rpixi-text/eval/pixi.mjs FILE 600 7      # records PixiJS with 600 cases of each kind, seed 7
+PIXI_CASES=FILE cargo test -p rpixi-text --test pixi -- --nocapture
 DAMAGED_FONT_ROUNDS=1000 cargo test -p rpixi-text --test damaged_fonts -- --nocapture
 node crates/rpixi-text/eval/web.mjs [output dir]     # native against Chrome, and against canvas and CSS
 crates/rpixi-text/eval/size.sh                       # WASM size of each part
+cargo run --release -p rpixi-text --example update_bench       # time and allocations of changing texts
 cargo run --release -p rpixi-text --example text_eval -- bench
 cargo run --release -p rpixi-text --example text_eval -- bench-font FONT
 cargo run --release -p rpixi-text --example text_eval -- atlas
@@ -72,8 +75,7 @@ Same font bytes in Chrome, 16 strings at three sizes for widths:
   their own.
 - Ascent and descent come from the first font of the list. At 26 px they are 24.54 and 6.27 with the Latin
   font first, 25.56 and 7.25 with the Chinese font first. Every full-width glyph of the test font fits into
-  the latter. When Chrome has to embolden a font that has no bold face, both grow by 1/64 em. rpixi does not
-  count that.
+  the latter.
 - Fill masks have the same position and shape, but cover less than Chrome's: 12% less for Latin, 14% to 19%
   less for Chinese. Stems in Chrome are about a quarter pixel thicker in both directions, which matters more
   for dense characters. That is consistent with font smoothing on macOS and was not examined further. Text
@@ -82,7 +84,7 @@ Same font bytes in Chrome, 16 strings at three sizes for widths:
   16% of the coverage in the median and 23% for the worst, "灣". Without outliers, no glyph is wrong,
   missing or clipped. The pictures were also checked by eye.
 - Strokes are as wide as the geometry says (a 2.35 px stem with a 4 px stroke covers 6.34 px). Chrome's
-  are softer and about 0.55 px narrower at that size. The reason is unknown. Chinese strokes cover 2% to 4%
+  are softer and about 0.55 px narrower at that size. The reason is unknown. Chinese strokes cover 2% to 5%
   more than Chrome's. A stroke of 4 px at 26 px leaves almost no gaps in dense characters, in Chrome as well.
 
 **Punctuation.** Chrome halves the empty side of full-width punctuation next to other punctuation, in CSS
@@ -100,6 +102,39 @@ implemented; the recommendation is an option in the text line, off by default. O
 
 Pixel comparison with upstream text scenes therefore cannot work even with identical fonts.
 
+**Imitated styles.** For a font without a bold or italic face, rpixi does what Chrome 159 does on macOS:
+
+- Bold moves every edge outwards by 1/64 em at every size, which also counts for widths, ascent and descent. A stroke
+  gets wider by the same amount on both sides; the bold outline itself is not stroked.
+- Italic moves points to the right by a quarter of their height. The measured width includes the control points of the
+  outline, not only what is drawn.
+- Small capitals are capitals at 0.7 times the size, rounded to whole pixels.
+
+The ideographic baseline comes from the table `BASE` of the font, if it has one.
+
+## Against PixiJS
+
+`eval/pixi.mjs` lets PixiJS 8.24.0 process random texts with random styles in Chrome and records the results.
+`tests/pixi.rs` compares them with rpixi. A small recording is part of the tests. With 600 cases of each kind for the
+seeds 11 to 20, outside of the tests:
+
+| Compared | Cases | Different |
+| --- | --- | --- |
+| Lines, widths, heights and font metrics of plain text in all white space modes | 18,000 | 0 |
+| The same for tagged text, with its runs | 12,000 | 0 |
+| Order, position, color and gradient of everything drawn to the canvas | 6,000 | 0 |
+| Position and size of trimmed text | 2,736 | 1 |
+| Position of every line, word and character of split text | 4,926 | 0 |
+| Bitmap fonts made from vector fonts: glyphs, kerning, pages, and texts set in them | 12,000 | 4 |
+
+- Numbers may differ by 0.05 % and a small amount on top: 0.15 units for positions in bitmap text, 2 px for trimmed
+  text, whose edges depend on the rasterizer, and 1 to 5 px for places on the pages of bitmap fonts, because PixiJS
+  rounds sizes up that are whole but for a rounding error. That is also the cause of the 4 differences.
+- Other seeds had 3 texts among 9,000 that break at another place, because a line fills the width up to less than
+  0.1 px. Chrome rounds the advances of variable fonts, rpixi does not.
+- The texts have no full-width punctuation side by side. Splits in which PixiJS loses or moves characters are left
+  out, see `docs/DEVIATIONS.md`, and so are shadows that PixiJS cuts off.
+
 ## Mapping PixiJS text to cosmic-text
 
 "Own code" means implemented and tested in this crate unless noted.
@@ -111,18 +146,18 @@ Pixel comparison with upstream text scenes therefore cannot work even with ident
 | `wordWrap` | UAX #14 only | own code: port of the PixiJS algorithm |
 | `breakWords` | similar mode, other results | own code: breaks between graphemes |
 | `whiteSpace` normal, pre, pre-line | none | own code. As upstream, it only acts while `wordWrap` is on |
-| `fontVariant` small-caps | none | not written. Needs the `smcp` feature or capitals of a smaller size, so glyphs of one line differ in size |
+| `fontVariant` small-caps | none | own code: capitals of a smaller size, as Chrome makes them for fonts without the feature `smcp`, which is not used |
 | `letterSpacing` | in ems, after every glyph, also the last | own code: pixels, between graphemes, ligatures off |
 | `lineHeight`, `leading` | line height only | own code: PixiJS formulas |
 | `align` left, center, right | relative to the given width | own code: relative to the widest line |
 | `align` justify | relative to the given width, any whitespace | own code: U+0020 only, not on the last line |
 | Ascent and descent | from font tables | own code: from the outlines of `\|ÉqÅM` |
 | `stroke` | none | layout adds the width; `raster` draws it with `zeno` |
-| `padding` | none | render line: enlarges the texture only |
-| `dropShadow` | none | render line: same masks with an offset; blur needs a filter or a CPU pass |
-| `trim` | none | render line: bounds of non-zero coverage, computable from the masks |
-| Tagged styles | attribute spans, but with cosmic-text's own line rules | not written. Parse tags into runs, then shape every run with the function used here |
-| `textBaseline` | none | not written. A constant offset per variant |
+| `padding` | none | part of the style and of gradients; the render line enlarges the texture |
+| `dropShadow` | none | `paint` lists the same masks again with an offset; blur needs a filter or a CPU pass in the render line |
+| `trim` | none | `TextLayout::drawn_bounds`, from the size and position of the masks |
+| Tagged styles | attribute spans, but with cosmic-text's own line rules | own code: every run is shaped with the same function as plain text |
+| `textBaseline` | none | own code: lines from the tables `OS/2`, `hhea` and `BASE` |
 
 Not possible with these libraries:
 
@@ -146,6 +181,9 @@ Not possible with these libraries:
   fills memory for minutes when it draws. Long miters can also make a stroke much larger than its glyph. So
   this crate builds the stroked path first, checks all its points and then draws it.
 - `Command::verb` in `zeno` 0.3.3 returns `CurveTo` for `Close`, which draws wrong strokes. It is not used.
+- `zeno` cuts off every corner below 90 degrees, whatever the miter limit is. `raster.rs` adds the missing tips.
+- `Outline::embolden` of `swash` moves the glyph, so that its left and lower edges stay, and makes it wider by twice the
+  given strength.
 - A color glyph can have 65,535 layers. `swash` scales all of them into one outline before it returns, which
   took 3.4 GB for layers of 3,000 points. `color_layers.rs` scales them one by one and stops at 262,144 points
   together. Their total area is limited as well.
@@ -290,15 +328,18 @@ with one pixel between images. The stroke is an eighth of the font size wide.
 
 | Operation | Native | Chrome |
 | --- | --- | --- |
-| Layout of a changing 13 character label | 6.0 µs | 6.7 µs |
-| Layout of a 108 character mixed paragraph, PixiJS breaks | 210 µs | 239 µs |
-| The same with Unicode breaks | 173 µs | 196 µs |
+| Layout of a changing 13 character label | 2.5 µs | 2.8 µs |
+| Layout of a 108 character mixed paragraph, PixiJS breaks | 6.0 µs | 8.3 µs |
+| The same with Unicode breaks | 6.1 µs | 8.1 µs |
 | Fill masks of 52 Latin letters, 26 px | 87 µs | 119 µs |
-| Fill masks of 52 Latin letters, 100 px | 167 µs | 222 µs |
-| Stroke masks of 52 Latin letters, 26 px | 356 µs | 520 µs |
-| Fill masks of 46 Chinese characters, 26 px | 182 µs | 238 µs |
-| Fill masks of 46 Chinese characters, 100 px | 423 µs | 542 µs |
-| Stroke masks of 46 Chinese characters, 26 px | 1,511 µs | 1,747 µs |
+| Fill masks of 52 Latin letters, 100 px | 165 µs | 217 µs |
+| Stroke masks of 52 Latin letters, 26 px | 373 µs | 502 µs |
+| Fill masks of 46 Chinese characters, 26 px | 184 µs | 242 µs |
+| Fill masks of 46 Chinese characters, 100 px | 430 µs | 612 µs |
+| Stroke masks of 46 Chinese characters, 26 px | 1,450 µs | 1,832 µs |
+
+The library keeps the glyphs of the last 2,048 words, so that only new words are shaped. The first layout of the
+paragraph takes 0.3 to 0.5 ms.
 
 Loading a Chinese font and laying out the same paragraph with it:
 
@@ -307,17 +348,38 @@ Loading a Chinese font and laying out the same paragraph with it:
 | File size | 407 KB | | 5,683 KB | |
 | Load | 0.01 ms | 0.01 ms | 0.08 ms | 0.09 ms |
 | Load and lay out | 0.32 ms | 0.39 ms | 0.43 ms | 0.50 ms |
-| Lay out again | 0.17 ms | 0.18 ms | 0.18 ms | 0.19 ms |
 | Fill masks of its 96 images, 26 px | 0.43 ms | 0.40 ms | 0.33 ms | 0.42 ms |
 
 - Loading does not go through the outlines, so the size of the font hardly matters for it. It does for the
   download and for memory, where the whole file stays. Both fonts give identical positions and masks for all
   listed characters.
-- Stroked Chinese is the expensive case: 33 to 38 µs per character. A screen with 200 new stroked characters
+- Stroked Chinese is the expensive case: 32 to 40 µs per character. A screen with 200 new stroked characters
   takes about 7 ms, so long texts should be spread over frames or prepared before they are shown.
 
 Fastest of ten batches on a machine that was also doing other work. The first run of each operation took
 up to 2.5 times as long, and more for the very first layout.
+
+### Changing texts
+
+One update of a text that is kept, on the desktop. Memory is reused, so most updates allocate nothing. Measured by
+`examples/update_bench.rs` with an allocator that counts.
+
+| Update | Time | Allocations |
+| --- | --- | --- |
+| `Text`, nothing changed, 172 characters | 0.02 µs | 0 |
+| only the color changed | 0.02 µs | 0 |
+| reading the key and place of every image | 1.3 µs | 0 |
+| "Score: 12345" with a number that is always new | 1.9 µs | 23 |
+| "Score: 42" with one of 100 numbers | 0.16 µs | 0 |
+| a number in front of 172 characters, wrapped and centered | 5.7 µs | 0 |
+| the same with two tags | 6.5 µs | 7 |
+| a number in front of 47 Chinese characters, Unicode breaks | 2.4 µs | 5 |
+| cutting 172 characters into lines, words and characters | 4.5 µs | 19 |
+| `BitmapText`, "Score: 12345" with a new number, layout and reading every image | 0.23 µs | 0 |
+| the same, and looking for characters that the font lacks | 0.26 µs | 0 |
+| a number in front of 172 characters | 3.3 µs | 0 |
+
+The time of `Text` does not include masks for digits in a new size or place. What allocates is shaping new words, tags, and Unicode breaks.
 
 ## Bitmap fonts
 
@@ -340,16 +402,24 @@ Deliberate differences from upstream:
   they took 5 GB.
 - A character refers to its page by position in the page list, not by page id. An upstream test relies on it.
 - The binary flavor is not supported, as upstream.
-- Bitmap text layout, page textures and dynamic bitmap fonts belong to the rendering line.
 
-The layout must be ported from `getBitmapTextLayout.ts` and cannot share `wrap.rs`, because its rules for
-whitespace differ. According to the source:
+`bitmap_layout` is a port of `getBitmapTextLayout.ts`. It shares nothing with `wrap.rs`, because its rules for whitespace
+differ:
 
 - `whiteSpace` also applies without `wordWrap`. It collapses only spaces and tabs, while other text also
   collapses the wider Unicode spaces.
 - Every whitespace character separates words, even U+00A0.
 - Characters that the font lacks are left out. That includes `\r\n`, which is one grapheme cluster and
   therefore does not start a line, unlike `\n`.
+
+### Made from vector fonts
+
+`DynamicBitmapFont` is the counterpart of `DynamicBitmapFont` and `BitmapFontManager`: it measures the characters that a
+text needs, gives each a cell on a page and returns what has to be drawn there. Drawing into the pages is up to the
+renderer, with the same code as for `Text`. `DynamicFontKey` decides which texts share a font.
+
+Measuring 62 Latin letters takes 0.04 ms, and 4.6 ms with the kerning between all of them. Pairs of ideographs are not
+measured: for 200 of them that took 76 ms on a Linux machine and found nothing.
 
 ### Distance fields
 
@@ -360,20 +430,29 @@ The parser reports `Sdf` or `Msdf` and the range. Drawing them needs:
 2. Pages uploaded without premultiplying, with linear filtering and without mipmaps.
 3. A break in the batch, or a per-vertex flag, between distance field text and sprites.
 
-Generating distance fields at run time is not needed for upstream parity and was not evaluated.
+PixiJS only loads distance fields. `GlyphCell::distance_field` can also make them, as an extension: for the fill of fonts
+with outlines, without strokes, shadows and emoji. The code is not taken from another project. At 100 px, a glyph takes
+0.6 ms (SDF) or 1.0 ms (MSDF) for Latin and 1.4 or 2.3 ms for Chinese, 4.2 ms at most. Enlarged four times, fields of
+42 px differ from drawn glyphs by 2.6 % to 4.3 % of their coverage, in `tests/dynamic_font.rs`.
 
 ## WASM size
 
-`wasm-size` profile, `wasm-opt -Oz`, bytes added to a minimal module of 63,865 bytes (37,122 gzipped).
+`wasm-size` profile, `wasm-opt -Oz`, bytes added to a minimal module of 65,869 bytes (37,811 gzipped).
 
-| Part | WASM | gzip -9 | brotli |
-| --- | --- | --- | --- |
-| Bitmap font parser | 60,615 | 25,887 | 21,972 |
-| Layout | 978,413 | 397,809 | 314,057 |
-| Layout and rasterizer | 1,217,581 | 497,551 | 395,145 |
-| Everything | 1,262,580 | 516,390 | 409,221 |
+| Features | Used | WASM | gzip -9 | brotli |
+| --- | --- | --- | --- | --- |
+| `bitmap-text` | Parser of bitmap fonts | 59,184 | 25,496 | 21,514 |
+| | Everything | 101,898 | 42,292 | 34,074 |
+| `text` | Layout | 1,012,219 | 413,471 | 325,891 |
+| | Everything | 1,268,463 | 520,959 | 412,455 |
+| both | Everything but making distance fields | 1,336,324 | 551,933 | 437,057 |
+| | Everything | 1,371,506 | 566,276 | 450,071 |
 
-Largest contributors to the 1,109 KB of code, measured when `skrifa` was still there twice: `harfrust` 253 KB, `skrifa` 175 KB, `read-fonts` 155 KB,
+About 10 KB of `bitmap-text`, gzipped, are the tables of `unicode-segmentation`, which are needed to split emoji and
+letters with accents as PixiJS does.
+
+Largest contributors to the code, 1,109 KB when this was measured, before tagged text and bitmap text existed and with
+`skrifa` still there twice: `harfrust` 253 KB, `skrifa` 175 KB, `read-fonts` 155 KB,
 `zeno` 97 KB, `cosmic-text` 63 KB, this crate 59 KB, `png` 46 KB with its decompressor, `roxmltree` 22 KB,
 `unicode-bidi` 17 KB, `swash` 16 KB, `fontdb` 15 KB. Another 326 KB is data, which was not attributed.
 
@@ -383,7 +462,7 @@ What can be removed:
   0.50, and Cargo picks the newest. `cargo update -p skrifa@0.50.0 --precise 0.40.0` left one version, removed
   nine packages and saved 19 KB gzipped. The evaluation report stayed byte-identical. Only the lock file records
   this, so a later `cargo update` undoes it, and `scripts/check.sh` fails when a second version appears.
-- **Text itself**, for games that only use bitmap fonts. Without the feature `text` a build is about 490 KB
+- **Text itself**, for games that only use bitmap fonts. Without the feature `text` a build is about 510 KB
   smaller after gzip.
 - **cosmic-text.** Calling `harfrust` and `unicode-bidi` directly would remove roughly 80 KB of code before
   compression and the `cosmic-text` traps above, at the cost of owning run splitting and reordering. Estimated from
@@ -412,41 +491,12 @@ of it for the dictionary of Brotli. The upstream fonts `outfit.woff2`, `Crosteri
 `Dotrice-Regular.woff` get the same outlines and advances as with fontTools, on the desktop and in Chrome. The
 Chinese test font takes 3.6 ms in Chrome on an Apple M4 Pro.
 
-## Proposed interface
+## Interface
 
-Implemented in this crate:
-
-```rust
-impl FontLibrary {
-    fn add(&mut self, data: Vec<u8>, descriptor: &FontDescriptor) -> Result<Vec<FaceId>, TextError>;
-    fn remove(&mut self, id: FaceId);
-}
-struct FontDescriptor { family: Option<String>, weight: Option<u16>, style: Option<FontStyle> }
-
-fn layout_text(&mut FontLibrary, &str, &TextStyle) -> Result<TextLayout, TextError>;
-struct TextLayout { width, height, max_line_width, line_height, font_metrics, lines, glyphs }
-
-impl PositionedGlyph {
-    fn raster(&self, font_size: f32, resolution: f32, stroke: Option<StrokeShape>) -> (GlyphKey, i32, i32);
-}
-fn rasterize(&mut FontLibrary, &GlyphKey) -> Option<GlyphImage>;
-
-impl BitmapFontData {
-    fn is_bitmap_font(&str) -> bool;
-    fn parse(&str) -> Result<BitmapFontData, TextError>;
-}
-```
-
-Still to be written by the text line. `TextureLibrary` stands for the texture library of `rpixi-core`:
+What this crate offers to text nodes is listed in `docs/INTERFACES.md`, "Requirements of text". The renderer still
+needs an atlas. `TextureLibrary` stands for the texture library of `rpixi-core`:
 
 ```rust
-/// Every glyph carries its own size and the index of its run, which has the fill and stroke. Small caps
-/// and tagged text need both. `raster` then takes no font size.
-struct PositionedGlyph { font_size: f32, run: usize, .. }
-
-/// Runs with their own style, produced from tagged text.
-fn layout_runs(&mut FontLibrary, &[(&str, &TextStyle)], paragraph: &TextStyle) -> Result<TextLayout, TextError>;
-
 impl GlyphAtlas {
     /// On a miss, rasterizes and writes the image into a page. `None` for glyphs without pixels.
     fn get(&mut self, &mut FontLibrary, &mut TextureLibrary, &GlyphKey) -> Option<AtlasEntry>;
@@ -511,6 +561,7 @@ would fail if one was left.
 
 ## Not covered
 
-Tagged text, atlas packing and eviction, GPU upload, bitmap text layout, drop shadows, trimming, vertical text,
-the narrower full-width punctuation of Chrome, CBDT fonts in committed tests, Chinese weights other than
-Regular, browsers other than Chrome, and measurements on platforms other than macOS on Apple silicon.
+Atlas packing and eviction, GPU upload, blurred shadows, vertical text, the narrower full-width punctuation of Chrome, the
+font features `smcp` and `halt`, CBDT fonts in committed tests, Chinese weights other than Regular, browsers other than
+Chrome, imitated bold and italic in Chrome on other systems, and measurements on platforms other than macOS on Apple
+silicon.

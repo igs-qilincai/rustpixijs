@@ -209,10 +209,30 @@ From `crates/rpixi-text/EVALUATION.md`, sketched in `contract/paper/text.rs`.
 | 6 | Partial updates | `TextureLibrary::write` |
 | 7 | Format of pages | `TextureDescriptor::format`. R8 pages also need a material, because the default shader reads a color |
 | 8 | Colors of masks and color glyphs | Color per element or vertex: the fill color, or white with its alpha. Tint and alpha are in `NodeState` |
-| 9 | Shared fill and stroke types | `FillStyle`, `StrokeStyle`. `rpixi-text` replaces its own join and miter types when text is drawn |
+| 9 | Shared fill and stroke types | `FillStyle`, `StrokeStyle`, which `rpixi-text` uses |
 | 10 | Resolution, but not world scale | `ViewContext::resolution`, read in `validate` |
 | 11 | Family, weight and style of fonts | Not part of these interfaces: `rpixi_text::FontDescriptor` exists, and the asset loader fills it |
 | 12 | Count of rasterized glyphs | `Counters::glyph_rasterizations`, passed on to `RenderStats` |
+
+What `rpixi-text` has for the nodes of line W3.5 (b). Every layout is kept by its node and updated, which reuses its
+memory and does nothing if neither text, style nor font changed:
+
+| For | Call | With |
+|---|---|---|
+| Text | `prepare` | `TextLayout::update`. Returns `StyleChange`: nothing, only the paint, or the layout |
+| | `bounds` | `TextLayout::width` and `height`, or `drawn_bounds` if the style has `trim` |
+| | `validate` | `TextLayout::compositing` says whether the text has to be drawn into a section of its own: never, if the inherited alpha or blend mode requires it, or always |
+| | `validate` | `TextLayout::draws(resolution)` lists every image in order: the key for the atlas, its place in whole pixels, whether it is fill, stroke or shadow, and the style with its color |
+| | `validate` | `raster::rasterize` makes the image of a key that the atlas lacks. `GlyphImage::content` tells masks, which take the color, from color glyphs, which only take its alpha |
+| | `validate` | `TextLayout::resolve_gradient` places a gradient for a line and a run |
+| SplitText | after `update` returned a change | `TextSplit::update`. Each character is a text of its own with `TextSplit::char_style` |
+| BitmapText | `prepare` | `BitmapTextLayout::update` with a `BitmapFace`, from a loaded `BitmapFontData` or a `DynamicBitmapFont` |
+| | `bounds` | `BitmapTextLayout::bounds` and `origin` for an anchor |
+| | `validate` | `BitmapTextLayout::draws`: page, frame and place in units of the font, to be scaled by `scale` from `origin` |
+| | `validate` | `BitmapFace::screen_distance` for the shader of distance fields |
+| Fonts of BitmapText | `prepare` | `DynamicFontKey` finds the font of a style. `DynamicBitmapFont::ensure_characters` returns a `GlyphCell` for each new glyph, whose `draws` are like those of a text, in pixels of the page |
+
+`BitmapText` without a fill is white, other text black. Pages with distance fields must not be multiplied by alpha.
 
 ## Sketches of the other views
 
