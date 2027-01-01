@@ -288,6 +288,9 @@ pub(super) struct Extras {
     pub label: Option<Box<str>>,
     pub z_index: f32,
     pub bounds_area: Option<Rectangle>,
+    pub cullable: bool,
+    pub cull_area: Option<Rectangle>,
+    pub skip_culling_children: bool,
     /// `None` as long as nobody has set it.
     pub event_mode: Option<EventMode>,
     pub hit_area: Option<HitArea>,

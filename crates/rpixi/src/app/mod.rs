@@ -58,6 +58,14 @@ use resize::ResizeListeners;
 use tasks::Tasks;
 use ticker::Step;
 
+/// How [`App`] tests cullable nodes against its screen before drawing the stage.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CullerOptions {
+    /// Use the current transforms. The default uses those from the last frame,
+    /// matching the CullerPlugin in PixiJS 8.24.
+    pub update_transform: bool,
+}
+
 /// What an application is created with.
 pub struct AppOptions<'a> {
     /// The application shows what was drawn at the end of each frame, so `auto_present` has no effect. The ticker runs
@@ -69,6 +77,8 @@ pub struct AppOptions<'a> {
     pub clear_before_render: bool,
     /// Otherwise nothing is drawn until [`Ticker::start`] is called or the screen gets another size.
     pub auto_start: bool,
+    /// Enables automatic culling. By default only explicit calls to [`Scene::cull`] cull nodes.
+    pub culler: Option<CullerOptions>,
     pub event_features: EventFeatures,
     /// What nodes have that are not given a mode themselves, as with [`Scene::set_default_event_mode`].
     pub event_mode: EventMode,
@@ -92,6 +102,7 @@ impl Default for AppOptions<'_> {
             background: default_background(),
             clear_before_render: true,
             auto_start: true,
+            culler: None,
             event_features: EventFeatures::default(),
             event_mode: EventMode::default(),
             resize_to: None,
@@ -172,6 +183,7 @@ impl App {
         app.scene.set_default_event_mode(options.event_mode);
         app.services.background = options.background;
         app.services.clear_before_render = options.clear_before_render;
+        app.services.culler = options.culler;
         app.services.events.features = options.event_features;
         if options.auto_start {
             app.services.ticker.start();
@@ -216,6 +228,7 @@ impl App {
                 pool: TexturePool::default(),
                 background: default_background(),
                 clear_before_render: true,
+                culler: None,
                 events: EventSystem::new(EventFeatures::default()),
                 stage,
                 drawn: None,

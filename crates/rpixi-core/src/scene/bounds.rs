@@ -19,6 +19,8 @@ pub(super) enum Frame {
     Local(NodeId),
     /// Those around the topmost parent.
     Global,
+    /// The last world transform of each node, including those outside the viewport.
+    Previous,
     /// Those into which `transform` leads from a node. `space` leads there from the space that contains the node.
     Drawn {
         node: NodeId,
@@ -147,9 +149,12 @@ impl<'a> Measure<'a> {
                 if !is_layer && !self.is_measured(node) {
                     continue;
                 }
-                let mut transform = transform;
-                transform.append(&node.placed_transform());
-                self.add_node(child, node, transform, &mut stack, bounds);
+                let child_transform = if matches!(self.frame, Frame::Previous) {
+                    scene.previous_transform(child)
+                } else {
+                    super::node::product(&transform, &node.placed_transform())
+                };
+                self.add_node(child, node, child_transform, &mut stack, bounds);
             }
         }
     }
@@ -212,7 +217,7 @@ impl<'a> Measure<'a> {
         }
         let is_visible = match self.frame {
             Frame::Local(_) => true,
-            Frame::Global => node.is_visible(),
+            Frame::Global | Frame::Previous => node.is_visible(),
             Frame::Drawn { .. } => {
                 let user = self.scene.nodes.get(user);
                 let mask_use = user.map(|user| self.scene.mask_use(user));
@@ -258,6 +263,7 @@ impl<'a> Measure<'a> {
                 transform
             }
             Frame::Global => scene.chain_transform(id, None),
+            Frame::Previous => scene.previous_transform(id),
             Frame::Drawn {
                 node: root,
                 transform,

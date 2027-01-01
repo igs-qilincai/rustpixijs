@@ -68,6 +68,7 @@ impl Scene {
             self.work = false;
             self.run += 1;
             self.bring_up_to_date(input.root, &mut report);
+            self.remember_hidden(input.root);
         }
 
         self.report_late_changes(&mut report);

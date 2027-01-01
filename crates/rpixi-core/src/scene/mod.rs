@@ -2,6 +2,7 @@
 
 mod bounds;
 mod children;
+mod culling;
 mod dependencies;
 mod emit;
 mod frame;
@@ -89,6 +90,7 @@ pub struct Scene {
     has_inlined: bool,
     /// Sprites that are used as masks although they are not drawn.
     hidden_masks: HashMap<NodeId, Hidden>,
+    culling: culling::History,
 
     // Nodes that wait for something in the next frame.
     restructured: Vec<NodeId>,
@@ -160,6 +162,7 @@ impl Default for Scene {
             portals_seen: 0,
             has_inlined: false,
             hidden_masks: HashMap::new(),
+            culling: culling::History::default(),
             restructured: Vec::new(),
             unsorted: Vec::new(),
             with_gaps: Vec::new(),

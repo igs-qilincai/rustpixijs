@@ -29,7 +29,7 @@ use rpixi_text::font::FontLibrary;
 use super::device::Device;
 use super::resize::ResizeListeners;
 use super::tasks::{Finish, Tasks};
-use super::{Animations, AppRenderer, ResizeTo, TaskId, Ticker};
+use super::{Animations, AppRenderer, CullerOptions, ResizeTo, TaskId, Ticker};
 use crate::assets::{AssetStores, Assets};
 use crate::events::EventSystem;
 
@@ -57,6 +57,8 @@ pub struct Services {
     /// Whether to do that. Otherwise the stage is drawn on top of what was drawn into the screen since it was last
     /// shown, and the rest is transparent, which looks black without a page behind it.
     pub clear_before_render: bool,
+    /// Applies to the stage, including [`Context::render_stage`], before the scene update.
+    pub culler: Option<CullerOptions>,
     /// Input and the mouse cursor.
     pub events: EventSystem,
     pub(super) stage: NodeId,
@@ -187,6 +189,13 @@ impl Context<'_> {
     }
 
     pub(super) fn draw_stage(&mut self, delta_ms: f32) -> Result<(), RenderError> {
+        if let Some(options) = self.app.culler {
+            // Like CullerPlugin in PixiJS v8.24.0 src/culling/CullerPlugin.ts.
+            // A deleted stage is reported by Scene::update, just as without the culler.
+            let _ = self
+                .scene
+                .cull(self.app.stage, self.app.screen(), !options.update_transform);
+        }
         self.draw(self.app.stage, &self.app.screen_options(), delta_ms)
     }
 

@@ -632,10 +632,30 @@ Each line needs only the frozen types and the test tools in `interface/testing`,
 the mistakes that only show up on a GPU.
 
 Line (a) is done. Besides the contracts, its `Scene` has render layers, sorting, hit testing and notifications for the
-application. Of culling, it has the `culled` flag of each node, but nothing sets it yet.
+application.
 
 Lines (c) and (d) are done as well. Assets return an SVG file as a `Texture` or, with `parseAsGraphicsContext`, as a
 `GraphicsContext` of line (c).
+
+### Culling
+
+Use `Scene::set_cullable(node, true)` to opt a node into viewport checks. Set
+`AppOptions.culler` to `Some(CullerOptions::default())` to run these checks before
+each stage update, including `Context::render_stage`. Automatic culling is off by
+default. For another target, call `Scene::cull(root, viewport, skip_update_transform)`
+before updating it. The viewport is in global coordinates.
+
+The default culler uses the last frame's transforms, initially the identity,
+including for nodes that were outside the viewport. To account for movement of a
+node or its ancestors in this frame, set `CullerOptions.update_transform` to
+`true` or pass `false` for `skip_update_transform`. A local `cull_area` moves with
+the node. Without one, culling measures bounds and ignores filter padding.
+
+Culled nodes still contribute to bounds and hit testing. The culler stops at
+culled or non-renderable parents, masks and nodes with `cullable_children` off.
+Descendants skipped this way keep their flags. A node whose `cullable` option
+is turned off loses its `culled` flag on the next visit. If automatic culling
+is disabled entirely, use `Scene::set_culled` to clear existing flags manually.
 
 ### Properties of the scene
 

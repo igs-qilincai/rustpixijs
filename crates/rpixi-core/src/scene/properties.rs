@@ -572,6 +572,7 @@ impl Scene {
         let was_shown = entry.shows_content();
         entry.flags.set(flag, value);
         if entry.shows_content() != was_shown {
+            self.culling.set_hidden(node, was_shown);
             self.state_changed(node);
             self.appearance_changed(node);
         }

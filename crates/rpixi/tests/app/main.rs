@@ -8,6 +8,7 @@ mod animation;
 mod application;
 #[cfg(target_arch = "wasm32")]
 mod canvas;
+mod culling;
 mod device;
 mod drawing;
 mod events;
