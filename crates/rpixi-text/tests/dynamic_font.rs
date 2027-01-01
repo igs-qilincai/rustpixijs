@@ -20,6 +20,8 @@ fn library() -> FontLibrary {
         "RpixiTestSans.ttf",
         "RpixiTestTC.otf",
         "RpixiTestVariable.ttf",
+        "RpixiTestSized.ttf",
+        "RpixiTestOptical.ttf",
         "RpixiTestEmoji.ttf",
     ] {
         let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fonts");
@@ -216,6 +218,103 @@ fn advances_are_those_of_the_drawing() {
     }
     let kerning = font.face().kerning(glyph("T"), glyph("A"));
     assert!((kerning + 6.9959).abs() < 1e-3, "{kerning}");
+}
+
+/// For fonts whose letters change with the font size, PixiJS takes the extent from letters of 100 px, and everything else
+/// from those that it draws. The numbers are from PixiJS 8.24.0 in Chrome 159.
+#[test]
+fn letters_are_those_of_the_size_that_is_drawn() {
+    let mut fonts = library();
+    // Whether the font is for all sizes, which PixiJS draws at 100 px; height of the font; advances and widths of the
+    // cells of "T", "A" and "o"; kerning of "TA", "To", "Ao" and "AA".
+    for (family, font_size, is_for_all, height, advances, widths, kerning) in [
+        (
+            "Sized",
+            20.0,
+            false,
+            123.2422,
+            [63.3789, 67.7735, 58.2683],
+            [105.0, 110.0, 95.0],
+            [-8.9192, -9.44, -2.8972, 1.3021],
+        ),
+        (
+            "Sized",
+            200.0,
+            false,
+            123.2422,
+            [61.0352, 65.332, 54.8828],
+            [65.5, 69.5, 59.0],
+            [-9.7656, -12.6953, -1.9531, 0.9766],
+        ),
+        (
+            "Sized",
+            20.0,
+            true,
+            123.2422,
+            [61.0352, 65.332, 54.8828],
+            [70.0, 74.0, 63.0],
+            [-9.7656, -12.6953, -1.9531, 0.9766],
+        ),
+        (
+            "Optical",
+            20.0,
+            false,
+            121.6743,
+            [56.0331, 60.7314, 55.2054],
+            [90.0, 95.0, 90.0],
+            [-5.9187, -6.9703, -0.5728, 0.0],
+        ),
+        (
+            "Optical",
+            200.0,
+            false,
+            121.6743,
+            [47.0703, 49.3164, 45.3125],
+            [51.5, 55.0, 50.0],
+            [-3.4668, -4.6875, -0.4883, 0.0],
+        ),
+        (
+            "Optical",
+            20.0,
+            true,
+            121.6743,
+            [47.4803, 49.8386, 45.7651],
+            [56.0, 59.0, 54.0],
+            [-3.579, -4.7919, -0.4922, 0.0],
+        ),
+    ] {
+        let what = format!("{family} {font_size} {is_for_all}");
+        let style = TextStyle {
+            font_family: vec![format!("Rpixi Test {family}")],
+            font_size,
+            ..style()
+        };
+        let make = if is_for_all {
+            DynamicBitmapFont::for_all_sizes
+        } else {
+            DynamicBitmapFont::for_size
+        };
+        let mut font = make(&mut fonts, &style, DynamicFontOptions::default()).unwrap();
+        let cells = font.ensure_characters(&mut fonts, "TAo").unwrap();
+        assert_inside(&mut fonts, &cells);
+
+        let face = font.face();
+        let found = face.metrics().font_height;
+        assert!((found - height).abs() < 1e-3, "{what}: {found}");
+        let [t, a, o] = ["T", "A", "o"].map(|text| face.find(text).unwrap());
+        for (index, glyph) in [t, a, o].into_iter().enumerate() {
+            let glyph = &face.glyphs()[glyph as usize];
+            let found = [glyph.x_advance, glyph.image.unwrap().1.width];
+            for (found, expected) in found.into_iter().zip([advances[index], widths[index]]) {
+                assert!((found - expected).abs() < 1e-3, "{what}: {found}");
+            }
+        }
+        for ((first, second), expected) in [(t, a), (t, o), (a, o), (a, a)].into_iter().zip(kerning)
+        {
+            let found = face.kerning(first, second);
+            assert!((found - expected).abs() < 1e-3, "{what}: {found}");
+        }
+    }
 }
 
 #[test]

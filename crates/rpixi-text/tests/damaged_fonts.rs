@@ -181,6 +181,8 @@ fn damaged_fonts_do_not_panic_or_run_away() {
         "RpixiTestEmojiBitmap.ttf",
         "RpixiTestHebrew.ttf",
         "RpixiTestVariable.ttf",
+        "RpixiTestSized.ttf",
+        "RpixiTestOptical.ttf",
     ] {
         let original = std::fs::read(directory.join(name)).unwrap();
         let (mut worst_time, mut worst_memory) = (Duration::ZERO, 0);

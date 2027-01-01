@@ -209,7 +209,9 @@ impl DynamicBitmapFont {
         let page_pixels = (pixels - 1e-6).ceil().clamp(1.0, MAX_PAGE as f32) as u32;
 
         let chain = fonts.chain(&style)?;
-        let font_height = fonts.metrics(chain, BASE_SIZE).font_size;
+        let font_height = fonts
+            .metrics(chain, Lettering::new(&style), BASE_SIZE)
+            .font_size;
         let line_height = [finite(style.line_height), font_height, BASE_SIZE];
         let metrics = BitmapMetrics {
             rendered_size,
@@ -295,6 +297,7 @@ impl DynamicBitmapFont {
             self.options.padding + shadow.map_or(0.0, |shadow| finite(shadow.distance)) + stroke;
 
         let chain = fonts.chain(&self.style)?;
+        let chain = fonts.at_font_size(chain, self.face.metrics().rendered_size);
         let lettering = self.lettering();
         let x_advance = advance(fonts, chain, lettering, character, self.drawn_em(), 0.0) as f32;
         let measured = layout_text(fonts, character, &self.style)?;
@@ -405,7 +408,7 @@ impl DynamicBitmapFont {
         };
         let width = (room * ((text_width + stroke + shadow) * scale)).ceil();
 
-        let metrics = fonts.metrics(chain, BASE_SIZE);
+        let metrics = fonts.metrics(chain, lettering, BASE_SIZE);
         let font_height = f64::from(metrics.ascent) + f64::from(metrics.descent);
         let line_height = match finite(style.line_height) {
             0.0 => font_height,
@@ -417,7 +420,7 @@ impl DynamicBitmapFont {
         Ok((width, height * scale))
     }
 
-    /// Advances are measured at the size of the drawing, which matters for small capitals.
+    /// Advances are measured at the size of the drawing, which matters for small capitals and fonts that differ by size.
     fn lettering(&self) -> Lettering {
         Lettering::new(&TextStyle {
             font_size: self.face.metrics().rendered_size,
@@ -430,6 +433,7 @@ impl DynamicBitmapFont {
     /// Measures each new glyph before every other one.
     fn add_kerning(&mut self, fonts: &mut FontLibrary, known: usize) -> Result<(), TextError> {
         let chain = fonts.chain(&self.style)?;
+        let chain = fonts.at_font_size(chain, self.face.metrics().rendered_size);
         let lettering = self.lettering();
         let texts: Vec<Box<str>> = self
             .face
@@ -437,7 +441,8 @@ impl DynamicBitmapFont {
             .iter()
             .map(|glyph| glyph.text.clone())
             .collect();
-        let kerning = fonts.pair_kerning(chain, lettering, &texts, known);
+        let size = letter_size(self.face.metrics().rendered_size);
+        let kerning = fonts.pair_kerning(chain, lettering, size, &texts, known);
         let em = self.drawn_em();
         for (first, second, amount) in kerning {
             // Upstream also uses it for the two in reverse order, unless that is measured later.

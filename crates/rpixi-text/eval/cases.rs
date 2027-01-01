@@ -11,13 +11,15 @@ use rpixi_text::style::{
 };
 
 /// In this order, so that both programs assign the same face ids.
-pub const FONT_FILES: [&str; 6] = [
+pub const FONT_FILES: [&str; 8] = [
     "RpixiTestSans.ttf",
     "RpixiTestTC.otf",
     "RpixiTestEmoji.ttf",
     "RpixiTestEmojiBitmap.ttf",
     "RpixiTestHebrew.ttf",
     "RpixiTestVariable.ttf",
+    "RpixiTestSized.ttf",
+    "RpixiTestOptical.ttf",
 ];
 
 pub const PARAGRAPH: &str = "玩家完成每日任務後，即可獲得「黃金寶箱」一個（每日限領三次）；活動期間登入再送 100 枚 \
@@ -161,6 +163,17 @@ pub fn cases() -> Vec<Case> {
             TextStyle {
                 font_family: families(&["Rpixi Test Variable"]),
                 font_weight,
+                ..base()
+            },
+        );
+    }
+    for font_size in [8.0, 20.0, 40.0] {
+        add(
+            &format!("optical-{font_size}"),
+            "Letters by font size",
+            TextStyle {
+                font_family: families(&["Rpixi Test Optical"]),
+                font_size,
                 ..base()
             },
         );

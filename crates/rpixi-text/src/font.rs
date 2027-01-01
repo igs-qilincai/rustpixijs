@@ -9,6 +9,7 @@ use cosmic_text::{
     Align, Attrs, AttrsList, Ellipsize, Family, FeatureTag, Font, FontFeatures, FontSystem,
     Hinting, LayoutLine, ShapeBuffer, ShapeLine, Shaping, Wrap, fontdb,
 };
+use harfrust::UnicodeBuffer;
 use read_fonts::TableProvider;
 use read_fonts::types::Tag;
 use rpixi_core::interface::SharedResource;
@@ -21,11 +22,14 @@ use crate::chars::is_break_after;
 use crate::color_layers;
 use crate::error::TextError;
 use crate::layout::{PositionedGlyph, may_reorder};
+use crate::optical::{SizedFace, SizedShaping};
 use crate::raster::imitate_styles;
 use crate::style::{
     FontStyle, FontVariant, TextBaseline, TextStyle, finite, letter_size, non_negative, unquote,
 };
-use crate::variations::{Variations, made_space, unit_scaler};
+use crate::variations::{
+    Use, Variations, coords_of, made_space, optical_coord, optical_sizes, unit_scaler,
+};
 
 /// Makes cosmic-text set a line from left to right, whatever its first letter is.
 const LEFT_TO_RIGHT_MARK: &str = "\u{200E}";
@@ -50,6 +54,14 @@ const PIECE_LENGTH: usize = 4096;
 
 /// How many combinations of families, weight and style may be added until all words are dropped.
 const CACHED_CHAINS: usize = 128;
+
+/// Font sizes with words of their own, for each chain with a font that differs by size. Together, they may have about as
+/// many words and glyphs as another chain.
+const CACHED_SIZES: usize = 16;
+
+/// Extents of glyphs that are kept for such fonts, twice as for words. There is no limit for the others, because they have
+/// a limited number of glyphs.
+const CACHED_OUTLINES: usize = 4096;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct FaceId(u32);
@@ -81,6 +93,8 @@ struct Face {
     max_weight: u16,
     style: FontStyle,
     is_color: bool,
+    /// Smallest and largest font size that it has other letters for. `None` if they are always the same.
+    optical_sizes: Option<[f32; 2]>,
 }
 
 /// A face chosen for a style, with the effects needed to imitate what the face lacks.
@@ -95,6 +109,7 @@ pub struct ResolvedFace {
     index: u32,
     alias: Arc<str>,
     is_color: bool,
+    has_optical_sizes: bool,
 }
 
 /// A glyph of a word, in ems.
@@ -105,6 +120,8 @@ pub(crate) struct ShapedGlyph {
     pub synthetic_bold: bool,
     pub synthetic_italic: bool,
     pub glyph_id: u16,
+    /// Where the font size lies on the axis `opsz` of the face. 0 is the default.
+    pub optical: i16,
     pub x: f32,
     pub y: f32,
     pub advance: f32,
@@ -118,7 +135,7 @@ pub(crate) struct ShapedGlyph {
     pub cluster: usize,
 }
 
-/// A piece of text with its glyphs, in ems and therefore good for every size.
+/// A piece of text with its glyphs, in ems and therefore good for every size, unless a font differs by size.
 #[derive(Debug, Default)]
 pub(crate) struct Word {
     /// In visual order.
@@ -155,6 +172,30 @@ struct WordCache {
     glyphs: usize,
 }
 
+impl WordCache {
+    /// Whether it has the word, which then is a recent one.
+    fn find(&mut self, text: &str) -> bool {
+        if self.recent.contains_key(text) {
+            return true;
+        }
+        let Some((text, word)) = self.old.remove_entry(text) else {
+            return false;
+        };
+        self.insert(text, word);
+        true
+    }
+
+    fn insert(&mut self, text: Box<str>, word: Word) {
+        if self.recent.len() >= CACHED_WORDS || self.glyphs >= CACHED_GLYPHS {
+            std::mem::swap(&mut self.recent, &mut self.old);
+            self.recent.clear();
+            self.glyphs = 0;
+        }
+        self.glyphs += word.glyphs.len();
+        self.recent.insert(text, word);
+    }
+}
+
 /// How the letters of a word are treated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Lettering {
@@ -182,45 +223,139 @@ struct Chain {
     weight: u16,
     style: FontStyle,
     faces: Vec<ResolvedFace>,
-    /// For a size of 1.
+    /// `None` if it depends on the font size.
+    extent: Option<Extent>,
+    /// Those that are good for every size.
+    words: Words,
+    /// Smallest and largest font size that a face has other letters for. `None` if they are always the same.
+    optical_sizes: Option<[f32; 2]>,
+    /// Empty without `optical_sizes`.
+    sizes: Vec<AtSize>,
+    /// Counts uses of `sizes`.
+    clock: u64,
+}
+
+/// What is known about the faces of a chain at a font size, as far as it depends on that.
+struct AtSize {
+    /// As bits.
+    size: u32,
+    last_use: u64,
+    extent: Option<Extent>,
+    words: Words,
+}
+
+/// For a size of 1.
+#[derive(Debug, Clone, Copy, Default)]
+struct Extent {
     metrics: FontMetrics,
     baselines: Baselines,
-    words: Words,
+}
+
+impl Chain {
+    /// Finds the words for a size, or those for every size, if there are any.
+    fn words(&mut self, size: Option<u32>) -> Option<&mut Words> {
+        let Some(size) = size else {
+            return Some(&mut self.words);
+        };
+        self.clock += 1;
+        let known = self.sizes.iter_mut().find(|known| known.size == size)?;
+        known.last_use = self.clock;
+        Some(&mut known.words)
+    }
+
+    /// Makes room for another size if there are too many, or for more words of this one.
+    fn at_size(&mut self, size: u32) -> &mut AtSize {
+        let is_known = self.sizes.iter().any(|known| known.size == size);
+        while self.sizes.len() > usize::from(is_known)
+            && (self.sizes.len() >= CACHED_SIZES + usize::from(is_known) || self.is_full())
+        {
+            let others = self.sizes.iter().enumerate();
+            let others = others.filter(|(_, other)| other.size != size);
+            let Some((oldest, _)) = others.min_by_key(|(_, other)| other.last_use) else {
+                break;
+            };
+            self.sizes.swap_remove(oldest);
+        }
+
+        self.clock += 1;
+        let known = self.sizes.iter().position(|known| known.size == size);
+        let index = known.unwrap_or_else(|| {
+            self.sizes.push(AtSize {
+                size,
+                last_use: 0,
+                extent: None,
+                words: Words::default(),
+            });
+            self.sizes.len() - 1
+        });
+        let found = &mut self.sizes[index];
+        found.last_use = self.clock;
+        found
+    }
+
+    /// Whether the sizes have as many words or glyphs as they may have together.
+    fn is_full(&self) -> bool {
+        let caches = self.sizes.iter().flat_map(|size| {
+            let small_caps = size.words.small_caps.iter().map(|known| &known.words);
+            small_caps.chain([&size.words.plain]).flatten()
+        });
+        let (words, glyphs) = caches.fold((0, 0), |(words, glyphs), cache| {
+            (words + cache.recent.len(), glyphs + cache.glyphs)
+        });
+        words >= 2 * CACHED_WORDS || glyphs >= 2 * CACHED_GLYPHS
+    }
 }
 
 /// Caches for every [`Lettering`].
 #[derive(Default)]
 struct Words {
     plain: [WordCache; 2],
-    small_caps: Vec<(u32, [WordCache; 2])>,
+    small_caps: Vec<SmallCaps>,
+}
+
+/// What is known about small capitals of a size relative to the others.
+struct SmallCaps {
+    /// As bits.
+    scale: u32,
+    metrics: Option<FontMetrics>,
+    words: [WordCache; 2],
 }
 
 impl Words {
     fn cache(&mut self, lettering: Lettering) -> &mut WordCache {
         let caches = match lettering.small_caps {
             None => &mut self.plain,
-            Some(scale) => {
-                let known = self
-                    .small_caps
-                    .iter()
-                    .position(|(known, _)| *known == scale);
-                let index = known.unwrap_or_else(|| {
-                    if self.small_caps.len() >= CACHED_SCALES {
-                        self.small_caps.remove(0);
-                    }
-                    self.small_caps.push((scale, Default::default()));
-                    self.small_caps.len() - 1
-                });
-                &mut self.small_caps[index].1
-            }
+            Some(scale) => &mut self.small_caps(scale).words,
         };
         &mut caches[usize::from(lettering.spaced)]
     }
+
+    fn small_caps(&mut self, scale: u32) -> &mut SmallCaps {
+        let known = self
+            .small_caps
+            .iter()
+            .position(|known| known.scale == scale);
+        let index = known.unwrap_or_else(|| {
+            if self.small_caps.len() >= CACHED_SCALES {
+                self.small_caps.remove(0);
+            }
+            self.small_caps.push(SmallCaps {
+                scale,
+                metrics: None,
+                words: Default::default(),
+            });
+            self.small_caps.len() - 1
+        });
+        &mut self.small_caps[index]
+    }
 }
 
-/// Number of a chain. Valid until the library changes.
+/// Number of a chain, and the font size as bits if that makes a difference. Valid until the library changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ChainId(usize);
+pub(crate) struct ChainId {
+    index: usize,
+    size: Option<u32>,
+}
 
 /// Heights above the alphabetic baseline, in ems.
 #[derive(Debug, Clone, Copy, Default)]
@@ -262,8 +397,59 @@ struct OutlineKey {
     face: FaceId,
     weight: u16,
     glyph: u16,
+    /// Where the font size lies on the axis `opsz`.
+    optical: i16,
     is_bold: bool,
     is_italic: bool,
+}
+
+/// What is known about outlines. Keeps everything at the default of `opsz`, and what was used lately at other sizes.
+struct OutlineCache<T> {
+    known: HashMap<OutlineKey, Option<T>>,
+    recent: HashMap<OutlineKey, Option<T>>,
+    old: HashMap<OutlineKey, Option<T>>,
+}
+
+impl<T> Default for OutlineCache<T> {
+    fn default() -> Self {
+        Self {
+            known: HashMap::new(),
+            recent: HashMap::new(),
+            old: HashMap::new(),
+        }
+    }
+}
+
+impl<T: Clone> OutlineCache<T> {
+    fn get(&mut self, key: &OutlineKey) -> Option<Option<T>> {
+        if key.optical == 0 {
+            return self.known.get(key).cloned();
+        }
+        if let Some(found) = self.recent.get(key) {
+            return Some(found.clone());
+        }
+        let found = self.old.remove(key)?;
+        self.insert(*key, found.clone());
+        Some(found)
+    }
+
+    fn insert(&mut self, key: OutlineKey, outline: Option<T>) {
+        if key.optical == 0 {
+            self.known.insert(key, outline);
+            return;
+        }
+        if self.recent.len() >= CACHED_OUTLINES {
+            std::mem::swap(&mut self.recent, &mut self.old);
+            self.recent.clear();
+        }
+        self.recent.insert(key, outline);
+    }
+
+    fn remove(&mut self, face: FaceId) {
+        for outlines in [&mut self.known, &mut self.recent, &mut self.old] {
+            outlines.retain(|key, _| key.face != face);
+        }
+    }
 }
 
 pub struct FontLibrary {
@@ -275,8 +461,11 @@ pub struct FontLibrary {
     laid_out: Vec<LayoutLine>,
     chains: Vec<Chain>,
     pub(crate) scale_context: ScaleContext,
-    ink_bounds: HashMap<OutlineKey, Option<InkBounds>>,
-    profiles: HashMap<OutlineKey, Option<GlyphProfile>>,
+    ink_bounds: OutlineCache<InkBounds>,
+    profiles: OutlineCache<GlyphProfile>,
+    sized: SizedShaping,
+    /// Whether a face can make up a letter that it lacks.
+    parts: HashMap<(FaceId, char), bool>,
     version: u64,
 }
 
@@ -305,8 +494,10 @@ impl FontLibrary {
             laid_out: Vec::new(),
             chains: Vec::new(),
             scale_context: ScaleContext::new(),
-            ink_bounds: HashMap::new(),
-            profiles: HashMap::new(),
+            ink_bounds: OutlineCache::default(),
+            profiles: OutlineCache::default(),
+            sized: SizedShaping::default(),
+            parts: HashMap::new(),
             version: 0,
         }
     }
@@ -379,6 +570,7 @@ impl FontLibrary {
             let is_color = [b"COLR", b"CBDT", b"sbix"]
                 .iter()
                 .any(|tag| swash.table(swash::Tag::from_be_bytes(**tag)).is_some());
+            let optical_sizes = optical_sizes(&font);
 
             self.faces.insert(
                 id,
@@ -391,6 +583,7 @@ impl FontLibrary {
                     max_weight,
                     style: descriptor.style.unwrap_or(file_style),
                     is_color,
+                    optical_sizes,
                 },
             );
             added.push(id);
@@ -411,8 +604,10 @@ impl FontLibrary {
         };
         self.chains.clear();
         self.version += 1;
-        self.ink_bounds.retain(|key, _| key.face != id);
-        self.profiles.retain(|key, _| key.face != id);
+        self.ink_bounds.remove(id);
+        self.profiles.remove(id);
+        self.sized.remove(id);
+        self.parts.retain(|(face, _), _| *face != id);
         // cosmic-text never closes fonts, so it has to start again. Moving the database keeps its ids.
         let empty = FontSystem::new_with_locale_and_db(String::new(), fontdb::Database::new());
         let (locale, mut db) = std::mem::replace(&mut self.system, empty).into_locale_and_db();
@@ -469,6 +664,7 @@ impl FontLibrary {
                 index,
                 alias: face.alias.clone(),
                 is_color: face.is_color,
+                has_optical_sizes: face.optical_sizes.is_some(),
             });
         }
 
@@ -485,8 +681,8 @@ impl FontLibrary {
                 && chain.style == style.font_style
                 && chain.families == style.font_family
         });
-        if let Some(known) = known {
-            return Ok(ChainId(known));
+        if let Some(index) = known {
+            return Ok(self.at_font_size(ChainId { index, size: None }, style.font_size));
         }
 
         let faces = self.resolve(style)?;
@@ -494,33 +690,110 @@ impl FontLibrary {
             // The words are what takes memory. Numbers must stay valid.
             for chain in &mut self.chains {
                 chain.words = Default::default();
+                chain.sizes.clear();
             }
         }
-        let baselines = faces.first().map(baselines).unwrap_or_default();
-        let id = ChainId(self.chains.len());
+        let sizes = faces
+            .iter()
+            .filter_map(|face| self.faces.get(&face.id)?.optical_sizes);
+        let optical_sizes = sizes.reduce(|a, b| [a[0].min(b[0]), a[1].max(b[1])]);
+        let index = self.chains.len();
         self.chains.push(Chain {
             families: style.font_family.clone(),
             weight: style.font_weight,
             style: style.font_style,
             faces,
-            metrics: FontMetrics::default(),
-            baselines,
+            extent: None,
             words: Default::default(),
+            optical_sizes,
+            sizes: Vec::new(),
+            clock: 0,
         });
-        let metrics = self.measure_font(id);
-        self.chains[id.0].metrics = metrics;
+        let id = self.at_font_size(ChainId { index, size: None }, style.font_size);
+        self.extent(id);
         Ok(id)
     }
 
-    fn measure_font(&mut self, chain: ChainId) -> FontMetrics {
-        let faces = std::mem::take(&mut self.chains[chain.0].faces);
-        let word = self.shape(METRICS_STRING, &faces, false, 1.0);
-        self.chains[chain.0].faces = faces;
+    /// The same faces at another font size.
+    pub(crate) fn at_font_size(&self, chain: ChainId, font_size: f32) -> ChainId {
+        let sizes = self.chains.get(chain.index);
+        let sizes = sizes.and_then(|chain| chain.optical_sizes);
+        ChainId {
+            index: chain.index,
+            // `clamp` can panic, and its message needs a lot of code.
+            size: sizes.map(|[min, max]| font_size.max(min).min(max).to_bits()),
+        }
+    }
+
+    fn extent(&mut self, id: ChainId) -> Extent {
+        let Some(chain) = self.chains.get(id.index) else {
+            return Extent::default();
+        };
+        let at_size = |size| chain.sizes.iter().find(|known| Some(known.size) == size);
+        let known = chain.extent.or_else(|| at_size(id.size)?.extent);
+        if let Some(extent) = known {
+            return extent;
+        }
+
+        let faces = std::mem::take(&mut self.chains[id.index].faces);
+        let word = self.shape(METRICS_STRING, &faces, id.size, false, 1.0);
+        let extent = Extent {
+            metrics: self.measure_font(&word),
+            baselines: faces
+                .first()
+                .map(|face| baselines(face, id.size))
+                .unwrap_or_default(),
+        };
+        let is_sized =
+            faces.first().is_some_and(|face| face.has_optical_sizes) || self.depends_on_size(&word);
+        let chain = &mut self.chains[id.index];
+        chain.faces = faces;
+        match id.size.filter(|_| is_sized) {
+            Some(size) => chain.at_size(size).extent = Some(extent),
+            None => chain.extent = Some(extent),
+        }
+        extent
+    }
+
+    /// Whether a word may have other glyphs at other font sizes.
+    fn depends_on_size(&self, word: &Word) -> bool {
+        let mut runs = word.glyphs.chunk_by(|a, b| a.face == b.face);
+        runs.any(|run| {
+            let face = self.faces.get(&run[0].face);
+            face.is_some_and(|face| face.optical_sizes.is_some())
+        })
+    }
+
+    /// One of the sample glyphs is a lowercase letter.
+    fn small_caps_metrics(&mut self, id: ChainId, scale: u32) -> FontMetrics {
+        let chain = self.chains.get_mut(id.index);
+        let words = chain.and_then(|chain| chain.words(id.size));
+        if let Some(known) = words.and_then(|words| words.small_caps(scale).metrics) {
+            return known;
+        }
+        let Some(chain) = self.chains.get_mut(id.index) else {
+            return FontMetrics::default();
+        };
+        let faces = std::mem::take(&mut chain.faces);
+        let scaled = f32::from_bits(scale);
+        let word = self.shape_small_caps(METRICS_STRING, &faces, id.size, false, scaled);
+        let metrics = self.measure_font(&word);
+        let chain = &mut self.chains[id.index];
+        chain.faces = faces;
+        let words = match id.size {
+            Some(size) => &mut chain.at_size(size).words,
+            None => &mut chain.words,
+        };
+        words.small_caps(scale).metrics = Some(metrics);
+        metrics
+    }
+
+    fn measure_font(&mut self, word: &Word) -> FontMetrics {
         let mut metrics = FontMetrics::default();
         for glyph in &word.glyphs {
             if let Some(ink) = self.ink_bounds(glyph) {
-                metrics.ascent = metrics.ascent.max(ink.max_y);
-                metrics.descent = metrics.descent.max(-ink.min_y);
+                metrics.ascent = metrics.ascent.max(ink.max_y * glyph.scale);
+                metrics.descent = metrics.descent.max(-ink.min_y * glyph.scale);
             }
         }
         metrics.font_size = metrics.ascent + metrics.descent;
@@ -532,28 +805,41 @@ impl FontLibrary {
         metrics
     }
 
-    pub(crate) fn metrics(&self, chain: ChainId, size: f32) -> FontMetrics {
-        let Some(chain) = self.chains.get(chain.0) else {
-            return FontMetrics::default();
+    pub(crate) fn metrics(
+        &mut self,
+        chain: ChainId,
+        lettering: Lettering,
+        size: f32,
+    ) -> FontMetrics {
+        let metrics = match lettering.small_caps {
+            None => self.extent(chain).metrics,
+            Some(scale) => self.small_caps_metrics(chain, scale),
         };
         FontMetrics {
-            ascent: chain.metrics.ascent * size,
-            descent: chain.metrics.descent * size,
-            font_size: chain.metrics.font_size * size,
+            ascent: metrics.ascent * size,
+            descent: metrics.descent * size,
+            font_size: metrics.font_size * size,
         }
     }
 
     /// Distance from `baseline` down to the alphabetic baseline, as in Chrome.
-    pub(crate) fn baseline_offset(&self, chain: ChainId, baseline: TextBaseline, size: f32) -> f32 {
-        let Some(chain) = self.chains.get(chain.0) else {
+    pub(crate) fn baseline_offset(
+        &mut self,
+        chain: ChainId,
+        baseline: TextBaseline,
+        size: f32,
+    ) -> f32 {
+        if baseline == TextBaseline::Alphabetic {
             return 0.0;
-        };
-        let lines = chain.baselines;
+        }
+        let lines = self.extent(chain).baselines;
+        // Chrome rounds it to 1/64 pixel.
+        let em_top = (lines.em_top * size * 64.0).round() / 64.0;
         match baseline {
             TextBaseline::Alphabetic => 0.0,
-            TextBaseline::Top => lines.em_top * size,
-            TextBaseline::Middle => (lines.em_top - 0.5) * size,
-            TextBaseline::Bottom => (lines.em_top - 1.0) * size,
+            TextBaseline::Top => em_top,
+            TextBaseline::Middle => em_top - 0.5 * size,
+            TextBaseline::Bottom => em_top - size,
             TextBaseline::Hanging => (lines.ascent * size).round() * 0.8,
             TextBaseline::Ideographic => match lines.ideographic {
                 Some(height) => height * size,
@@ -571,32 +857,34 @@ impl FontLibrary {
             outlines: None,
             color_glyphs: Vec::new(),
         };
-        let Some(known) = self.chains.get_mut(chain.0) else {
+        let Some(known) = self.chains.get_mut(chain.index) else {
             return &NOTHING;
         };
-        if !known.words.cache(lettering).recent.contains_key(text) {
-            let word = match known.words.cache(lettering).old.remove_entry(text) {
-                Some(known) => known,
-                None => {
-                    let faces = std::mem::take(&mut known.faces);
-                    let word = self.shape_word(text, &faces, lettering);
-                    if let Some(known) = self.chains.get_mut(chain.0) {
-                        known.faces = faces;
-                    }
-                    (text.into(), word)
-                }
+        let mut has = |size| {
+            let words = known.words(size);
+            words.is_some_and(|words| words.cache(lettering).find(text))
+        };
+        // Most words depend on the size if any do.
+        let size = if has(chain.size) {
+            chain.size
+        } else if chain.size.is_some() && has(None) {
+            None
+        } else {
+            let faces = std::mem::take(&mut known.faces);
+            let word = self.shape_word(text, &faces, chain.size, lettering);
+            let size = chain.size.filter(|_| self.depends_on_size(&word));
+            let known = &mut self.chains[chain.index];
+            known.faces = faces;
+            let words = match size {
+                Some(size) => &mut known.at_size(size).words,
+                None => &mut known.words,
             };
-            let words = self.chains[chain.0].words.cache(lettering);
-            if words.recent.len() >= CACHED_WORDS || words.glyphs >= CACHED_GLYPHS {
-                std::mem::swap(&mut words.recent, &mut words.old);
-                words.recent.clear();
-                words.glyphs = 0;
-            }
-            words.glyphs += word.1.glyphs.len();
-            words.recent.insert(word.0, word.1);
-        }
-        let words = self.chains[chain.0].words.cache(lettering);
-        words.recent.get(text).unwrap_or(&NOTHING)
+            words.cache(lettering).insert(text.into(), word);
+            size
+        };
+        let words = self.chains[chain.index].words(size);
+        let word = words.and_then(|words| words.cache(lettering).recent.get(text));
+        word.unwrap_or(&NOTHING)
     }
 
     /// By how many ems each pair of `texts` is narrower or wider than its parts, unless it is the same. The first one is
@@ -606,6 +894,7 @@ impl FontLibrary {
         &mut self,
         chain: ChainId,
         lettering: Lettering,
+        font_size: f32,
         texts: &[Box<str>],
         known: usize,
     ) -> Vec<(u32, u32, f32)> {
@@ -616,7 +905,7 @@ impl FontLibrary {
                 connects.then(|| self.word(chain, lettering, text).advance)
             })
             .collect();
-        let Some(faces) = self.chains.get_mut(chain.0) else {
+        let Some(faces) = self.chains.get_mut(chain.index) else {
             return Vec::new();
         };
         let faces = std::mem::take(&mut faces.faces);
@@ -634,25 +923,34 @@ impl FontLibrary {
                 pair.clear();
                 pair.push_str(&texts[first]);
                 pair.push_str(&texts[second]);
-                let amount = self.shape_letters(&pair, &faces, lettering).advance - (a + b);
-                if amount.abs() > 1e-5 {
+                let word = self.shape_letters(&pair, &faces, chain.size, lettering);
+                let amount = word.advance - (a + b);
+                // Chrome has widths in steps of 1/65536 pixel. A change of half a step or a rounding error is none.
+                let ignored = (0.5 / 65536.0 / font_size).max(4e-7 * word.advance.max(1.0));
+                if amount.abs() > ignored {
                     found.push((first as u32, second as u32, amount));
                 }
             }
         }
-        self.chains[chain.0].faces = faces;
+        self.chains[chain.index].faces = faces;
         found
     }
 
-    fn shape_letters(&mut self, text: &str, faces: &[ResolvedFace], lettering: Lettering) -> Word {
+    fn shape_letters(
+        &mut self,
+        text: &str,
+        faces: &[ResolvedFace],
+        size: Option<u32>,
+        lettering: Lettering,
+    ) -> Word {
         if text.len() <= PIECE_LENGTH || text.contains(may_reorder) {
-            return self.shape_piece(text, faces, lettering);
+            return self.shape_piece(text, faces, size, lettering);
         }
         let mut word = Word::default();
         let mut start = 0;
         while start < text.len() {
             let piece = first_piece(&text[start..]);
-            let mut shaped = self.shape_piece(piece, faces, lettering);
+            let mut shaped = self.shape_piece(piece, faces, size, lettering);
             for glyph in &mut shaped.glyphs {
                 glyph.x += word.advance;
                 glyph.start += start;
@@ -665,17 +963,30 @@ impl FontLibrary {
         word
     }
 
-    fn shape_piece(&mut self, text: &str, faces: &[ResolvedFace], lettering: Lettering) -> Word {
+    fn shape_piece(
+        &mut self,
+        text: &str,
+        faces: &[ResolvedFace],
+        size: Option<u32>,
+        lettering: Lettering,
+    ) -> Word {
         match lettering.small_caps {
             Some(scale) if text.contains(char::is_lowercase) => {
-                self.shape_small_caps(text, faces, lettering.spaced, f32::from_bits(scale))
+                let scale = f32::from_bits(scale);
+                self.shape_small_caps(text, faces, size, lettering.spaced, scale)
             }
-            _ => self.shape(text, faces, lettering.spaced, 1.0),
+            _ => self.shape(text, faces, size, lettering.spaced, 1.0),
         }
     }
 
-    fn shape_word(&mut self, text: &str, faces: &[ResolvedFace], lettering: Lettering) -> Word {
-        let mut word = self.shape_letters(text, faces, lettering);
+    fn shape_word(
+        &mut self,
+        text: &str,
+        faces: &[ResolvedFace],
+        size: Option<u32>,
+        lettering: Lettering,
+    ) -> Word {
+        let mut word = self.shape_letters(text, faces, size, lettering);
 
         let starts: Vec<usize> = text
             .grapheme_indices(true)
@@ -709,11 +1020,13 @@ impl FontLibrary {
         word
     }
 
-    /// Draws lowercase letters as smaller capitals, which Chrome does for fonts without the feature for it.
+    /// Draws lowercase letters as smaller capitals, which Chrome does for fonts without the feature for it. They have the
+    /// shape that the font has at the size of the others.
     fn shape_small_caps(
         &mut self,
         text: &str,
         faces: &[ResolvedFace],
+        size: Option<u32>,
         spaced: bool,
         scale: f32,
     ) -> Word {
@@ -728,9 +1041,9 @@ impl FontLibrary {
             let end = start + same.map(str::len).sum::<usize>();
             let part = &text[start..end];
             let mut shaped = if small {
-                self.shape(&part.to_uppercase(), faces, spaced, scale)
+                self.shape(&part.to_uppercase(), faces, size, spaced, scale)
             } else {
-                self.shape(part, faces, spaced, 1.0)
+                self.shape(part, faces, size, spaced, 1.0)
             };
             for glyph in &mut shaped.glyphs {
                 glyph.x += word.advance;
@@ -749,8 +1062,16 @@ impl FontLibrary {
         word
     }
 
-    /// Shapes one line without wrapping, in ems. `scale` is the size of the letters.
-    fn shape(&mut self, text: &str, chain: &[ResolvedFace], spaced: bool, scale: f32) -> Word {
+    /// Shapes one line without wrapping, in ems. `size` is the font size as bits, if it makes a difference, and `scale`
+    /// the size of the letters relative to it.
+    fn shape(
+        &mut self,
+        text: &str,
+        chain: &[ResolvedFace],
+        size: Option<u32>,
+        spaced: bool,
+        scale: f32,
+    ) -> Word {
         let mut word = Word::default();
         let Some(first) = chain.first().filter(|_| !text.is_empty()) else {
             return word;
@@ -783,7 +1104,19 @@ impl FontLibrary {
                 .metadata(index)
         };
 
-        let items = itemize(&text, chain);
+        let items = itemize(&text, chain, &mut self.parts);
+        // Where the size lies for each face of the text.
+        let mut opticals: Vec<(usize, i16)> = Vec::new();
+        if let Some(size) = size {
+            for (_, index) in &items {
+                let is_new = opticals.iter().all(|(known, _)| known != index);
+                if is_new && chain[*index].has_optical_sizes {
+                    let coord = optical_coord(&chain[*index].font, f32::from_bits(size));
+                    opticals.push((*index, coord));
+                }
+            }
+            opticals.retain(|(_, coord)| *coord != 0);
+        }
         let mut spans = AttrsList::new(&attrs(0));
         for (range, index) in &items {
             if *index != 0 {
@@ -801,6 +1134,20 @@ impl FontLibrary {
                 none.insert(line)
             }
         };
+        for (index, optical) in &opticals {
+            let face = &chain[*index];
+            let db_id = self.faces.get(&face.id).map(|face| face.db_id);
+            let sized = SizedFace {
+                id: face.id,
+                font: &face.font,
+                index: face.index,
+                weight: face.weight,
+                optical: *optical,
+            };
+            self.sized.shape(line, &text, &sized, spaced, |glyph| {
+                glyph.metadata == *index && Some(glyph.font_id) == db_id
+            });
+        }
         self.laid_out.clear();
         line.layout_to_buffer(
             &mut self.shape_buffer,
@@ -837,6 +1184,8 @@ impl FontLibrary {
                 .iter()
                 .find(|(_, face)| face.db_id == glyph.font_id)
                 .map_or(resolved.id, |(id, _)| *id);
+            let optical = opticals.iter().find(|(index, _)| *index == glyph.metadata);
+            let optical = optical.filter(|_| face == resolved.id);
             word.advance += glyph.w * scale;
             word.glyphs.push(ShapedGlyph {
                 face,
@@ -844,6 +1193,7 @@ impl FontLibrary {
                 synthetic_bold: resolved.synthetic_bold,
                 synthetic_italic: resolved.synthetic_italic,
                 glyph_id: glyph.glyph_id,
+                optical: optical.map_or(0, |(_, coord)| *coord),
                 x: (glyph.x + glyph.x_offset) * scale,
                 y: (glyph.y - glyph.y_offset) * scale,
                 advance: glyph.w * scale,
@@ -860,7 +1210,8 @@ impl FontLibrary {
         let mut kept = Vec::new();
         for pair in items.windows(2) {
             let (before, after) = (&text[pair[0].0.clone()], &text[pair[1].0.clone()]);
-            let kerning = self.kept_kerning(before, after, &chain[pair[0].1], spaced) * scale;
+            let face = &chain[pair[0].1];
+            let kerning = self.kept_kerning(before, after, face, size, spaced) * scale;
             if kerning != 0.0 {
                 kept.push((pair[1].0.start - mark.len(), kerning));
             }
@@ -891,6 +1242,7 @@ impl FontLibrary {
         before: &str,
         after: &str,
         face: &ResolvedFace,
+        size: Option<u32>,
         spaced: bool,
     ) -> f32 {
         let last = before.graphemes(true).next_back().unwrap_or_default();
@@ -905,7 +1257,7 @@ impl FontLibrary {
         }
         let pair = format!("{last}{letter}");
         let mut width = |text: &str| {
-            let word = self.shape(text, std::slice::from_ref(face), spaced, 1.0);
+            let word = self.shape(text, std::slice::from_ref(face), size, spaced, 1.0);
             word.advance
         };
         width(&pair) - width(last) - width(&pair[last.len()..])
@@ -919,17 +1271,17 @@ impl FontLibrary {
         let mut moved = 0.0;
         for run in word
             .glyphs
-            .chunk_by_mut(|a, b| (a.face, a.weight) == (b.face, b.weight))
+            .chunk_by_mut(|a, b| (a.face, a.weight, a.optical) == (b.face, b.weight, b.optical))
         {
-            let (face, weight) = (run[0].face, run[0].weight);
+            let (face, weight, optical) = (run[0].face, run[0].weight, run[0].optical);
             let index = self.face_index(face).unwrap_or_default();
             let font = self.font(face, weight);
             let upem = font
                 .as_ref()
                 .map_or(1.0, |font| f32::from(font.metrics().units_per_em));
-            let variations = font
-                .as_ref()
-                .and_then(|font| Variations::new(font, index, weight, !borders.is_empty()));
+            let variations = font.as_ref().and_then(|font| {
+                Variations::new(font, index, weight, optical, !borders.is_empty())
+            });
             for at in 0..run.len() {
                 run[at].x += moved;
                 let glyph = &run[at];
@@ -939,13 +1291,16 @@ impl FontLibrary {
                     .and_then(|text| text.chars().next())
                     .and_then(|c| made_space(font.as_ref()?, variations.as_ref(), c));
                 let rest = if let Some(variations) = &variations {
-                    // To the left if the text runs from right to left. Numbers in such text do not connect to it.
+                    // To the left if the text runs from right to left. Marks have no advance.
+                    let is_mark =
+                        |other: &&ShapedGlyph| other.start == glyph.start && other.advance == 0.0;
                     let next = if glyph.runs_to_the_left {
-                        at.wrapping_sub(1)
+                        run[..at].iter().rev().find(|other| !is_mark(other))
                     } else {
-                        at + 1
+                        run[at + 1..].iter().find(|other| !is_mark(other))
                     };
-                    let next = run.get(next).filter(|next| {
+                    // Numbers in such text do not connect to it.
+                    let next = next.filter(|next| {
                         next.start == glyph.end && next.runs_to_the_left == glyph.runs_to_the_left
                     });
                     // Chrome does not kern these either if they run from right to left.
@@ -981,6 +1336,7 @@ impl FontLibrary {
             face: glyph.face,
             weight: glyph.weight,
             glyph: glyph.glyph_id,
+            optical: glyph.optical,
             is_bold: glyph.synthetic_bold,
             is_italic: glyph.synthetic_italic,
         })
@@ -988,13 +1344,14 @@ impl FontLibrary {
 
     fn ink_bounds_of(&mut self, key: OutlineKey) -> Option<InkBounds> {
         if let Some(bounds) = self.ink_bounds.get(&key) {
-            return *bounds;
+            return bounds;
         }
         let (id, weight, glyph_id) = (key.face, key.weight, key.glyph);
         let face_index = self.face_index(id);
         let bounds = self.font(id, weight).and_then(|font| {
             let upem = f32::from(font.metrics().units_per_em);
-            let mut scaler = unit_scaler(&mut self.scale_context, &font, glyph_id, weight);
+            let context = &mut self.scale_context;
+            let mut scaler = unit_scaler(context, &font, glyph_id, weight, key.optical);
             let layers = color_layers::scale(
                 font.data(),
                 face_index?,
@@ -1034,11 +1391,12 @@ impl FontLibrary {
             face: glyph.face,
             weight: glyph.weight,
             glyph: glyph.glyph_id,
+            optical: glyph.optical,
             is_bold: glyph.synthetic_bold,
             is_italic: glyph.synthetic_italic,
         };
         if let Some(known) = self.profiles.get(&key) {
-            return known.clone();
+            return known;
         }
         let profile = self.trace_profile(key);
         self.profiles.insert(key, profile.clone());
@@ -1061,7 +1419,8 @@ impl FontLibrary {
         }
         let font = self.font(id, weight)?;
         let upem = f32::from(font.metrics().units_per_em);
-        let mut scaler = unit_scaler(&mut self.scale_context, &font, glyph_id, weight);
+        let context = &mut self.scale_context;
+        let mut scaler = unit_scaler(context, &font, glyph_id, weight, key.optical);
         let mut outline = scaler.scale_outline(glyph_id)?;
         imitate_styles(&mut outline, key.is_bold, key.is_italic, upem);
 
@@ -1193,10 +1552,21 @@ fn maps_beyond_u16(table: &[u8]) -> bool {
 
 /// Lines of the font that `textBaseline` refers to. Chrome scales the typographic ascent and descent so that they make
 /// up one em.
-fn baselines(face: &ResolvedFace) -> Baselines {
+fn baselines(face: &ResolvedFace, size: Option<u32>) -> Baselines {
     let metrics = face.font.metrics();
     let upem = f32::from(metrics.units_per_em).max(1.0);
-    let (ascent, descent) = (metrics.ascent / upem, -metrics.descent / upem);
+    let (mut ascent, mut descent) = (metrics.ascent / upem, -metrics.descent / upem);
+    if let Some(size) = size.filter(|_| face.has_optical_sizes) {
+        // cosmic-text only looks at the weight.
+        let metrics_at = |optical| {
+            let coords = coords_of(&face.font, face.weight, optical, Use::Letters);
+            face.font.as_swash().metrics(&coords)
+        };
+        let optical = optical_coord(&face.font, f32::from_bits(size));
+        let (default, sized) = (metrics_at(0), metrics_at(optical));
+        ascent += (sized.ascent - default.ascent) / upem;
+        descent += (sized.descent - default.descent) / upem;
+    }
     let from_file = read_fonts::FontRef::from_index(face.font.data(), face.index)
         .and_then(|font| font.os2())
         .map(|os2| {
@@ -1366,14 +1736,35 @@ fn composed(cluster: &str) -> Option<char> {
     (whole != first).then_some(whole)
 }
 
+/// Whether shaping makes up a letter that a face lacks, such as an "ö" from an "o" and the dots.
+fn has_parts(face: &ResolvedFace, c: char) -> bool {
+    let mut buffer = UnicodeBuffer::new();
+    buffer.push_str(c.encode_utf8(&mut [0; 4]));
+    buffer.guess_segment_properties();
+    let shaped = face.font.shaper().shape(buffer, &[]);
+    shaped.glyph_infos().iter().all(|info| info.glyph_id != 0)
+}
+
 /// Assigns every grapheme cluster to the first face that has all of its characters, or what shaping replaces them by.
-fn itemize(text: &str, chain: &[ResolvedFace]) -> Vec<(Range<usize>, usize)> {
+/// `parts` has the results of [`has_parts`] so far.
+fn itemize(
+    text: &str,
+    chain: &[ResolvedFace],
+    parts: &mut HashMap<(FaceId, char), bool>,
+) -> Vec<(Range<usize>, usize)> {
     let charmaps: Vec<_> = chain.iter().map(|f| f.font.as_swash().charmap()).collect();
-    let covers = |index: usize, cluster: &str| {
+    let mut covers = |index: usize, cluster: &str| {
         let has = |c: char| charmaps[index].map(c) != 0;
-        let all = cluster
-            .chars()
-            .all(|c| is_ignorable(c) || has(c) || is_other_space(c) && has(' '));
+        let all = cluster.chars().all(|c| {
+            is_ignorable(c)
+                || has(c)
+                || is_other_space(c) && has(' ')
+                // Other characters have no parts, apart from rare ones.
+                || matches!(c, '\u{C0}'..='\u{30FF}')
+                    && *parts
+                        .entry((chain[index].id, c))
+                        .or_insert_with(|| has_parts(&chain[index], c))
+        });
         all || composed(cluster).is_some_and(has)
     };
 
@@ -1420,6 +1811,59 @@ mod tests {
         }
     }
 
+    /// A text that grows a little with every frame.
+    #[test]
+    fn sizes_that_are_not_used_any_more_are_dropped() {
+        let mut fonts = FontLibrary::new();
+        for data in [
+            include_bytes!("../tests/fonts/RpixiTestOptical.ttf").to_vec(),
+            include_bytes!("../tests/fonts/RpixiTestSans.ttf").to_vec(),
+        ] {
+            fonts.add(data, &FontDescriptor::default()).unwrap();
+        }
+        let style = |family: &str, font_size| TextStyle {
+            font_family: vec![format!("Rpixi Test {family}")],
+            font_size,
+            ..TextStyle::default()
+        };
+        let long: String = (0..600).map(|index| format!("{index} ")).collect();
+        for (text, frames) in [
+            (
+                "The quick brown fox jumps over the lazy dog 0123456789",
+                1000,
+            ),
+            (&long, 60),
+        ] {
+            for frame in 0..frames {
+                let style = style("Optical", 8.0 + 130.0 * frame as f32 / frames as f32);
+                crate::layout::layout_text(&mut fonts, text, &style).unwrap();
+            }
+            let chain = &fonts.chains[0];
+            assert!(chain.sizes.len() <= CACHED_SIZES);
+            let counts = chain
+                .sizes
+                .iter()
+                .map(|size| size.words.plain[0].recent.len());
+            let words: usize = counts.sum();
+            assert!((1..=3 * CACHED_WORDS).contains(&words), "{words}");
+        }
+        for outlines in [&fonts.ink_bounds.recent, &fonts.ink_bounds.old] {
+            assert!((1..=CACHED_OUTLINES).contains(&outlines.len()));
+        }
+        assert!(fonts.sized.plan_count() <= 8);
+
+        // The letters of other fonts are shared by all sizes, even if the texts could use the first font.
+        let known = fonts.ink_bounds.known.len();
+        for frame in 0..100 {
+            let style = style("Sans", 8.0 + frame as f32);
+            let id = fonts.chain(&style).unwrap();
+            crate::layout::layout_text(&mut fonts, "office", &style).unwrap();
+            let chain = &fonts.chains[id.index];
+            assert!(chain.sizes.is_empty() && chain.words.plain[0].recent.len() == 1);
+        }
+        assert!(fonts.ink_bounds.known.len() < known + 20);
+    }
+
     #[test]
     fn removed_faces_free_their_memory() {
         let mut fonts = FontLibrary::new();
@@ -1443,19 +1887,24 @@ mod tests {
             face,
             weight: 400,
             glyph: 1,
+            optical: 0,
             is_bold: false,
             is_italic: false,
         };
         for id in [regular, bold] {
-            fonts.ink_bounds.insert(key(id), None);
+            for optical in [0, 1] {
+                let key = OutlineKey { optical, ..key(id) };
+                fonts.ink_bounds.insert(key, None);
+            }
         }
         fonts.remove(bold);
         assert!(removed.upgrade().is_none());
         assert!(open(&mut fonts, regular).upgrade().is_some());
         // The database holds the file.
         assert_eq!(fonts.system.db().len(), 1);
-        assert_eq!(fonts.ink_bounds.len(), 1);
-        assert!(fonts.ink_bounds.contains_key(&key(regular)));
+        for outlines in [&fonts.ink_bounds.known, &fonts.ink_bounds.recent] {
+            assert!(outlines.len() == 1 && outlines.keys().all(|key| key.face == regular));
+        }
         assert_eq!(fonts.system.locale(), "en-US");
     }
 }

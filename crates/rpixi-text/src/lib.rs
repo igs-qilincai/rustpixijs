@@ -25,6 +25,8 @@ pub mod font;
 #[cfg(feature = "text")]
 pub mod layout;
 #[cfg(feature = "text")]
+mod optical;
+#[cfg(feature = "text")]
 pub mod paint;
 #[cfg(feature = "text")]
 pub mod raster;

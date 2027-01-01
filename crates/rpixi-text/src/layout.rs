@@ -21,6 +21,8 @@ pub struct PositionedGlyph {
     pub synthetic_bold: bool,
     pub synthetic_italic: bool,
     pub glyph_id: u16,
+    /// Where the font size lies on the axis `opsz` of the face, as normalized coordinate. 0 is the default.
+    pub optical: i16,
     /// Size relative to the font size. Less than 1 for small capitals.
     pub scale: f32,
     pub x: f32,
@@ -362,7 +364,7 @@ impl TextLayout {
             return;
         };
 
-        let metrics = fonts.metrics(*chain, letter_size(base.font_size));
+        let metrics = fonts.metrics(*chain, Lettering::new(base), letter_size(base.font_size));
         let leading = finite(base.leading);
         let base_line_height = Some(finite(base.line_height)).filter(|height| *height != 0.0);
         let mut stroke = base.stroke_width();
@@ -376,7 +378,8 @@ impl TextLayout {
             for run in &self.wrapped.runs[line.runs.clone()] {
                 let SpanStyle { style, chain, .. } = &self.styles[run.style];
                 let size = letter_size(style.font_size);
-                let run_metrics = fonts.metrics(*chain, size);
+                let lettering = Lettering::new(style);
+                let run_metrics = fonts.metrics(*chain, lettering, size);
                 ascent = ascent.max(run_metrics.ascent);
                 descent = descent.max(run_metrics.descent);
                 stroke = stroke.max(style.stroke_width());
@@ -385,7 +388,7 @@ impl TextLayout {
                 let glyphs = self.glyphs.len();
                 let place = Placement {
                     chain: *chain,
-                    lettering: Lettering::new(style),
+                    lettering,
                     size,
                     letter_spacing: finite(style.letter_spacing),
                     x,
@@ -523,6 +526,7 @@ impl Placement {
                     synthetic_bold: glyph.synthetic_bold,
                     synthetic_italic: glyph.synthetic_italic,
                     glyph_id: glyph.glyph_id,
+                    optical: glyph.optical,
                     scale: glyph.scale,
                     x: self.x + pen + glyph.x * self.size + spaces,
                     y: self.y + glyph.y * self.size,

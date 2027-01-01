@@ -26,6 +26,8 @@ fn library() -> FontLibrary {
         "RpixiTestSans.ttf",
         "RpixiTestTC.otf",
         "RpixiTestVariable.ttf",
+        "RpixiTestSized.ttf",
+        "RpixiTestOptical.ttf",
         "RpixiTestHebrew.ttf",
         "RpixiTestEmoji.ttf",
     ] {
@@ -54,12 +56,25 @@ fn cases(group: &str) -> Vec<Value> {
 
 /// Whether `docs/DEVIATIONS.md` says that the text is different.
 fn deviates(text: &str, style: &Value) -> bool {
+    // PixiJS measures ligatures that it does not draw. In the other fonts, these are as wide as their letters.
+    let options = style.to_string();
+    let has_ligatures = text.contains("office")
+        && options.contains("letterSpacing")
+        && options.contains("Rpixi Test Optical");
     // Chrome orders words between tabs on their own. Without italics, that changes no width.
-    text.contains('\t') && runs_to_the_left(text) && style["fontStyle"].is_string()
+    let has_other_order =
+        text.contains('\t') && runs_to_the_left(text) && style["fontStyle"].is_string();
+    has_smaller_emoji(text, style) || has_ligatures || has_other_order
 }
 
-fn has_emoji(text: &str) -> bool {
-    text.contains(|c| matches!(c, '\u{2764}' | '\u{1F000}'..='\u{1FFFF}'))
+/// Chrome cuts the size of color fonts off to 1/64 pixel.
+fn has_smaller_emoji(text: &str, style: &Value) -> bool {
+    let size = style["fontSize"].as_f64().unwrap_or(0.0);
+    size * 64.0 % 1.0 != 0.0 && text.contains(is_emoji)
+}
+
+fn is_emoji(c: char) -> bool {
+    matches!(c, '\u{2764}' | '\u{1F000}'..='\u{1FFFF}')
 }
 
 fn number(value: &Value) -> f32 {
@@ -352,7 +367,7 @@ fn measured(name: &str) {
             style.word_wrap_width -= 1.0 / 256.0;
             let (is_same, others) = update(&style);
             // With emoji, it often is. Other lines of the same text may still fit, so that neither width is right.
-            if !is_same && lines != others && has_emoji(text(&case["text"])) {
+            if !is_same && lines != others && text(&case["text"]).contains(is_emoji) {
                 continue;
             }
         }
@@ -395,7 +410,8 @@ fn measured(name: &str) {
             layout.max_line_width,
             layout.line_height,
         ];
-        comparison.near("size", 0.005, &size, &numbers(&case["size"]));
+        let tolerance = stacked(layout.lines.len());
+        comparison.near("size", tolerance, &size, &numbers(&case["size"]));
         let font = [layout.font_metrics.ascent, layout.font_metrics.descent];
         comparison.near("font", 0.005, &font, &numbers(&case["font"]));
         comparison.end(errors, &case);
@@ -454,6 +470,11 @@ fn full_lines_in_variable_fonts() {
 #[test]
 fn tagged_text() {
     measured("tagged");
+}
+
+/// The tolerance for the height of some lines. Chrome rounds a few outlines to the next 1/64 unit, which adds up.
+fn stacked(lines: usize) -> f32 {
+    0.005 + 0.0005 * lines as f32
 }
 
 fn runs_to_the_left(text: &str) -> bool {
@@ -566,7 +587,7 @@ fn drawing() {
                             }
                             comparison.near(
                                 "position",
-                                0.005,
+                                stacked(layout.lines.len()),
                                 &[x + padding, y + padding],
                                 &[&call[3], &call[4]].map(number),
                             );
@@ -602,7 +623,7 @@ fn drawing() {
                                     .collect();
                                 comparison.near(
                                     "gradient",
-                                    0.005,
+                                    stacked(layout.lines.len()),
                                     &moved,
                                     &numbers(&call[5]["numbers"]),
                                 );
@@ -757,6 +778,8 @@ fn bitmap_fonts() {
             DynamicBitmapFont::for_size(&mut fonts, &style, options)
         }
         .unwrap();
+        let is_smaller =
+            |text: &str| case["overrideSize"] != true && has_smaller_emoji(text, &case["style"]);
         let layouts = list(&case["layouts"]);
         for layout in layouts {
             font.ensure_characters(&mut fonts, text(&layout["text"]))
@@ -781,8 +804,10 @@ fn bitmap_fonts() {
             };
             let glyph = &face.glyphs()[number as usize];
             let name = &*glyph.text;
-            let values = [glyph.x_offset, glyph.y_offset, glyph.x_advance];
-            comparison.near(name, 0.0015, &values, &numbers(&char[1]));
+            if !is_smaller(name) {
+                let values = [glyph.x_offset, glyph.y_offset, glyph.x_advance];
+                comparison.near(name, 0.0015, &values, &numbers(&char[1]));
+            }
             let frame = glyph.image.map_or(Vec::new(), |(page, frame)| {
                 vec![page as f32, frame.x, frame.y, frame.width, frame.height]
             });
@@ -808,7 +833,7 @@ fn bitmap_fonts() {
         for case in layouts {
             let text = text(&case["text"]);
             // A "\r\n" is no newline in PixiJS.
-            if text.contains("\r\n") {
+            if text.contains("\r\n") || is_smaller(text) {
                 continue;
             }
             let errors = comparison.errors.len();

@@ -77,15 +77,18 @@ fn visit(layout: &TextLayout) {
     }
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn library_of(files: &[&str]) -> Result<FontLibrary, Box<dyn std::error::Error>> {
     let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fonts");
     let mut fonts = FontLibrary::new();
-    for name in ["RpixiTestSans.ttf", "RpixiTestTC.otf"] {
-        fonts.add(
-            std::fs::read(directory.join(name))?,
-            &FontDescriptor::default(),
-        )?;
+    for file in files {
+        let data = std::fs::read(directory.join(file))?;
+        fonts.add(data, &FontDescriptor::default())?;
     }
+    Ok(fonts)
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut fonts = library_of(&["RpixiTestSans.ttf", "RpixiTestTC.otf"])?;
     let style = TextStyle {
         font_family: vec!["Rpixi Test Sans".to_owned(), "Rpixi Test TC".to_owned()],
         ..TextStyle::default()
@@ -163,6 +166,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     measure("splitting 172 characters", |_| {
         black_box(split.update(&mut fonts, &layout)).ok();
     });
+
+    println!("Text whose size changes with every update");
+    for family in ["Sans", "Sized", "Optical"] {
+        let mut fonts = library_of(&[&format!("RpixiTest{family}.ttf")])?;
+        let mut style = TextStyle {
+            font_family: vec![format!("Rpixi Test {family}")],
+            ..paragraph_style.clone()
+        };
+        // None of the sizes comes again while it is known.
+        measure(&format!("172 characters, \"{family}\""), |step| {
+            style.font_size = 8.0 + (step % 1000) as f32 * 0.137;
+            black_box(layout.update(&mut fonts, LATIN, &style)).ok();
+        });
+        style.font_size = 20.0;
+        measure(
+            &format!("the same size, new number, \"{family}\""),
+            |step| {
+                write(&mut buffer, format_args!("Score: {}", 10_000 + step));
+                black_box(layout.update(&mut fonts, &buffer, &style)).ok();
+            },
+        );
+    }
 
     println!("BitmapText");
     let mut font =

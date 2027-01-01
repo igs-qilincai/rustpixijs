@@ -13,6 +13,7 @@ default = ["text", "bitmap-text"]
 # Fonts, shaping, layout and glyph images: everything for text in fonts loaded at run time.
 text = [
     "dep:cosmic-text",
+    "dep:harfrust",
     "dep:png",
     "dep:read-fonts",
     "dep:swash",
@@ -26,6 +27,8 @@ distance-fields = ["bitmap-text", "text"]
 
 [dependencies]
 cosmic-text = { version = "=0.19.0", default-features = false, features = ["std", "swash"], optional = true }
+# Same version cosmic-text resolves to. Used directly for fonts that differ by size.
+harfrust = { version = "=0.5.2", default-features = false, features = ["std"], optional = true }
 log.workspace = true
 png = { version = "=0.18.1", optional = true }
 # Same version cosmic-text resolves to.
@@ -48,6 +51,10 @@ wasm-bindgen.workspace = true
 
 [[test]]
 name = "text"
+required-features = ["text"]
+
+[[test]]
+name = "optical"
 required-features = ["text"]
 
 [[test]]

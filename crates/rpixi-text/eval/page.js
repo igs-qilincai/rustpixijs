@@ -5,6 +5,8 @@ const SANS = 'Rpixi Test Sans';
 const TC = 'Rpixi Test TC';
 const ALL = `${SANS},${TC},Rpixi Test Emoji`;
 const VARIABLE = 'Rpixi Test Variable';
+const SIZED = 'Rpixi Test Sized';
+const OPTICAL = 'Rpixi Test Optical';
 const segmenter = new Intl.Segmenter();
 
 const cssFamilies = (families) => families.split(',').map((name) => `"${name}"`).join(', ');
@@ -15,7 +17,7 @@ async function load(engine) {
         const family = file.replace(/\..*/, '').replace(/([a-z])([A-Z])/g, '$1 $2');
 
         engine.add_font(new Uint8Array(data));
-        document.fonts.add(await new FontFace(family, data, { weight: file.includes('Variable') ? '400 900' : '400' }).load());
+        document.fonts.add(await new FontFace(family, data, { weight: /Variable|Sized|Optical/.test(file) ? '400 900' : '400' }).load());
     }
 }
 
@@ -33,6 +35,8 @@ const MEASURED = [
     [SANS, '|ÉqÅM'],
     [SANS, 'Crème brûlée, Ångström'],
     [VARIABLE, 'Variable AVATAR To. 0123456789'],
+    [SIZED, 'Sized AVATAR To. 0123456789'],
+    [OPTICAL, 'Optical AVATAR To. 0123456789'],
     [ALL, '繁體中文，測試「標點」。'],
     [ALL, '獲得 100 枚 Coins！VIP會員'],
     [TC, '玩家完成每日任務後，即可獲得「黃金寶箱」一個（每日限領三次）；'],
@@ -213,6 +217,8 @@ const DRAWN = [
     [TC, '繁體中文，「測試」'],
     [TC, '鷹酬鬱籲龜鑿灣龘'],
     [ALL, 'Lv.99 永字八法 ㄅㄆˇ'],
+    [SIZED, 'Hamburg efi 123'],
+    [OPTICAL, 'Hamburg efi 123'],
 ];
 
 /** Compares coverage with fillText and strokeText for the same font bytes. */

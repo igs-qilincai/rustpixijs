@@ -5,9 +5,16 @@ const { CanvasTextGenerator, CanvasTextMetrics, TextStyle } = PIXI;
 const SANS = 'Rpixi Test Sans';
 const TC = 'Rpixi Test TC';
 const VARIABLE = 'Rpixi Test Variable';
+// Their letters also depend on the font size: one has the smallest size by default, the other one in between.
+const SIZED = 'Rpixi Test Sized';
+const OPTICAL = 'Rpixi Test Optical';
 const HEBREW = 'Rpixi Test Hebrew';
 const EMOJI = 'Rpixi Test Emoji';
-const FILES = { [SANS]: 'RpixiTestSans.ttf', [TC]: 'RpixiTestTC.otf', [VARIABLE]: 'RpixiTestVariable.ttf', [HEBREW]: 'RpixiTestHebrew.ttf', [EMOJI]: 'RpixiTestEmoji.ttf' };
+const FILES = {
+    [SANS]: 'RpixiTestSans.ttf', [TC]: 'RpixiTestTC.otf', [VARIABLE]: 'RpixiTestVariable.ttf', [SIZED]: 'RpixiTestSized.ttf',
+    [OPTICAL]: 'RpixiTestOptical.ttf', [HEBREW]: 'RpixiTestHebrew.ttf', [EMOJI]: 'RpixiTestEmoji.ttf',
+};
+const HAS_WEIGHTS = [VARIABLE, SIZED, OPTICAL];
 
 const parameters = new URLSearchParams(location.search);
 const count = Number(parameters.get('count'));
@@ -65,12 +72,16 @@ function randomTags(words, tags) {
 
 /** Together, the fonts have every character. Chrome would take others from the system. */
 function randomFont() {
+    const families = pick([
+        [SANS, TC, HEBREW], [SANS, TC, HEBREW], [SANS, TC, HEBREW], [VARIABLE, TC, SANS, HEBREW],
+        [SIZED, TC, SANS, HEBREW], [OPTICAL, TC, SANS, HEBREW], [HEBREW, pick([SIZED, OPTICAL]), TC, SANS],
+    ]);
     const style = {
-        fontFamily: [...(chance(0.7) ? [SANS, TC] : [VARIABLE, TC, SANS]), HEBREW, EMOJI],
-        fontSize: has('sizes') && chance(0.2) ? pick([1, 3, 7.3, 150, 400, 0.5]) : pick([12, 16, 20, 26, 33.5, 48]),
+        fontFamily: [...families, EMOJI],
+        fontSize: has('sizes') && chance(0.2) ? pick([1, 3, 7.3, 150, 400, 0.5]) : pick([9, 12, 16, 17.3, 20, 26, 33.5, 48]),
     };
 
-    if (style.fontFamily[0] === VARIABLE || chance(0.2)) style.fontWeight = pick(['400', '700', '900']);
+    if (families.some((family) => HAS_WEIGHTS.includes(family)) || chance(0.2)) style.fontWeight = pick(['400', '550', '700', '900']);
     if (chance(0.1)) style.fontVariant = 'small-caps';
     if (chance(0.1)) style.fontStyle = 'italic';
 
@@ -328,7 +339,7 @@ async function evaluate() {
     for (const [family, file] of Object.entries(FILES)) {
         const data = await (await fetch(file)).arrayBuffer();
 
-        document.fonts.add(await new FontFace(family, data, { weight: family === VARIABLE ? '400 900' : '400' }).load());
+        document.fonts.add(await new FontFace(family, data, { weight: HAS_WEIGHTS.includes(family) ? '400 900' : '400' }).load());
     }
 
     const filled = (style) => {

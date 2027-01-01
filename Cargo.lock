@@ -2626,6 +2626,7 @@ name = "rpixi-text"
 version = "0.1.0"
 dependencies = [
  "cosmic-text",
+ "harfrust 0.5.2",
  "js-sys",
  "log",
  "png",

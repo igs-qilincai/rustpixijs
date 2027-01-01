@@ -5,6 +5,8 @@
     python3 build_fonts.py subset --kind sans     NotoSans-Regular.ttf
     python3 build_fonts.py subset --kind hebrew   NotoSansHebrew.ttf
     python3 build_fonts.py subset --kind variable InterVariable.ttf
+    python3 build_fonts.py subset --kind sized    InterVariable.ttf
+    python3 build_fonts.py subset --kind optical  'RobotoFlex[GRAD,opsz,slnt,wdth,wght].ttf'
     python3 build_fonts.py subset --kind tc       NotoSansTC-Regular.otf
 
 README.md names the source files. Output depends only on the input and the fontTools version.
@@ -53,6 +55,8 @@ SUBSETS = {
     "sans": ("Rpixi Test Sans", LATIN),
     "hebrew": ("Rpixi Test Hebrew", [0x20, *range(0x05B0, 0x05C8), *range(0x05D0, 0x05EB)]),
     "variable": ("Rpixi Test Variable", [*range(0x20, 0x7F), 0xC9, 0xC5]),
+    "sized": ("Rpixi Test Sized", [*range(0x20, 0x7F), 0xC9, 0xC5]),
+    "optical": ("Rpixi Test Optical", [*range(0x20, 0x7F), 0xC9, 0xC5, 0x0301, 0x0308, 0x030A]),
     # 0xC9 and 0xC5 are among the characters that define ascent and descent.
     "tc": ("Rpixi Test TC", [*range(0x20, 0x7F), 0xC9, 0xC5, *TC_PUNCTUATION, *listed_characters()]),
 }
@@ -62,7 +66,8 @@ def subset_font(source, kind):
     family, unicodes = SUBSETS[kind]
     options = subset.Options()
     # "halt" and "palt" matter because browsers use them to tighten full-width punctuation.
-    options.layout_features = ["ccmp", "kern", "liga", "mark", "mkmk", "locl", "halt", "palt"]
+    # "rvrn" has other shapes for some weights and sizes.
+    options.layout_features = ["ccmp", "kern", "liga", "mark", "mkmk", "locl", "halt", "palt", "rvrn"]
     # Vertical metrics and the signature of the original.
     options.drop_tables += ["VORG", "vhea", "vmtx", "DSIG"]
     options.hinting = False
@@ -78,8 +83,11 @@ def subset_font(source, kind):
     subsetter.subset(font)
     if "fvar" in font:
         limits = {axis.axisTag: axis.defaultValue for axis in font["fvar"].axes}
-        if kind == "variable":
-            limits["wght"] = (400, 400, 900)
+        for axis in font["fvar"].axes:
+            if kind in ("variable", "sized", "optical") and axis.axisTag == "wght":
+                limits["wght"] = (400, 400, 900)
+            elif kind in ("sized", "optical") and axis.axisTag == "opsz":
+                limits["opsz"] = (axis.minValue, axis.defaultValue, axis.maxValue)
         font = instancer.instantiateVariableFont(font, limits)
         if "STAT" in font:
             del font["STAT"]

@@ -12,7 +12,7 @@ use crate::color_layers::{self, ColorLayer};
 use crate::font::{FaceId, FontLibrary, for_each_line};
 use crate::layout::PositionedGlyph;
 use crate::style::{LineJoin, StrokeStyle, letter_size, non_negative};
-use crate::variations::{unit_scaler, weight_coords};
+use crate::variations::{Use, coords_of, unit_scaler};
 
 /// Larger glyphs are not rasterized; they would not fit an atlas page.
 pub const MAX_GLYPH_SIZE: u32 = 2048;
@@ -41,10 +41,20 @@ pub struct GlyphKey {
     glyph_id: u16,
     /// Bits of the size in physical pixels.
     size: u32,
+    /// Where the font size lies on the axis `opsz`. Unlike `size`, it does not depend on the resolution.
+    optical: i16,
     subpixel: u8,
-    synthetic_bold: bool,
-    synthetic_italic: bool,
+    synthetic: Synthetic,
     stroke: Option<StrokeKey>,
+}
+
+/// Styles to imitate. A single byte, so that the key stays small.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Synthetic {
+    None,
+    Bold,
+    Italic,
+    BoldItalic,
 }
 
 impl GlyphKey {
@@ -62,9 +72,14 @@ impl GlyphKey {
             weight: glyph.weight,
             glyph_id: glyph.glyph_id,
             size: (letter_size(font_size) * glyph.scale * resolution).to_bits(),
+            optical: glyph.optical,
             subpixel: (quantized - x * steps) as u8,
-            synthetic_bold: glyph.synthetic_bold,
-            synthetic_italic: glyph.synthetic_italic,
+            synthetic: match (glyph.synthetic_bold, glyph.synthetic_italic) {
+                (false, false) => Synthetic::None,
+                (true, false) => Synthetic::Bold,
+                (false, true) => Synthetic::Italic,
+                (true, true) => Synthetic::BoldItalic,
+            },
             stroke: stroke.map(|stroke| StrokeKey {
                 width: (non_negative(stroke.width) * resolution).to_bits(),
                 miter_limit: stroke.miter_limit.to_bits(),
@@ -72,6 +87,14 @@ impl GlyphKey {
             }),
         };
         (key, x as i32, (glyph.y * resolution).round() as i32)
+    }
+
+    fn is_bold(&self) -> bool {
+        matches!(self.synthetic, Synthetic::Bold | Synthetic::BoldItalic)
+    }
+
+    fn is_italic(&self) -> bool {
+        matches!(self.synthetic, Synthetic::Italic | Synthetic::BoldItalic)
     }
 }
 
@@ -110,7 +133,7 @@ pub fn rasterize(fonts: &mut FontLibrary, key: &GlyphKey) -> Option<GlyphImage> 
         .size(size)
         // Canvas on macOS does not hint either, and advances are not hinted.
         .hint(false)
-        .normalized_coords(weight_coords(&font, key.weight))
+        .normalized_coords(coords_of(&font, key.weight, key.optical, Use::Letters))
         .build();
     let offset = Vector::new(f32::from(key.subpixel) / f32::from(SUBPIXEL_STEPS), 0.0);
 
@@ -118,7 +141,7 @@ pub fn rasterize(fonts: &mut FontLibrary, key: &GlyphKey) -> Option<GlyphImage> 
         font.data(),
         face_index,
         key.glyph_id,
-        key.synthetic_italic,
+        key.is_italic(),
         &mut scaler,
     ) {
         let points = layers.iter().flat_map(|layer| layer.outline.points());
@@ -141,18 +164,18 @@ pub fn rasterize(fonts: &mut FontLibrary, key: &GlyphKey) -> Option<GlyphImage> 
         // The outline of such a glyph is a placeholder at best, so it is no substitute.
         return match key.stroke {
             Some(_) => None,
-            None => color_bitmap::draw(&bitmap, size, key.synthetic_italic),
+            None => color_bitmap::draw(&bitmap, size, key.is_italic()),
         };
     }
 
     // Chrome makes bold strokes by widening them, not by stroking the bold outline.
-    let is_bold = key.synthetic_bold && key.stroke.is_none();
+    let is_bold = key.is_bold() && key.stroke.is_none();
     let outline = scale_outline(context, &font, key, size)?;
     let outline = styled(outline, key, is_bold, size)?;
     let (data, placement) = match key.stroke {
         None => coverage(outline.points(), outline.verbs(), offset),
         Some(mut stroke) => {
-            if key.synthetic_bold {
+            if key.is_bold() {
                 let width = f32::from_bits(stroke.width) + size / 32.0;
                 stroke.width = width.to_bits();
             }
@@ -194,15 +217,15 @@ fn scale_outline(
     key: &GlyphKey,
     size: f32,
 ) -> Option<Outline> {
-    let mut outline =
-        unit_scaler(context, font, key.glyph_id, key.weight).scale_outline(key.glyph_id)?;
+    let mut outline = unit_scaler(context, font, key.glyph_id, key.weight, key.optical)
+        .scale_outline(key.glyph_id)?;
     let scale = size / f32::from(font.metrics().units_per_em);
     outline.transform(&Transform::scale(scale, scale));
     Some(outline)
 }
 
 fn styled(mut outline: Outline, key: &GlyphKey, is_bold: bool, size: f32) -> Option<Outline> {
-    imitate_styles(&mut outline, is_bold, key.synthetic_italic, size);
+    imitate_styles(&mut outline, is_bold, key.is_italic(), size);
     // There may be nothing to draw, or too much.
     let is_drawn = !outline.is_empty() && fits(outline.points().iter());
     is_drawn.then_some(outline)
@@ -222,7 +245,7 @@ pub(crate) fn glyph_outline(fonts: &mut FontLibrary, key: &GlyphKey) -> Option<O
         .builder(font.as_swash())
         .size(size)
         .hint(false)
-        .normalized_coords(weight_coords(&font, key.weight))
+        .normalized_coords(coords_of(&font, key.weight, key.optical, Use::Letters))
         .build();
     let is_color = color_layers::scale(font.data(), face_index, key.glyph_id, false, &mut scaler)
         .is_some()
@@ -232,7 +255,7 @@ pub(crate) fn glyph_outline(fonts: &mut FontLibrary, key: &GlyphKey) -> Option<O
         return None;
     }
     let outline = scale_outline(&mut fonts.scale_context, &font, key, size)?;
-    styled(outline, key, key.synthetic_bold, size)
+    styled(outline, key, key.is_bold(), size)
 }
 
 /// Whether an image of a path with these points stays within `MAX_GLYPH_SIZE`.
