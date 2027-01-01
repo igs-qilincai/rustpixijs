@@ -12,6 +12,8 @@ mod canvas_text_metrics;
 mod common;
 mod parse_tagged_text;
 mod tagged;
+#[cfg(feature = "bitmap-text")]
+mod text;
 mod text_metrics;
 mod text_style;
 

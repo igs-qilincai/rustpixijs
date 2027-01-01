@@ -255,9 +255,6 @@ mod tests {
     use super::*;
     use rpixi_core::interface::{TextureDescriptor, TextureLibrary};
 
-    #[cfg(target_arch = "wasm32")]
-    use wasm_bindgen_test::wasm_bindgen_test as test;
-
     const RED: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
     const BLUE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 

@@ -70,7 +70,10 @@ impl Painter {
             if let Some(shadow) = draw.style.drop_shadow.as_ref().filter(|_| draw.is_shadow) {
                 let mut group = std::mem::take(&mut self.group);
                 group.extend(image_of(&draw.key).map(|image| (image, draw.x, draw.y)));
-                while let Some(next) = draws.next_if(|next| is_together(&draw, next)) {
+                // Where there is a choice, as if the glyphs were drawn without a picture.
+                let is_plain = shadow.blur <= 0.0 && shadow.alpha >= 1.0;
+                let belongs = |next: &GlyphDraw<'a>| !is_plain && is_together(&draw, next);
+                while let Some(next) = draws.next_if(belongs) {
                     group.extend(image_of(&next.key).map(|image| (image, next.x, next.y)));
                 }
                 self.shadow(target, &group, shadow, options.resolution);
@@ -271,7 +274,7 @@ impl Painter {
 }
 
 /// Whether Canvas 2D draws both in one call.
-fn is_together(a: &GlyphDraw<'_>, b: &GlyphDraw<'_>) -> bool {
+pub(crate) fn is_together(a: &GlyphDraw<'_>, b: &GlyphDraw<'_>) -> bool {
     a.part == b.part
         && a.is_shadow == b.is_shadow
         && std::ptr::eq(a.line, b.line)
@@ -524,9 +527,6 @@ impl ResolvedGradient {
 mod tests {
     use super::*;
     use rpixi_core::interface::ColorStop;
-
-    #[cfg(target_arch = "wasm32")]
-    use wasm_bindgen_test::wasm_bindgen_test as test;
 
     fn stop(offset: f32, red: f32) -> ColorStop {
         let color = [red, 0.0, 0.0, 1.0];

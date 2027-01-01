@@ -12,6 +12,8 @@
 //! download without `text`. `distance-fields`, which is off by default, lets `dynamic_font` make fonts with distance
 //! fields.
 
+#[cfg(feature = "text")]
+pub mod atlas;
 #[cfg(feature = "bitmap-text")]
 pub mod bitmap_font;
 #[cfg(feature = "bitmap-text")]
@@ -20,7 +22,7 @@ pub mod bitmap_layout;
 pub mod bitmap_library;
 #[cfg(feature = "bitmap-text")]
 pub mod bitmap_text;
-#[cfg(all(feature = "bitmap-text", feature = "text"))]
+#[cfg(feature = "text")]
 mod blur;
 #[cfg(any(feature = "bitmap-text", feature = "text"))]
 mod chars;
@@ -30,13 +32,13 @@ pub mod dynamic_font;
 pub mod font;
 #[cfg(feature = "text")]
 pub mod layout;
-#[cfg(feature = "bitmap-text")]
+#[cfg(any(feature = "bitmap-text", feature = "text"))]
 mod mesh;
 #[cfg(feature = "text")]
 mod optical;
 #[cfg(feature = "text")]
 pub mod paint;
-#[cfg(all(feature = "bitmap-text", feature = "text"))]
+#[cfg(feature = "text")]
 mod picture;
 #[cfg(feature = "text")]
 pub mod raster;
@@ -45,6 +47,8 @@ pub mod split;
 pub mod style;
 #[cfg(feature = "text")]
 pub mod tagged;
+#[cfg(feature = "text")]
+pub mod text;
 #[cfg(feature = "text")]
 mod variations;
 #[cfg(feature = "text")]

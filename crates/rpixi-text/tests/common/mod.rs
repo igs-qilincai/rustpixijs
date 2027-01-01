@@ -11,6 +11,7 @@ use rpixi_core::interface::{
 };
 use rpixi_core::math::Matrix;
 use rpixi_core::scene::Scene;
+use rpixi_text::atlas::GlyphAtlas;
 #[cfg(feature = "bitmap-text")]
 use rpixi_text::bitmap_library::{BitmapFontId, BitmapFontInstallOptions, BitmapFontLibrary};
 use rpixi_text::font::{FontDescriptor, FontLibrary};
@@ -55,6 +56,7 @@ impl Stage {
     pub fn new() -> Self {
         let mut scene = Scene::new();
         scene.resources.insert(fonts());
+        scene.resources.insert(GlyphAtlas::new());
         #[cfg(feature = "bitmap-text")]
         scene.resources.insert(BitmapFontLibrary::new());
         let root = scene.create(NodeKind::Container);
@@ -115,10 +117,21 @@ impl Stage {
 
     /// The last frame.
     pub fn picture(&self, width: usize, height: usize) -> Picture {
+        self.picture_of(width, height, |_| true)
+    }
+
+    /// The last frame, but only the nodes that `is_shown`.
+    pub fn picture_of(
+        &self,
+        width: usize,
+        height: usize,
+        is_shown: impl Fn(NodeId) -> bool,
+    ) -> Picture {
         let mut picture = Picture::new(width, height);
         let mut isolated: Vec<(Picture, BlendMode)> = Vec::new();
         for step in &self.recording().steps {
             match step {
+                Step::Element(element) if !is_shown(element.node) => {}
                 Step::Element(element) => {
                     let target = isolated
                         .last_mut()

@@ -145,9 +145,6 @@ fn transpose(from: &[u8], width: usize, to: &mut [u8]) {
 mod tests {
     use super::*;
 
-    #[cfg(target_arch = "wasm32")]
-    use wasm_bindgen_test::wasm_bindgen_test as test;
-
     #[test]
     fn blurred_squares_are_like_the_integral_of_a_gaussian() {
         for sigma in [1.5_f32, 2.0, 2.7, 4.0, 9.5] {

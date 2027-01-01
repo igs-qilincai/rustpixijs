@@ -38,13 +38,14 @@ pub struct GlyphDraw<'a> {
 }
 
 /// Whether the glyphs can be drawn one by one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub enum Compositing {
     /// No pixel is covered twice.
+    #[default]
     Direct,
     /// Parts of the text cover each other. It needs a texture if its alpha is below 1 or its blend mode is not normal.
     WhenBlended,
-    /// Gradients, textures, blurred shadows and filters always need a texture.
+    /// Gradients, textures, filters, and blurred or transparent shadows always need a texture.
     Always,
 }
 
@@ -117,7 +118,7 @@ impl TextLayout {
             let shadow = style.drop_shadow.as_ref();
             if !is_solid(&style.fill.paint)
                 || stroke.is_some_and(|stroke| !is_solid(&stroke.fill.paint))
-                || shadow.is_some_and(|shadow| non_negative(shadow.blur) > 0.0)
+                || shadow.is_some_and(|shadow| shadow.blur > 0.0 || shadow.alpha < 1.0)
             {
                 return Compositing::Always;
             }

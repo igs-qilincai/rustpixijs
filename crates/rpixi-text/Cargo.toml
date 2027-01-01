@@ -55,6 +55,10 @@ name = "text"
 required-features = ["text"]
 
 [[test]]
+name = "text_view"
+required-features = ["bitmap-text", "text"]
+
+[[test]]
 name = "optical"
 required-features = ["text"]
 
