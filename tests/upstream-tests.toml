@@ -2218,7 +2218,7 @@ reason = "Checks both Text and HTMLText with only the renderer option set, so it
 cases = ["Round Pixels > renderer round pixels should override non batched items round pixels if false"]
 owner = "W4a"
 milestone = "M6a"
-reason = "Reads the uRound uniform of a non-batched graphics and tiling sprite; observe pixel-aligned edges at fractional positions instead."
+reason = "rpixi-render/tests/gpu/graphics.rs and tiling.rs sample the alpha of a fractional edge under MSAA with node and renderer rounding independently enabled. The tiling test covers both a whole image and an atlas frame."
 
 [[test]]
 path = "src/scene/__tests__/secondRenderer.test.ts"
@@ -2920,7 +2920,7 @@ milestone = "M6a"
 handling = "port"
 platform = "native"
 cases = 16
-note = "The two Canvas rendering cases assert only output pixels, so they run offscreen through wgpu with a small rounding tolerance for translucent colours; the _gpuData case is observed through RenderStats live resources, and the anchor spy through the bounds."
+note = "Native tests check bounds after anchor changes. On all three GPU backends rpixi-render/tests/gpu/tiling.rs checks the Canvas cases through offscreen pixels, switches a node from a whole image to an atlas frame, and verifies that both the image and the live buffer and texture counts return to their initial state after cleanup."
 
 [[test]]
 path = "src/scene/sprite/__tests__/Sprite.test.ts"
