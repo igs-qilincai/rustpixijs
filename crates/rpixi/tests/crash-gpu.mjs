@@ -46,9 +46,6 @@ await writeFile(join(directory, 'index.html'), `<!doctype html>
 <canvas></canvas>
 <script type="module">
     if (location.search === '?webgl2') Object.defineProperty(navigator, 'gpu', { value: undefined });
-    for (const name of ['webglcontextlost', 'webglcontextrestored']) {
-        document.querySelector('canvas').addEventListener(name, () => console.info(name));
-    }
     (await import('./${EXAMPLE}.js')).default();
 </script>`);
 const server = await serve({ '/': directory }, '/.');

@@ -249,6 +249,14 @@ fn a_stopped_ticker_does_not_hide_a_loss() {
         assert_eq!(frame.is_presented, has_drawn && !draws_itself);
         assert!(!stand.app.frame().unwrap().is_presented);
         assert_eq!(stand.frames.get(), shown + u32::from(has_drawn));
+
+        // The new one can get lost, too.
+        stand.app.wake_by(&waker);
+        let wakes = count.0.load(Ordering::Relaxed);
+        stand.devices.lose("again");
+        assert_eq!(count.0.load(Ordering::Relaxed), wakes + 1);
+        stand.app.run_tasks();
+        assert_eq!(log.take()[0], "lost: again");
     }
 }
 
