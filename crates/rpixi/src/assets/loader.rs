@@ -434,6 +434,8 @@ impl Shared {
         &self,
         assets: impl Iterator<Item = Rc<ResolvedAsset>>,
     ) -> IndexMap<String, Rc<ResolvedAsset>> {
+        // A custom platform can call back into Assets.
+        let page = self.platform.base_url();
         let resolver = self.resolver.borrow();
         let entries = self.entries.borrow();
         let mut files = IndexMap::new();
@@ -443,7 +445,8 @@ impl Shared {
                 continue;
             };
             for choice in choices {
-                let Some(entry) = entries.get(&self.absolute(&choice.src)) else {
+                let url = path::to_absolute(&choice.src, None, None, &page);
+                let Some(entry) = entries.get(&url) else {
                     continue;
                 };
                 if entry.requested_by(choice) {

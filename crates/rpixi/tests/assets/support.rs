@@ -41,6 +41,7 @@ struct State {
     is_paused: Cell<bool>,
     held: RefCell<HashSet<String>>,
     waiting: RefCell<Vec<Waker>>,
+    on_base_url: Cell<Option<Box<dyn FnOnce()>>>,
 }
 
 /// The server. Clones are the same one.
@@ -51,6 +52,10 @@ impl Site {
     pub fn add(&self, name: &str, content: impl Into<Bytes>) {
         let url = format!("{BASE}{name}");
         self.0.files.borrow_mut().insert(url, content.into());
+    }
+
+    pub fn on_next_base_url(&self, callback: impl FnOnce() + 'static) {
+        self.0.on_base_url.set(Some(Box::new(callback)));
     }
 
     /// Everything that was asked for since the last call, without the address of the server.
@@ -160,6 +165,9 @@ impl Platform for SitePlatform {
     }
 
     fn base_url(&self) -> String {
+        if let Some(callback) = self.site.0.on_base_url.take() {
+            callback();
+        }
         "https://example.com/index.html".to_owned()
     }
 }

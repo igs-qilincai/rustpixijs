@@ -385,6 +385,32 @@ async fn should_unload_and_remove_from_the_cache_correctly() {
 }
 
 #[async_test]
+async fn the_platform_can_add_an_alias_while_unloading_a_choice() {
+    let mut world = World::ready().await;
+    world.assets.add(("bunny", "textures/bunny.{webp,png}"));
+    world.load::<Texture>("bunny").await;
+    let assets = world.assets.clone();
+    world
+        .site
+        .on_next_base_url(move || assets.add(("note", "text/note.txt")));
+    world.unload("bunny").await;
+    assert!(world.assets.is_added("note"));
+    assert!(!world.assets.has("bunny"));
+    assert!(world.textures.is_empty());
+}
+
+#[async_test]
+async fn the_platform_can_add_an_alias_while_registering_a_file() {
+    let mut world = World::ready().await;
+    let assets = world.assets.clone();
+    world
+        .site
+        .on_next_base_url(move || assets.add(("note", "local.txt")));
+    world.assets.add_file("local.txt", b"local".as_slice());
+    assert_eq!(world.load::<String>("note").await, "local");
+}
+
+#[async_test]
 async fn unloading_removes_all_names() {
     let mut world = World::ready().await;
     // Unlike textures, nothing else notices that these are gone.

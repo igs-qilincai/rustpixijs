@@ -563,13 +563,9 @@ impl Assets {
 
     fn absolute(&self, url: &str) -> String {
         let shared = self.shared();
+        let page = shared.platform.base_url();
         let resolver = shared.resolver.borrow();
-        path::to_absolute(
-            url,
-            resolver.base_path(),
-            resolver.root_path(),
-            &shared.platform.base_url(),
-        )
+        path::to_absolute(url, resolver.base_path(), resolver.root_path(), &page)
     }
 
     pub fn set_preferences(&self, preferences: AssetsPreferences) {
