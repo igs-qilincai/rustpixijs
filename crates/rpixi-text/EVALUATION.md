@@ -18,10 +18,13 @@ same result on desktop and in WASM, and what does that mean for the shared inter
 5. Rasterize glyphs directly into an atlas and draw them as quads. Two cases need something else: text whose
    parts overlap while it is translucent has to be composited first, and very large text suits the vector
    pipeline better.
-6. Text adds about 579 KB to a gzipped WASM build, bitmap text alone about 44 KB. Each has a Cargo feature, `text`
-   and `bitmap-text`. Making distance fields has another one, `distance-fields`, which is off by default.
+6. With the `wasm-size` profile, text adds about 579 KB to a gzipped module with a scene, bitmap text alone
+   about 44 KB. Each has a Cargo feature, `text` and `bitmap-text`. Making distance fields has another one,
+   `distance-fields`, which is off by default.
 7. A real Traditional Chinese font confirms these results. Its glyphs are complete, correct and not clipped,
    and loading it takes no noticeable time, even with all 20,950 glyphs.
+8. For the browser, `wasm-release` uses `opt-level = 3` for this crate. The [development measurements](#text-in-a-browser)
+   show the effect on changing labels and the size of the test application.
 
 ## How to run it
 
@@ -41,7 +44,7 @@ cargo run --release -p rpixi-text --example text_eval -- atlas
 cargo run --release -p rpixi-text --example text_eval -- vector FONT TEXT
 ```
 
-The web run starts Chrome for Testing without a window, with a new temporary profile that it deletes
+`eval/web.mjs` starts Chrome for Testing without a window, with a new temporary profile that it deletes
 afterwards. `CHROME`, `WASM_BINDGEN` and `WASM_OPT` name the tools if they are not in `.tools`. It also
 writes `comparison.png`, with rpixi on the left and Chrome on the right. `EXTRA_FONT` names another font
 file to time.
@@ -398,8 +401,9 @@ with one pixel between images. The stroke is an eighth of the font size wide.
 | Fill masks of 46 Chinese characters, 100 px | 473 µs | 565 µs |
 | Stroke masks of 46 Chinese characters, 26 px | 1,573 µs | 1,851 µs |
 
-The library keeps the glyphs of the last 2,048 words, so that only new words are shaped. The first layout of the
-paragraph takes 0.3 to 0.5 ms.
+A word cache keeps two batches of shaped words. When the current batch reaches 2,048 words or 32,768 glyphs,
+the next insertion starts another batch and discards the oldest. A hit in the previous batch moves the word
+into the current one. The first layout of the paragraph takes 0.3 to 0.5 ms.
 
 Loading a Chinese font and laying out the same paragraph with it:
 
@@ -421,35 +425,178 @@ in the first table). The first run of each operation took up to 2.5 times as lon
 
 ### Changing texts
 
-One update of a text that is kept, on the desktop. Memory is reused, but words that were not used lately have to be shaped,
-which allocates: a label with a number that is always new takes 23 allocations for each update. Measured by
-`examples/update_bench.rs` with an allocator that counts.
+On an Apple M4 Pro, a new five-digit score took 3.38 µs per `Text` label in a scene of 1,000. Cycling through
+100 scores took 1.27 µs per label. A number that the word cache has forgotten needs shaping again, which costs
+23 allocations in this example. `BitmapText` already has the glyphs for each digit.
 
-| Update | Time | Allocations |
-| --- | --- | --- |
-| `Text`, nothing changed, 172 characters | 0.02 µs | 0 |
-| only the color changed | 0.02 µs | 0 |
-| reading the key and place of every image | 1.4 µs | 0 |
-| "Score: 12345" with a number that is always new | 2.0 µs | 23 |
-| "Score: 42" with one of 100 numbers | 0.17 µs | 0 |
-| one of 100 numbers in front of 172 characters, wrapped and centered | 5.8 µs | 0 |
-| the same with two tags | 6.8 µs | 7 |
-| one of 100 numbers in front of 47 Chinese characters, Unicode breaks | 2.4 µs | 5 |
-| cutting 172 characters into lines, words and characters | 4.6 µs | 19 |
-| 172 characters in another size each time | 5.5 µs | 2 |
-| the same in a font with optical sizes from 14 to 32 | 27 µs | 163 |
-| the same in a font with optical sizes from 8 to 144 | 199 µs | 1,423 |
-| "Score: 12345" in these fonts at 20 px, with a number that is always new | 4.4 to 5.1 µs | 37 |
-| `BitmapText`, "Score: 12345" with a new number, layout and reading every image | 0.21 µs | 0 |
-| the same, and looking for characters that the font lacks | 0.26 µs | 0 |
-| one of 100 numbers in front of 172 characters | 3.0 µs | 0 |
-| 1,000 `BitmapText` views in a scene, nothing changed, time of `Scene::update` for each | less than 0.005 µs | 0 |
-| all of them with a new number, "Score: 12345" | 0.69 µs | 2 |
-| all of them with another font size | 0.67 µs | 2 |
+The two desktop tables give medians of three runs of [`update_bench`](examples/update_bench.rs) in the
+`release` profile. Its allocator counts allocations and reallocations. All values are **per label**.
 
-Fastest of three runs at a load average of 6. The time of `Text` does not include masks for digits in a new size or place. What allocates is shaping new words, tags, and Unicode breaks. In a scene, the two allocations are the lists of the
-resources that a view reads, one for `prepare` and one for `validate`.
-Words of fonts with optical sizes are new at every size that is inside of the axis, and are shaped twice.
+**Layout alone.** Each run times ten batches of 2,000 updates, taking the fastest batch for time and the last
+batch for allocations. This part excludes the cost of rasterizing new glyph images. Changing an optical size
+within the font's range can require shaping the same words again.
+
+| Update | µs | Allocations |
+| --- | ---: | ---: |
+| `Text`, unchanged, 172 characters | 0.02 | 0 |
+| Only the color changed | 0.02 | 0 |
+| Reading the key and position of every glyph image | 1.62 | 0 |
+| `Score: 12345`, a new five-digit number | 1.99 | 23 |
+| `Score: 42`, one of 100 numbers | 0.17 | 0 |
+| One of 100 numbers before 172 characters, wrapped and centered | 5.71 | 0 |
+| The same with two tags | 6.52 | 7 |
+| One of 100 numbers before 47 Chinese characters, Unicode breaks | 2.56 | 5 |
+| Splitting 172 characters into lines, words and characters | 4.42 | 19 |
+| 172 characters, changing size, `Sans` | 5.56 | 2 |
+| The same with optical sizes from 14 to 32, `Sized` | 25.75 | 162.67 |
+| The same with optical sizes from 8 to 144, `Optical` | 193.59 | 1,423.42 |
+| A new five-digit score at 20 px, `Sans` | 2.11 | 23 |
+| The same with `Sized` | 4.97 | 37 |
+| The same with `Optical` | 4.35 | 36 |
+| `BitmapText`, a new five-digit score, including reading every image | 0.21 | 0 |
+| The same with a check for missing characters | 0.25 | 0 |
+| One of 100 numbers before 172 characters | 3.14 | 0 |
+
+**In a scene.** Each run times 200 frames including the changes and `Scene::update`. It takes the upper
+median (the 101st time in ascending order) and counts allocations in the final frame before sorting.
+Both are divided by 1,000. Rendering is outside the measurement.
+An average of 0.001 allocations means one allocation for the whole scene. Values printed as 0.00 µs are
+below the precision of this output.
+
+| Update to each of 1,000 labels | µs | Allocations |
+| --- | ---: | ---: |
+| `Text`, unchanged | &lt; 0.005 | 0 |
+| `Text`, a new five-digit score | 3.38 | 23.001 |
+| `Text`, one of 100 scores | 1.27 | 0.001 |
+| `Text`, one of 50 sizes | 1.48 | 3.005 |
+| `Text` with a stroke and shadow, changing alpha | 0.07 | 0.009 |
+| The same, keeping the last alpha and changing the score | 21.12 | 23.001 |
+| The same with shadow blur 2 | 43.13 | 23.001 |
+| `BitmapText`, unchanged | &lt; 0.005 | 0 |
+| `BitmapText`, a new five-digit score | 0.68 | 0.001 |
+| `BitmapText`, one of 50 sizes | 0.66 | 0.001 |
+| `BitmapText`, changing length | 0.47 | 0.001 |
+
+The five-digit score sequence cycles. Each score is distinct within its frame and returns only after it
+has left both batches of the word cache. In the two rows that change scores with shadows, labels
+keep the alpha values from the last frame of the preceding alpha test. The browser test changes scores at
+full opacity.
+
+### Text in a browser
+
+**Build choice.** We chose `opt-level = 3` for `rpixi-text` in the [`wasm-release` profile](../../Cargo.toml).
+We tried ten workloads on two backends. In 12 of the 20 comparisons, `3` took less time than `z` both per
+frame and on the main thread. Those were all the cases that changed content or font size. The other eight,
+with static labels or changing alpha, showed no clear difference. None was slower by the rule below.
+
+For example, changing 200 scores with WebGPU took 1.362–1.396 ms per frame with `z` and 1.121–1.130 ms
+with `3` across the three rounds. The cost was **85,915 extra bytes** with gzip level 9 (4.5 %) for the
+WebAssembly module of this test application, which uses both `Text` and `BitmapText`. JavaScript and fonts
+are separate. The [feature sizes](#wasm-size) below use a different profile and a different application.
+
+| Optimization of `rpixi-text` | WASM bytes | gzip bytes |
+| --- | ---: | ---: |
+| `z` | 4,643,465 | 1,926,091 |
+| `3` | 4,894,366 | 2,012,006 |
+
+**Scope.** This W3.5 development experiment used a local test page on an Apple M4 Pro with headless Chrome
+for Testing 159.0.8154.112. The screen was locked at the environment checks. The formal W6 comparison in
+[section 8 of the plan](../../PLAN.md) still needs separate runs, calibration, longer warm-up and checks
+of equivalent output. The local test checked for a nonempty picture of the expected size. The two rpixi
+builds produced identical PNGs in all 60 sampled pairs. This check did not establish equivalence to PixiJS.
+The local page is separate from the tools listed under [How to run it](#how-to-run-it). The planned
+[`Text`](../../benchmarks/scenes/text/) and [`BitmapText`](../../benchmarks/scenes/bitmap-text/)
+benchmarks use different scenes.
+
+- PixiJS 8.24.0 and both rpixi builds used an 800 × 600 canvas, `RpixiTestSans.ttf` and `RpixiTestTC.otf`.
+  Labels started at 20 px. The size tests cycled through 12 to 41 px. Shadow tests used a black 3 px stroke
+  and a black shadow with blur 2 and distance 5.
+- The score for label `i` in frame `f` was `10000 + ((i + 1201 * f) * 31) % 90000`. The numbers repeat only
+  after leaving the word cache. Shifting the sequence by one each frame would let most labels reuse the
+  shaped words of their neighbors. The Chinese text generator used the same seed `i + 1201 * f` on both
+  sides to pick eight characters per label.
+- The builds differed only in the optimization of `rpixi-text`. Both used `3` for `rpixi-core` and
+  `rpixi-render`, `s` for `wgpu-hal` and `z` elsewhere, with LTO, one code generation unit, abort on panic,
+  `wasm-bindgen` and `wasm-opt -Oz`. Neither enabled SIMD explicitly. We did not test its effect here.
+- rpixi ran `App::frame_at` with a synthetic 16 ms clock step, including its ticker. PixiJS called
+  `renderer.render` directly. These paths have different overhead, especially with very little to draw.
+  The clock step sets the time the application sees. It does not pace the test.
+
+**Reading the tables.** All times are milliseconds for the **whole scene**, measured with
+`performance.now()` on a cross-origin isolated page. Each cell is the median of three rounds. Each round
+started with a fresh Chrome profile and rotated the order of PixiJS and the two rpixi builds. Each case
+used a new browser context. Background activity caused 57 groups of three runs to be discarded and repeated.
+The tables use 60 accepted groups, or 180 runs. Other processes still used substantial CPU time. Their peak
+usage per accepted group ranged from 219.2 % to 249.7 % of one core, close to the 250 % rejection threshold.
+
+We reported no clear difference if the three-round ranges overlapped or the larger median was less than
+1.05 times the smaller. For the main thread, a difference of at most 0.02 ms also counted as a tie.
+We avoid ratios if either main-thread median is below 0.05 ms. These rules describe a short experiment
+with no calibration of the smallest measurable time.
+
+**Time per frame.** After 30 warm-up frames we drew 120 frames, with at most two in flight. We divided the
+elapsed time through GPU completion of the last frame by 120. This measures throughput without waiting
+for display refresh. WebGPU signaled completion with `onSubmittedWorkDone()` and WebGL2 with a fence.
+
+| Workload | WebGPU PixiJS | WebGPU z | WebGPU 3 | WebGL2 PixiJS | WebGL2 z | WebGL2 3 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 static `Text` | 0.163 | 0.145 | 0.156 | 0.317 | 0.395 | 0.397 |
+| 1,000 static `Text` labels | 0.458 | 0.246 | 0.239 | 0.645 | 0.437 | 0.439 |
+| 200 `Text` labels, new scores | 39.047 | 1.383 | 1.127 | 45.545 | 1.407 | 1.163 |
+| 200 `Text` labels, new Chinese text | 38.947 | 2.754 | 2.448 | 45.478 | 2.792 | 2.497 |
+| 200 `Text` labels, new sizes | 35.908 | 0.887 | 0.717 | 41.235 | 0.820 | 0.673 |
+| 100 `Text` labels with shadows, new scores | 20.022 | 8.263 | 6.219 | 24.101 | 8.163 | 6.179 |
+| 1,000 `Text` labels with shadows, changing alpha | 0.489 | 0.301 | 0.288 | 0.822 | 0.610 | 0.582 |
+| 1,000 static `BitmapText` labels | 0.240 | 0.202 | 0.225 | 0.622 | 0.543 | 0.541 |
+| 1,000 `BitmapText` labels, new scores | 8.108 | 1.866 | 1.309 | 7.518 | 1.706 | 1.151 |
+| 1,000 `BitmapText` labels, new sizes | 7.896 | 1.844 | 1.271 | 7.424 | 1.664 | 1.114 |
+
+**Main thread.** We then drew 120 more frames, waiting for each to finish on the GPU before starting
+the next. Each run reports the median elapsed time for the synchronous change and draw calls, through
+submission. The wait between frames is outside the timer. A call itself can still block.
+
+| Workload | WebGPU PixiJS | WebGPU z | WebGPU 3 | WebGL2 PixiJS | WebGL2 z | WebGL2 3 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 static `Text` | 0.015 | 0.020 | 0.020 | 0.005 | 0.055 | 0.055 |
+| 1,000 static `Text` labels | 0.040 | 0.020 | 0.020 | 0.070 | 0.055 | 0.060 |
+| 200 `Text` labels, new scores | 3.533 | 1.290 | 1.075 | 3.143 | 1.292 | 1.085 |
+| 200 `Text` labels, new Chinese text | 3.500 | 2.665 | 2.405 | 3.120 | 2.685 | 2.420 |
+| 200 `Text` labels, new sizes | 3.995 | 0.795 | 0.690 | 3.513 | 0.720 | 0.610 |
+| 100 `Text` labels with shadows, new scores | 2.792 | 8.065 | 6.055 | 2.618 | 7.955 | 6.005 |
+| 1,000 `Text` labels with shadows, changing alpha | 0.110 | 0.110 | 0.105 | 0.120 | 0.135 | 0.130 |
+| 1,000 static `BitmapText` labels | 0.025 | 0.020 | 0.025 | 0.015 | 0.060 | 0.060 |
+| 1,000 `BitmapText` labels, new scores | 8.045 | 1.833 | 1.275 | 7.582 | 1.650 | 1.095 |
+| 1,000 `BitmapText` labels, new sizes | 8.008 | 1.820 | 1.235 | 7.628 | 1.605 | 1.050 |
+
+Changing scores with shadows took less time per frame in rpixi but held the main thread longer than in
+PixiJS on both backends. With WebGPU, for example, level `3` took 6.055 ms on the main thread against
+2.792 ms. With WebGL2, one static `Text` also took longer on both measures, and 1,000 static
+`BitmapText` labels took 0.045 ms longer on the main thread. These small differences include ticker overhead.
+
+To check for waiting, a separate loop measured the page process's CPU time over at least 120 frames
+and at least 200 ms. If the mean main-thread time was at least 0.05 ms and the page used at most 80 %
+of that time per frame, we would exclude comparisons involving that run from main-thread rankings.
+No text run triggered this check. Other threads in the page process can hide a wait, and the two loops
+run at different rates. These elapsed times cannot establish CPU usage.
+
+**First draw.** Before any changes or warm-up, we timed the first draw through GPU completion. The renderer,
+fonts and scene were ready. Downloads, WebAssembly initialization, font loading and scene construction
+were outside the timer. The first frame can be expensive even when later updates are cheap. For example,
+in the WebGL2 test that changes 1,000 bitmap scores, the initial draw took 56.440 ms with level `3`
+and 34.845 ms with PixiJS.
+
+| Workload | WebGPU PixiJS | WebGPU z | WebGPU 3 | WebGL2 PixiJS | WebGL2 z | WebGL2 3 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 static `Text` | 10.030 | 23.745 | 23.460 | 7.195 | 44.495 | 46.885 |
+| 1,000 static `Text` labels | 261.300 | 39.950 | 39.640 | 254.665 | 57.965 | 58.715 |
+| 200 `Text` labels, new scores | 67.455 | 26.000 | 27.480 | 61.365 | 44.520 | 46.650 |
+| 200 `Text` labels, new Chinese text | 68.515 | 31.470 | 32.370 | 62.550 | 49.925 | 52.015 |
+| 200 `Text` labels, new sizes | 68.645 | 25.825 | 27.110 | 62.945 | 44.975 | 46.220 |
+| 100 `Text` labels with shadows, new scores | 46.460 | 37.230 | 36.215 | 42.035 | 55.085 | 56.310 |
+| 1,000 `Text` labels with shadows, changing alpha | 248.400 | 119.750 | 99.600 | 265.120 | 138.305 | 124.340 |
+| 1,000 static `BitmapText` labels | 37.540 | 33.260 | 32.275 | 34.475 | 55.645 | 51.440 |
+| 1,000 `BitmapText` labels, new scores | 37.560 | 31.400 | 32.380 | 34.845 | 55.580 | 56.440 |
+| 1,000 `BitmapText` labels, new sizes | 37.595 | 33.450 | 32.165 | 34.405 | 50.760 | 56.325 |
 
 ## Bitmap fonts
 
@@ -576,8 +723,9 @@ Chinese test font takes 3.6 ms in Chrome on an Apple M4 Pro.
 
 ## Interface
 
-What this crate offers to text nodes is listed in `docs/INTERFACES.md`, "Requirements of text". The renderer still
-needs an atlas. `TextureLibrary` stands for the texture library of `rpixi-core`:
+This section and the following one record the design requirements from the original evaluation. The sketch
+below shows the proposed atlas. See [the interfaces](../../docs/INTERFACES.md) and the
+[atlas implementation](src/atlas.rs) for the current API.
 
 ```rust
 impl GlyphAtlas {
@@ -644,7 +792,7 @@ would fail if one was left.
 
 ## Not covered
 
-Atlas packing and eviction, GPU upload, blurred shadows, vertical text, the narrower full-width punctuation of Chrome, the
-font features `smcp` and `halt`, axes of variable fonts other than `wght` and `opsz`, which stay at their default, CBDT fonts in committed tests, Chinese weights other than Regular, browsers other than
-Chrome, imitated bold and italic in Chrome on other systems, and measurements on platforms other than macOS on Apple
-silicon.
+Atlas packing and eviction, isolated GPU upload time, blur quality, vertical text, the narrower full-width punctuation
+of Chrome, the font features `smcp` and `halt`, axes of variable fonts other than `wght` and `opsz` (which stay at
+their defaults), CBDT fonts in committed tests, Chinese weights other than Regular, browsers other than Chrome,
+imitated bold and italic in Chrome on other systems, and measurements on platforms other than macOS on Apple silicon.

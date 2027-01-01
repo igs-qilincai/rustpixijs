@@ -294,7 +294,8 @@ impl<T: View> Crowd<T> {
         })
     }
 
-    /// Whole frames without a renderer, per text: the median of 200 frames, and the allocations of the last one.
+    /// Per text, without a renderer. Uses the upper median (101st of 200 sorted frame times) and allocations
+    /// from the last frame measured.
     fn measure(&mut self, name: &str, mut change: impl FnMut(&mut T, usize)) {
         self.measure_nodes(name, |scene, node, step| {
             if let Some(text) = scene.view_mut::<T>(node) {
