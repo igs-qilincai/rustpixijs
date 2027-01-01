@@ -281,6 +281,9 @@ test('the third attempt only counts if nothing but a long frame was wrong', asyn
     assert.equal(never.recorder.failures.length, 1);
     const slow = { frameMs: 1, longestMs: 500, cpuUs: [[500, 1]] };
     assert.ok((await attempt([], slow)).done.pause);
+    // Also if there is one in both loops.
+    const both = await attempt([], { ...slow, alone: { frameMs: 1, longestMs: 400 } });
+    assert.equal(both.done.pause, 'a frame took 500 ms; a frame took 400 ms');
     assert.equal((await attempt([{}, {}, BUSY], slow)).done, undefined);
 });
 
@@ -316,6 +319,11 @@ test('pauses are found', () => {
     assert.deepEqual(pausesOf({ frameMs: 1, longestMs: 30, display: [display, display] }), []);
     assert.deepEqual(pausesOf({ frameMs: 50, longestMs: 900, display: [display] }), []);
     assert.equal(pausesOf({ frameMs: 1, longestMs: 101 }).length, 1);
+    // Each loop is compared with its own mean.
+    const loops = (longestMs, longestAlone) => ({ frameMs: 10, longestMs, alone: { frameMs: 20, longestMs: longestAlone } });
+    assert.deepEqual(pausesOf(loops(190, 390)), []);
+    assert.deepEqual(pausesOf(loops(390, 190)), ['a frame took 390 ms']);
+    assert.deepEqual(pausesOf(loops(190, 410)), ['a frame took 410 ms']);
     assert.equal(pausesOf({ frameMs: 1, display: [display, null] }).length, 1);
     assert.equal(pausesOf({ frameMs: 1, display: [{ hz: 120, longestMs: 9 }] }).length, 1);
     assert.equal(pausesOf({ frameMs: 1, display: [{ hz: 60, longestMs: 400 }] }).length, 1);

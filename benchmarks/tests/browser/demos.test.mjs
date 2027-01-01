@@ -104,13 +104,24 @@ test('the pages let other tasks run as often as page/demo.js takes into account'
     }
 });
 
+const framesOf = ({ cpuUs }) => cpuUs.reduce((sum, [, count]) => sum + count, 0);
+
 test('the times of a demo are there', async () => {
     for (const group of ALL) {
         const result = await bench.run(group, { demo, copies: 4, metric: 'time', steps: [11, 40] });
         const text = `${group}: ${JSON.stringify(result)}`;
-        assert.equal(result.frames, 30);
-        assert.equal(result.cpuUs.reduce((sum, [, count]) => sum + count, 0), 15);
-        assert.ok(result.frameMs > 0 && result.heldMs > 0 && result.waitedMs >= 0 && result.longestMs > 0, text);
+        assert.deepEqual([result.frames, result.alone.frames], [15, 15], text);
+        assert.equal(framesOf(result), 15);
+        for (const loop of [result, result.alone]) assert.ok(loop.frameMs > 0 && loop.longestMs > 0, text);
+        assert.ok(result.heldMs > 0 && result.waitedMs >= 0, text);
+    }
+    // With few steps, and with steps that do not count.
+    for (const group of ['P-GL', 'R-N']) {
+        const job = { demo, copies: 1, metric: 'time', steps: [11, 30] };
+        const whole = await bench.run(group, { ...job, paces: ['alone'] });
+        assert.deepEqual([whole.frames, framesOf(whole), whole.alone.frames], [undefined, 20, 20], group);
+        const skipping = await bench.run(group, { ...job, paces: ['together', 'alone'], skip: 4 });
+        assert.deepEqual([skipping.frames, skipping.alone.frames], [6, 6], group);
     }
 });
 

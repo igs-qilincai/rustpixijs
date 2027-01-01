@@ -7,7 +7,7 @@ import { medianOf } from '../driver/stats.mjs';
 import { countDraws } from '../page/draws.js';
 import { Gpu, awake } from '../page/gpu.js';
 import { timePasses, timesOfFrames } from '../page/gpu-time.js';
-import { ALONE, Measurement, countTimes } from '../page/measure.js';
+import { Measurement, PACES, countTimes, describeLoops } from '../page/measure.js';
 import { numberOf } from '../page/random.js';
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -67,6 +67,9 @@ test('changes and drawing belong to the time of the main thread, and waiting doe
     // With another frame, nobody can tell them apart.
     assert.ok(heldMs >= 22, `${heldMs}`);
     assert.equal(framesOf(cpuUs), 10);
+    // The wait for the GPU is between these frames, and longer than between the others.
+    const { frames, frameMs, longestMs } = result.alone;
+    assert.ok(frames === 10 && frameMs >= 12 && longestMs >= 12, `${frameMs}, ${longestMs}`);
     assert.deepEqual(seen.waiting, [0, 1, 1, 1, ...Array(10).fill(0)]);
     assert.equal(seen.drawn, 14);
     assert.deepEqual(seen.steps, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
@@ -76,10 +79,16 @@ test('the thread does not sleep while it waits for a single frame', async () => 
     const { measurement } = pretend({ gpuMs: 50 });
     const before = performance.eventLoopUtilization();
     await measurement.frame();
-    await measurement.frame(ALONE);
+    await measurement.frame(PACES.alone);
     const { utilization } = performance.eventLoopUtilization(before);
     assert.ok(utilization > 0.8, `${utilization}`);
     await measurement.finish();
+});
+
+test('a loop that there was not is missing, and not zero', () => {
+    const loop = { times: [1, 3], ms: 10, longestMs: 7 };
+    assert.deepEqual(describeLoops({ together: loop }), { frames: 2, frameMs: 5, longestMs: 7, heldMs: 2 });
+    assert.deepEqual(describeLoops({ alone: loop }), { cpuUs: [[1000, 1], [3000, 1]], alone: { frames: 2, frameMs: 5, longestMs: 7 } });
 });
 
 test('what the GPU reports as an error ends the waiting', async () => {

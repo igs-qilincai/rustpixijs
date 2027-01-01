@@ -4,13 +4,7 @@
 import { now, pause, turn, watchDisplay } from './clock.js';
 import { countDraws } from './draws.js';
 import { Gpu, awake, watchDevices } from './gpu.js';
-import { ALONE, UNDER_WAY, countTimes, median } from './measure.js';
-
-/**
- * In every second part, frames are drawn one at a time, for the time of the main thread. The others are for the time per
- * frame. They take turns, because a demo does not do the same all the time.
- */
-const PARTS = 6;
+import { PACES, describeLoops } from './measure.js';
 
 /**
  * @param job.metric - `time` or `draws`
@@ -18,6 +12,8 @@ const PARTS = 6;
  * @param job.backend - `webgpu` or `webgl2`
  * @param job.first - the first step that is measured. Those before are for warming up
  * @param job.last - the last step
+ * @param job.paces - the steps are divided into as many parts, and each has one of `PACES`
+ * @param job.skip - how many steps at the beginning of each part do not count
  * @returns what has to be called to measure
  */
 export function watchDemo(job) {
@@ -63,7 +59,7 @@ export class Waiting {
     }
 }
 
-async function run({ metric, engine, backend, first, last }, draws) {
+async function run({ metric, engine, backend, first, last, paces, skip = 0 }, draws) {
     while (!globalThis.demo) await pause(5);
     const { demo } = globalThis;
     await demo.ready;
@@ -75,26 +71,30 @@ async function run({ metric, engine, backend, first, last }, draws) {
 
     const underWay = [];
     const waiting = new Waiting(engine, underWay);
-    const [held, cpu, counts] = [[], [], []];
-    const frames = last + 1 - first;
-    const partOf = (step) => Math.floor(((step - first) * PARTS) / frames);
-    let [ms, longestMs, part] = [0, 0, undefined];
+    const counts = [];
+    const loops = Object.fromEntries(paces.map((pace) => [pace, { times: [], ms: 0, longestMs: 0 }]));
+    const steps = last + 1 - first;
+    // Of the part that counts at the moment, if there is one.
+    let [loop, start, waitedMs] = [undefined, 0, 0];
     const endPart = async () => {
         await Promise.all(underWay.splice(0));
-        if (part) ms += now() - part.start - (waiting.ms - part.waitedMs);
-        part = undefined;
+        if (loop) loop.ms += now() - start - (waiting.ms - waitedMs);
+        loop = undefined;
     };
     for (let step = 1; step <= last; step++) {
-        const most = partOf(step) % 2 === 1 ? ALONE : UNDER_WAY;
-        if (step >= first && partOf(step) !== partOf(step - 1)) {
+        // Warming up is like the first part.
+        const part = Math.max(0, Math.floor(((step - first) * paces.length) / steps));
+        const pace = PACES[paces[part]];
+        const since = step - first - Math.ceil((part * steps) / paces.length);
+        if (since === 0 || since === skip) {
             await endPart();
-            if (step === first) [waiting.ms, longestMs] = [0, 0];
-            if (most === UNDER_WAY) part = { start: now(), waitedMs: waiting.ms };
+            if (step === first) waiting.ms = 0;
+            if (since === skip) [loop, start, waitedMs] = [loops[paces[part]], now(), waiting.ms];
         }
         const [before, waitedBefore] = [now(), waiting.ms];
         const events = input.filter((event) => event.step <= step && step <= (event.until ?? event.step));
         await waiting.for(() => demo.prepare(step), events.length);
-        while (underWay.length >= most) await (most === ALONE ? awake(underWay.shift()) : underWay.shift());
+        while (underWay.length >= pace.most) await (pace.isAwake ? awake(underWay.shift()) : underWay.shift());
         draws?.reset();
         const drawing = now();
         demo.frame();
@@ -102,8 +102,9 @@ async function run({ metric, engine, backend, first, last }, draws) {
         underWay.push(gpu.finished());
         if (draws && step >= first) counts.push({ ...draws.counts });
         await waiting.for(() => demo.settled(), 1);
-        longestMs = Math.max(longestMs, now() - before - (waiting.ms - waitedBefore));
-        if (step >= first) (most === ALONE ? cpu : held).push(drawn - drawing);
+        if (!loop) continue;
+        loop.times.push(drawn - drawing);
+        loop.longestMs = Math.max(loop.longestMs, now() - before - (waiting.ms - waitedBefore));
     }
     await endPart();
     display?.push(await watchDisplay());
@@ -114,14 +115,5 @@ async function run({ metric, engine, backend, first, last }, draws) {
     if (errors.length > 0) throw new Error([...new Set(errors)].join('; '));
     if (draws) return { counts };
     const isVisible = document.visibilityState === 'visible';
-    return {
-        frames,
-        frameMs: ms / held.length,
-        heldMs: median(held),
-        longestMs,
-        waitedMs: waiting.ms / frames,
-        cpuUs: countTimes(cpu),
-        display,
-        isVisible,
-    };
+    return { ...describeLoops(loops), waitedMs: waiting.ms / steps, display, isVisible };
 }

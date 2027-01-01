@@ -5,7 +5,18 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 
 import { renderDemos } from '../driver/demo-report.mjs';
-import { DemoSession, FULL_DEMOS, SMOKE_DEMOS, canRun, demoFingerprint, filesOfDemo, isClose, stepsOf } from '../driver/demos.mjs';
+import {
+    DemoSession,
+    FULL_DEMOS,
+    SMOKE_DEMOS,
+    canRun,
+    demoFingerprint,
+    filesOfDemo,
+    isClose,
+    joinResults,
+    stepsOf,
+    timedJobsOf,
+} from '../driver/demos.mjs';
 import { exportData } from '../driver/report.mjs';
 import { Store } from '../driver/store.mjs';
 
@@ -24,10 +35,12 @@ class FakeBench {
     cannotRun = [];
     timeOf = () => 5;
 
-    async run(group, { demo, copies, metric, steps }) {
-        this.jobs.push({ group, id: demo.id, copies, metric, steps });
+    async run(group, { demo, copies, metric, ...job }) {
+        this.jobs.push({ group, id: demo.id, copies, metric, ...job });
         if (metric === 'draws') return group === 'R-N' ? { stats: [3] } : { counts: [{ all: 3 }] };
-        return resultOf(this.timeOf(group, copies, this.jobs.length));
+        const { cpuUs, ...rest } = resultOf(this.timeOf(group, copies, this.jobs.length, job));
+        const { paces } = job;
+        return { ...(paces.includes('together') && rest), ...(paces.includes('alone') && { cpuUs }) };
     }
 
     async compare(demo, groups) {
@@ -66,6 +79,63 @@ test('the steps are those of PLAN.md, unless the demo says otherwise', () => {
     assert.deepEqual(stepsOf({ measure: [31, 130] }), [31, 130]);
     assert.deepEqual(stepsOf({}, SMOKE_DEMOS), [31, 60]);
     assert.deepEqual(stepsOf({ measure: [11, 40] }, SMOKE_DEMOS), [11, 40]);
+    // Nothing happens any more in a demo that has an end of its own.
+    assert.deepEqual([{}, { measure: [151, 450] }].map((demo) => stepsOf(demo, { until: 900 })), [[301, 900], [151, 450]]);
+});
+
+test('both times take turns in six parts, or a demo with few steps runs once for each', () => {
+    const [job, ...others] = timedJobsOf({}, FULL_DEMOS);
+    assert.deepEqual([job, others], [{ steps: [301, 600], paces: ['together', 'alone', 'together', 'alone', 'together', 'alone'], skip: 0 }, []]);
+    assert.equal(timedJobsOf({ measure: [151, 450] }, FULL_DEMOS).length, 1);
+    const both = ['together', 'alone'].map((pace) => ({ steps: [31, 130], paces: [pace], skip: 0 }));
+    assert.deepEqual(timedJobsOf({ measure: [31, 130] }, { ...FULL_DEMOS, skip: 10 }), both);
+    // A trial with less steps is like the real one.
+    assert.equal(timedJobsOf({}, SMOKE_DEMOS).length, 1);
+    assert.equal(timedJobsOf({ measure: [31, 130] }, SMOKE_DEMOS).length, 2);
+    const longer = { ...FULL_DEMOS, until: 900, skip: 10 };
+    assert.deepEqual(timedJobsOf({}, longer).map(({ steps, skip }) => [steps, skip]), [[[301, 900], 10]]);
+    assert.throws(() => timedJobsOf({}, { ...FULL_DEMOS, skip: 50 }), /only has 50 steps/);
+});
+
+test('a result out of two runs has what was noticed in either of them', () => {
+    const [first, second] = [
+        { frameMs: 1, waitedMs: 3, display: ['a', 'b'], isVisible: true },
+        { cpuUs: [[1, 2]], waitedMs: 4, display: ['c', 'd'], isVisible: false, messages: ['late'] },
+    ];
+    const both = { frameMs: 1, waitedMs: 3, cpuUs: [[1, 2]], display: ['a', 'b', 'c', 'd'], isVisible: false, messages: ['late'] };
+    assert.deepEqual(joinResults([first, second]), both);
+    assert.deepEqual(joinResults([first]), first);
+    assert.deepEqual(joinResults([{ frameMs: 1 }, { cpuUs: [] }]), { frameMs: 1, cpuUs: [] });
+});
+
+test('a demo with few steps is measured twice for each result', async () => {
+    const bench = new FakeBench();
+    await withSession(bench, async ({ session, store }) => {
+        await session.demos([demoOf('a', { copies: 1, measure: [31, 130] })], ['P-GL']);
+        const paces = bench.jobs.filter(({ metric }) => metric === 'time').map(({ paces }) => paces.join());
+        assert.deepEqual(paces, ['together', 'alone', 'together', 'alone', 'together', 'alone']);
+        const results = store.runs.filter(({ metric }) => metric === 'time').map(({ result }) => result);
+        assert.equal(results.length, 3);
+        assert.ok(results.every(({ frameMs, cpuUs }) => frameMs === 5 && cpuUs[0][0] === 1250));
+    });
+});
+
+test('a trial tells how much longer a frame takes in parts than in a row', async () => {
+    const bench = new FakeBench();
+    bench.timeOf = (group, copies, i, { paces }) => (paces.length > 1 ? { 'P-GL': 5.2, 'R-GL': 5.1 }[group] : 5);
+    const demos = [demoOf('a', { copies: 16 }), demoOf('b', { measure: [31, 130] })];
+    await withSession(bench, async ({ session }) => {
+        const found = await session.compareParts(demos, ['P-GL', 'R-GL']);
+        assert.deepEqual(found.map(({ id, group, isApart }) => [id, group, isApart]), [['a/16', 'P-GL', true], ['a/16', 'R-GL', false]]);
+        assert.ok(Math.abs(found[0].more - 0.04) < 1e-9);
+        assert.deepEqual([found[0].parts.median, found[0].row.median, found[0].row.count], [5.2, 5, 3]);
+        assert.equal(bench.jobs.length, 2 * 2 * 3);
+        // Or one of them would always come after the other.
+        const orders = [0, 2, 4, 6, 8, 10].map((i) => bench.jobs[i].paces.length > 1);
+        assert.equal(new Set(orders).size, 2);
+        const skips = bench.jobs.map(({ paces, skip, steps }) => `${paces.length} ${skip} ${steps}`);
+        assert.deepEqual([...new Set(skips)].sort(), ['1 0 301,600', '6 10 301,600']);
+    }, { options: { ...OPTIONS, skip: 10 } });
 });
 
 test('a demo runs where demos.toml and the build allow it', () => {
@@ -435,8 +505,25 @@ test('the notes tell what was wrong, and when the GPU decides', () => {
     const picture = { id: 'a', group: 'R-GL', metric: 'picture', result: { problem: 'step 1: differs' } };
     const text = reportOf(demos, { 'a 16 P-GL': three(3, 1), 'a 16 R-GPU': three(3, 2) }, { more: [picture] });
     const row = rowOf(text, 'Enlarged: time per frame', 'a');
-    for (const note of ['R-GL: not measured, step 1: differs', 'R-N: n/a, no HTML', 'adapted: a \\| b', 'PixiJS fails with 64 copies: ubo batch got too big', 'limited by the GPU or its process: P-GL']) {
+    for (const note of ['R-GL: not measured, step 1: differs', 'R-N: n/a, no HTML', 'adapted: a \\| b', 'PixiJS fails with 64 copies: ubo batch got too big', 'limited outside the main thread: P-GL']) {
         assert.ok(row.includes(note), note);
     }
     assert.ok(!row.includes('P-GL, R-GPU'));
+});
+
+test('whether the main thread limits a demo depends on its mean, as the time per frame does', () => {
+    // Most frames are short, and a few take all the time.
+    const uneven = [[500, 90], [30_000, 10]];
+    const run = (group, cpuUs) => [1, 2, 3].map((repetition) => ({ id: 'a/16', group, metric: 'time', repetition, result: { ...resultOf(4, 1), cpuUs } }));
+    const more = [...run('P-GL', uneven), ...run('R-GL', [[500, 100]])];
+    const row = rowOf(reportOf([demoOf('a', { copies: 16 })], {}, { more }), 'Enlarged: time per frame', 'a');
+    assert.match(row, /limited outside the main thread: R-GL \|$/);
+});
+
+test('a report with other steps than in a formal run is a trial', () => {
+    const textWith = (options) => reportOf([demoOf('a', { copies: 16 })], { 'a 16 P-GL': three(8, 4) }, { options: { ...OPTIONS, ...options } });
+    assert.match(textWith({ until: 900 }), /Only a trial\*\*, because other steps were measured than in a formal run\./);
+    assert.match(textWith({ skip: 10 }), /because other steps were measured/);
+    assert.match(textWith({ until: 900, skip: 10 }), /\n- Steps 301 to 900 are measured, .* The first 10 steps of each part do not count\./);
+    assert.doesNotMatch(textWith({}), /Only a trial/);
 });

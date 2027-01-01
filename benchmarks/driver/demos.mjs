@@ -21,10 +21,24 @@ import { Recorder, inTurn } from './recorder.mjs';
 import { CLOCK_MS, SAME, compare, medianOf, summarize } from './stats.mjs';
 import { withoutSecrets } from './store.mjs';
 
-/** What PLAN.md asks for. If a result is close, `more` repetitions follow, and only these count then. */
-export const FULL_DEMOS = { repetitions: 3, more: 5 };
+/**
+ * What PLAN.md asks for. If a result is close, `more` repetitions follow, and only these count then. `until` is the last
+ * step, unless the demo has an end of its own, and `skip` says how many steps at the beginning of each part do not count.
+ * Trying things out decides about both before a formal run.
+ */
+export const FULL_DEMOS = { repetitions: 3, more: 5, until: LAST_STEP, skip: 0 };
 /** Only shows that everything works. */
-export const SMOKE_DEMOS = { repetitions: 1, more: 0, steps: 30 };
+export const SMOKE_DEMOS = { ...FULL_DEMOS, repetitions: 1, more: 0, steps: 30 };
+
+/** The parts take turns, because a demo does not do the same all the time. See `PACES` in page/measure.js. */
+const IN_PARTS = ['together', 'alone', 'together', 'alone', 'together', 'alone'];
+/**
+ * With fewer steps, the parts would be so short that it matters how each of them begins and ends. So the demo runs twice,
+ * and all steps are for one of both times.
+ */
+const ENOUGH_STEPS = 300;
+/** If the time per frame in parts is different by more, PLAN.md lets the first steps of each part not count. */
+const SAME_IN_PARTS = 0.03;
 
 /** The names that demos.toml has for the groups. */
 export const CELLS = { 'P-GPU': 'p_gpu', 'P-GL': 'p_gl', 'R-GPU': 'r_gpu', 'R-GL': 'r_gl', 'R-N': 'r_n' };
@@ -43,9 +57,31 @@ export const DEMO_VALUES = {
 const isOurs = (group) => GROUPS[group].engine === 'rpixi';
 
 /** The first and the last step that are measured. Those before are for warming up. */
-export function stepsOf({ measure = [LAST_STEP / 2 + 1, LAST_STEP] }, { steps } = {}) {
-    const [first, last] = measure;
+export function stepsOf({ measure }, { steps, until = LAST_STEP } = {}) {
+    const [first, last] = measure ?? [LAST_STEP / 2 + 1, until];
     return steps ? [Math.min(first, steps + 1), Math.min(last, 2 * steps)] : [first, last];
+}
+
+/** What has to run for the times of a demo, each in a Chrome of its own: `steps`, `paces` and `skip` of page/demo.js. */
+export function timedJobsOf(demo, options = {}) {
+    const steps = stepsOf(demo, options);
+    const [first, last] = stepsOf(demo);
+    if (last + 1 - first < ENOUGH_STEPS) return ['together', 'alone'].map((pace) => ({ steps, paces: [pace], skip: 0 }));
+    const { skip = 0 } = options;
+    const length = Math.floor((steps[1] + 1 - steps[0]) / IN_PARTS.length);
+    if (skip >= length) throw new Error(`a part only has ${length} steps, so ${skip} cannot be left out`);
+    return [{ steps, paces: IN_PARTS, skip }];
+}
+
+/** One result out of those of `timedJobsOf`, each of which has a part of it. What all of them have is from the first. */
+export function joinResults(results) {
+    const joined = Object.assign({}, ...results.toReversed());
+    for (const name of ['display', 'messages']) {
+        const list = results.flatMap((result) => result[name] ?? []);
+        if (list.length > 0) joined[name] = list;
+    }
+    if (results.some(({ isVisible }) => isVisible === false)) joined.isVisible = false;
+    return joined;
 }
 
 /** @param ported - ids of the demos that the build of rpixi contains */
@@ -90,12 +126,12 @@ export class DemoBench {
         return bench;
     }
 
-    /** @param job.metric - see page/demo.js */
-    run(group, { demo, copies, metric, steps: [first, last] }) {
+    /** @param job.metric - see page/demo.js, also for `paces` and `skip` */
+    run(group, { demo, copies, metric, steps: [first, last], paces = IN_PARTS, skip = 0 }) {
         const { engine, backend } = GROUPS[group];
         const addressOf = { pixi: pageOf, rpixi: rpixiPageOf }[engine];
         const address = addressOf({ demo, backend, copies, measure: true });
-        const job = { metric, engine, backend, first, last, size: pageSize(demo, copies) };
+        const job = { metric, engine, backend, first, last, paces, skip, size: pageSize(demo, copies) };
         return isNative(group) ? this.#runNative(demo, address, job) : this.#runWeb(address, job, TIMEOUT[engine]);
     }
 
@@ -116,12 +152,12 @@ export class DemoBench {
         }
     }
 
-    async #runNative(demo, address, { metric, size, first, last }) {
+    async #runNative(demo, address, { metric, engine, backend, ...more }) {
         // The page would get the same.
         const query = new URL(address, 'http://localhost').searchParams;
         const [copies, input] = ['copies', 'input'].map((name) => JSON.parse(query.get(name)));
         const files = { list: this.#list, reference: REFERENCE };
-        const job = { demo: demo.id, copies, input, size, isTimed: metric === 'time', first, last, ...files };
+        const job = { demo: demo.id, copies, input, isTimed: metric === 'time', ...more, ...files };
         const result = await runNative(this.#native, ['demo', JSON.stringify(job)], { timeout: TIMEOUT.rpixi });
         // In browsers, what a demo logs as an error is one as well.
         if (result.messages) throw new Error(result.messages.join('\n'));
@@ -263,9 +299,15 @@ export class DemoSession {
 
     async #measure(demo, group, copies, metric, { repetition = 1, fingerprint }) {
         const run = { id: `${demo.id}/${copies}`, group, metric, repetition, fingerprint };
-        const job = { demo, copies, metric, steps: stepsOf(demo, this.#options) };
-        const done = await this.#recorder.measure(run, () => this.#bench.run(group, job), { isTimed: metric === 'time' });
-        if (done && metric === 'time') this.#log(`  ${describe(done)}`);
+        const isTimed = metric === 'time';
+        const jobs = isTimed ? timedJobsOf(demo, this.#options) : [{ steps: stepsOf(demo, this.#options) }];
+        const start = async () => {
+            const results = [];
+            for (const job of jobs) results.push(await this.#bench.run(group, { demo, copies, metric, ...job }));
+            return joinResults(results);
+        };
+        const done = await this.#recorder.measure(run, start, { isTimed });
+        if (done && isTimed) this.#log(`  ${describe(done)}`);
         return done;
     }
 
@@ -319,6 +361,47 @@ export class DemoSession {
                 if (run) this.#log(`  ${run.id} ${group} works`);
             }
         }
+    }
+
+    /**
+     * Compares the time per frame in parts with that of the same steps in a row, which nothing interrupts. Decides nothing
+     * about rpixi, but how the demos have to be measured.
+     *
+     * @param options.copies - instead of the number in demos.toml
+     * @returns for each demo and group `parts` and `row`, summaries of milliseconds per frame, `more`: how much longer it
+     *     takes in parts, as a share, and `isApart`: whether that is too much
+     */
+    async compareParts(demos, groups, { copies: ownCopies } = {}) {
+        const found = [];
+        for (const demo of demos) {
+            const [job, ...others] = timedJobsOf(demo, this.#options);
+            if (others.length > 0) {
+                this.#log(`  ${demo.id}: it has too few steps for parts`);
+                continue;
+            }
+            const copies = ownCopies ?? demo.copies ?? 1;
+            const id = `${demo.id}/${copies}`;
+            const fingerprint = await this.fingerprintOf(demo);
+            const jobs = { 'in parts': job, 'in a row': { ...job, paces: ['together'], skip: 0 } };
+            const allowed = groups.filter((group) => canRun(demo, group, this.#ported));
+            const times = new Map(allowed.map((group) => [group, { 'in parts': [], 'in a row': [] }]));
+            for (let repetition = 1; repetition <= this.#options.repetitions; repetition++) {
+                for (const group of inTurn(allowed, 0, repetition)) {
+                    for (const metric of inTurn(Object.keys(jobs), 0, repetition)) {
+                        const start = () => this.#bench.run(group, { demo, copies, metric: 'time', ...jobs[metric] });
+                        const done = await this.#recorder.measure({ id, group, metric, repetition, fingerprint }, start, { isTimed: true });
+                        if (done) times.get(group)[metric].push(done.result.frameMs);
+                    }
+                }
+            }
+            for (const [group, { 'in parts': inParts, 'in a row': inARow }] of times) {
+                if (Math.min(inParts.length, inARow.length) < this.#options.repetitions) continue;
+                const [parts, row] = [summarize(inParts), summarize(inARow)];
+                const more = parts.median / row.median - 1;
+                found.push({ id, group, parts, row, more, isApart: Math.abs(more) > SAME_IN_PARTS });
+            }
+        }
+        return found;
     }
 
     async #measureCopies(demo, groups, copies, { isEnlarged, fingerprint }) {
@@ -388,7 +471,7 @@ export class DemoSession {
             const run = { id: `${demo.id}/${start}`, metric: 'copies', fingerprint, options: this.#options };
             let result = this.#store.find(run)?.result;
             if (!result) {
-                const { copies, failed } = await this.#bench.findCopies(demo, start);
+                const { copies, failed } = await this.#bench.findCopies({ ...demo, measure: stepsOf(demo, this.#options) }, start);
                 result = { copies, failed: failed.map((one) => ({ ...one, reason: withoutSecrets(one.reason) })) };
                 this.#store.add({ ...run, time: new Date().toISOString(), result });
             }

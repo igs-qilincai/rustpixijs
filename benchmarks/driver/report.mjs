@@ -205,9 +205,13 @@ export function renderReport(data, scenes) {
 const countOf = (id) => Number(id.split('/').at(-1));
 const isIn = (scenes, cases) => scenes.filter(({ name }) => [...cases.keys()].some((id) => id.startsWith(`${name}/`)));
 
-/** Says so if nothing can be concluded. */
-export function trial({ options, calibration }, repetitions) {
-    const reasons = [];
+/**
+ * Says so if nothing can be concluded.
+ *
+ * @param reasons - what is known already
+ */
+export function trial({ options, calibration }, repetitions, reasons = []) {
+    reasons = [...reasons];
     if (options.repetitions < repetitions) reasons.push('it was too short');
     if (options.headless) reasons.push('there was no window');
     if (!calibration) reasons.push('this build was not calibrated');

@@ -5,8 +5,8 @@ import { withoutSecrets } from './store.mjs';
 
 const ATTEMPTS = 3;
 
-/** Why times cannot count, from what the page noticed itself. */
-export function pausesOf({ display = [], longestMs = 0, frameMs, isVisible = true }) {
+/** Why times cannot count, from what the page noticed itself. The frames of `alone` have a mean of their own. */
+export function pausesOf({ display = [], longestMs = 0, frameMs, alone, isVisible = true }) {
     const problems = [];
     if (!isVisible) problems.push('the page was hidden');
     if (display.includes(null)) problems.push('the display was not refreshed');
@@ -14,7 +14,10 @@ export function pausesOf({ display = [], longestMs = 0, frameMs, isVisible = tru
     const wrong = seen.find(({ hz }) => Math.abs(hz - 60) > 2);
     if (wrong) problems.push(`the display was refreshed ${wrong.hz.toFixed(0)} times per second instead of 60`);
     if (seen.some((one) => one.longestMs > 100)) problems.push('the display stood still');
-    if (longestMs > Math.max(100, 20 * frameMs)) problems.push(`a frame took ${longestMs.toFixed(0)} ms`);
+    for (const frames of [{ longestMs, frameMs }, ...(alone ? [alone] : [])]) {
+        const isLong = frames.longestMs > Math.max(100, 20 * frames.frameMs);
+        if (isLong) problems.push(`a frame took ${frames.longestMs.toFixed(0)} ms`);
+    }
     return problems;
 }
 
@@ -85,10 +88,10 @@ export class Recorder {
             }
             const isLast = attempt === ATTEMPTS;
             // A pause that is there every time belongs to what is measured. Nothing else does.
-            const isPause = result && problems.length === 1 && problems[0].startsWith('a frame took');
+            const isPause = result && problems.length > 0 && problems.every((one) => one.startsWith('a frame took'));
             const isOwnPause = isLast && isPause;
             const problem = problems.length > 0 && !isOwnPause ? problems.join('; ') : undefined;
-            const pause = isOwnPause ? problems[0] : undefined;
+            const pause = isOwnPause ? problems.join('; ') : undefined;
             const done = { ...run, time: new Date().toISOString(), attempt, conditions, result, problem, pause };
             this.#store.add(done);
             if (!problem) return done;

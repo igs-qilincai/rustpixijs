@@ -90,9 +90,9 @@ with one frame at a time.
 - A run only starts when no compiler is running, other programs use less than 250 % of a core and 5 % of the GPU, the
   machine is on power and not hot, and the screen is not locked. It is repeated if that changes meanwhile, if the
   display is not refreshed 60 times per second before and after, or if a single frame takes longer than 100 ms and 20
-  times the mean. If only such a frame is wrong three times in a row, it belongs to the result. These rules are the same
-  for all groups. The report lists how often each group was measured again, why, and the times that did not count, and
-  what other programs used during the runs that count.
+  times the mean of the frames at the same pace. If only such a frame is wrong three times in a row, it belongs to the
+  result. These rules are the same for all groups. The report lists how often each group was measured again, why, and the
+  times that did not count, and what other programs used during the runs that count.
 - Once per second, the driver asks `top` for the processor, and the driver of the GPU for the time that each program has
   used it. Only GPUs of Apple tell this; with others, nothing is known about it and nothing is refused for it.
 - The window server of macOS puts the windows of all programs on the screen, also that of Chrome, and nobody tells for
@@ -149,6 +149,10 @@ on the desktop.
 - Steps 1 to 300 are for warming up, and 301 to 600 are measured, unless `demos.toml` has other numbers. They are
   divided into six parts. The first, third and fifth are for the time per frame, and the others for the time of the main
   thread, with one frame at a time. They take turns because a demo does not do the same all the time.
+- Demos with less than 300 steps to measure are not divided, because it would matter too much how each part begins and
+  ends. They run twice for each result, each time in a new Chrome, and all steps are for one of both times.
+- If the mean time of the main thread is less than half of the time per frame, the report says `limited outside the main
+  thread`: by the GPU, or by the process of Chrome for it. Both times are from different steps, so it is only a hint.
 - There are 3 repetitions. If enlarged demos overlap or are apart by 5 to 15 %, 5 others decide.
 - If the calibration gets too old meanwhile, it is repeated before the next demo, and once more for the groups with
   which something was wrong. A group that is wrong again is left out of all demos that follow. The report says from
@@ -162,6 +166,15 @@ on the desktop.
 - A group is only measured if its pictures pass the comparison of `tests/demos`, with the builds that are measured.
   Those of PixiJS have to be there already (`node tests/demos/run.mjs pixi`). The others are drawn again, so
   `run.mjs compare` of `tests/demos` calls its own build out of date afterwards.
+
+Two things are decided before the formal run, with a few demos that the GPU limits, and are then set in `FULL_DEMOS`:
+
+    node benchmarks/run.mjs parts --demo <ids>                  the time per frame in parts, and in a row
+    node benchmarks/run.mjs parts --demo <ids> --skip 10        without the first 10 steps of each part
+    node benchmarks/run.mjs parts --demo <ids> --until 900      with steps 301 to 900
+
+If both differ by more than 3 %, the first 10 steps of each part do not count. If the repetitions are too far apart,
+there are more steps. `demos` takes `--skip` and `--until` as well, and its report calls itself a trial then.
 
 `copies` finds out how many copies there have to be: the first number with which P-GL needs 4 ms per frame, or less if
 PixiJS fails with so many. If it needs less than 4 ms with the result, the demo is `light`. With `--write`, it sets

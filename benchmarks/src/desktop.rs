@@ -207,7 +207,8 @@ fn times_of_frames(passes: &[[f64; 2]], ends: &[usize]) -> Result<Vec<f64>, Erro
 }
 
 /// How many frames can be with the GPU, see `page/measure.js`.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
 pub enum Pace {
     /// One while the next one is drawn.
     Together,
@@ -267,16 +268,36 @@ impl UnderWay {
     }
 }
 
-/// Milliseconds.
+/// The frames that were drawn at one pace, in milliseconds.
 #[derive(Default)]
-struct Measured {
-    /// For changing the scene in each frame.
-    change: Vec<f64>,
-    /// For all that this thread did in each frame.
-    all: Vec<f64>,
-    longest: f64,
+pub struct Loop {
+    /// What this thread did for each frame.
+    pub times: Vec<f64>,
+    /// Between two frames.
+    pub longest: f64,
     /// Until the GPU was done with the last frame.
-    ms: f64,
+    pub ms: f64,
+}
+
+/// See `describeLoops` in `page/measure.js`. A loop without frames is missing.
+pub fn describe_loops(together: &Loop, alone: &Loop) -> Value {
+    let describe = |frames: &Loop| {
+        json!({
+            "frames": frames.times.len(),
+            "frameMs": frames.ms / frames.times.len() as f64,
+            "longestMs": frames.longest,
+        })
+    };
+    let mut result = json!({});
+    if !together.times.is_empty() {
+        result = describe(together);
+        result["heldMs"] = json!(median(&together.times));
+    }
+    if !alone.times.is_empty() {
+        result["cpuUs"] = json!(count_times(&alone.times));
+        result["alone"] = describe(alone);
+    }
+    result
 }
 
 struct Bench {
@@ -320,36 +341,36 @@ impl Bench {
         self.under_way.finish()
     }
 
-    /// At least as many `frames`, and for at least so long.
-    fn measure(&mut self, frames: usize, min_ms: f64, pace: Pace) -> Result<Measured, Error> {
-        let mut measured = Measured::default();
+    /// At least as many `frames`, and for at least so long. Also returns how long changing the scene took in each.
+    fn measure(
+        &mut self,
+        frames: usize,
+        min_ms: f64,
+        pace: Pace,
+    ) -> Result<(Loop, Vec<f64>), Error> {
+        let (mut drawn, mut changes) = (Loop::default(), Vec::new());
         let start = Instant::now();
         let mut before = start;
-        while measured.all.len() < frames || milliseconds(start) < min_ms {
+        while drawn.times.len() < frames || milliseconds(start) < min_ms {
             let [changed, all] = self.frame_at(pace)?;
-            measured.change.push(changed);
-            measured.all.push(all);
-            measured.longest = f64::max(measured.longest, milliseconds(before));
+            changes.push(changed);
+            drawn.times.push(all);
+            drawn.longest = f64::max(drawn.longest, milliseconds(before));
             before = Instant::now();
         }
         self.finish()?;
-        measured.ms = milliseconds(start);
-        Ok(measured)
+        drawn.ms = milliseconds(start);
+        Ok((drawn, changes))
     }
 
     fn time(&mut self, job: &Job) -> Result<Value, Error> {
         let warm_up = self.warm_up(&job.warm_up)?;
-        let together = self.measure(job.frames, job.min_ms, Pace::Together)?;
-        let alone = self.measure(job.alone.frames, job.alone.min_ms, Pace::Alone)?;
-        Ok(json!({
-            "frames": together.all.len(),
-            "frameMs": together.ms / together.all.len() as f64,
-            "heldMs": median(&together.all),
-            "longestMs": f64::max(together.longest, alone.longest),
-            "cpuUs": count_times(&alone.all),
-            "changeMs": median(&alone.change),
-            "warmUp": warm_up,
-        }))
+        let (together, _) = self.measure(job.frames, job.min_ms, Pace::Together)?;
+        let (alone, changes) = self.measure(job.alone.frames, job.alone.min_ms, Pace::Alone)?;
+        let mut result = describe_loops(&together, &alone);
+        result["changeMs"] = json!(median(&changes));
+        result["warmUp"] = warm_up;
+        Ok(result)
     }
 
     fn warm_up(&mut self, options: &WarmUp) -> Result<Value, Error> {

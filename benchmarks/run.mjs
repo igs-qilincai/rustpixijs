@@ -5,6 +5,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
 
+import { LAST_STEP } from '../tests/demos/driver/capture.mjs';
 import { recordCopies } from '../tests/demos/driver/copies.mjs';
 import { COPIES, MANIFEST, readManifest } from '../tests/demos/driver/inventory.mjs';
 import { DEMOS, buildAll, nativeProgram, readBuild, webDirectory } from './driver/build.mjs';
@@ -26,7 +27,7 @@ import { GROUPS } from './driver/groups.mjs';
 import { Bench } from './driver/measure.mjs';
 import { OUTPUT, PIXI } from './driver/paths.mjs';
 import { Recorder } from './driver/recorder.mjs';
-import { exportData, renderReport } from './driver/report.mjs';
+import { exportData, formatSummary, renderReport } from './driver/report.mjs';
 import { serve } from './driver/server.mjs';
 import { FULL, METRICS, SMOKE, Session, currentFingerprints } from './driver/session.mjs';
 import { Store, assertPublic } from './driver/store.mjs';
@@ -40,6 +41,7 @@ const USAGE = `usage: node benchmarks/run.mjs <command> [options]
   start              measure the time until the first frame, and the size of downloads
   check-demos        only run the demos of rpixi, each with as many copies as will be measured
   copies             find out how many copies of each demo have to be measured, which only PixiJS decides
+  parts              compare the time per frame of demos in parts with that of all steps in a row
   demos              measure the demos of the website
   report             write the data and the reports of what was measured so far
   all                build, calibrate, measure scenes and demos, and report
@@ -49,7 +51,9 @@ const USAGE = `usage: node benchmarks/run.mjs <command> [options]
   --demo-group <g>   only those of these groups in tests/demos.toml, such as objects
   --group <names>    only these of ${Object.keys(GROUPS).join(', ')}
   --metric <names>   scenes: only these of ${METRICS.join(', ')}
-  --copies <n>       demos: instead of the number in tests/demos.toml. Only for trying things out
+  --copies <n>       demos, parts: instead of the number in tests/demos.toml. Only for trying things out
+  --until <step>     demos, parts: the last step that is measured, 600 or more. Only for trying things out
+  --skip <n>         demos, parts: so many steps at the beginning of each part do not count. Only for trying things out
   --write            copies: write the result to tests/demos.toml
   --name <name>      where to keep the data, below target/benchmarks. What is there is not measured again
   --smoke            only try out whether everything works
@@ -66,6 +70,8 @@ const { values: flags, positionals } = parseArgs({
         group: { type: 'string' },
         metric: { type: 'string' },
         copies: { type: 'string' },
+        until: { type: 'string' },
+        skip: { type: 'string' },
         write: { type: 'boolean', default: false },
         name: { type: 'string' },
         smoke: { type: 'boolean', default: false },
@@ -85,8 +91,19 @@ function choose(text, possible) {
 const name = flags.name ?? (flags.smoke ? 'smoke' : 'full');
 const directory = join(OUTPUT, 'runs', name);
 const groups = choose(flags.group, Object.keys(GROUPS));
+/** Which steps of the demos are measured, if it is not as in a formal run. */
+const ownSteps = {
+    ...(flags.until && { until: numberOf('until', LAST_STEP) }),
+    ...(flags.skip && { skip: numberOf('skip', 0) }),
+};
 /** Nothing that is only tried out has to be calibrated, and the report says so. */
-const isFormal = !flags.smoke && !flags.headless;
+const isFormal = !flags.smoke && !flags.headless && Object.keys(ownSteps).length === 0;
+
+function numberOf(name, least) {
+    const number = Number(flags[name]);
+    if (!Number.isInteger(number) || number < least) throw new Error(`--${name} has to be a whole number, at least ${least}`);
+    return number;
+}
 
 const openStore = (file) => new Store(join(directory, file));
 
@@ -191,19 +208,24 @@ const measureScenes = (use) =>
         return session.failures;
     });
 
-const measureDemos = (use) =>
+const measureDemos = (use, file = 'demos.jsonl') =>
     measure(async ({ versions, shared, renew }) => {
         const [manifest, ported] = [await readManifest(), await readPorted()];
-        const options = { ...(flags.smoke ? SMOKE_DEMOS : FULL_DEMOS), ...versions };
+        const options = { ...(flags.smoke ? SMOKE_DEMOS : FULL_DEMOS), ...ownSteps, ...versions };
         const bench = await DemoBench.open({ manifest, headless: flags.headless });
         try {
-            const session = new DemoSession({ bench, store: openStore('demos.jsonl'), options, manifest, ported, renew, ...shared });
+            const session = new DemoSession({ bench, store: openStore(file), options, manifest, ported, renew, ...shared });
             await use(session, chooseDemos(manifest));
             return session.failures;
         } finally {
             await bench.close();
         }
     });
+
+function copiesOf({ copies }) {
+    if (copies && !COPIES.includes(Number(copies))) throw new Error(`there can be ${COPIES.join(', ')} copies`);
+    return copies && Number(copies);
+}
 
 /** The ids of the demos that the build contains. */
 const readPorted = async () => JSON.parse(await readFile(join(DEMOS, 'ported.json'), 'utf8'));
@@ -244,10 +266,18 @@ const commands = {
             }
             await writeFile(MANIFEST, text);
         }),
+    parts: () =>
+        measureDemos(async (session, demos) => {
+            const found = await session.compareParts(demos, groups, { copies: copiesOf(flags) });
+            for (const { id, group, parts, row, more, isApart } of found) {
+                const times = `${formatSummary(parts)} ms in parts, ${formatSummary(row)} in a row`;
+                console.log(`${id} ${group}: ${times}, ${(100 * more).toFixed(1)} % more${isApart ? ', which is too much' : ''}`);
+            }
+            console.log(`The result is ${await saveJson('parts.json', found)}`);
+        }, 'parts.jsonl'),
     demos: () =>
         measureDemos((session, demos) => {
-            const copies = flags.copies && Number(flags.copies);
-            if (copies && !COPIES.includes(copies)) throw new Error(`there can be ${COPIES.join(', ')} copies`);
+            const copies = copiesOf(flags);
             if (copies && isFormal) throw new Error('the number of copies is that of tests/demos.toml, unless it is only tried out');
             return session.demos(demos, groups, { copies });
         }),

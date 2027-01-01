@@ -5,6 +5,7 @@ import {
     CLOCK_MS,
     compare,
     geometricMean,
+    meanOf,
     median,
     medianOf,
     merge,
@@ -70,4 +71,8 @@ test('the number of objects at 60 frames per second is between two measured ones
 
 test('the geometric mean treats twice and half as fast the same', () => {
     assert.ok(Math.abs(geometricMean([2, 0.5]) - 1) < 1e-12);
+});
+
+test('the mean has the few frames that take much longer', () => {
+    assert.equal(meanOf([[100, 9], [1100, 1]]), 200);
 });

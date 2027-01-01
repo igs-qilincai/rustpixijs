@@ -1,6 +1,7 @@
 // The tables about the demos of the website. Only what was enlarged leads to conclusions.
 
-import { CELLS, DEMO_VALUES, isClose } from './demos.mjs';
+import { LAST_STEP } from '../../tests/demos/driver/capture.mjs';
+import { CELLS, DEMO_VALUES, FULL_DEMOS, isClose } from './demos.mjs';
 import { GROUPS, PAIRS } from './groups.mjs';
 import {
     NOTES,
@@ -16,11 +17,23 @@ import {
     table,
     trial,
 } from './report.mjs';
-import { CLOCK_MS, geometricMean, summarize } from './stats.mjs';
+import { CLOCK_MS, geometricMean, meanOf, median, summarize } from './stats.mjs';
 
 const ALL = Object.keys(GROUPS);
 const PAIR_HEAD = ['P-GPU', 'R-GPU', 'R-GPU is', 'P-GL', 'R-GL', 'R-GL is', 'R-N'];
 const METRICS = { time: 'Time per frame', cpu: 'Time of the main thread' };
+
+const DEMO_NOTES = [
+    '- All copies of a demo have the same texts, and both sides can use again what they made for one of them. So 16 copies are not like 16 times as many different texts',
+    '- `limited outside the main thread`: on average, its time is less than half of the time per frame. The GPU, or the process of Chrome for it, needs the rest. Both times are from different steps, so this is only a hint',
+];
+
+function describeSteps({ until, skip }) {
+    const parts = 'in six parts that take turns for both times';
+    const without = skip > 0 ? `. The first ${skip} steps of each part do not count` : '';
+    const few = 'A demo that ends earlier has other steps, and if they are less than 300, each time has all of them, in a Chrome of its own';
+    return `- Steps ${LAST_STEP / 2 + 1} to ${until} are measured, ${parts}${without}. ${few}`;
+}
 
 /** The times of one demo with one number of copies. */
 class Results {
@@ -77,10 +90,14 @@ class Results {
         return compareAll(byGroup, pair, wanted, metric === 'cpu' ? { clockMs: CLOCK_MS } : { floor: this.#floor });
     }
 
-    /** Whether the main thread has nothing to do most of the time. In browsers, the process of the GPU can be busy then. */
-    isLimitedByGpu(group) {
-        const [time, cpu] = ['time', 'cpu'].map((metric) => this.summary(group, metric)?.median);
-        return time !== undefined && cpu < time / 2;
+    /**
+     * Whether the main thread has nothing to do most of the time, because of the GPU, or the process for it in browsers.
+     * The mean counts here, as it does for the time per frame.
+     */
+    isLimitedElsewhere(group) {
+        const { runs } = this.#countedOf(group);
+        const mean = median(runs.map(({ result }) => meanOf(result.cpuUs) / 1000));
+        return runs.length > 0 && mean < this.summary(group, 'time').median / 2;
     }
 }
 
@@ -100,16 +117,19 @@ export function renderDemos(data, demos, ported) {
         const enlarged = new Results(data, `${demo.id}/${copies}`, { isEnlarged: true });
         return { demo, copies, asIs, enlarged, notPorted: notPorted(demo) };
     });
-    const { repetitions, more } = data.options;
+    const { repetitions, more, until, skip } = data.options;
+    const hasOwnSteps = until !== FULL_DEMOS.until || skip !== FULL_DEMOS.skip;
     const history = describeHistory(data.calibration);
     const parts = [
         '# Performance of the demos of the PixiJS website',
         '',
-        ...trial(data, 3),
+        ...trial(data, 3, hasOwnSteps ? ['other steps were measured than in a formal run'] : []),
         ...describeEnvironment(data),
         `- Repetitions: ${repetitions}.${more > 0 ? ` If the enlarged demos overlap or are apart by 5 to 15 %, ${more} others decide` : ''}`,
         '- Each value is the median of the repetitions, with the lowest and highest. If one is missing, nothing is compared',
         ...NOTES,
+        describeSteps(data.options),
+        ...DEMO_NOTES,
         '',
         '## Overview',
         '',
@@ -222,8 +242,8 @@ function notesOf(data, { demo, copies, enlarged, notPorted }) {
     if (demo.enlarge === 'canvas' && copies > 1) notes.push(`one copy on a canvas with ${copies} times the pixels`);
     for (const { copies, reason } of demo.copies_failed ?? []) notes.push(`PixiJS fails with ${copies} copies: ${reason}`);
     if (demo.light) notes.push('P-GL needs less than 4 ms even so, and it is counted apart');
-    const limited = ALL.filter((group) => enlarged.isLimitedByGpu(group));
-    if (limited.length > 0) notes.push(`limited by the GPU or its process: ${limited.join(', ')}`);
+    const limited = ALL.filter((group) => enlarged.isLimitedElsewhere(group));
+    if (limited.length > 0) notes.push(`limited outside the main thread: ${limited.join(', ')}`);
     return cellOf(notes);
 }
 

@@ -37,6 +37,12 @@ export function quantileOf(counted, share) {
 
 export const medianOf = (counted) => quantileOf(counted, 0.5);
 
+/** Also with the few frames that take much longer, like a time that is divided by the number of frames. */
+export function meanOf(counted) {
+    const sum = (valueOf) => counted.reduce((total, pair) => total + valueOf(pair), 0);
+    return sum(([time, count]) => time * count) / sum(([, count]) => count);
+}
+
 /** The frames of several runs together. */
 export const merge = (lists) => lists.flat().sort(([a], [b]) => a - b);
 
