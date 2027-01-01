@@ -724,6 +724,25 @@ are in between. 100,000 such characters take up to 26 seconds. Most other lines 
 - **Ported test:** none covers this. `a_blank_does_not_hide_the_first_letter_of_a_page` in
   `crates/rpixi-text/tests/dynamic_font.rs` does.
 
+## Blurred shadows in bitmap fonts
+
+- **Upstream:** glyphs are not cut off at the edges of their place on a page, which has no room for the blur of a shadow.
+  Blurred shadows of some letters reach into others, which then show a dark band at their edge.
+- **rpixi:** draws each glyph into its own place only.
+- **Example:** a text of 30 px whose shadow has a blur of 20.
+- **Ported test:** none covers this. `glyphs_are_drawn_by_their_cells_only` in `crates/rpixi-text/tests/bitmap_text.rs`
+  does.
+
+## Bitmap fonts that are replaced or removed
+
+- **Upstream:** a `BitmapText` only looks for its font when it changes itself. After `BitmapFont.install` with a name that is
+  in use, old texts keep the old letters. After `BitmapFont.uninstall`, the next frame that shows one fails with
+  `Cannot read properties of null`.
+- **rpixi:** all texts use the fonts that there are in the next frame.
+- **Example:** `BitmapFont.install` with the same name and another color changes existing texts only in rpixi.
+- **Ported test:** none covers this. `installed_fonts_are_found_by_name_and_can_be_replaced` in
+  `crates/rpixi-text/tests/bitmap_text.rs` does.
+
 ## Texts that look odd, as upstream
 
 These are no deviations. They look like mistakes of PixiJS, but correcting them would make texts look different, so rpixi
