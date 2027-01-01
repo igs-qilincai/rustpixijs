@@ -20,7 +20,7 @@ const MAX_BYTES: u64 = 256 << 20;
 /// PixiJS v8.24.0 src/compressed-textures/basis/worker/basis.worker.ts
 /// (MIT, see THIRD_PARTY_NOTICES.md). BC3 is never available without BC7
 /// on our devices. The output is unorm even for files marked as sRGB.
-fn target(ctx: &LoadContext) -> TextureFormat {
+pub(super) fn target(ctx: &LoadContext) -> TextureFormat {
     [
         TextureFormat::Bc7RgbaUnorm,
         TextureFormat::Astc {
@@ -43,6 +43,15 @@ pub(super) async fn read(
     check_budget(&container, ctx)?;
     file::verify(header, &container, ctx).await?;
     transcode(header, container, ctx).await
+}
+
+pub(super) async fn read_ktx2(
+    bytes: &[u8],
+    image: Container,
+    ctx: &LoadContext,
+) -> Result<(Container, Vec<Vec<u8>>), AssetError> {
+    check_budget(&image, ctx)?;
+    transcode(Header::new("KTX2 file", bytes), image, ctx).await
 }
 
 fn dimensions(width: u32, height: u32, level: u32) -> (u32, u32) {

@@ -260,3 +260,125 @@ async fn damaged_files_are_rejected_before_upload_and_can_be_retried() {
     let texture: Texture = w.load("bad.basis").await;
     assert_eq!(w.size(&texture), (8., 4.));
 }
+
+fn ktx2(w: u32, h: u32, count: u32, premultiplied: bool) -> Vec<u8> {
+    let dfd = 80 + count as usize * 24;
+    let mut data = vec![0; (dfd + 44).next_multiple_of(16)];
+    data[..12].copy_from_slice(b"\xabKTX 20\xbb\r\n\x1a\n");
+    for (at, n) in [
+        (16, 1),
+        (20, w as usize),
+        (24, h as usize),
+        (36, 1),
+        (40, count as usize),
+        (48, dfd),
+        (52, 44),
+        (dfd, 44),
+        (dfd + 20, 16),
+        (dfd + 40, u32::MAX as usize),
+    ] {
+        put(&mut data, at, n);
+    }
+    word(&mut data, dfd + 8, 2);
+    word(&mut data, dfd + 10, 40);
+    data[dfd + 12..dfd + 18].copy_from_slice(&[166, 1, 2, u8::from(premultiplied), 3, 3]);
+    data[dfd + 30..dfd + 32].copy_from_slice(&[127, 3]);
+    for level in (0..count).rev() {
+        let at = 80 + level as usize * 24;
+        let raw = blocks((w >> level).max(1), (h >> level).max(1), level);
+        let pos = data.len();
+        put(&mut data, at, pos);
+        put(&mut data, at + 8, raw.len());
+        put(&mut data, at + 16, raw.len());
+        data.extend(raw);
+    }
+    data
+}
+
+#[async_test]
+async fn ktx2_uastc_preserves_channels_and_reverse_storage_order() {
+    use TextureCompression::{Astc, Bc, Etc2};
+    for supported in [&[Bc][..], &[Astc], &[Etc2], &[]] {
+        let mut w = ready(supported).await;
+        w.site.add("source.basis", basis(9, 7, 4));
+        let reference: Texture = w.load("source.basis").await;
+        let expected = levels(&w, &reference).to_vec();
+        for (premultiplied, mode) in [
+            (false, AlphaMode::Straight),
+            (true, AlphaMode::Premultiplied),
+        ] {
+            let name = "image@2x.ktx2";
+            w.site.add(name, ktx2(9, 7, 4, premultiplied));
+            let texture: Texture = w.load(name).await;
+            assert_eq!(w.size(&texture), (4.5, 3.5));
+            let descriptor = w.describe(&texture);
+            assert_eq!(descriptor.alpha_mode, mode);
+            assert_eq!(descriptor.mip_level_count, 4);
+            assert_eq!(descriptor.format, w.describe(&reference).format);
+            assert_eq!(levels(&w, &texture), expected);
+            w.unload(name).await;
+        }
+    }
+}
+
+#[async_test]
+async fn ktx2_uastc_checks_the_descriptor_and_every_level_before_transcoding() {
+    let mut w = ready(&[]).await;
+    let name = "image.ktx2";
+    let good = ktx2(8, 4, 2, false);
+    let dfd = 128;
+    let mut cases = vec![];
+    for at in 0..good.len() {
+        cases.push(good[..at].to_vec());
+    }
+    for (at, value) in [
+        (16, 2),
+        (20, u32::MAX),
+        (24, 0),
+        (28, 1),
+        (32, 1),
+        (40, 0),
+        (44, 1),
+        (44, 2),
+        (48, 80),
+        (52, 28),
+        (64, 128),
+        (80, 176),
+        (84, 1),
+        (88, 16),
+        (96, 16),
+        (104, 128),
+        (112, 15),
+        (120, 15),
+        (dfd, 28),
+        (dfd + 4, 1),
+        (dfd + 8, 2),
+        (dfd + 12, 163),
+        (dfd + 14, 0),
+        (dfd + 16, 0),
+        (dfd + 20, 32),
+        (dfd + 28, 1),
+        (dfd + 30, 0x027f),
+        (dfd + 40, 0),
+    ] {
+        let mut bad = good.clone();
+        put(&mut bad, at, value as usize);
+        cases.push(bad);
+    }
+    let mut shifted = good.clone();
+    shifted.push(0);
+    put(&mut shifted, 80, 193);
+    cases.push(shifted);
+    let mut block = good.clone();
+    block[176] = 0x45;
+    cases.push(block);
+    for bad in cases {
+        w.site.add(name, bad);
+        w.try_load::<Texture>(name).await.unwrap_err();
+        assert!(!w.assets.has(name));
+        assert!(w.textures.is_empty());
+    }
+    w.site.add(name, good);
+    let texture: Texture = w.load(name).await;
+    assert_eq!(levels(&w, &texture)[1], color(1).repeat(8));
+}

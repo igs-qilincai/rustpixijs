@@ -1063,7 +1063,10 @@ The tests are in `crates/rpixi/tests/assets/compressed.rs` and `crates/rpixi/tes
   blocks than 4 x 4 are errors, or incomplete for 10 x 6. rpixi loads all of them. It also loads `GL_RGBA8`, the signed
   formats and `COMPRESSED_RG11_EAC`, which PixiJS takes for the signed format and refuses.
 - **KTX2** is read without a worker and without `libktx`. PixiJS supports three formats besides Basis Universal, rpixi all
-  those of BC, ETC2 and ASTC and the common ones without compression. Basis Universal and supercompression are errors so far.
+  those of BC, ETC2 and ASTC and the common ones without compression. With the `basis` feature, rpixi also accepts
+  unsupercompressed 2D UASTC LDR with a basic data format descriptor and explicit levels. As with standalone Basis
+  files, encoded channels retain their layout and the block and output limits below apply. PixiJS also reads UASTC
+  with Zstandard supercompression. rpixi reports an error for supercompressed files.
 - **Standalone Basis Universal** files need the [`basis` feature](INTERFACES.md#the-application). The loader accepts a single 2D
   UASTC LDR image in version 0x13 with contiguous slices. It verifies the header, data and slice checksums. ETC1S,
   Y-flipped images, extended data, HDR and video are errors. The Rust decoder runs on the calling thread, yielding

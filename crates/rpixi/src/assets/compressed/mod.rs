@@ -71,7 +71,13 @@ impl ContainerKind {
             Self::Astc => astc::read(bytes, srgb),
             Self::Dds => dds::read(bytes),
             Self::Ktx => ktx::read(bytes),
-            Self::Ktx2 => ktx2::read(bytes),
+            Self::Ktx2 => match ktx2::read(bytes, ctx)? {
+                ktx2::Image::Native(image) => Ok(image),
+                #[cfg(feature = "basis")]
+                ktx2::Image::Uastc(image) => {
+                    return basis::read_ktx2(bytes, image, ctx).await;
+                }
+            },
         }?;
         let (width, height) = container.whole_size();
         ctx.limits().check_image(width, height)?;
