@@ -2,6 +2,7 @@
 
 mod pass;
 
+use rpixi_core::interface::ColorAttachment;
 use rpixi_core::shapes::Rectangle;
 
 pub use pass::{Clear, DrawPass};
@@ -15,6 +16,14 @@ pub const DEPTH_STENCIL: wgpu::TextureFormat = wgpu::TextureFormat::Depth24PlusS
 
 /// Like PixiJS, which has no other number of samples either.
 const SAMPLES: u32 = 4;
+
+/// Scissors are in physical pixels. Reverse them within the viewport, including when
+/// the viewport starts partway down the image.
+pub(crate) fn flipped_top(top: u32, height: u32, y: u32, h: u32) -> u32 {
+    top + height
+        .saturating_sub(y.saturating_sub(top))
+        .saturating_sub(h)
+}
 
 /// How many samples an antialiased target of this format gets.
 pub(crate) fn sample_count(gpu: &Gpu, format: wgpu::TextureFormat, antialias: bool) -> u32 {
@@ -90,6 +99,9 @@ pub(crate) struct Attachments {
     viewport: [u32; 4],
     /// The mipmap level and the layer of the texture.
     place: (u32, u32),
+    /// Applies to a single call. Cleared before the target is returned to the store.
+    flip_y: bool,
+    first: Option<Box<FirstPass>>,
     samples: u32,
     /// Whether the pixels are not premultiplied.
     straight: bool,
@@ -102,6 +114,13 @@ pub(crate) struct Attachments {
     samples_kept: bool,
     depth_kept: bool,
     stencil_kept: bool,
+}
+
+#[derive(Debug)]
+struct FirstPass {
+    color: ColorAttachment,
+    clear_depth: Option<bool>,
+    clear_stencil: Option<bool>,
 }
 
 impl Attachments {
@@ -120,6 +139,8 @@ impl Attachments {
             height,
             viewport: [0, 0, width, height],
             place: (0, 0),
+            flip_y: false,
+            first: None,
             samples,
             straight: false,
             once,
@@ -151,6 +172,39 @@ impl Attachments {
         self.place = (mip_level, layer);
     }
 
+    pub fn configure(
+        &mut self,
+        color: ColorAttachment,
+        flip_y: bool,
+        clear_depth: Option<bool>,
+        clear_stencil: Option<bool>,
+    ) {
+        self.flip_y = flip_y;
+        self.first = Some(Box::new(FirstPass {
+            color,
+            clear_depth,
+            clear_stencil,
+        }));
+    }
+
+    pub const fn flip_y(&self) -> bool {
+        self.flip_y
+    }
+
+    pub fn end_draw(&mut self) {
+        self.flip_y = false;
+        self.first = None;
+    }
+
+    pub fn scissor(&self, rect: [u32; 4]) -> [u32; 4] {
+        if !self.flip_y {
+            return rect;
+        }
+        let [x, y, w, h] = rect;
+        let [_, top, _, height] = self.viewport;
+        [x, flipped_top(top, height, y, h), w, h]
+    }
+
     /// The whole image, to copy from.
     pub fn copy_source(&self) -> wgpu::TexelCopyTextureInfo<'_> {
         let (mip_level, z) = self.place;
@@ -166,9 +220,15 @@ impl Attachments {
     }
 
     /// A straight color as the target holds it.
-    fn stored(&self, color: [f32; 4]) -> wgpu::Color {
+    fn stored(&self, color: [f64; 4]) -> wgpu::Color {
         // wgpu panics in the browser if a number is not finite.
-        let finite = |value: f32| if value.is_finite() { value.into() } else { 0.0 };
+        let finite = |value: f64| {
+            if value.is_finite() {
+                value.clamp(f32::MIN as f64, f32::MAX as f64)
+            } else {
+                0.0
+            }
+        };
         let [red, green, blue, alpha]: [f64; 4] = color.map(finite);
         let factor = if self.straight { 1.0 } else { alpha };
         wgpu::Color {
@@ -366,7 +426,20 @@ impl Attachments {
     ) -> wgpu::RenderPass<'e> {
         self.complete(gpu, resources, pool, options.depth_stencil);
         let transparent = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
-        let load = match options.clear {
+        let first = self.first.take();
+        let mut clear = options.clear.map(|channels| channels.map(f64::from));
+        let mut clear_depth = options.clear_depth;
+        let mut clear_stencil = options.clear_stencil;
+        if let Some(first) = first {
+            if first.color.load {
+                clear = None;
+            } else if clear.is_some() && first.color.clear_value.is_some() {
+                clear = first.color.clear_value;
+            }
+            clear_depth = first.clear_depth.unwrap_or(clear_depth);
+            clear_stencil = first.clear_stencil.unwrap_or(clear_stencil);
+        }
+        let load = match clear {
             Some(color) => wgpu::LoadOp::Clear(self.stored(color)),
             None if !self.drawn => transparent,
             None => {
@@ -407,8 +480,8 @@ impl Attachments {
                 },
             },
         };
-        let depth_kept = self.depth_kept && !options.clear_depth;
-        let stencil_kept = self.stencil_kept && !options.clear_stencil;
+        let depth_kept = self.depth_kept && !clear_depth;
+        let stencil_kept = self.stencil_kept && !clear_stencil;
         let depth_stencil = self
             .depth_stencil
             .as_ref()
@@ -471,6 +544,13 @@ impl Attachments {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flipped_coordinate_uses_the_viewport_origin() {
+        assert_eq!(super::flipped_top(7, 12, 7, 4), 15);
+        assert_eq!(super::flipped_top(7, 12, 15, 4), 7);
+        assert_eq!(super::flipped_top(7, 12, 10, 6), 10);
+    }
 
     #[test]
     fn frames_are_rounded_and_stay_inside() {

@@ -20,6 +20,8 @@ pub const SCENES: &[Scene] = &[
     groups::REPOINT,
     groups::PROGRAMS,
     groups::BUFFER,
+    faces::REBIND,
+    faces::FLIP,
     faces::CULLING,
     shaders::INSTANCED,
     shaders::CUSTOM,

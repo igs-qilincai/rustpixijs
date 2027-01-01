@@ -429,12 +429,17 @@ impl Plan {
             return;
         };
         let origin = Point::new(area.x, area.y);
+        let mut projection = TargetInfo::projection_at(origin, width, height, resolution);
+        if target.flip_y() {
+            projection.d = -projection.d;
+            projection.ty = -projection.ty;
+        }
         let info = TargetInfo {
             origin: [left, top],
             width,
             height,
             resolution,
-            projection: TargetInfo::projection_at(origin, width, height, resolution),
+            projection,
             format,
             depth_stencil: ctx.depth.then_some(DEPTH_STENCIL),
             sample_count: samples,

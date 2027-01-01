@@ -560,6 +560,12 @@ pub struct TargetInfo {
 }
 
 impl TargetInfo {
+    /// Whether this draw reverses the vertical direction of the projection. Custom
+    /// pipelines with face culling need to reverse their winding in that case.
+    pub fn flip_y(&self) -> bool {
+        self.projection.d > 0.
+    }
+
     /// The projection for a texture whose top left corner shows `origin`.
     pub fn projection_at(origin: Point, width: u32, height: u32, resolution: f32) -> Matrix {
         let x = 2.0 * resolution / width as f32;
@@ -739,6 +745,11 @@ impl FilterPass<'_> {
         pass.set_viewport(x, y, width, height, 0.0, 1.0);
         pass.set_stencil_reference(stencil_reference);
         if let Some([x, y, width, height]) = self.scissor {
+            let y = if self.target.flip_y() {
+                crate::target::flipped_top(self.target.origin[1], self.target.height, y, height)
+            } else {
+                y
+            };
             pass.set_scissor_rect(x, y, width, height);
         }
         if let Some(recording) = self.recording {

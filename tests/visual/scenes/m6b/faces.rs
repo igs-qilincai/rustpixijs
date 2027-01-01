@@ -1,17 +1,74 @@
-// Ported from PixiJS v8.24.0 tests/visual/scenes/mesh/{culling-texture,front-facing-winding}.scene.ts
+// Ported from PixiJS v8.24.0 tests/visual/scenes/mesh/{culling-texture,culling-flipy,
+// culling-flipy-rebind,front-facing-winding}.scene.ts
 // (MIT, see THIRD_PARTY_NOTICES.md).
 
 use rpixi::{
     Buffer, BufferUsage, GLOBAL_UNIFORMS_WGSL, Geometry, LOCAL_UNIFORMS_WGSL, Mesh, Shader,
     ShaderSource, State, StepMode, mesh_geometry,
 };
-use rpixi_core::interface::Effects;
+use rpixi_core::interface::{
+    AttachmentSet, ColorAttachment, Effects, RenderOptions, RenderTarget, TextureDescriptor,
+};
+use rpixi_core::scene::Sprite;
 use rpixi_render::filter::ColorMatrixFilter;
 
 use super::{Scene, SceneContext, SceneError, add, shaders::attribute};
 
 pub const CULLING: Scene = Scene::new("culling-texture", |cx| Box::pin(culling(cx)));
+pub const FLIP: Scene = Scene::new("culling-flipy", |cx| Box::pin(async { flip(cx, false) }));
+pub const REBIND: Scene = Scene::new("culling-flipy-rebind", |cx| {
+    Box::pin(async { flip(cx, true) })
+});
 pub const WINDING: Scene = Scene::new("front-facing-winding", |cx| Box::pin(winding(cx)));
+
+fn flip(cx: &mut SceneContext, rebind: bool) -> Result<(), SceneError> {
+    let uv = [[0., 0.], [1., 0.], [0., 1.], [1., 1.]];
+    let geometry = mesh_geometry(
+        &uv.map(|[x, y]| [56. * x, 56. * y]),
+        &uv,
+        Some(&[2, 1, 0, 2, 1, 3]),
+    );
+    let create = |cx: &mut SceneContext| -> Result<_, SceneError> {
+        let mut mesh = Mesh::new(geometry.clone(), cx.stage.white()?);
+        mesh.state = State {
+            culling: true,
+            ..State::default()
+        };
+        let node = cx.stage.scene().create_view(mesh);
+        cx.stage.scene().set_tint(node, [255, 0, 0])?;
+        Ok(node)
+    };
+    let mut node = create(cx)?;
+    for (flip, x) in [(false, 8.), (true, 64.)] {
+        if flip && !rebind {
+            node = create(cx)?;
+        }
+        let library = &mut cx.stage.scene().textures;
+        let color = library.create_target(TextureDescriptor::new(56, 56))?;
+        let id = library.create_attachment_set(AttachmentSet {
+            colors: vec![ColorAttachment::new(color)],
+            depth_stencil: None,
+        });
+        for flip_y in rebind.then_some(!flip).into_iter().chain([flip]) {
+            let options = RenderOptions {
+                target: RenderTarget::Attachments {
+                    id,
+                    mip_level: 0,
+                    layer: 0,
+                    frame: None,
+                    flip_y,
+                    clear_depth: None,
+                    clear_stencil: None,
+                },
+                ..RenderOptions::default()
+            };
+            cx.stage.app.context().render(node, &options)?;
+        }
+        let sprite = cx.stage.add(Sprite::new(color))?;
+        cx.stage.scene().set_position(sprite, [x, 36.])?;
+    }
+    Ok(())
+}
 
 async fn culling(cx: &mut SceneContext) -> Result<(), SceneError> {
     let uv = [[0., 0.], [1., 0.], [0., 1.], [1., 1.]];

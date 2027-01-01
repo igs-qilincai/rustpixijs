@@ -82,7 +82,8 @@ impl<'a> DrawPass<'a> {
         if self.stencil_reference != 0 {
             pass.set_stencil_reference(self.stencil_reference);
         }
-        if let Some([x, y, width, height]) = self.scissor {
+        if let Some(rect) = self.scissor {
+            let [x, y, width, height] = self.target.scissor(rect);
             pass.set_scissor_rect(x, y, width, height);
         }
         self.pass = Some(pass.forget_lifetime());
@@ -103,7 +104,9 @@ impl<'a> DrawPass<'a> {
         if self.scissor != scissor {
             self.scissor = scissor;
             let (width, height) = (self.target.width, self.target.height);
-            let [x, y, width, height] = scissor.unwrap_or([0, 0, width, height]);
+            let [x, y, width, height] = scissor
+                .map(|rect| self.target.scissor(rect))
+                .unwrap_or([0, 0, width, height]);
             self.set_scissor_rect(x, y, width, height);
         }
         // Pipes may have set it as well, so the last value does not say what it is now.

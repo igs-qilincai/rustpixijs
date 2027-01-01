@@ -604,8 +604,9 @@ impl TextureStore {
         &mut self,
         resources: &mut GpuResources,
         (id, mip_level, layer): (TextureId, u32, u32),
-        attachments: Attachments,
+        mut attachments: Attachments,
     ) {
+        attachments.end_draw();
         self.drawn_into = None;
         match self.copies.entries.get_mut(&id) {
             Some(entry) => entry.targets.push(((mip_level, layer), attachments)),

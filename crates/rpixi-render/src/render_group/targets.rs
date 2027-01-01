@@ -26,6 +26,10 @@ pub(crate) struct PlanTarget {
 }
 
 impl PlanTarget {
+    pub(super) fn flip_y(&self) -> bool {
+        self.attachments.as_ref().is_some_and(Attachments::flip_y)
+    }
+
     /// Something that already has a texture.
     pub const fn new(attachments: Attachments) -> Self {
         Self {

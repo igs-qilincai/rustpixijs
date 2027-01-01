@@ -254,8 +254,7 @@ fn uniforms(job: &FilterJob, input: &wgpu::Texture) -> FilterUniforms {
         output_texture: [
             length(job.target.width),
             length(job.target.height),
-            // All targets have y = 1 at the top, like those of PixiJS with WebGPU.
-            -1.0,
+            if job.target.flip_y() { 1.0 } else { -1.0 },
             0.0,
         ],
     }

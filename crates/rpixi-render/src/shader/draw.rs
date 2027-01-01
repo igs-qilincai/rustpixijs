@@ -540,6 +540,7 @@ impl PipeContext<'_> {
             overrides: call.shader.overrides.clone(),
         };
         key.set_state(&call.state);
+        key.clockwise ^= target.flip_y();
         let pipeline = program.pipeline(self.gpu, layout, &key);
         *vertices = std::mem::take(&mut key.vertices);
         let pipeline = pipeline?;
