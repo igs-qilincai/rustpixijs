@@ -226,26 +226,33 @@ async fn second_renderer(cx: &mut SceneContext) -> Result<(), SceneError> {
         clear: Some([0.; 4]),
         transform: None,
     };
-    let report = scene.update(&FrameInput {
-        root: node,
-        resolution: 1.,
-        delta_ms: 0.,
-    });
-    if !report.errors.is_empty() {
-        return Err(SceneError::Engine(format!("{:?}", report.errors)));
-    }
-    other.render(
-        &mut scene.render_frame().ok_or(RenderError::Hidden)?,
-        &options,
-    )?;
+    let mut render_other = |scene: &mut rpixi_core::scene::Scene| {
+        let report = scene.update(&FrameInput {
+            root: node,
+            resolution: 1.,
+            delta_ms: 0.,
+        });
+        if !report.errors.is_empty() {
+            return Err(SceneError::Engine(format!("{:?}", report.errors)));
+        }
+        other.render(
+            &mut scene.render_frame().ok_or(RenderError::Hidden)?,
+            &options,
+        )?;
+        Ok(())
+    };
+    render_other(scene)?;
     cx.stage.app.context().render(node, &options)?;
     let right = [72_f32, 44., 112., 44., 112., 84., 72., 84.];
     let bytes: Vec<_> = right.into_iter().flat_map(f32::to_ne_bytes).collect();
     positions
         .write(32, &bytes)
         .map_err(|error| SceneError::Engine(error.to_string()))?;
-    other.destroy();
     let scene = cx.stage.scene();
+    // PixiJS notifies both renderers during update(). Here each reads the changed ranges at draw
+    // time, so make the first renderer read them before the harness draws the final picture.
+    render_other(scene)?;
+    other.destroy();
     scene.textures.destroy(target);
     scene.add_child(root, node)?;
     Ok(())
