@@ -11,7 +11,7 @@ use super::shared_source;
 
 const WGSL: &str = "\
 struct AlphaUniforms {
-    @size(16) uAlpha: f32,
+    uAlpha: f32,
 }
 @group(1) @binding(0) var<uniform> alphaUniforms: AlphaUniforms;
 

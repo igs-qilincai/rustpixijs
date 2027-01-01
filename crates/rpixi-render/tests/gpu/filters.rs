@@ -6,7 +6,7 @@ use std::rc::Rc;
 use rpixi_core::graphics::Graphics;
 use rpixi_core::interface::{
     Filter, FilterProgram, FilterResolution, NodeId, Payload, PipeId, RenderError, Shader,
-    ShaderSource, TextureDescriptor,
+    ShaderResource, ShaderSource, TextureDescriptor, UniformGroup, UniformValue,
 };
 use rpixi_core::math::Point;
 use rpixi_core::scene::Sprite;
@@ -87,8 +87,8 @@ fn alpha(alpha: f32) -> Filter {
 async fn global_frames(world: &mut World, width: u32, height: u32) -> Vec<[f32; 4]> {
     let seen = Probe::add_to(world);
     world.capture(width, height).await;
-    let frames = seen.borrow().iter().map(|seen| seen.global_frame).collect();
-    frames
+    let seen = seen.borrow();
+    seen.iter().map(|seen| seen.global_frame).collect()
 }
 
 // The next four are ported from PixiJS v8.24.0 src/filters/__tests__/FilterSystemStack.test.ts.
@@ -222,6 +222,38 @@ async fn shaders_of_pixi_work_as_they_are(backend: Backends) {
     assert_near(pixel(&picture, 4, 4), [13, 13, 255, 255], 1);
     assert_near(pixel(&picture, 13, 4), [242, 13, 255, 255], 1);
     assert_near(pixel(&picture, 4, 13), [13, 242, 255, 255], 1);
+}
+
+async fn uniforms_of_filters_can_have_any_size(backend: Backends) {
+    // 4 bytes, and 24 with a gap after the first one.
+    let wgsl = "
+        struct Strength { uStrength: f32 }
+        struct Look { uRed: f32, uShift: vec2f, uBlue: f32 }
+        @group(1) @binding(0) var<uniform> strength: Strength;
+        @group(1) @binding(1) var<uniform> look: Look;
+        @fragment fn mainFragment(@location(0) uv: vec2f) -> @location(0) vec4f {
+            let texel = textureSample(uTexture, uSampler, uv + look.uShift * gfu.uInputSize.zw);
+            return vec4f(look.uRed, texel.g, look.uBlue, 1.0) * strength.uStrength;
+        }";
+    let strength = UniformGroup::new([("uStrength", UniformValue::F32(1.0))]);
+    let look = UniformGroup::new([
+        ("uRed", UniformValue::F32(0.2)),
+        ("uShift", [4.0, 0.0].into()),
+        ("uBlue", UniformValue::F32(0.6)),
+    ]);
+    let shader = Shader::new(fragment_source("any size", wgsl))
+        .with("strength", ShaderResource::Uniforms(strength.clone()))
+        .with("look", ShaderResource::Uniforms(look));
+    let mut world = World::new(backend).await;
+    let node = world.container(world.root, 0.0, 0.0);
+    world.rect(node, [0.0, 0.0, 8.0, 8.0], 0x000000);
+    world.rect(node, [8.0, 0.0, 8.0, 8.0], 0x00ff00);
+    world.filter(node, [Filter::new(FilterProgram::Shader(shader))]);
+    let picture = world.capture(16, 8).await;
+    assert_near(pixel(&picture, 3, 4), [51, 0, 153, 255], 1);
+    assert_near(pixel(&picture, 4, 4), [51, 255, 153, 255], 1);
+    strength.set("uStrength", 0.0).unwrap();
+    assert_eq!(pixel(&world.capture(16, 8).await, 4, 4), [0; 4]);
 }
 
 async fn filters_see_what_is_just_outside(backend: Backends) {
@@ -512,6 +544,7 @@ on_all_backends!(
     only_the_last_pass_is_inside_of_the_filter_around,
     uniforms_describe_input_and_output,
     shaders_of_pixi_work_as_they_are,
+    uniforms_of_filters_can_have_any_size,
     filters_see_what_is_just_outside,
     empty_areas_leave_the_content_alone,
     blurs_do_not_read_what_others_left,

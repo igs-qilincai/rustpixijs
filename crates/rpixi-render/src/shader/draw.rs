@@ -8,6 +8,7 @@ use rpixi_core::math::Matrix;
 use super::bindings::{BindGroupKey, BindGroups, Buffers, MAX_UNIFORM_SIZE};
 use super::geometry::{SlotSource, VertexSlots, draw_range};
 use super::program::{MAX_GROUPS, PipelineKey, Programs};
+use super::wgsl::UNIFORM_UNIT;
 use super::{Blend, GlobalUniforms, columns, premultiplied};
 use crate::batch::TargetFormat;
 use crate::gpu::Gpu;
@@ -280,17 +281,19 @@ impl PipeContext<'_> {
                 let resource = match given.or_else(|| own.and_then(ShaderInput::of_buffer)) {
                     Some(ShaderInput::Uniforms(bytes)) => {
                         fits(bytes.len())?;
+                        // The rest of the place is zero.
+                        let size = filled(bytes.len());
                         let place = buffers
                             .dynamic(self.gpu, self.resources, bytes)
                             .ok_or_else(|| format!("`{name}` is too large"))?;
                         offsets[index].push(place.offset);
                         // The offset is given to the pass instead.
-                        entries.extend([place.buffer.number(), 0, bytes.len() as u64]);
+                        entries.extend([place.buffer.number(), 0, size as u64]);
                         let buffer = self.resources.buffers.get(place.buffer);
                         Bound::Buffer {
                             buffer: buffer.cloned().ok_or("a buffer is gone")?,
                             offset: 0,
-                            size: bytes.len() as u64,
+                            size: size as u64,
                         }
                     }
                     Some(ShaderInput::Buffer {
@@ -511,6 +514,11 @@ fn uniform_buffer(
     Ok((handle, size))
 }
 
+/// The size that is bound for uniforms. The buffers have room for it.
+const fn filled(size: usize) -> usize {
+    size.next_multiple_of(UNIFORM_UNIT as usize)
+}
+
 /// Always adds the same number of entries, so that no two bind groups of a layout have the same key.
 fn bound_buffer(
     resources: &GpuResources,
@@ -520,7 +528,7 @@ fn bound_buffer(
     size: usize,
 ) -> Result<Bound, String> {
     let buffer = resources.buffers.get(handle);
-    let (offset, size) = (offset as u64, size.clamp(4, MAX_UNIFORM_SIZE) as u64);
+    let (offset, size) = (offset as u64, filled(size).min(MAX_UNIFORM_SIZE) as u64);
     entries.extend([handle.number(), offset, size]);
     Ok(Bound::Buffer {
         buffer: buffer.cloned().ok_or("a buffer is gone")?,

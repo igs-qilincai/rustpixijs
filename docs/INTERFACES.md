@@ -290,6 +290,12 @@ Shaders and pipelines:
 - **Constants:** `Shader::overrides` replaces the values of `override` declarations in WGSL, for filters and meshes that
   come in several variants. Every set of values has its own pipeline, so they are not for what changes all the time.
   An unknown name or a value that is not finite is an error of the draw call.
+- **Uniforms:** WebGL2 only takes uniform structs whose size is a multiple of 16 bytes. On every backend, the renderer
+  makes the last member of other structs larger before it compiles a shader. Nothing moves, buffers that end with the
+  last member are enough, and errors have the line of the original source. Numbers and vectors that are not in a struct
+  cannot be made larger: uniforms such as `var<uniform> time: f32` are an error on every backend. WebGL2 also reads
+  matrices with two rows (`mat2x2f`, `mat3x2f`, `mat4x2f`) from the wrong places. The renderer only warns about them,
+  so use `vec4f` instead.
 - **State:** `State::DEFAULT_2D` is `State.for2d()` of PixiJS, which writes no depth. `State::default()` is `new State()`,
   which does.
 - **Targets:** `RenderTarget::texture(id)` is a whole texture, `RenderTarget::from(&texture)` the frame of one.

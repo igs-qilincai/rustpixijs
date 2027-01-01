@@ -267,6 +267,10 @@ async fn mistakes_in_shaders_are_errors(backend: Backends) {
         (wrong_kind, "another type"),
         (too_small, "needs 16 bytes"),
         (no_attribute, "no attribute `aShift`"),
+        (
+            broken(&PLAIN.replace("color: vec4f;", "color: f32;")),
+            "put it into a struct",
+        ),
         (broken("@vertex fn vs_main( {"), ""),
         (broken(&PLAIN.replace("return color", "return colour")), ""),
         (broken(&PLAIN.replace("fs_main", "other")), ""),

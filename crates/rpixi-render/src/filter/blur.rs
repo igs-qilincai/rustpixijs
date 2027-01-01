@@ -42,7 +42,7 @@ fn source(kernel: usize) -> ShaderSource {
         let size = half.len() * 2 - 1;
         let mut wgsl = "\
 struct BlurUniforms {
-    @size(16) uStep: vec2f,
+    uStep: vec2f,
 }
 @group(1) @binding(0) var<uniform> blurUniforms: BlurUniforms;
 

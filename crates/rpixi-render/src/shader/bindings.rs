@@ -7,6 +7,7 @@ use rpixi_core::interface::{
 };
 
 use super::uniforms;
+use super::wgsl::UNIFORM_UNIT;
 use crate::gpu::Gpu;
 use crate::registry::{GpuResources, Handle};
 use crate::stats::RenderStats;
@@ -27,8 +28,8 @@ fn create(
 ) -> Handle<wgpu::Buffer> {
     let descriptor = wgpu::BufferDescriptor {
         label: Some("shader data"),
-        // Empty buffers cannot be bound, and writes need a multiple of 4.
-        size: size.next_multiple_of(4).max(16) as u64,
+        // Empty buffers cannot be bound, and uniforms need a multiple of this.
+        size: size.next_multiple_of(UNIFORM_UNIT as usize).max(16) as u64,
         usage: usage | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     };

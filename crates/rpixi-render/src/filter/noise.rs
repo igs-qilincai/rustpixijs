@@ -12,7 +12,7 @@ use super::shared_source;
 const WGSL: &str = "\
 struct NoiseUniforms {
     uNoise: f32,
-    @size(12) uSeed: f32,
+    uSeed: f32,
 }
 @group(1) @binding(0) var<uniform> noiseUniforms: NoiseUniforms;
 

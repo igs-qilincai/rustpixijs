@@ -2,14 +2,14 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::pin::Pin;
+use std::pin::{Pin, pin};
 use std::task::{Context, Poll, Waker};
 
 use rpixi_core::interface::{ContentId, ShaderOverrides, ShaderSource, State, Topology};
 
 use super::Blend;
 use super::geometry::VertexSlots;
-use super::wgsl::{Declarations, Member, Variable};
+use super::wgsl::{Member, UNIFORM_UNIT, Variable, fill_uniforms};
 use crate::batch::{TargetFormat, primitive_topology};
 use crate::gpu::Gpu;
 
@@ -61,8 +61,11 @@ impl<T> Checked<T> {
 #[derive(Clone, Debug)]
 pub(super) struct Slot {
     pub variable: Variable,
-    /// Bytes that a uniform buffer needs at least, if it could be computed.
+    /// Bytes that a uniform has in the source, if it could be computed. What is bound has a multiple of
+    /// [`UNIFORM_UNIT`].
     pub size: Option<u32>,
+    /// Whether WebGL2 could not use this uniform.
+    is_too_small: bool,
 }
 
 /// The bind groups for one way of using a program.
@@ -127,11 +130,18 @@ fn binding_type(slot: &Slot, dynamic: bool) -> Result<wgpu::BindingType, String>
         ..
     } = &slot.variable;
     if address_space == "uniform" {
+        if slot.is_too_small {
+            return Err(format!(
+                "`{name}` is a `{ty}`, but WebGL2 needs uniforms with a multiple of {UNIFORM_UNIT} bytes: put it into a \
+                 struct, which is filled up"
+            ));
+        }
         return Ok(wgpu::BindingType::Buffer {
             ty: wgpu::BufferBindingType::Uniform,
             has_dynamic_offset: dynamic,
             min_binding_size: slot
                 .size
+                .and_then(|size| size.checked_next_multiple_of(UNIFORM_UNIT))
                 .and_then(|size| wgpu::BufferSize::new(size.into())),
         });
     }
@@ -180,22 +190,48 @@ fn binding_type(slot: &Slot, dynamic: bool) -> Result<wgpu::BindingType, String>
     })
 }
 
+/// Adds what is wrong and in which line. Only browsers with WebGPU have that in the error itself, and there this is not
+/// known at once.
+fn with_details(mut error: String, module: &wgpu::ShaderModule) -> String {
+    let info = pin!(module.get_compilation_info());
+    let mut context = Context::from_waker(Waker::noop());
+    if let Poll::Ready(info) = info.poll(&mut context) {
+        for message in info.messages {
+            error.push('\n');
+            error.push_str(message.message.trim());
+        }
+    }
+    error
+}
+
 impl Program {
     fn new(gpu: &Gpu, source: &ShaderSource) -> Self {
-        let declarations = Declarations::parse(source.wgsl());
+        let (wgsl, declarations) = fill_uniforms(source.wgsl());
         let mut slots: Vec<_> = declarations
             .variables
             .iter()
             .map(|variable| Slot {
                 size: declarations.size_of(&variable.ty),
+                is_too_small: variable.address_space == "uniform"
+                    && declarations.is_too_small(&variable.ty),
                 variable: variable.clone(),
             })
             .collect();
         slots.sort_by_key(|slot| (slot.variable.group, slot.variable.binding));
+        for slot in &slots {
+            let Variable { name, ty, .. } = &slot.variable;
+            if slot.variable.address_space == "uniform" && declarations.has_narrow_columns(ty) {
+                let label = source.label();
+                log::warn!(
+                    "`{name}` in the shader `{label}` has a matrix with two rows, which WebGL2 reads from the wrong \
+                     places; vec4f works everywhere"
+                );
+            }
+        }
         let inputs = declarations.inputs(source.vertex_entry());
         let descriptor = wgpu::ShaderModuleDescriptor {
             label: Some(source.label()),
-            source: wgpu::ShaderSource::Wgsl(source.wgsl().into()),
+            source: wgpu::ShaderSource::Wgsl(wgsl),
         };
         Self {
             label: source.label().to_owned(),
@@ -209,13 +245,18 @@ impl Program {
         }
     }
 
+    fn module(&self) -> Result<&wgpu::ShaderModule, String> {
+        let details = |error| with_details(error, &self.module.value);
+        self.module.get().map_err(details)
+    }
+
     /// Position of the layout in which the slots of `dynamic` have dynamic offsets.
     pub fn layout(&mut self, gpu: &Gpu, next_id: &mut u32, dynamic: u32) -> Result<usize, String> {
         let known = self.layouts.iter();
         if let Some(position) = known.clone().position(|layout| layout.dynamic == dynamic) {
             return Ok(position);
         }
-        self.module.get()?;
+        self.module()?;
         let count = match self.slots.last() {
             Some(slot) => slot.variable.group as usize + 1,
             None => 0,
@@ -267,7 +308,9 @@ impl Program {
         key: &PipelineKey,
     ) -> Result<wgpu::RenderPipeline, String> {
         if let Some(pipeline) = self.pipelines.get(key) {
-            return pipeline.get().cloned();
+            // The pipeline of a broken module only says that the module is broken.
+            let cause = |error| self.module().err().unwrap_or(error);
+            return pipeline.get().cloned().map_err(cause);
         }
         // Browsers throw an exception for them.
         let mut overrides = key.overrides.values().iter();
@@ -282,7 +325,7 @@ impl Program {
             constants: &constants,
             ..Default::default()
         };
-        let module = self.module.get()?;
+        let module = self.module()?;
         let layout = &self.layouts[layout].pipeline;
         let [vertex_entry, fragment_entry] = &self.entry_points;
         let topology = primitive_topology(key.topology);

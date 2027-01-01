@@ -169,6 +169,80 @@ async fn ranges_are_bound_on_their_own(backend: Backends) {
     }
 }
 
+/// No multiple of 16 bytes, which WebGL2 would not take.
+async fn uniforms_can_have_any_size(backend: Backends) {
+    let mut stage = stage(backend).await;
+    let wgsl = "
+        struct Look { uRed: f32, uShift: vec2f, uBlue: f32 }
+        struct Unused { look: Look }
+        @group(2) @binding(0) var<uniform> look: Look;
+        fn color(look: Look) -> vec4f {
+            return vec4f(look.uRed, look.uShift.x - look.uShift.y, look.uBlue, 1.0);
+        }
+        @vertex fn vs_main(@location(0) aPosition: vec2f) -> @builtin(position) vec4f {
+            return vec4f(aPosition, 0.0, 1.0);
+        }
+        @fragment fn fs_main() -> @location(0) vec4f {
+            var copy: Unused;
+            copy.look = look;
+            return color(copy.look);
+        }";
+    let shader = Shader::new(source(wgsl));
+    let purple = [[255, 0, 255, 255]; 16];
+    let group = UniformGroup::new([
+        ("uRed", UniformValue::F32(1.0)),
+        ("uShift", [3.0, 3.0].into()),
+        ("uBlue", UniformValue::F32(1.0)),
+    ]);
+    let with = |resource| Mesh::new(everything(), shader.clone().with("look", resource));
+    let mesh = with(ShaderResource::Uniforms(group));
+    assert_eq!(colors_of(&mut stage, mesh).await, purple);
+
+    // Buffers that end with the last member, and a part of one.
+    let values = [1.0, 0.0, 3.0, 3.0, 1.0, 0.0];
+    let exact = floats(BufferUsage::Uniform, &values);
+    let mesh = with(ShaderResource::Buffer(exact.clone()));
+    assert_eq!(colors_of(&mut stage, mesh.clone()).await, purple);
+    exact.write(8, bytemuck::bytes_of(&4.0_f32)).unwrap();
+    assert_eq!(colors_of(&mut stage, mesh).await, [WHITE; 16]);
+    let at_the_end = [&[0.0; 64], values.as_slice()].concat();
+    let mut mesh = Mesh::new(everything(), shader.clone());
+    let buffer = floats(BufferUsage::Uniform, &at_the_end);
+    mesh.ranges = vec![("look", part(&buffer, 256, Some(24)))];
+    assert_eq!(colors_of(&mut stage, mesh).await, purple);
+
+    // What is missing is that of the struct as it was written.
+    let small = floats(BufferUsage::Uniform, &values[..4]);
+    let error = failure(&mut stage, with(ShaderResource::Buffer(small))).await;
+    assert!(error.contains("needs 24 bytes, but only 16"), "{error}");
+}
+
+/// The struct is changed for WebGL2, but not where anything is.
+async fn errors_have_the_line_of_the_source(backend: Backends) {
+    let mut stage = stage(backend).await;
+    let source = source(
+        "struct Look { uRed: f32 }
+        @group(2) @binding(0) var<uniform> look: Look;
+        @vertex fn vs_main(@location(0) aPosition: vec2f) -> @builtin(position) vec4f {
+            return vec4f(aPosition, 0.0, 1.0);
+        }
+        @fragment fn fs_main() -> @location(0) vec4f {
+            return vec4f(look.uGreen);
+        }",
+    );
+    let lines = source.wgsl().lines();
+    let line = 1 + lines.take_while(|line| !line.contains("uGreen")).count();
+    let look = UniformGroup::new([("uRed", UniformValue::F32(1.0))]);
+    let shader = Shader::new(source).with("look", ShaderResource::Uniforms(look));
+    let mesh = Mesh::new(everything(), shader);
+    // Browsers tell with a delay what is wrong.
+    failure(&mut stage, mesh.clone()).await;
+    let error = failure(&mut stage, mesh).await;
+    for expected in [format!(":{line}:"), "uGreen".to_owned()] {
+        assert!(error.contains(&expected), "{expected} in {error}");
+    }
+}
+
 async fn every_change_arrives(backend: Backends) {
     let mut stage = stage(backend).await;
     let check = async |stage: &mut Stage, buffer: &Buffer, index, expected| {
@@ -493,6 +567,8 @@ async fn textures_of_shaders_stay_while_used(backend: Backends) {
 
 on_all_backends!(
     ranges_are_bound_on_their_own,
+    uniforms_can_have_any_size,
+    errors_have_the_line_of_the_source,
     every_change_arrives,
     every_renderer_gets_the_changes,
     indices_can_change_in_parts,
