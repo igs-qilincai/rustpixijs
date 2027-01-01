@@ -84,8 +84,8 @@ impl GlobalUniforms {
 /// one sample per pixel go without it.
 const USE_OF_SLOT: &str = "        case 1u: { return vec4f(0.0); }\n";
 
-/// One branch for each texture of a batch.
-fn sampling_cases(max_textures: usize, function: &str, arguments: &str) -> String {
+/// One branch of `sampleTexture` for each texture of a batch.
+fn sampling_cases(max_textures: usize) -> String {
     let mut cases = String::new();
     if max_textures == 1 {
         cases.push_str(USE_OF_SLOT);
@@ -99,7 +99,7 @@ fn sampling_cases(max_textures: usize, function: &str, arguments: &str) -> Strin
         // Writing to a string cannot fail.
         _ = writeln!(
             cases,
-            "        {label}: {{ return {function}(textureSource{slot}, textureSampler{slot}, {arguments}); }}"
+            "        {label}: {{ return textureSampleGrad(textureSource{slot}, textureSampler{slot}, uv, dx, dy); }}"
         );
     }
     cases
@@ -117,18 +117,22 @@ fn sampleTextureImplicit(slot: u32, uv: vec2f) -> vec4f {
 ///
 /// In GLSL ES 3.00 (section 6.4), it is enough for derivatives that all pixels of a triangle take the same branch, and
 /// they do, because they have the same slot. PixiJS depends on this, too.
-fn sample_implicit_webgl(max_textures: usize) -> String {
-    let body = if max_textures == 1 {
-        let cases = sampling_cases(1, "textureSample", "uv");
-        format!("switch slot {{\n{cases}    }}")
+///
+/// There must not be a `switch`: naga makes a loop of one with a single case, and in a loop that returns, ANGLE before
+/// commit a8b99447d3 (Chrome before 147) only reads the largest mipmap level with Direct3D.
+fn sample_implicit_webgl(max_textures: usize, needs_slot: bool) -> String {
+    // The same as [`USE_OF_SLOT`].
+    let first = if max_textures == 1 && needs_slot {
+        "if slot == 1u { return vec4f(0.0); }\n    "
     } else {
-        sampling_tree(0, max_textures)
+        ""
     };
+    let tree = sampling_tree(0, max_textures);
     format!(
         "\
 @diagnostic(off, derivative_uniformity)
 fn sampleTextureImplicit(slot: u32, uv: vec2f) -> vec4f {{
-    {body}
+    {first}{tree}
 }}
 "
     )
@@ -155,10 +159,12 @@ fn sampling_tree(first: usize, end: usize) -> String {
 
 /// What a shader that starts with [`batch_prelude`] has to be on this backend.
 fn adapted(mut wgsl: String, max_textures: usize, samples: u32, is_webgl2: bool) -> String {
+    let needs_slot = needs_slot(max_textures, samples);
     if is_webgl2 {
-        wgsl = wgsl.replacen(SAMPLE_IMPLICIT, &sample_implicit_webgl(max_textures), 1);
+        let function = sample_implicit_webgl(max_textures, needs_slot);
+        wgsl = wgsl.replacen(SAMPLE_IMPLICIT, &function, 1);
     }
-    if !needs_slot(max_textures, samples) {
+    if !needs_slot {
         wgsl = wgsl.replace(USE_OF_SLOT, "");
     }
     wgsl
@@ -219,7 +225,7 @@ pub fn batch_prelude(max_textures: usize) -> String {
              @group(1) @binding({sampler}) var textureSampler{slot}: sampler;"
         );
     }
-    let cases = sampling_cases(max_textures, "textureSampleGrad", "uv, dx, dy");
+    let cases = sampling_cases(max_textures);
     _ = write!(
         wgsl,
         "
@@ -281,6 +287,8 @@ fn fs_main(in: Varying) -> @location(0) vec4f {
 
 #[cfg(test)]
 mod tests {
+    use naga::valid::{Capabilities, ValidationFlags, Validator};
+
     use super::*;
 
     #[test]
@@ -289,10 +297,23 @@ mod tests {
             let counts = [false, true].map(|is_webgl2| {
                 let wgsl = default_batch_shader(max_textures);
                 let wgsl = adapted(wgsl, max_textures, 1, is_webgl2);
-                naga::front::wgsl::parse_str(&wgsl).unwrap();
+                let module = naga::front::wgsl::parse_str(&wgsl).unwrap();
+                let (flags, capabilities) = (ValidationFlags::all(), Capabilities::all());
+                let mut validator = Validator::new(flags, capabilities);
+                validator.validate(&module).unwrap();
                 wgsl.matches("textureSample(").count()
             });
             assert_eq!(counts, [0, max_textures]);
+        }
+    }
+
+    /// See [`sample_implicit_webgl`].
+    #[test]
+    fn webgl_takes_no_derivatives_in_a_switch() {
+        for (max_textures, samples) in [(1, 1), (1, 4), (2, 1), (16, 1)] {
+            let needs_slot = needs_slot(max_textures, samples);
+            let function = sample_implicit_webgl(max_textures, needs_slot);
+            assert!(!function.contains("switch"), "{function}");
         }
     }
 
@@ -301,7 +322,15 @@ mod tests {
         for is_webgl2 in [false, true] {
             let branches = [1, 4].map(|samples| {
                 let wgsl = adapted(default_batch_shader(1), 1, samples, is_webgl2);
-                wgsl.contains("case ") || wgsl.contains("if slot")
+                // What the shader calls.
+                let name = if is_webgl2 {
+                    "fn sampleTextureImplicit("
+                } else {
+                    "fn sampleTexture("
+                };
+                let (_, function) = wgsl.split_once(name).unwrap();
+                let (function, _) = function.split_once("\n}").unwrap();
+                function.contains("case ") || function.contains("if slot")
             });
             assert_eq!(branches, [false, true], "{is_webgl2}");
         }

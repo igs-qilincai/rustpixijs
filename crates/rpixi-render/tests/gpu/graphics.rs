@@ -1347,6 +1347,7 @@ async fn webgl_shaders_leave_derivatives_to_the_sampler() {
     for function in functions {
         assert!(function.contains(" texture("), "{function}");
         assert!(!function.contains("textureGrad"), "{function}");
+        assert!(!function.contains("do {"), "{function}");
     }
 }
 
