@@ -8,7 +8,8 @@ use rpixi_text::font::{FontDescriptor, FontLibrary};
 use rpixi_text::layout::{TextLayout, layout_text, measure_advance};
 use rpixi_text::raster::{GlyphContent, GlyphImage, MAX_GLYPH_SIZE, rasterize};
 use rpixi_text::style::{
-    FontStyle, FontVariant, LineBreak, LineJoin, StrokeStyle, TagStyle, TextAlign, TextStyle,
+    FontStyle, FontVariant, LineBreak, LineJoin, StrokeStyle, TagStyle, TextAlign, TextBaseline,
+    TextStyle,
 };
 
 fn font_file(name: &str) -> Vec<u8> {
@@ -347,6 +348,39 @@ fn font_sizes_are_cut_off_like_in_chrome() {
         let same = layout_text(&mut fonts, "T", &cut).unwrap();
         let key = |layout: &TextLayout| layout.draws(1.0).next().unwrap().key;
         assert_eq!(key(&layout), key(&same));
+    }
+}
+
+/// How far letters move down, compared with the alphabetic baseline. Chrome rounds where the em box begins, and also how
+/// high it is.
+#[test]
+fn the_em_box_is_rounded_as_in_chrome() {
+    use TextBaseline::{Bottom, Middle};
+    let mut fonts = library(&["Sans", "TC"]);
+    for (family, baseline, font_size, expected) in [
+        ("Sans", Middle, 80.93, 23.046875),
+        ("Sans", Middle, 74.35, 21.1875),
+        ("Sans", Middle, 33.37, 9.5),
+        ("Sans", Bottom, 9.1, -1.953125),
+        ("Sans", Bottom, 33.46, -7.1875),
+        ("TC", Middle, 78.82, 29.953125),
+        ("TC", Middle, 50.79, 19.289_063),
+        ("TC", Bottom, 23.18, -2.796875),
+        ("TC", Bottom, 13.68, -1.65625),
+    ] {
+        let mut y = |text_baseline| {
+            let style = TextStyle {
+                font_size,
+                text_baseline,
+                ..style(&[family])
+            };
+            layout_text(&mut fonts, "H", &style).unwrap().glyphs[0].y
+        };
+        let moved = y(baseline) - y(TextBaseline::Alphabetic);
+        assert!(
+            (moved - expected).abs() < 1e-4,
+            "{family} {baseline:?} {font_size}: {moved}"
+        );
     }
 }
 

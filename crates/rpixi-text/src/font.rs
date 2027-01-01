@@ -833,13 +833,14 @@ impl FontLibrary {
             return 0.0;
         }
         let lines = self.extent(chain).baselines;
-        // Chrome rounds it to 1/64 pixel.
-        let em_top = (lines.em_top * size * 64.0).round() / 64.0;
+        // Chrome rounds both to 1/64 pixel.
+        let rounded = |length: f32| (length * 64.0).round() / 64.0;
+        let (em_top, em) = (rounded(lines.em_top * size), rounded(size));
         match baseline {
             TextBaseline::Alphabetic => 0.0,
             TextBaseline::Top => em_top,
-            TextBaseline::Middle => em_top - 0.5 * size,
-            TextBaseline::Bottom => em_top - size,
+            TextBaseline::Middle => em_top - 0.5 * em,
+            TextBaseline::Bottom => em_top - em,
             TextBaseline::Hanging => (lines.ascent * size).round() * 0.8,
             TextBaseline::Ideographic => match lines.ideographic {
                 Some(height) => height * size,
