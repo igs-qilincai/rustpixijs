@@ -190,3 +190,4 @@ be477db485fb1bf993bb974d49e198ea67fd84b7 tests/visual/scenes/m4/baselines/m4-tex
 705a6703dfa446835f5e555e7959d7ff39896a93 tests/visual/scenes/m4/baselines/m4-text-word-wrap-no-premature-break.png: drawn by rpixi: text in the fonts of our own tests, and colors of the scene
 bff1ef62e534ea47990a53be87e1ed0042a972db tests/visual/scenes/m4/baselines/m4-text-word-wrap-tagged.png: drawn by rpixi: text in the fonts of our own tests, and colors of the scene
 b5320faa3061e8b19bd8ab314da359a558b13754 tests/visual/scenes/m4/baselines/m4-text-word-wrap.png: drawn by rpixi: text in the fonts of our own tests, and colors of the scene
+6dd8d767ac11a5f34c751187be16e8c1d0980dbe tests/visual/scenes/m5/svg_decimal_resolution.rs: MIT scene port with a handwritten 80x80 SVG of a white circle with a red stroke at two resolutions
