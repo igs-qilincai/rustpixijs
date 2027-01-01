@@ -737,11 +737,17 @@ impl Plan {
     ) {
         let filters = filter::blend_filters(mode).unwrap_or_default();
         let filters = filters.iter().map(|filter| (filter, filter.padding));
-        // Otherwise nothing of it is visible.
         if let Some(area) = self.measure(ctx.gpu, filters, bounds) {
             self.open_filter(ctx, &area);
             draw(self);
             self.close_filter(FilterSource::Blend(mode), area);
+        } else if self
+            .layers
+            .last()
+            .is_some_and(|layer| layer.space.filter.is_some())
+        {
+            // It is not visible, but the filter around it can move it into view. As in PixiJS, it is not blended.
+            draw(self);
         }
     }
 

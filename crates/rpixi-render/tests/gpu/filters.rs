@@ -5,9 +5,9 @@ use std::rc::Rc;
 
 use rpixi_core::graphics::Graphics;
 use rpixi_core::interface::{
-    CaptureOptions, Effects, Filter, FilterProgram, FilterResolution, FrameInput, NodeId, Payload,
-    PipeId, RenderError, Shader, ShaderResource, ShaderSource, Texture, TextureDescriptor,
-    TextureFrame, TextureId, UniformGroup, UniformValue,
+    BlendMode, CaptureOptions, Effects, Filter, FilterProgram, FilterResolution, FrameInput,
+    NodeId, Payload, PipeId, RenderError, Shader, ShaderResource, ShaderSource, Texture,
+    TextureDescriptor, TextureFrame, TextureId, UniformGroup, UniformValue,
 };
 use rpixi_core::math::Point;
 use rpixi_core::scene::{RenderLayer, Sprite};
@@ -296,6 +296,29 @@ async fn filters_see_what_is_just_outside(backend: Backends) {
     assert_near(pixel(&inside, 63, 20), [255; 4], 0);
     // At the other edges it fades out.
     assert!(pixel(&inside, 0, 20)[3] < 200);
+}
+
+/// A filter that looks elsewhere shows what is outside of the picture, even if it has a mode that reads the backdrop.
+async fn filters_can_show_what_is_outside(backend: Backends) {
+    let mirror = "@fragment fn mainFragment(@location(0) uv: vec2f) -> @location(0) vec4f {
+        let end = gfu.uOutputFrame.z * gfu.uInputSize.z;
+        return textureSample(uTexture, uSampler, vec2f(end - uv.x, uv.y));
+    }";
+    for blend in [BlendMode::Normal, BlendMode::Difference] {
+        let mut world = World::new(backend).await;
+        let parent = world.container(world.root, 0.0, 0.0);
+        world.rect(parent, [0.0, 0.0, 8.0, 8.0], 0x00ff00);
+        let outside = world.rect(parent, [-8.0, 0.0, 8.0, 8.0], 0xff0000);
+        world.scene.set_blend(outside, blend).unwrap();
+        let shader = Shader::new(fragment_source("mirror", mirror));
+        let filter = Filter {
+            clip_to_viewport: false,
+            ..Filter::new(FilterProgram::Shader(shader))
+        };
+        world.filter(parent, [filter]);
+        let shown = world.capture(8, 8).await;
+        assert_eq!(pixel(&shown, 4, 4), RED, "{blend:?}");
+    }
 }
 
 /// Like in PixiJS, nodes in a layer count where it is, and not where their parent is.
@@ -878,6 +901,7 @@ on_all_backends!(
     shaders_of_pixi_work_as_they_are,
     uniforms_of_filters_can_have_any_size,
     filters_see_what_is_just_outside,
+    filters_can_show_what_is_outside,
     filters_cover_what_layers_draw,
     empty_areas_leave_the_content_alone,
     blurs_do_not_read_what_others_left,
