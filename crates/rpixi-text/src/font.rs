@@ -1922,9 +1922,9 @@ mod tests {
             if index % 10 == 1 {
                 text.insert(0, '\u{202E}');
             }
-            let family = ["Rpixi Test Sans", "Rpixi Test Variable"][random(2)];
+            let family = ["Sans", "Variable", "TC"][random(3)];
             let style = TextStyle {
-                font_family: vec![family.to_owned()],
+                font_family: vec![format!("Rpixi Test {family}")],
                 font_weight: [400, 700][random(2)],
                 letter_spacing: random(2) as f32,
                 font_variant: [FontVariant::Normal, FontVariant::SmallCaps]
