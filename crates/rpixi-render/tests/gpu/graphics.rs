@@ -812,6 +812,42 @@ async fn contexts_can_be_replaced(backends: Backends) {
     }
 }
 
+async fn svg_export_round_trip_preserves_gradients_strokes_and_holes(backends: Backends) {
+    let mut play = Play::new(backends).await;
+    let original = Graphics::new();
+    let colors = [[1.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]];
+    original
+        .rect(4.0, 4.0, 40.0, 40.0)
+        .fill(gradient(colors, false))
+        .rect(14.0, 14.0, 20.0, 20.0)
+        .cut();
+    original
+        .rect(54.0, 4.0, 40.0, 40.0)
+        .fill(gradient(colors, true))
+        .stroke(StrokeStyle {
+            width: 4.0,
+            ..Default::default()
+        });
+    original.rect(6.0, 60.0, 84.0, 24.0).stroke(StrokeStyle {
+        fill: paint(Paint::Gradient(gradient(colors, false))),
+        width: 8.0,
+        ..Default::default()
+    });
+    let copy = Graphics::new();
+    copy.svg(&original.to_svg().unwrap()).unwrap();
+    let node = play.add(original);
+    let before = play.capture().await;
+    assert_eq!(pixel(&before, 24, 24), [0; 4]);
+    assert!(pixel(&before, 8, 8)[0] > pixel(&before, 8, 39)[0]);
+    assert!(pixel(&before, 74, 24)[0] > pixel(&before, 74, 40)[0]);
+    assert_eq!(pixel(&before, 54, 20), WHITE);
+    assert_eq!(pixel(&before, 48, 60)[3], 255);
+    assert!(pixel(&before, 48, 60)[0] > pixel(&before, 48, 84)[0]);
+    play.scene.destroy(node).unwrap();
+    play.add(copy);
+    assert_eq!(play.capture().await, before);
+}
+
 async fn translucent_gradients_keep_their_colors(backends: Backends) {
     for mode in [BatchMode::Batch, BatchMode::NoBatch] {
         for is_radial in [false, true] {
@@ -1384,6 +1420,7 @@ on_all_backends!(
     textured_fills_next_to_plain_ones,
     three_large_rectangles_have_twelve_vertices,
     translucent_gradients_keep_their_colors,
+    svg_export_round_trip_preserves_gradients_strokes_and_holes,
     translucent_textures_keep_their_colors,
     unusable_textures_hide_their_shapes,
 );

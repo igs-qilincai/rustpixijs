@@ -4,9 +4,11 @@ use crate::scene::Scene;
 
 mod nine_slice;
 mod particles;
+mod svg;
 mod tiling;
 
 pub const SCENES: &[Scene] = &[
+    svg::ROUND_TRIP,
     particles::FILTER,
     particles::PARTICLES,
     nine_slice::FULL,
