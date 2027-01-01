@@ -152,6 +152,8 @@ pub struct WgpuRenderer {
     caches: Caches,
     plan: Plan,
     stats: RenderStats,
+    /// Of the calls before the last one, since somebody took them.
+    earlier_stats: RenderStats,
     released: Released,
     last_idle_check_ms: f64,
     /// [`Gpu::failures`] when it was last looked at.
@@ -235,6 +237,7 @@ impl WgpuRenderer {
             caches: Caches::default(),
             plan: Plan::default(),
             stats: RenderStats::default(),
+            earlier_stats: RenderStats::default(),
             released: Released::default(),
             last_idle_check_ms: 0.0,
             known_failures: 0,
@@ -253,6 +256,25 @@ impl WgpuRenderer {
     /// What the last call did.
     pub const fn stats(&self) -> &RenderStats {
         &self.stats
+    }
+
+    /// What all calls did since this was last asked, and starts counting again. For frames that take several calls,
+    /// such as one for a texture and one for the screen. The [`Counters`] of a frame are included for each call that
+    /// draws it.
+    pub fn take_stats(&mut self) -> RenderStats {
+        let RenderStats {
+            live_textures,
+            live_buffers,
+            ..
+        } = self.stats;
+        let nothing = RenderStats {
+            live_textures,
+            live_buffers,
+            ..RenderStats::default()
+        };
+        let mut all = std::mem::replace(&mut self.stats, nothing);
+        all.include_earlier(&std::mem::take(&mut self.earlier_stats));
+        all
     }
 
     /// Pipes, filters and materials. They can be added at any time.
@@ -807,6 +829,7 @@ impl WgpuRenderer {
     fn begin(&mut self, frame: &RenderFrame<'_>) -> Result<(), RenderError> {
         self.gpu.check()?;
         self.resources.time().advance();
+        self.earlier_stats.include_earlier(&self.stats);
         self.stats = RenderStats::begin(frame.counters);
         self.released.free(&mut self.resources);
         let failures = self.gpu.failures();

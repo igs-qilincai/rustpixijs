@@ -146,6 +146,36 @@ fn failures_and_flushes_leave_no_wrong_record() {
     }
 }
 
+/// Also those in render bundles, which are made when something is drawn again, and those of filters.
+#[wasm_bindgen_test]
+async fn every_draw_call_is_counted() {
+    let canvas = OffscreenCanvas::new(16, 16).unwrap();
+    let counts = count(&context(&canvas));
+    let mut world = World::with(on(&canvas, true)).await;
+    world.with_effects([None, None, None]);
+    for parent in [world.root, world.container(world.root, 0.0, 0.0)] {
+        world.scene.set_render_group(parent, true).unwrap();
+        for index in 0..40 {
+            let node = world.rect(parent, [0.0, 0.0, 4.0, 4.0], 0xff0000);
+            if index % 2 == 1 {
+                world.scene.set_blend(node, BlendMode::Add).unwrap();
+            }
+        }
+    }
+    let draws = || {
+        let names = ["drawArrays", "drawArraysInstanced"].into_iter();
+        let names = names.chain(["drawElements", "drawElementsInstanced"]);
+        names.map(|name| number(&counts, name)).sum::<f64>()
+    };
+    for round in 0..4 {
+        let before = draws();
+        world.capture(16, 16).await;
+        let counted = world.renderer.take_stats().draw_calls;
+        assert!(counted > 80);
+        assert_eq!(draws() - before, f64::from(counted), "{round}");
+    }
+}
+
 /// How often the browser is called for each additional batch.
 async fn calls_per_batch(filter: bool, describe: fn(&mut ElementDesc<'static>, usize)) -> [f64; 4] {
     const BATCHES: usize = 20;

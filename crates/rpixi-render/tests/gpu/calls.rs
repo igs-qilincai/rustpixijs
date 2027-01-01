@@ -4,9 +4,11 @@ use rpixi_core::interface::{
     RenderError, RenderOptions, RenderTarget, Renderer, TextureDescriptor,
 };
 use rpixi_core::math::Matrix;
+use rpixi_render::stats::RenderStats;
 use rpixi_render::wgpu::Backends;
 
 use crate::harness::*;
+use crate::world::World;
 
 fn shift(x: f32, y: f32) -> Option<Matrix> {
     Some(Matrix::new(1.0, 0.0, 0.0, 1.0, x, y))
@@ -213,7 +215,43 @@ async fn reading_again_and_again_keeps_one_buffer(backend: Backends) {
     }
 }
 
+/// A frame can take several calls.
+async fn what_all_calls_did_is_counted(backend: Backends) {
+    let mut world = World::new(backend).await;
+    world.with_effects([None, None, None]);
+    let id = world.target(16, 16);
+    world.render_to(id).unwrap();
+    let first = *world.renderer.stats();
+    assert!(first.draw_calls > 5 && first.passes > 5 && first.texture_uploads == 0);
+    world.capture(16, 16).await;
+    let second = *world.renderer.stats();
+    let sum = RenderStats {
+        elements: first.elements + second.elements,
+        draw_calls: first.draw_calls + second.draw_calls,
+        texture_uploads: first.texture_uploads + second.texture_uploads,
+        buffer_uploads: first.buffer_uploads + second.buffer_uploads,
+        uploaded_bytes: first.uploaded_bytes + second.uploaded_bytes,
+        passes: first.passes + second.passes,
+        triangulations: first.triangulations + second.triangulations,
+        glyph_rasterizations: first.glyph_rasterizations + second.glyph_rasterizations,
+        ..second
+    };
+    assert_eq!(world.renderer.take_stats(), sum);
+
+    let nothing = RenderStats {
+        live_textures: second.live_textures,
+        live_buffers: second.live_buffers,
+        ..RenderStats::default()
+    };
+    assert_eq!(world.renderer.take_stats(), nothing);
+    world.render_to(id).unwrap();
+    let third = *world.renderer.stats();
+    assert!(third.draw_calls > 0);
+    assert_eq!(world.renderer.take_stats(), third);
+}
+
 on_all_backends!(
+    what_all_calls_did_is_counted,
     calls_do_not_disturb_each_other,
     new_targets_are_transparent,
     samples_survive_between_calls,

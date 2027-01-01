@@ -35,6 +35,22 @@ impl RenderStats {
         }
     }
 
+    /// Adds what an earlier call did.
+    pub(crate) fn include_earlier(&mut self, earlier: &Self) {
+        for (count, earlier) in [
+            (&mut self.elements, earlier.elements),
+            (&mut self.draw_calls, earlier.draw_calls),
+            (&mut self.texture_uploads, earlier.texture_uploads),
+            (&mut self.buffer_uploads, earlier.buffer_uploads),
+            (&mut self.passes, earlier.passes),
+            (&mut self.triangulations, earlier.triangulations),
+            (&mut self.glyph_rasterizations, earlier.glyph_rasterizations),
+        ] {
+            *count = count.saturating_add(earlier);
+        }
+        self.uploaded_bytes = self.uploaded_bytes.saturating_add(earlier.uploaded_bytes);
+    }
+
     /// Ends a frame.
     pub fn finish(&mut self, resources: &GpuResources) {
         self.live_textures = resources.textures.len() as u32;
