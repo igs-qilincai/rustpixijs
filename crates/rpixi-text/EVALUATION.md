@@ -129,8 +129,9 @@ seeds 11 to 20, outside of the tests:
 
 - Numbers may differ by 0.05 % and a small amount on top: 0.15 units for positions in bitmap text, 2 px for trimmed
   text, whose edges depend on the rasterizer, and 1 to 5 px for places on the pages of bitmap fonts, because PixiJS
-  rounds sizes up that are whole but for a rounding error. That is also the cause of the 4 differences.
-- Other seeds had 3 texts among 9,000 that break at another place, because a line fills the width up to less than
+  rounds sizes up that are whole but for a rounding error. In 3 of the 4 differences, such a glyph goes to the next row.
+  The fourth and the trimmed text, which has small capitals with a wide stroke, were not examined.
+- With the seeds 2 to 6, 3 of 15,000 texts break at another place, because a line fills the width up to less than
   0.1 px. Chrome rounds the advances of variable fonts, rpixi does not.
 - The texts have no full-width punctuation side by side. Splits in which PixiJS loses or moves characters are left
   out, see `docs/DEVIATIONS.md`, and so are shadows that PixiJS cuts off.
