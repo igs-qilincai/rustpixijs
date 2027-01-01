@@ -758,7 +758,7 @@ milestone = "M1"
 handling = "port"
 platform = "native"
 cases = 5
-note = "The two buffer cases assert exact capacities and buffer identity; port them as: a batch that outgrows the initial attribute and index buffers, including more than 65535 indices, still draws every element, and a slightly larger next frame creates no new GPU buffer (RenderStats)."
+note = "The two buffer cases assert exact capacities and buffer identity; port them as: a batch that outgrows the initial attribute and index buffers, including more than 65535 indices, still draws every element, and a slightly larger next frame creates no new GPU buffer (RenderStats). Left for W3: 'should ensure attribute size and resize correctly' only compares the number of live buffers, which does not show that one took the place of another; and 'should not break the batch for every element with a single texture slot' is tested with 16 slots, because their number is fixed."
 
 [[test]]
 path = "src/rendering/batcher/__tests__/BatcherPipe.test.ts"
@@ -823,7 +823,7 @@ milestone = "M1"
 handling = "partial"
 platform = "native"
 cases = 31
-note = "Kept cases that compare bind group keys become draws: change, unload or destroy the resource, draw again and check the pixels (or the returned error); same-size versus resized data is checked with the RenderStats buffer counters, and the _touch cases with the last-used time in the resource registry."
+note = "Kept cases that compare bind group keys become draws: change, unload or destroy the resource, draw again and check the pixels (or the returned error); same-size versus resized data is checked with the RenderStats buffer counters, and the _touch cases with the last-used time in the resource registry. Left for W3: 'should let a BindGroup know when a buffer is unloaded' and '_touch should stamp the buffers behind uniform groups and buffer resources' are only tested for uniform groups, not for ShaderResource::Buffer and BufferRange; and 'should accept (and warn about) an already-destroyed resource without throwing' only for a texture that is destroyed after it was given to the shader."
 
 [[test.drop]]
 cases = ["BindGroup layout > should have no layout when keyed by number"]
@@ -2158,7 +2158,7 @@ milestone = "M1"
 handling = "port"
 platform = "both"
 cases = 8
-note = "Keep the TexturePool half of each case (the renderer registers, updates and removes its screen size) and leave out the CanvasPool half, as rpixi has no canvas pool."
+note = "Keep the TexturePool half of each case (the renderer registers, updates and removes its screen size) and leave out the CanvasPool half, as rpixi has no canvas pool. Left for W3: 'should remove the screen from both pools when the renderer is destroyed' is only tested in the pool itself. No renderer does it, because the pool belongs to the application."
 
 [[test]]
 path = "src/scene/__tests__/allowChildren.test.ts"
@@ -2384,7 +2384,7 @@ milestone = "M1"
 handling = "port"
 platform = "native"
 cases = 10
-note = "Application is only a wrapper here, so use an offscreen renderer; spies on the render runner and on enableRenderGroup become: an invisible root leaves the target untouched (not even cleared) and draws nothing, while a visible root with alpha 0 is still processed and cleared."
+note = "Application is only a wrapper here, so use an offscreen renderer; spies on the render runner and on enableRenderGroup become: an invisible root leaves the target untouched (not even cleared) and draws nothing, while a visible root with alpha 0 is still processed and cleared. Left for W3: 'should work with nested render groups when root invisible' and 'should work with different renderer backgrounds' are only tested with an empty stage, the default background and a renderer without pixels."
 
 [[test.deferred]]
 cases = [
@@ -3390,7 +3390,7 @@ milestone = "M1"
 handling = "port"
 platform = "native"
 cases = 7
-note = "The function only sets a frame on a texture from TexturePool, so the cases move to the pool in rpixi-render, with the canvas replaced by a pixel size; rpixi text draws from a glyph atlas."
+note = "The function only sets a frame on a texture from TexturePool, so the cases move to the pool in rpixi-render, with the canvas replaced by a pixel size; rpixi text draws from a glyph atlas. Left for W3: 'should give correct texture' does not look at the frame at a resolution of 2."
 
 [[test]]
 path = "src/spritesheet/__tests__/Spritesheet.test.ts"
