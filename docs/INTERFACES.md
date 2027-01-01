@@ -246,6 +246,39 @@ resource:
 - **New characters** are added to the pages in `prepare`. Nothing that is there moves.
 - **Distance fields** are drawn with `MaterialId::DISTANCE_FIELD`, which `rpixi-render/src/text` has.
 
+`rpixi_text::text::Text` is the view for all other text. It uses two shared resources, `FontLibrary` and `GlyphAtlas`.
+The application inserts both.
+
+- **Glyphs** are drawn one by one from the pages of the atlas. Those of ordinary fonts are white there, so that a page
+  serves every color. Pages have the format of sprites and the default material, so that texts, emoji and sprites are
+  drawn together. Masks of one byte would take a quarter of the memory, but a material of their own.
+- **Pictures.** Some texts are painted on the CPU into a picture in the atlas: always with gradients, textures, filters, blurred
+  or transparent shadows, another texture style or mipmaps; with a stroke, a shadow or glyphs that cover each other only
+  while the inherited alpha is below 1 or the blend mode is not `normal`. `EmitContext::begin_isolated` is not needed for that.
+- **Fading** neither paints nor uploads anything. A picture is painted again if the text, a style that changes its look,
+  or the resolution is another one, but not for a new alpha, tint, place or anchor.
+- **Places** in the atlas only change in `maintain`, which then increases the version. Every text counts as a user of its
+  images until `removed`.
+- **Filters** of the style are not applied yet.
+
+Memory of the atlas:
+
+- The first page has 512 × 512 pixels (1 MB), all others 1024 × 1024 (4 MB). Textures keep their pixels on the CPU, for
+  lost devices, which takes the same again.
+- Images with a side of more than 512 pixels get a texture of their own. No picture is larger than 8192 pixels on a side
+  or 4096 × 4096 altogether. Larger texts are painted with a lower resolution.
+- There is no limit for what texts in the scene use. Unused images are removed when they take more than 2 MB and more
+  than those in use. Pages are merged when less than a quarter of them is used.
+- Another 4 MB at most, on the CPU, are glyphs that are kept for painting pictures.
+
+An interface in Chinese with 500 different characters in sizes of 14, 18 and 24 px, which are 1,500 glyphs:
+
+| Resolution | Pages | On the GPU |
+|---|---|---|
+| 1 | 512² and one of 1024² | 5.2 MB |
+| 2 | 512² and three of 1024² | 13.6 MB |
+| 3 | 512² and five of 1024² | 22.0 MB |
+
 ## Sketches of the other views
 
 All in `contract/paper`, none needed a change of the interface: `graphics.rs` (a context shared by several nodes,
