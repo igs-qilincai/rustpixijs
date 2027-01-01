@@ -65,7 +65,7 @@ pub use texture::{
     AlphaMode, AstcBlock, BlockSize, CompareFunction, SamplerStyle, ScaleMode, Texture,
     TextureBorders, TextureCompression, TextureContent, TextureDescriptor, TextureError,
     TextureFormat, TextureFrame, TextureLayout, TextureLibrary, TextureRegion, TextureShape,
-    TextureSource, WrapMode,
+    TextureSource, WrapMode, texel_range_regions,
 };
 pub(crate) use view::{ChildEmitter, ViewInputs, ViewServices};
 pub use view::{

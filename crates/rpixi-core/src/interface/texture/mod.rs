@@ -4,6 +4,7 @@ mod format;
 mod frame;
 mod library;
 mod matrix;
+mod region;
 
 pub use format::{
     AlphaMode, AstcBlock, BlockSize, CompareFunction, SamplerStyle, ScaleMode, TextureCompression,
@@ -14,3 +15,4 @@ pub use library::{
     TextureContent, TextureDescriptor, TextureError, TextureLibrary, TextureRegion, TextureSource,
 };
 pub use matrix::TextureMatrix;
+pub use region::texel_range_regions;

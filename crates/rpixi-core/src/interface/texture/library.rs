@@ -38,6 +38,11 @@ pub enum TextureError {
     MipLevels { expected: u32, actual: usize },
     #[error("{0:?} is not inside the texture or splits a compressed block")]
     Region(TextureRegion),
+    #[error("mip level {mip_level} has no uncompressed {format:?} texels in the library")]
+    TexelLevel {
+        mip_level: u32,
+        format: TextureFormat,
+    },
     #[error("the library holds no pixels of {0:?}, only the GPU does")]
     NoPixels(TextureId),
 }
@@ -428,6 +433,50 @@ impl TextureLibrary {
         Ok(())
     }
 
+    /// Writes uncompressed texels in row order across layers or depth slices of one mip level.
+    /// As in PixiJS `BufferImageSource.update(start, end)`, the end is exclusive and the range
+    /// stops at the last texel. An empty or reversed range needs no bytes and changes nothing.
+    ///
+    /// Supply exactly the bytes of the clipped range. Use [`Self::write`] for compressed blocks.
+    pub fn write_texels(
+        &mut self,
+        id: TextureId,
+        mip_level: u32,
+        range: std::ops::Range<usize>,
+        data: &[u8],
+    ) -> Result<(), TextureError> {
+        let source = self.source_mut(id)?;
+        let TextureContent::Pixels(levels) = &mut source.content else {
+            return Err(TextureError::NoPixels(id));
+        };
+        let format = source.descriptor.format;
+        let pixels = levels
+            .get_mut(mip_level as usize)
+            .filter(|_| format.compression().is_none())
+            .ok_or(TextureError::TexelLevel { mip_level, format })?;
+        let bytes = format.block_size().bytes;
+        // Clip before multiplication so even usize::MAX as the end cannot overflow.
+        let end = range.end.min(pixels.len() / bytes);
+        let start = range.start.min(end);
+        let target = &mut pixels[start * bytes..end * bytes];
+        if target.len() != data.len() {
+            return Err(TextureError::DataLength {
+                expected: target.len(),
+                actual: data.len(),
+            });
+        }
+        target.copy_from_slice(data);
+        let (width, height) = source.descriptor.level_size(mip_level);
+        let layers = source.descriptor.shape.layers(mip_level);
+        for mut region in
+            super::texel_range_regions(start as u64, end as u64, width, height, layers)
+        {
+            region.mip_level = mip_level;
+            source.log.part_changed(region);
+        }
+        Ok(())
+    }
+
     /// Replaces all pixels and, if it differs, the size. Mipmap levels after the first one are only
     /// possible if the renderer generates them.
     pub fn replace(
@@ -660,6 +709,103 @@ mod tests {
         assert!(source.rows(&part).eq([[1, 2], [3, 4]]));
         assert!(matches!(source.pending(Some(seen)), Pending::Parts([(_, p)]) if *p == part));
         assert_eq!(library.layout_revision(), layout);
+    }
+
+    #[test]
+    fn texels_span_layers_at_the_requested_mip_level() {
+        for shape in [
+            TextureShape::D2Array { layers: 4 },
+            TextureShape::D3 { depth: 8 },
+        ] {
+            let mut library = TextureLibrary::default();
+            let descriptor = TextureDescriptor {
+                shape,
+                format: TextureFormat::Rg8Unorm,
+                mip_level_count: 2,
+                ..descriptor(8, 4)
+            };
+            // The first level has eight slices in a volume, the next level four. Arrays keep all four.
+            let first = vec![55; descriptor.level_length(0).unwrap()];
+            let id = library
+                .create_with_mipmaps(descriptor, vec![first.clone(), vec![0; 64]])
+                .unwrap();
+            let seen = library.get(id).unwrap().revision();
+            let layout = library.layout_revision();
+            let data: Vec<_> = (1..=54).collect();
+            library.write_texels(id, 1, 3..30, &data).unwrap();
+            let source = library.get(id).unwrap();
+            let mut expected = vec![0; 64];
+            expected[6..60].copy_from_slice(&data);
+            assert_eq!(
+                *source.content(),
+                TextureContent::Pixels(vec![first, expected])
+            );
+            assert_eq!(library.layout_revision(), layout);
+            let Pending::Parts(changes) = source.pending(Some(seen)) else {
+                panic!("partial update")
+            };
+            assert_eq!(changes.len(), 6);
+            let mut uploaded = Vec::new();
+            for (_, part) in changes {
+                assert_eq!(part.mip_level, 1);
+                for row in source.rows(part) {
+                    uploaded.extend_from_slice(row);
+                }
+            }
+            assert_eq!(uploaded, data);
+            assert!(source.revision() > seen);
+            assert_eq!(source.pending(Some(source.revision())), Pending::Nothing);
+        }
+    }
+
+    #[test]
+    fn texel_ranges_are_clipped_before_byte_offsets_are_computed() {
+        let mut library = TextureLibrary::default();
+        let id = library.create(descriptor(3, 1), vec![0; 12]).unwrap();
+        library.write_texels(id, 0, 2..usize::MAX, &[7; 4]).unwrap();
+        let seen = library.get(id).unwrap().revision();
+        for (start, end) in [(1, 1), (2, 0), (usize::MAX, usize::MAX), (4, usize::MAX)] {
+            library.write_texels(id, 0, start..end, &[]).unwrap();
+            assert!(library.write_texels(id, 0, start..end, &[7]).is_err());
+        }
+        for len in [7, 9] {
+            assert_eq!(
+                library.write_texels(id, 0, 1..3, &vec![1; len]),
+                Err(TextureError::DataLength {
+                    expected: 8,
+                    actual: len
+                })
+            );
+        }
+        assert!(library.write_texels(id, u32::MAX, 0..1, &[4; 4]).is_err());
+        let source = library.get(id).unwrap();
+        assert_eq!(source.revision(), seen);
+        assert_eq!(
+            *source.content(),
+            TextureContent::Pixels(vec![[[0; 8].as_slice(), &[7; 4]].concat()])
+        );
+    }
+
+    #[test]
+    fn texel_writes_require_individually_addressable_pixels_in_the_library() {
+        let mut library = TextureLibrary::default();
+        let compressed = TextureDescriptor {
+            format: TextureFormat::Bc1RgbaUnorm,
+            ..descriptor(4, 4)
+        };
+        let generated = TextureDescriptor {
+            mip_level_count: 3,
+            generate_mipmaps: true,
+            ..descriptor(4, 4)
+        };
+        let block = library.create(compressed, vec![0; 8]).unwrap();
+        let mip = library.create(generated, vec![0; 64]).unwrap();
+        let gpu = library.create_target(descriptor(1, 1)).unwrap();
+        for (id, level) in [(block, 0), (mip, 1), (gpu, 0)] {
+            let before = library.get(id).unwrap().revision();
+            assert!(library.write_texels(id, level, 0..1, &[1; 4]).is_err());
+            assert_eq!(library.get(id).unwrap().revision(), before);
+        }
     }
 
     #[test]

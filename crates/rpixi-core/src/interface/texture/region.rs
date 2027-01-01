@@ -1,9 +1,9 @@
 //! Ranges of texels as rectangles.
 
-use rpixi_core::interface::TextureRegion;
+use super::TextureRegion;
 
 /// Splits the texels `start..end`, counted row by row and layer by layer, into regions for
-/// [`TextureLibrary::write`](rpixi_core::interface::TextureLibrary::write). Texels that do not exist are left out.
+/// [`TextureLibrary::write`](super::TextureLibrary::write). Texels that do not exist are left out.
 ///
 /// Ported from PixiJS v8.24.0 src/rendering/renderers/shared/texture/utils/getTexelRangeBoxes.ts (MIT, see
 /// THIRD_PARTY_NOTICES.md). The boxes there can have several layers.
@@ -45,6 +45,9 @@ pub fn texel_range_regions(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
 
     const ALL: u64 = u64::MAX;
 
