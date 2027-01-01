@@ -93,6 +93,18 @@ async fn filters_of_a_style_are_there_from_the_first_picture_on(backends: Backen
     // Nothing is drawn again.
     assert!(device.image(text).await.pixels == filtered.pixels);
 
+    // A filter that is off changes nothing.
+    device.app.with(|cx| {
+        change(cx, text, |text| {
+            let off = Filter {
+                enabled: false,
+                ..half.filter()
+            };
+            text.style_mut().filters = Some(Rc::new([off]));
+        });
+    });
+    assert!(device.image(text).await.pixels == plain.pixels);
+
     // In the place of the picture before it, and in another one.
     for new_text in ["HL lo", "longer"] {
         let set = |cx: &mut Context<'_>, filters: bool| {

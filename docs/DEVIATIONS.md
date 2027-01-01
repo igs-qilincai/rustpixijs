@@ -701,6 +701,23 @@ are in between. 100,000 such characters take up to 26 seconds. Most other lines 
 - **Example:** with a padding of 5 and a resolution of 1.5, a text is up to 1 px higher or lower than upstream.
 - **Ported test:** none covers this.
 
+## Filters in the style of a text
+
+- **Upstream:** the filters in `style.filters` go wrong in some cases (`src/scene/text/shared/AbstractTextSystem.ts`,
+  `src/filters/FilterSystem.ts`):
+  - If the resolution of the text is above 1, only its upper left part remains: half of the width and height with the
+    resolution 2. `_calculateFilterBounds` divides a size in units by the resolution.
+  - If all of them are disabled, the text is invisible, because `getTexture` takes its canvas away.
+  - On WebGPU, several texts with canvases of the same size that change in the same frame all show the last one. The
+    canvas of a text returns to the `TexturePool` before the commands that filter it are submitted, and the next text is
+    uploaded into it.
+  - `textureStyle` and `autoGenerateMipmaps` have no effect.
+- **rpixi:** filters all of the text. Filters that are off change nothing, every text shows its own letters, and the
+  texture has the style of the text.
+- **Example:** two texts "H" and "I" with a `BlurFilter` in their styles and the same size show two times "I".
+- **Ported test:** none covers this. `filters_of_a_style_are_there_from_the_first_picture_on` and
+  `filters_of_texts_and_nodes_do_not_mix` in `crates/rpixi/tests/app/texts.rs` do.
+
 ## Splitting texts with collapsed spaces
 
 - **Upstream:** `SplitText` counts the characters of the original text to find out where the measured lines end
@@ -709,6 +726,18 @@ are in between. 100,000 such characters take up to 26 seconds. Most other lines 
 - **rpixi:** splits the measured lines, so that every character is where it is in an ordinary text.
 - **Example:** "a   b" with `wordWrap`. Upstream throws a `TypeError`.
 - **Ported test:** none covers this. The tests in `crates/rpixi-text/tests/split.rs` do.
+
+## Splitting a text again
+
+- **Upstream:** the characters that are there are used again, one after the other. `SplitBitmapText` also takes one for
+  every space and drops it (`src/scene/text-bitmap/utils/bitmapTextSplit.ts`). So with a new style, the scale or alpha
+  that a character was given goes to another one, or is lost. `split()` leaves the former lines in the node, which are
+  empty then.
+- **rpixi:** every character keeps what it was given, in both kinds of text, and the former lines and words go away.
+- **Example:** the "w" of "one two" in a `SplitBitmapText` has an alpha of 0.5. After a new font size, upstream shows
+  the "t" like that.
+- **Ported test:** none covers this. `characters_stay_the_same_nodes` and `nothing_is_left_behind` in
+  `crates/rpixi-text/tests/split_text.rs` do.
 
 ## Newlines of two characters in bitmap text
 
