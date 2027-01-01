@@ -160,7 +160,8 @@ impl RpixiStage {
     }
 }
 
-fn background(setup: &Setup) -> [f32; 4] {
+/// The background color as `RenderOptions::clear`. Upstream also clears textures with it.
+pub fn background(setup: &Setup) -> [f32; 4] {
     let [r, g, b] = setup.background;
     [r, g, b, 255].map(|channel| f32::from(channel) / 255.0)
 }

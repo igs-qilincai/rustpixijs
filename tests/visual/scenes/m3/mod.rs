@@ -1,5 +1,55 @@
 //! M3: masks, filters, advanced blending and cached textures.
 
+use std::rc::Rc;
+
+use rpixi_core::interface::{Effects, Filter, NodeId};
+
+use crate::engine::SceneError;
 use crate::scene::Scene;
 
-pub const SCENES: &[Scene] = &[];
+mod blend_modes;
+mod containers;
+mod custom_filters;
+mod filters;
+mod reopened_targets;
+mod sprite;
+
+pub const SCENES: &[Scene] = &[
+    blend_modes::RENDER_TEXTURE,
+    blend_modes::SKIPPED_PARENT_FILTER,
+    blend_modes::GROUPS,
+    blend_modes::CACHED,
+    blend_modes::NESTED,
+    containers::CACHE_SCALE_MODE,
+    containers::FILTER_LAYER,
+    containers::NESTED,
+    containers::SKIP_FILTER,
+    custom_filters::CLIPPED,
+    custom_filters::NOT_CLIPPED,
+    filters::ALPHA,
+    filters::ANTIALIAS,
+    filters::AREA,
+    filters::BLUR,
+    filters::BLUR_LEGACY,
+    filters::DISABLED,
+    filters::NESTED,
+    filters::NESTED_2,
+    filters::RENDER_TEXTURE,
+    filters::SCREEN_EDGE,
+    reopened_targets::FILTER,
+    reopened_targets::STENCIL_FILTER,
+    sprite::SCENE,
+];
+
+/// Like `container.filters = filters`.
+fn set_filters(
+    scene: &mut rpixi_core::scene::Scene,
+    node: NodeId,
+    filters: impl Into<Rc<[Filter]>>,
+) -> Result<(), SceneError> {
+    let effects = Effects {
+        filters: Some(filters.into()),
+        ..scene.effects(node).cloned().unwrap_or_default()
+    };
+    Ok(scene.set_effects(node, effects)?)
+}
