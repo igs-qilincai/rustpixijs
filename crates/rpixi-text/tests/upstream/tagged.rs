@@ -294,7 +294,12 @@ fn should_handle_tags_with_font_properties() {
     };
     let fancy = TagStyle {
         font_size: Some(32.0),
+        font_style: Some(FontStyle::Italic),
         ..bold.clone()
+    };
+    let fancy = TagStyle {
+        fill: filled(RED).fill,
+        ..fancy
     };
     let style = base([
         ("bold", bold),
@@ -315,7 +320,12 @@ fn should_handle_tags_with_font_properties() {
     assert_near(tagged("spaced").width, plain.width + 40.0);
     assert_near(tagged("outline").width, plain.width + 4.0);
     assert!(tagged("italic").glyphs[0].synthetic_italic);
-    assert!(tagged("fancy").width > plain.width);
+    let fancy = tagged("fancy");
+    assert!(fancy.width > plain.width && fancy.glyphs[0].synthetic_italic);
+    let merged = fancy.style(&fancy.spans[0]).unwrap();
+    assert_eq!((merged.font_size, merged.font_weight), (32.0, 700));
+    assert_eq!(merged.font_style, FontStyle::Italic);
+    assert_eq!(colors(&fancy), [RED]);
 
     let style = TextStyle {
         font_family: vec!["Rpixi Test Variable".to_owned()],

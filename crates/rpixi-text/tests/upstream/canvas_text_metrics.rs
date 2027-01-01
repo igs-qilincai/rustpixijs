@@ -2,10 +2,13 @@
 //
 // The names of the upstream groups are above the tests.
 
-use rpixi_text::layout::{TextLayout, measure_advance};
+use rpixi_text::font::FontDescriptor;
+use rpixi_text::layout::{TextLayout, layout_text, measure_advance};
 use rpixi_text::style::{
-    DropShadow, FontStyle, FontVariant, TextAlign, TextStyle, WhiteSpace, parse_font_families,
+    BreakRules, DropShadow, FontStyle, FontVariant, TextAlign, TextStyle, WhiteSpace,
+    parse_font_families,
 };
+use rpixi_text::wrap::is_breaking_space;
 
 use crate::{assert_near, library, lines, measure, stroke, widths};
 
@@ -270,18 +273,74 @@ fn should_return_font_metrics() {
     assert!(large.font_size > small.font_size);
 }
 
-/// edge cases. The library has neither Japanese letters nor emoji, which upstream gets from the system.
+/// edge cases. The fonts have Chinese, but no Japanese letters, and only some emoji.
 #[test]
 fn should_handle_any_characters() {
+    let mut fonts = library();
+    for name in ["RpixiTestTC.otf", "RpixiTestEmoji.ttf"] {
+        let descriptor = FontDescriptor::default();
+        fonts.add(crate::font_file(name), &descriptor).unwrap();
+    }
     for text in [
-        "こんにちは",
-        "😀🎉",
+        "測試開始",
+        "😀👍🏽",
         "!@#$%^&*()_+-=[]{}|;:,.<>?",
         "ABC123abc",
     ] {
-        let layout = measure(text, &base());
+        let layout = layout_text(&mut fonts, text, &base()).unwrap();
         assert!(layout.width > 0.0, "{text}");
+        assert!(layout.glyphs.iter().all(|glyph| glyph.glyph_id != 0));
         assert_eq!(lines(&layout), [text]);
+    }
+}
+
+/// isBreakingSpace, and where lines end because of it
+#[test]
+fn should_only_break_lines_at_breaking_spaces() {
+    for space in [' ', '\t', '\u{2002}', '\u{2003}', '\u{2009}'] {
+        assert!(is_breaking_space(space));
+        let layout = measure(&format!("one{space}two"), &wrapped(60.0));
+        assert_eq!(lines(&layout), ["one", "two"], "{space:?}");
+    }
+    for letter in ['a', 'Z', '1'] {
+        assert!(!is_breaking_space(letter));
+        let word = format!("one{letter}two");
+        assert_eq!(lines(&measure(&word, &wrapped(60.0))), [word]);
+    }
+}
+
+/// canBreakWords and canBreakChars
+#[test]
+fn should_decide_about_breaks_without_the_word() {
+    struct Defaults;
+    impl BreakRules for Defaults {}
+    for word in ["test", "short", "longerword", ""] {
+        assert!(Defaults.can_break_word(word, true));
+        assert!(!Defaults.can_break_word(word, false));
+    }
+    assert!(Defaults.can_break_between("a", "b", "test", 0));
+    assert!(Defaults.can_break_between("x", "y", "xyz", 1));
+}
+
+/// wordWrapSplit and graphemeSegmenter, which are private. Every character gets a line of its own here.
+#[test]
+fn should_split_words_into_characters() {
+    let style = TextStyle {
+        break_words: true,
+        letter_spacing: 40.0,
+        ..wrapped(42.0)
+    };
+    for (text, expected) in [
+        ("hello", &["h", "e", "l", "l", "o"][..]),
+        ("abc", &["a", "b", "c"]),
+        ("e\u{301}x", &["e\u{301}", "x"]),
+        ("a", &["a"]),
+        ("x", &["x"]),
+        ("", &[""]),
+    ] {
+        let layout = measure(text, &style);
+        assert_eq!(lines(&layout), expected);
+        assert_eq!(layout.glyphs.is_empty(), text.is_empty());
     }
 }
 

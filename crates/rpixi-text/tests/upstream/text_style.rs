@@ -219,22 +219,13 @@ fn should_create_independent_clone() {
 
 #[test]
 fn should_assume_pixel_fonts() {
-    let layout = |font_size| {
-        measure(
-            "Text",
-            &TextStyle {
-                font_size,
-                ..TextStyle::default()
-            },
-        )
+    let style = TextStyle {
+        font_size: 72.0,
+        font_family: vec!["Rpixi Test Sans".to_owned()],
+        ..TextStyle::default()
     };
-    let (small, large) = (layout(1.0), layout(72.0));
-    // An advance is a number of pixels for every pixel of the size.
-    crate::assert_near(large.width, small.width * 72.0);
-    assert_eq!(
-        large.glyphs[0].raster(72.0, 1.0, None).0,
-        large.glyphs[0].raster(72.0, 1.0, None).0
-    );
+    // The letter is 556 of the 1000 units of an em wide.
+    crate::assert_near(measure("T", &style).width, 0.556 * 72.0);
 }
 
 /// The cases about families as an array or string, and about generic ones, which must not count as names of fonts.
