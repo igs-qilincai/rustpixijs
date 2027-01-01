@@ -234,8 +234,9 @@ impl Player {
         Ok(stage)
     }
 
-    /// Puts what is to be drawn on the stage only for that moment, and leaves out the texts if they are not wanted. With `capture`, it also draws every step
-    /// into a picture, because the application does not draw without a screen. The value is whether edges are smoothed.
+    /// Puts what is to be drawn on the stage only for that moment, and leaves out the texts if they are not wanted. With
+    /// `capture`, it also draws every step into a picture, because the application does not draw without a screen. The
+    /// value is whether edges are smoothed.
     fn watch_drawing(&mut self, has_texts: bool, capture: Option<bool>) {
         let (root, outside) = (self.root, self.outside);
         let ticker = &mut self.app.context().app.ticker;

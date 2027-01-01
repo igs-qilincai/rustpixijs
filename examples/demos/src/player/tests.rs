@@ -224,6 +224,48 @@ fn every_callback_has_the_stage_of_its_copy() {
     }
 }
 
+/// The application draws all copies, whatever stage their callbacks have seen.
+#[test]
+fn every_copy_is_drawn() {
+    fn start(cx: &mut Context<'_>, demo: &DemoApp) -> DemoResult {
+        let node = cx.scene.create(NodeKind::Container);
+        cx.scene.add_child(demo.stage(), node)?;
+        let callback = Box::new(|_: &mut _, _: &_| note("drawn"));
+        cx.scene.set_on_render(node, Some(callback))?;
+        demo.on_tick(cx, |_, _| Ok(()));
+        Ok(())
+    }
+    for copies in [1, 4] {
+        let mut player = open(start, copies, Vec::new());
+        for number in 1..3 {
+            step(&mut player, number);
+            assert_eq!(take_notes(), vec!["drawn"; copies as usize]);
+        }
+    }
+}
+
+/// Listeners of a `DemoApp` have their own stage anyway, but those of nodes will rely on this one.
+#[test]
+fn input_comes_with_the_stage_of_the_first_copy() {
+    let start = |_: &mut Context<'_>, demo: &DemoApp| {
+        note(format!("{:?}", demo.stage()));
+        Ok(())
+    };
+    for copies in [1, 4] {
+        let input = vec![event(1, InputKind::Move, Some([1.0, 1.0]))];
+        let mut player = open(start, copies, input);
+        let stages = take_notes();
+        assert_eq!(stages.len(), copies as usize);
+        let listener = |cx: &mut Context<'_>, _| {
+            note(format!("{:?}", cx.app.stage()));
+            Ok(())
+        };
+        player.shared.mouse.borrow_mut().push(Box::new(listener));
+        step(&mut player, 1);
+        assert_eq!(take_notes(), stages[..1]);
+    }
+}
+
 /// Even with a single copy, so that nobody has to try several to notice.
 #[test]
 fn the_wrong_stage_is_noticed() {

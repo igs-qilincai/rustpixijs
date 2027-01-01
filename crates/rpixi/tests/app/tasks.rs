@@ -3,7 +3,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::task::{Context as TaskContext, Poll, Wake, Waker};
 use std::time::Duration;
 
@@ -214,6 +214,33 @@ async fn assets_arrive_without_frames() {
     assert_eq!(stand.frames.get(), 1);
 }
 
+/// Fails if nothing wakes the task any more. In a browser, the runner of the tests gives up by itself.
+async fn in_time<T>(future: impl Future<Output = T>) -> T {
+    let is_late = Arc::new(AtomicBool::new(false));
+    #[cfg(not(target_arch = "wasm32"))]
+    let (_running, has_ended) = std::sync::mpsc::channel::<()>();
+    #[cfg(not(target_arch = "wasm32"))]
+    std::thread::spawn({
+        let is_late = Arc::clone(&is_late);
+        let waker = std::future::poll_fn(|cx| Poll::Ready(cx.waker().clone())).await;
+        move || {
+            let result = has_ended.recv_timeout(Duration::from_secs(20));
+            if result == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                is_late.store(true, Ordering::Relaxed);
+                waker.wake();
+            }
+        }
+    });
+    let mut future = std::pin::pin!(future);
+    std::future::poll_fn(|cx| {
+        let result = future.as_mut().poll(cx);
+        let is_late = is_late.load(Ordering::Relaxed);
+        assert!(result.is_ready() || !is_late, "nothing has woken the task");
+        result
+    })
+    .await
+}
+
 #[async_test]
 async fn the_callback_of_assets_is_not_that_of_the_application() {
     let mut stand = Stand::new();
@@ -225,8 +252,7 @@ async fn the_callback_of_assets_is_not_that_of_the_application() {
         let log = log.clone();
         cx.spawn(texture, move |_, texture| log.add(texture.is_ok()));
     });
-    // Would wait for ever if nothing woke the application.
-    stand.app.settled().await;
+    in_time(stand.app.settled()).await;
     assert_eq!(log.take(), [true]);
     assert!(receiver.try_recv().is_ok());
 }
