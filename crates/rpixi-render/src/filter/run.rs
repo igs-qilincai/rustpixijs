@@ -263,6 +263,8 @@ fn uniforms(job: &FilterJob, input: &wgpu::Texture) -> FilterUniforms {
 /// Where `area` is in a target, in pixels: left, top, width and height.
 fn pixels(area: &Rectangle, target: &TargetInfo) -> [u32; 4] {
     let Matrix { a, d, tx, ty, .. } = target.projection;
+    // The scissor stays in logical order until the physical pass begins.
+    let (d, ty) = if target.flip_y() { (-d, -ty) } else { (d, ty) };
     let left = ((area.x * a + tx + 1.0) / 2.0 * target.width as f32).round();
     let top = ((1.0 - area.y * d - ty) / 2.0 * target.height as f32).round();
     let (right, bottom) = (
@@ -372,29 +374,40 @@ fn backdrop(
     }
     if has_content {
         let [origin_x, origin_y] = target.origin;
-        encoder.copy_texture_to_texture(
-            wgpu::TexelCopyTextureInfo {
-                origin: wgpu::Origin3d {
-                    x: origin_x + left,
-                    y: origin_y + top,
-                    ..source.origin
+        let mut copy_rows = |from, to, count| {
+            encoder.copy_texture_to_texture(
+                wgpu::TexelCopyTextureInfo {
+                    origin: wgpu::Origin3d {
+                        x: origin_x + left,
+                        y: origin_y + from,
+                        ..source.origin
+                    },
+                    ..source
                 },
-                ..source
-            },
-            wgpu::TexelCopyTextureInfo {
-                origin: wgpu::Origin3d {
-                    x: to_x,
-                    y: to_y,
-                    z: 0,
+                wgpu::TexelCopyTextureInfo {
+                    origin: wgpu::Origin3d {
+                        x: to_x,
+                        y: to,
+                        z: 0,
+                    },
+                    ..copy.view.texture().as_image_copy()
                 },
-                ..copy.view.texture().as_image_copy()
-            },
-            wgpu::Extent3d {
-                width: columns,
-                height: rows,
-                depth_or_array_layers: 1,
-            },
-        );
+                wgpu::Extent3d {
+                    width: columns,
+                    height: count,
+                    depth_or_array_layers: 1,
+                },
+            )
+        };
+        // A filter reads the backdrop in the same order as its input. Texture copies
+        // have no negative stride, so reverse the selected rows on a flipped target.
+        if target.flip_y() {
+            for row in 0..rows {
+                copy_rows(target.height - 1 - top - row, to_y + row, 1);
+            }
+        } else {
+            copy_rows(top, to_y, rows);
+        }
     }
     Some(copy)
 }
