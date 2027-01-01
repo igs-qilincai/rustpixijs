@@ -46,6 +46,9 @@ const MANY_FONTS: usize = 50;
 pub struct BitmapFontId(u64);
 
 /// What to make a font of. See [`BitmapFontLibrary::install`].
+///
+/// The letters are drawn at the size of `style`. For large ones, and for scripts with many characters such as Chinese,
+/// increase `drawing.page_size`, so that fewer textures are needed.
 #[cfg(feature = "text")]
 #[derive(Debug, Clone)]
 pub struct BitmapFontInstallOptions<'a> {

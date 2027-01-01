@@ -25,7 +25,9 @@ use crate::style::TextStyle;
 ///
 /// The font is the one under the name of `font_family` in the [`BitmapFontLibrary`]: from a file, or installed there. If
 /// there is none, one is made from the vector font of that family, which needs the feature `text`. Texts that only differ
-/// in size or color share it, unless they have a stroke or shadow.
+/// in size or color share it, unless they have a stroke or shadow. Its letters are drawn at 100 pixels on pages of 512 ×
+/// 512, which have room for about 16 Chinese characters and take 1.4 MB each. For many different characters, install a font
+/// with the size that the text needs, or with a larger `page_size`.
 ///
 /// The resolution is that of the font. Only `padding` moves the text, as in PixiJS; nothing is cut off.
 #[derive(Debug, Default)]

@@ -5,6 +5,7 @@ mod common;
 use common::{SANS, Stage, style};
 use rpixi_core::interface::{MaterialId, Texture, TextureDescriptor, TextureFrame, TextureRegion};
 use rpixi_core::math::{GroupD8, Point};
+use rpixi_core::scene::Sprite;
 use rpixi_core::shapes::Rectangle;
 use rpixi_text::bitmap_font::BitmapFontData;
 use rpixi_text::bitmap_library::{BitmapFontInstallOptions, BitmapFontLibrary};
@@ -149,13 +150,22 @@ fn pages_can_be_parts_of_textures_and_turned() {
             Texture::new(page.source(), frame)
         });
         stage.add(BitmapText::new("B", named("Blocks", 10.0)));
+        let id = stage.bitmap_fonts().find("Blocks").unwrap();
+        let textures = &stage.scene.textures;
+        let image = stage
+            .bitmap_fonts()
+            .get(id)
+            .unwrap()
+            .glyph_texture("B", textures);
+        let sprite = stage.add(Sprite::new(image.unwrap()));
+        assert_eq!(stage.scene.size(sprite).unwrap(), Point::new(6.0, 10.0));
         stage.frame();
-        let uvs: Vec<_> = stage.elements()[0]
-            .uvs
-            .iter()
-            .map(|uv| [uv[0] * 32.0, uv[1] * 16.0])
-            .collect();
-        assert_eq!(uvs, expected, "{rotate:?}");
+        let elements = stage.elements();
+        assert_eq!(elements.len(), 2);
+        for element in &elements {
+            let uvs = element.uvs.iter().map(|uv| [uv[0] * 32.0, uv[1] * 16.0]);
+            assert!(uvs.eq(expected), "{rotate:?}: {:?}", element.uvs);
+        }
     }
 }
 
