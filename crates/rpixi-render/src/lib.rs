@@ -20,6 +20,7 @@ pub mod stats;
 mod target;
 pub mod text;
 pub mod texture;
+mod tiling;
 #[cfg(target_arch = "wasm32")]
 mod web;
 
