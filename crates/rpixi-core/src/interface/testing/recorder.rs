@@ -700,11 +700,14 @@ impl Renderer for RecordingRenderer {
         {
             frame.textures.render_attachments(id, mip_level, layer)?;
         }
-        if let RenderTarget::Texture { id, .. } = options.target {
-            let source = frame.textures.get(id);
-            if !source.is_some_and(|source| *source.content() == TextureContent::Gpu) {
-                return Err(RenderError::Target(id));
-            }
+        if let RenderTarget::Texture {
+            id,
+            mip_level,
+            layer,
+            ..
+        } = options.target
+        {
+            frame.textures.render_color(id, mip_level, layer)?;
         }
         self.recording = Recording::default();
         self.groups.forget_orphans();

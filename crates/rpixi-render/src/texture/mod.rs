@@ -565,13 +565,8 @@ impl TextureStore {
         (id, mip_level, layer): (TextureId, u32, u32),
     ) -> Result<Attachments, RenderError> {
         let error = || RenderError::Target(id);
-        let source = library.get(id).ok_or_else(error)?;
+        let source = library.render_color(id, mip_level, layer)?;
         let descriptor = source.descriptor();
-        let exists =
-            mip_level < descriptor.mip_level_count && layer < descriptor.shape.layers(mip_level);
-        if !exists || *source.content() != TextureContent::Gpu {
-            return Err(error());
-        }
         self.synchronize(gpu, resources, source, stats, id)
             .ok_or_else(error)?;
         let entry = self.copies.entries.get_mut(&id).ok_or_else(error)?;

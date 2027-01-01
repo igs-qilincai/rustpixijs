@@ -77,6 +77,7 @@ fn attachment_sets_choose_the_frame_resolution_before_callbacks() {
             target: RenderTarget::attachments(id),
             ..Default::default()
         };
+        assert!(cx.render(root, &into(depth)).is_err());
         cx.render(root, &options).unwrap();
         cx.scene
             .textures

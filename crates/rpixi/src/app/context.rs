@@ -222,10 +222,17 @@ impl Context<'_> {
                     .1
                     .resolution
             }
-            RenderTarget::Texture { id, .. } => {
-                let source = self.scene.textures.get(id);
-                let source = source.ok_or(RenderError::Target(id))?;
-                source.descriptor().resolution
+            RenderTarget::Texture {
+                id,
+                mip_level,
+                layer,
+                ..
+            } => {
+                self.scene
+                    .textures
+                    .render_color(id, mip_level, layer)?
+                    .descriptor()
+                    .resolution
             }
             _ => self.app.renderer.resolution(),
         };

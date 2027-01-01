@@ -257,6 +257,15 @@ fn rendering_an_attachment_set_checks_its_current_sources() {
         ..RenderOptions::default()
     };
     stage.update();
+    let mut frame = stage.scene.render_frame().unwrap();
+    let wrong = RenderOptions {
+        target: RenderTarget::texture(depth),
+        ..RenderOptions::default()
+    };
+    assert_eq!(
+        stage.renderer.render(&mut frame, &wrong),
+        Err(RenderError::Target(depth))
+    );
     let render = |stage: &mut Stage| {
         let mut frame = stage.scene.render_frame().unwrap();
         stage.renderer.render(&mut frame, &options)

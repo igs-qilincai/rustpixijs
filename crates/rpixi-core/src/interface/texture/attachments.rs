@@ -1,6 +1,6 @@
 //! Non-owning groups of color, depth and stencil attachments.
 
-use super::{TextureContent, TextureDescriptor, TextureFormat, TextureLibrary};
+use super::{TextureContent, TextureDescriptor, TextureFormat, TextureLibrary, TextureSource};
 use crate::interface::{ContentId, RenderError, TextureId};
 
 /// A set in one texture library. The same texture indices in another library cannot alias it.
@@ -55,6 +55,8 @@ impl DepthStencilAttachment {
 }
 
 /// The textures rendered into together. The library still owns each texture separately.
+/// All texture IDs must come from the same library that creates this set, also when
+/// editing it later. Bare texture IDs can have the same value in different libraries.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AttachmentSet {
     /// Up to four colors in order from location zero. With no colors an explicit depth
@@ -64,6 +66,29 @@ pub struct AttachmentSet {
 }
 
 impl TextureLibrary {
+    /// Check the single color target of [`RenderTarget::Texture`](crate::interface::RenderTarget::Texture)
+    /// before updating a scene. Use an attachment set to draw to depth and stencil.
+    pub fn render_color(
+        &self,
+        id: TextureId,
+        mip_level: u32,
+        layer: u32,
+    ) -> Result<&TextureSource, RenderError> {
+        let error = RenderError::Target(id);
+        let source = self.get(id).ok_or_else(|| error.clone())?;
+        let descriptor = source.descriptor();
+        if *source.content() == TextureContent::Gpu
+            && descriptor.format != TextureFormat::Depth24PlusStencil8
+            && descriptor.format.compression().is_none()
+            && mip_level < descriptor.mip_level_count
+            && layer < descriptor.shape.layers(mip_level)
+        {
+            Ok(source)
+        } else {
+            Err(error)
+        }
+    }
+
     /// Look up the group and the descriptor that gives the draw its size and resolution.
     /// This checks the conditions common to all renderers. The GPU also checks each
     /// allocation, including externally supplied textures, against its own limits.
