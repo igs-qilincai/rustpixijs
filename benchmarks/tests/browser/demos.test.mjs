@@ -17,16 +17,19 @@ import { OUTPUT } from '../../driver/paths.mjs';
 const ALL = Object.keys(GROUPS);
 /** Moves all the time, and loads pictures. */
 const DEMO = 'container_tinting';
+/** Each copy draws into a texture of its own, and then that texture. The desktop only counts the last drawing. */
+const WITH_TEXTURE = 'rendering_render-texture_buffer';
 const WEB = join(OUTPUT, 'demos-web-debug');
 
 let bench;
 let demo;
+let withTexture;
 
 before(async () => {
     await buildRpixi({ release: false, directory: WEB });
     const native = await buildNative({ isDebug: true });
     const manifest = await readManifest();
-    demo = manifest.demo.find(({ id }) => id === DEMO);
+    [demo, withTexture] = [DEMO, WITH_TEXTURE].map((name) => manifest.demo.find(({ id }) => id === name));
     bench = await DemoBench.open({ manifest, headless: true, web: WEB, native });
 });
 after(() => bench?.close());
@@ -44,6 +47,15 @@ test('a demo is drawn in all groups, with the same draw calls for all of rpixi',
         for (const group of ['R-GPU', 'R-GL', 'R-N']) ours.push(await drawsOf(group, copies));
         assert.ok(ours.every((count) => count === ours[0]), `${copies} copies: ${ours}`);
         for (const group of ['P-GPU', 'P-GL']) await drawsOf(group, copies);
+    }
+});
+
+test('all groups draw as many copies as they are told to', async () => {
+    for (const copies of [1, 4]) {
+        for (const group of ALL) {
+            const { counts, stats } = await bench.run(group, { demo: withTexture, copies, metric: 'draws', steps: [3, 4] });
+            assert.equal(counts?.at(-1).all ?? stats.at(-1), (group === 'R-N' ? 1 : 2) * copies, `${group}, ${copies} copies`);
+        }
     }
 });
 

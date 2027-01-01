@@ -17,11 +17,15 @@ export function exportData({ runs, environment, fingerprints, calibration }) {
     const options = JSON.stringify(made.at(-1)?.options);
     const current = made.filter((run) => JSON.stringify(run.options) === options);
     const plain = ({ options, ...run }) => run;
+    // Pictures that were refused are compared again later, and only the last time counts.
+    const pictures = new Map();
+    for (const run of current) if (run.metric === 'picture') pictures.set(`${run.id} ${run.group}`, run);
+    const isLast = (run) => run.metric !== 'picture' || pictures.get(`${run.id} ${run.group}`) === run;
     return {
         environment,
         calibration,
         options: options && JSON.parse(options),
-        runs: current.filter((run) => !run.problem).map(plain),
+        runs: current.filter((run) => !run.problem && isLast(run)).map(plain),
         // With their times, so that everybody can see what the rules have left out.
         disturbed: current.filter((run) => run.problem).map(plain),
     };
@@ -63,13 +67,16 @@ export function formatSummary(summary) {
  * @param byGroup - summaries
  * @param pair - ours and theirs
  * @param rule.clockMs - see `compare`
- * @param rule.floor - of the calibration, for the time per frame. What takes less than twice as long is `isNearFloor`
+ * @param rule.floor - of the calibration, for the time per frame. If both take less than twice as long, the result is
+ *     `isNearFloor`. If only one of them does, it is certain which is faster, but not how many times, so there is no ratio
  */
 export function compareAll(byGroup, pair, repetitions, { clockMs, floor } = {}) {
     const [ours, theirs] = pair.map((group) => byGroup[group]);
     if (![ours, theirs].every((summary) => summary?.count >= repetitions)) return undefined;
-    const isNearFloor = pair.some((group) => byGroup[group].median < 2 * floor?.[group]?.frame);
-    return { ...compare(ours, theirs, { clockMs }), isNearFloor };
+    const near = pair.filter((group) => byGroup[group].median < 2 * floor?.[group]?.frame);
+    const result = { ...compare(ours, theirs, { clockMs }), isNearFloor: near.length === pair.length };
+    if (near.length > 0) result.ratio = undefined;
+    return result;
 }
 
 export function formatVerdict(result) {
@@ -219,7 +226,7 @@ function describeCalibration(calibration) {
         '',
         table(['Known difference', 'Group', 'x is', 'Measured', 'Right'], rows),
         '',
-        'What a frame with a single sprite takes, in ms. It is the limit of measuring: if the time per frame is less than twice as long with either side, they are not compared.',
+        'What a frame with a single sprite takes, in ms. It is the limit of measuring: if the time per frame is less than twice as long with both sides, they are not compared, and if only with one of them, there is no ratio.',
         '',
         table(['', ...floors], [
             ['Time per frame', ...floors.map((group) => formatMs(floor[group].frame))],

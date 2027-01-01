@@ -78,6 +78,7 @@ test('results are close if they overlap or are apart by 5 to 15 %', () => {
     const lists = (time, cpu = [1, 9]) => [[time[0], cpu[0]], [time[1], cpu[1]]].map(([t, c]) => [0, 1, 2].map((i) => resultOf(t + i / 1000, c)));
     assert.equal(isClose(...lists([5, 10])), false);
     assert.equal(isClose(...lists([5, 5.5])), true);
+    assert.equal(isClose(...lists([5, 5.9])), false);
     assert.equal(isClose(...lists([5, 5.1])), false);
     assert.equal(isClose(...lists([5, 5])), true);
     assert.equal(isClose(...lists([5, 10], [1, 1.1])), true);
@@ -115,6 +116,22 @@ test('what does not look like PixiJS, or is not calibrated, is not measured', as
         const problems = session.failures.map(({ group, metric, problem }) => [group, metric, problem]);
         assert.deepEqual(problems, [['R-GPU', 'time', 'not calibrated'], ['R-GL', 'picture', 'differs']]);
     }, { problemOf });
+});
+
+test('a demo whose pictures were refused is compared again the next time', async () => {
+    const bench = new FakeBench();
+    bench.differs = ['R-GL'];
+    await withSession(bench, async ({ session }, open) => {
+        await session.demos([demoOf('a', { copies: 1 })], ALL);
+        assert.equal(bench.times(1).includes('R-GL'), false);
+        bench.differs = [];
+        const again = open().session;
+        await again.demos([demoOf('a', { copies: 1 })], ALL);
+        assert.deepEqual(again.failures, []);
+        // All times are the same, so five others decide.
+        assert.equal(bench.times(1).filter((group) => group === 'R-GL').length, 3 + 5);
+        assert.deepEqual(bench.jobs.filter(({ metric }) => metric === 'picture').map(({ groups }) => groups), [['R-GPU', 'R-GL', 'R-N'], ['R-GL']]);
+    });
 });
 
 test('the check runs rpixi with all copies, and never looks at the time', async () => {
@@ -202,13 +219,30 @@ test('the overview only counts enlarged demos, and leaves times without a ratio 
     assert.match(text, /## Not measured\n\nThese 1: d\./);
 });
 
+test('the overview has what is slower or the same, and both belong to the mean', () => {
+    const demos = ['a', 'b', 'c'].map((id) => demoOf(id, { copies: 16 }));
+    const text = reportOf(demos, {
+        'a 16 P-GL': three(8, 4), 'a 16 R-GL': three(4, 4),
+        'b 16 P-GL': three(5, 4), 'b 16 R-GL': three(20, 4),
+        'c 16 P-GL': three(5.1, 4), 'c 16 R-GL': three(5, 4),
+    });
+    assert.match(text, /\| Time per frame, R-GL and P-GL \| 3 \| 1 \| 1 \| 1 \| 0 \| 0\.80× as fast \|/);
+    assert.match(rowOf(text, 'Enlarged: time per frame', 'b'), /\*\*4\.00× slower\*\*/);
+});
+
 test('a demo that hardly takes longer than a single sprite is not compared', () => {
     const calibration = { ...CALIBRATION, floor: { 'P-GPU': { frame: 1, cpu: 0 }, 'R-GPU': { frame: 1, cpu: 0 } } };
-    const demos = [demoOf('a', { copies: 16 }), demoOf('b', { copies: 16 })];
-    const times = { 'a 16 P-GPU': three(3, 1), 'a 16 R-GPU': three(1.9, 1), 'b 16 P-GPU': three(3, 1), 'b 16 R-GPU': three(2.1, 1) };
+    const demos = ['a', 'b', 'c'].map((id) => demoOf(id, { copies: 16 }));
+    const times = {
+        'a 16 P-GPU': three(1.5, 1), 'a 16 R-GPU': three(1.9, 1),
+        'b 16 P-GPU': three(3, 1), 'b 16 R-GPU': three(2.1, 1),
+        'c 16 P-GPU': three(1.5, 1), 'c 16 R-GPU': three(9, 1),
+    };
     const text = reportOf(demos, times, { calibration });
     assert.match(rowOf(text, 'Enlarged: time per frame', 'a'), /near the limit of measuring/);
-    assert.match(text, /\| Time per frame, R-GPU and P-GPU \| 2 \| 1 \| 0 \| 0 \| 1 \| 1\.43× as fast \|/);
+    // It is certain that it is slower, but not how many times.
+    assert.match(rowOf(text, 'Enlarged: time per frame', 'c'), /\*\*7\.500 ms slower\*\*/);
+    assert.match(text, /\| Time per frame, R-GPU and P-GPU \| 3 \| 1 \| 0 \| 1 \| 1 \| 1\.43× as fast, without 1 that is too short for a ratio \|/);
 });
 
 test('if a comparison was close, only the later repetitions decide', () => {
@@ -219,6 +253,21 @@ test('if a comparison was close, only the later repetitions decide', () => {
     const incomplete = late(5).map((run, i) => (i === 7 ? [...run, 'busy'] : run));
     const without = reportOf(demos, { 'a 16 P-GL': late(5.5), 'a 16 R-GL': incomplete });
     assert.doesNotMatch(rowOf(without, 'Enlarged: time per frame', 'a'), /faster/);
+});
+
+test('three close repetitions decide nothing while the others are missing', () => {
+    const demos = [demoOf('a', { copies: 16 }), demoOf('b', { copies: 16 })];
+    const text = reportOf(demos, { 'a 16 P-GL': three(5.5, 2), 'a 16 R-GL': three(5, 2), 'b 16 P-GL': three(10, 2), 'b 16 R-GL': three(5, 2) });
+    const row = rowOf(text, 'Enlarged: time per frame', 'a');
+    assert.doesNotMatch(row, /faster/);
+    assert.match(row, /R-GL and P-GL are close, and the 5 repetitions that decide are missing/);
+    assert.match(text, /\| Time per frame, R-GL and P-GL \| 1 \| 1 \|/);
+});
+
+test('the notes tell which repetitions are missing', () => {
+    const times = { 'a 16 P-GL': three(9, 2), 'a 16 R-GL': [[5, 2], [5, 2], [5, 2, 'other programs were busy']] };
+    const row = rowOf(reportOf([demoOf('a', { copies: 16 })], times), 'Enlarged: time per frame', 'a');
+    assert.match(row, /R-GL: only 2 of 3 repetitions, other programs were busy/);
 });
 
 test('the notes tell what was wrong, and when the GPU decides', () => {

@@ -189,6 +189,8 @@ export async function demoFingerprint(manifest, demo, { onlyPixi = false } = {})
         join(REFERENCE, demo.source),
         ...DRIVERS,
         join(HERE, 'driver/demos.mjs'),
+        // The addresses with the input, and the size of the page.
+        ...['pages', 'capture'].map((name) => join(ROOT, `tests/demos/driver/${name}.mjs`)),
         ...filesBelow(join(HERE, 'page')),
         ...filesBelow(join(ROOT, 'tests/demos/page')),
         ...(onlyPixi ? [] : [...filesBelow(DEMOS), await nativeProgram()]),
@@ -306,7 +308,8 @@ export class DemoSession {
         const runs = groups.map((group) => {
             return { id: demo.id, group, metric: 'picture', repetition: 1, fingerprint, options: this.#options };
         });
-        const missing = runs.filter((run) => !this.#store.find(run));
+        // What failed may only have been disturbed, or the pictures of PixiJS were out of date. So it is tried again.
+        const missing = runs.filter((run) => this.#store.find(run)?.result.problem !== undefined || !this.#store.find(run));
         if (missing.length > 0) {
             const found = await this.#bench.compare(demo, missing.map(({ group }) => group));
             for (const run of missing) {

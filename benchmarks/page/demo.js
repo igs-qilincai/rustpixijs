@@ -33,15 +33,16 @@ export class Waiting {
     }
 
     /**
-     * @param ready - from the page
+     * @param start - starts it in the page. What it does before it returns belongs to the waiting as well. The page of rpixi
+     *     never does anything before, because futures only run in the next microtask
      * @param turns - how many other tasks the page of PixiJS lets run before it resolves, if nothing has to be waited
      *     for. That of rpixi resolves at once. The GPU works in the meantime, and nobody counts the time. So there are as
      *     many turns for both
      */
-    async for(ready, turns) {
-        const start = now();
+    async for(start, turns) {
+        const before = now();
         let isReady = false;
-        const done = ready.then(() => (isReady = true));
+        const done = start().then(() => (isReady = true));
         const own = this.#engine === 'pixi' ? turns : 2 * turns;
         for (let i = 0; i < own + 1; i++) await turn();
         let workedMs = 0;
@@ -52,7 +53,7 @@ export class Waiting {
             workedMs = now() - since;
         }
         await done;
-        this.ms += now() - start - workedMs;
+        this.ms += now() - before - workedMs;
     }
 }
 
@@ -77,7 +78,7 @@ async function run({ metric, engine, backend, first, last }, draws) {
         }
         const [before, waitedBefore] = [now(), waiting.ms];
         const events = input.filter((event) => event.step <= step && step <= (event.until ?? event.step));
-        await waiting.for(demo.prepare(step), events.length);
+        await waiting.for(() => demo.prepare(step), events.length);
         while (underWay.length >= UNDER_WAY) await underWay.shift();
         draws?.reset();
         const drawing = now();
@@ -85,7 +86,7 @@ async function run({ metric, engine, backend, first, last }, draws) {
         const drawn = now();
         underWay.push(gpu.finished());
         if (draws && step >= first) counts.push(draws.counts);
-        await waiting.for(demo.settled(), 1);
+        await waiting.for(() => demo.settled(), 1);
         longestMs = Math.max(longestMs, now() - before - (waiting.ms - waitedBefore));
         if (step >= first) cpu.push(drawn - drawing);
     }

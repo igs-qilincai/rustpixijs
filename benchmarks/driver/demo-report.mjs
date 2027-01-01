@@ -1,6 +1,6 @@
 // The tables about the demos of the website. Only what was enlarged leads to conclusions.
 
-import { CELLS, DEMO_VALUES, ENOUGH_MS } from './demos.mjs';
+import { CELLS, DEMO_VALUES, ENOUGH_MS, isClose } from './demos.mjs';
 import { GROUPS, PAIRS } from './groups.mjs';
 import {
     NOTES,
@@ -24,8 +24,10 @@ class Results {
     #runs;
     #options;
     #floor;
+    #isEnlarged;
 
-    constructor(data, id) {
+    constructor(data, id, { isEnlarged = false } = {}) {
+        this.#isEnlarged = isEnlarged;
         this.#runs = [...data.runs, ...data.disturbed].filter((run) => run.id === id && run.metric === 'time');
         this.#options = data.options;
         this.#floor = data.calibration?.floor;
@@ -40,12 +42,33 @@ class Results {
         return { runs, wanted: wasClose ? more : repetitions };
     }
 
+    #countedOf(group) {
+        return this.#counted(group, PAIRS.find((pair) => pair.includes(group)) ?? [group]);
+    }
+
+    /** How many of the repetitions are there. */
+    progress(group) {
+        const { runs, wanted } = this.#countedOf(group);
+        return { count: runs.length, wanted };
+    }
+
+    /** Whether the first repetitions are close, and those that have to decide are missing. */
+    isUndecided(pair) {
+        const { repetitions, more } = this.#options;
+        const lists = pair.map((group) => this.#counted(group, pair));
+        if (!this.#isEnlarged || !more) return false;
+        // Only the first repetitions are there.
+        const isEarly = ({ runs, wanted }) => wanted === repetitions && runs.length >= repetitions && runs[0].repetition <= repetitions;
+        return lists.every(isEarly) && isClose(...lists.map(({ runs }) => runs.map(({ result }) => result)));
+    }
+
     summary(group, metric) {
-        const { runs } = this.#counted(group, PAIRS.find((pair) => pair.includes(group)) ?? [group]);
+        const { runs } = this.#countedOf(group);
         return runs.length > 0 ? summarize(runs.map(({ result }) => DEMO_VALUES[metric](result))) : undefined;
     }
 
     compare(pair, metric) {
+        if (this.isUndecided(pair)) return undefined;
         const byGroup = Object.fromEntries(pair.map((group) => [group, this.summary(group, metric)]));
         const { wanted } = this.#counted(pair[0], pair);
         return compareAll(byGroup, pair, wanted, metric === 'cpu' ? { clockMs: CLOCK_MS } : { floor: this.#floor });
@@ -68,7 +91,7 @@ export function renderDemos(data, demos) {
     demos = demos.filter(({ id }) => known.has(id));
     const rows = demos.map((demo) => {
         const copies = copiesOf(data, demo);
-        return { demo, copies, asIs: new Results(data, `${demo.id}/1`), enlarged: new Results(data, `${demo.id}/${copies}`) };
+        return { demo, copies, asIs: new Results(data, `${demo.id}/1`), enlarged: new Results(data, `${demo.id}/${copies}`, { isEnlarged: true }) };
     });
     const { repetitions, more } = data.options;
     const parts = [
@@ -82,7 +105,7 @@ export function renderDemos(data, demos) {
         '',
         '## Overview',
         '',
-        'Only from the enlarged demos. Near the limit are those that do not take twice as long as a single sprite. They are not compared.',
+        'Only from the enlarged demos. Near the limit are those that do not take twice as long as a single sprite with either side. They are not compared. If only one side is, there is no ratio.',
         '',
     ];
     const head = ['', 'Demos', 'Faster', 'No significant difference', 'Slower', 'Near the limit', 'Geometric mean'];
@@ -147,7 +170,15 @@ function notesOf(data, { demo, copies, enlarged }) {
         const refused = data.runs.find((run) => run.id === demo.id && run.group === group && run.result.problem);
         const problems = data.disturbed.filter((run) => run.id === `${demo.id}/${copies}` && run.group === group);
         const reason = refused?.result.problem ?? (enlarged.summary(group, 'time') ? undefined : problems.at(-1)?.problem);
+        const { count, wanted } = enlarged.progress(group);
         if (reason) notes.push(`${group}: not measured, ${reason.split('\n')[0]}`);
+        else if (count > 0 && count < wanted) {
+            const why = problems.length > 0 ? `, ${problems.at(-1).problem.split('\n')[0]}` : '';
+            notes.push(`${group}: only ${count} of ${wanted} repetitions${why}`);
+        }
+    }
+    for (const pair of PAIRS.filter((pair) => enlarged.isUndecided(pair))) {
+        notes.push(`${pair.join(' and ')} are close, and the ${data.options.more} repetitions that decide are missing`);
     }
     if (demo.adapted) notes.push(`adapted: ${demo.adapted}`);
     if (demo.enlarge === 'canvas' && copies > 1) notes.push(`one copy on a canvas with ${copies} times the pixels`);

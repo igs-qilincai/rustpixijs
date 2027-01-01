@@ -210,12 +210,13 @@ export class Session {
                 options: this.#options,
             };
             let result = this.#store.find(run)?.result;
-            if (!result) {
+            // What failed may only have been disturbed, so it is tried again.
+            if (!result || result.problem) {
                 try {
                     const [own, other] = [await pictureOf(group), await pictureOf(model)];
                     result =
                         one.compares === 'text'
-                            ? compareTexts(own.blocks, other.blocks)
+                            ? compareTexts(own, other)
                             : comparePictures(own.pixels, other.pixels, one.maxShare);
                 } catch (error) {
                     result = { problem: withoutSecrets(error.message) };

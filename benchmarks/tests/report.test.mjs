@@ -118,14 +118,18 @@ test('a trial says that it is one', () => {
 });
 
 test('what hardly takes longer than a single sprite is not compared', () => {
-    const textOf = (frame) => {
-        const calibration = { ...CALIBRATION, floor: { 'P-GPU': { frame, cpu: 0.01 }, 'R-GPU': { frame: 0.1, cpu: 0.01 } } };
+    const textOf = (frame, ours = frame) => {
+        const calibration = { ...CALIBRATION, floor: { 'P-GPU': { frame, cpu: 0.01 }, 'R-GPU': { frame: ours, cpu: 0.01 } } };
         return renderReport(exportData(RUNS.slice(0, 20), { calibration }), SCENES);
     };
-    assert.match(textOf(4.9), /Of 4 comparisons, rpixi is faster in 2, slower in 2,/);
+    assert.match(textOf(2.4), /Of 4 comparisons, rpixi is faster in 2, slower in 2,/);
     const near = textOf(5.1);
     assert.match(near, /\| 1000 \| 10\.0 \(10\.0–10\.0\) \| 5\.00 \(5\.00–5\.00\) \| near the limit of measuring \|/);
     assert.match(near, /Of 3 comparisons, rpixi is faster in 1, .* 1 more are near the limit/);
+    // Otherwise it would hide that the other side is slower.
+    const one = textOf(5.1, 0.1);
+    assert.match(one, /\| 1000 \| 10\.0 \(10\.0–10\.0\) \| 5\.00 \(5\.00–5\.00\) \| \*\*5\.000 ms faster\*\* \|/);
+    assert.match(one, /Of 4 comparisons, rpixi is faster in 2, slower in 2,/);
 });
 
 test('times of the GPU are only listed, with what may change them', () => {

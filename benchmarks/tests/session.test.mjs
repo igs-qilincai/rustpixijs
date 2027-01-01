@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { Recorder, inTurn, pausesOf } from '../driver/recorder.mjs';
+import { exportData } from '../driver/report.mjs';
 import { SMOKE, Session, sourcesOf } from '../driver/session.mjs';
 import { Store } from '../driver/store.mjs';
 
@@ -86,6 +87,17 @@ test('a scene decides how many pixels may differ', async () => {
     assert.deepEqual(session.failures.map(({ group }) => group), ['R-GL']);
 });
 
+test('a scene with texts compares what they say', async () => {
+    const bench = new FakeBench();
+    bench.pictures['R-GPU'] = 90;
+    const block = { text: 'a', size: 20, lines: 1, width: 10, height: 10 };
+    bench.blocks = { 'R-GL': [{ ...block, lines: 2 }] };
+    const run = bench.run.bind(bench);
+    bench.run = async (group, job) => ({ ...(await run(group, job)), blocks: bench.blocks[group] ?? [block] });
+    const { session } = await measure(bench, { cases: [{ ...CASE, compares: 'text' }] });
+    assert.deepEqual(session.failures.map(({ group, problem }) => [group, problem]), [['R-GL', 'the lines of text 0 differs']]);
+});
+
 test('draw calls that rpixi counts differently are reported', async () => {
     const bench = new FakeBench();
     bench.stats = 2;
@@ -120,6 +132,29 @@ test('what is done already is not measured again', async () => {
     }
 });
 
+test('pictures that were refused are compared again the next time', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'rpixi-session-'));
+    try {
+        const file = join(directory, 'runs.jsonl');
+        const bench = new FakeBench();
+        const run = bench.run.bind(bench);
+        bench.run = async (group, job) => {
+            if (group === 'R-GPU' && job.metric === 'picture') throw new Error('the page crashed');
+            return run(group, job);
+        };
+        const first = await measure(bench, { file });
+        assert.deepEqual(first.session.failures.map(({ group }) => group), ['R-GPU']);
+        bench.run = run;
+        const { session, store } = await measure(bench, { file });
+        assert.deepEqual(session.failures, []);
+        const fingerprints = new Map([[CASE.id, 'build']]);
+        const { runs } = exportData({ runs: store.runs, fingerprints });
+        assert.ok(runs.every(({ result }) => !result.problem));
+    } finally {
+        rmSync(directory, { recursive: true });
+    }
+});
+
 test('a measurement that fails is tried three times if it has to count', async () => {
     const bench = new FakeBench();
     bench.problems = ['crashed', 'crashed'];
@@ -127,6 +162,13 @@ test('a measurement that fails is tried three times if it has to count', async (
     assert.equal(session.failures.length, 0);
     assert.equal(bench.times().length, GROUPS.length + 2);
     assert.equal(store.runs.filter((run) => run.problem === 'crashed').length, 2);
+});
+
+test('errors are kept without what tells whose machine it is', async () => {
+    const bench = new FakeBench();
+    bench.problems = [`no file ${homedir()}/a`];
+    const { session } = await measure(bench);
+    assert.deepEqual(session.failures.map(({ problem }) => problem), ['no file …/a']);
 });
 
 test('a pause that is there every time belongs to the result', async () => {

@@ -88,8 +88,9 @@ and take several times as long for the same work.
   5 %. The clock of browsers has steps of 0.005 ms. So medians of the processor that differ by up to 0.02 ms are not
   told apart either, and there is no ratio if one is below 0.05 ms. This is not used for other times, which are more
   precise.
-- If the time per frame is less than twice that of a single sprite with either side, most of it is not the scene. The
-  report says so instead of comparing, and the overview leaves it out.
+- If the time per frame is less than twice that of a single sprite with both sides, most of it is not the scene. The
+  report says so instead of comparing, and the overview leaves it out. If that is so with only one side, the other one is
+  slower for certain, but the report has the difference instead of a ratio.
 - If anything changes on either side or in how it is measured, all groups of a scene are measured again. The report only
   uses the files that are there when it is written. `build` notes the commit that they are made from.
 

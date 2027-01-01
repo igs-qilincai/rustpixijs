@@ -8,7 +8,7 @@ import { parseArgs } from 'node:util';
 import { recordCopies } from '../tests/demos/driver/copies.mjs';
 import { COPIES, MANIFEST, readManifest } from '../tests/demos/driver/inventory.mjs';
 import { DEMOS, buildAll, nativeProgram, readBuild, webDirectory } from './driver/build.mjs';
-import { calibrate, calibrationFingerprint, problemOf, withOthers } from './driver/calibrate.mjs';
+import { calibrate, calibrationFingerprint, isOutdated, problemOf, withOthers } from './driver/calibrate.mjs';
 import { casesOf, readScenes, writtenScenes } from './driver/cases.mjs';
 import { Watcher, stayAwake } from './driver/conditions.mjs';
 import { renderDemos } from './driver/demo-report.mjs';
@@ -181,10 +181,8 @@ const commands = {
                 ...wrong.map((check) => ({ ...check, id: 'calibration', problem: describe(check) })),
             ];
         }),
-    scenes: () =>
-        measureScenes((session) =>
-            session.scenes(casesOf(readScenes(), flags.scene?.split(',')), groups, choose(flags.metric, METRICS)),
-        ),
+    scenes: (metrics = choose(flags.metric, METRICS)) =>
+        measureScenes((session) => session.scenes(casesOf(readScenes(), flags.scene?.split(',')), groups, metrics)),
     start: () =>
         measureScenes(async (session) => {
             await session.size();
@@ -209,11 +207,13 @@ const commands = {
             return session.demos(demos, groups, { copies });
         }),
     async report() {
-        const environment = await readJson('environment.json');
-        if (!environment) throw new Error(`nothing was measured as ${name}`);
-        const last = await readJson('calibration.json');
+        const last = await readJson('environment.json');
+        if (!last) throw new Error(`nothing was measured as ${name}`);
+        // The results are chosen by the files that are there now, whatever was measured last.
+        const environment = { ...last, build: await readBuild() };
+        const found = await readJson('calibration.json');
         // Otherwise it says nothing about these results.
-        const calibration = last?.fingerprint === (await calibrationFingerprint()) ? last : undefined;
+        const calibration = found?.fingerprint === (await calibrationFingerprint()) ? found : undefined;
         const scenes = readScenes();
         const data = exportData({
             runs: openStore('runs.jsonl').runs,
@@ -246,9 +246,19 @@ const commands = {
         // Goes on without it if that was done a moment ago. What is wrong is not measured.
         const isCalibrated = groups.every((group) => !problemOf(last, fingerprint, 'time', group));
         if (!isCalibrated) await commands.calibrate();
-        await commands.scenes();
-        await commands.start();
-        await commands.demos();
+        const chosen = choose(flags.metric, METRICS);
+        const isLong = (metric) => ['time', 'gpu', 'memory'].includes(metric);
+        const steps = [
+            () => commands.scenes(chosen.filter((metric) => !isLong(metric) || metric === 'time')),
+            ...chosen.filter((metric) => isLong(metric) && metric !== 'time').map((metric) => () => commands.scenes([metric])),
+            commands.start,
+            commands.demos,
+        ];
+        for (const step of steps) {
+            // Each of them can take so long that the calibration is too old for the next.
+            if (isOutdated(await readJson('calibration.json'))) await commands.calibrate();
+            await step();
+        }
         await commands.report();
     },
 };

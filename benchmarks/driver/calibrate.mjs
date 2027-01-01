@@ -23,6 +23,8 @@ const VALUES = {
 /** What was right in the evening does not have to be right in the morning. */
 const VALID_MS = 12 * 3_600_000;
 
+export const isOutdated = (calibration, now = Date.now()) => now - Date.parse(calibration.time) > VALID_MS;
+
 /** Changes with everything that a calibration runs. */
 export async function calibrationFingerprint() {
     const files = await Promise.all(['fill', 'sprites'].map(filesOf));
@@ -38,7 +40,7 @@ export async function calibrationFingerprint() {
 export function problemOf(calibration, fingerprint, metric, group, now = Date.now()) {
     if (calibration?.fingerprint !== fingerprint) return 'this build is not calibrated; run the command calibrate first';
     if (calibration.isTrial) return 'the calibration was only tried out; run the command calibrate again';
-    if (now - Date.parse(calibration.time) > VALID_MS) return 'the calibration is too old; run the command calibrate again';
+    if (isOutdated(calibration, now)) return 'the calibration is too old; run the command calibrate again';
     const checks = calibration.checks.filter((one) => one.group === group && one.metric === metric);
     const wrong = checks.find((one) => !one.isRight);
     if (wrong) return `the calibration has failed: ${wrong.name}, ${wrong.value.toFixed(2)} instead of ${wrong.expected}`;
