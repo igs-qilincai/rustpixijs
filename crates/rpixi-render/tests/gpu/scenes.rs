@@ -291,7 +291,7 @@ impl Play {
         }
     }
 
-    /// The blend mode that a view inherits also counts within its own cache.
+    /// The blend mode that a view inherits also counts within its own cache. Groups end that.
     fn renew_below(&mut self, index: usize) {
         self.renew(index);
         for child in self.items[index].children.clone() {
@@ -442,11 +442,13 @@ impl Play {
                 scene.set_cache(node, item.cache).unwrap();
                 // Both begin and end together.
                 item.is_group = item.cache.is_some();
+                return self.renew_below(index);
             }
             _ => {
                 item.is_group = !item.is_group;
                 item.cache = item.cache.filter(|_| item.is_group);
                 scene.set_render_group(node, item.is_group).unwrap();
+                return self.renew_below(index);
             }
         }
         self.renew(if is_outside { parent } else { index });
