@@ -19,6 +19,7 @@ use crate::rpixi::RpixiStage;
 use crate::scene::Scene;
 
 mod bitmap;
+mod mixed;
 mod prebuilt;
 
 pub const SCENES: &[Scene] = &[
@@ -60,6 +61,13 @@ pub const SCENES: &[Scene] = &[
     bitmap::SIMPLE,
     prebuilt::MSDF,
     prebuilt::SDF,
+    mixed::CACHE_AS_TEXTURE,
+    mixed::DISPLAY_STATUS,
+    mixed::INVISIBLE_STAGE,
+    mixed::VISIBLE_STAGE,
+    mixed::DYNAMIC_SCALING,
+    mixed::LINE_HEIGHT,
+    mixed::STROKE,
 ];
 
 /// From `fonts/outfit.woff2`, which has all weights.
@@ -68,6 +76,8 @@ const OUTFIT: &str = "Outfit";
 const SANS: &str = "Rpixi Test Sans";
 /// With weights from 400 to 900.
 const VARIABLE: &str = "Rpixi Test Variable";
+/// Chinese.
+const TC: &str = "Rpixi Test TC";
 
 fn failed(error: impl std::fmt::Display) -> SceneError {
     SceneError::Engine(error.to_string())
@@ -82,11 +92,12 @@ async fn load_outfit(stage: &mut RpixiStage) -> Result<(), SceneError> {
     load_font(stage, "fonts/outfit.woff2").await
 }
 
-/// Adds the fonts of the tests of `rpixi-text`, including one with a few emoji.
+/// Adds the fonts of the tests of `rpixi-text`, including those with Chinese and a few emoji.
 fn add_test_fonts(stage: &mut RpixiStage) -> Result<(), SceneError> {
-    let files: [&[u8]; 3] = [
+    let files: [&[u8]; 4] = [
         include_bytes!("../../../../crates/rpixi-text/tests/fonts/RpixiTestSans.ttf"),
         include_bytes!("../../../../crates/rpixi-text/tests/fonts/RpixiTestVariable.ttf"),
+        include_bytes!("../../../../crates/rpixi-text/tests/fonts/RpixiTestTC.otf"),
         include_bytes!("../../../../crates/rpixi-text/tests/fonts/RpixiTestEmoji.ttf"),
     ];
     for file in files {
