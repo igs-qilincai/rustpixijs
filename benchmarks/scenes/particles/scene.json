@@ -1,5 +1,9 @@
 {
     "title": "ParticleContainer",
-    "measures": "Very many simple sprites.",
-    "missing": "W4 (a)"
+    "measures": "Each frame changes the positions of every particle while the atlas, color, rotation and size stay fixed.",
+    "counts": [10000, 100000, 500000],
+    "bracket": [1000000],
+    "variants": {
+        "moving": { "params": {} }
+    }
 }
