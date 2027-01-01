@@ -119,26 +119,29 @@ async fn distance_fields_become_edges(backend: Backends) {
     };
     let pixels = texels.as_flattened().to_vec();
     let field = stage.builder.textures.create(descriptor, pixels).unwrap();
-    for (color, scale) in [
-        ([1.0, 1.0, 1.0, 1.0], 1.0),
-        ([0.0, 0.0, 0.0, 1.0], 1.0),
-        ([1.0, 0.0, 0.0, 0.6], 1.0),
-        ([0.2, 0.8, 1.0, 1.0], 2.0),
+    for (color, [width, height], range) in [
+        ([1.0, 1.0, 1.0, 1.0], [1.0, 1.0], 3.0),
+        ([0.0, 0.0, 0.0, 1.0], [1.0, 1.0], 3.0),
+        ([1.0, 0.0, 0.0, 0.6], [1.0, 1.0], 3.0),
+        ([0.2, 0.8, 1.0, 1.0], [2.0, 2.0], 3.0),
+        // So small that only what is not near an edge is empty or full.
+        ([1.0, 1.0, 1.0, 1.0], [1.0, 1.0], 0.5),
+        // The mean of both directions counts.
+        ([1.0, 1.0, 1.0, 1.0], [3.0, 1.0], 1.5),
     ] {
         let mut node = stage.builder.node();
-        node.transform = Matrix::new(scale, 0.0, 0.0, scale, 0.0, 0.0);
-        let range = 3.0;
+        node.transform = Matrix::new(width, 0.0, 0.0, height, 0.0, 0.0);
         let extras = [range; 4].map(f32::to_ne_bytes);
         let element = ElementDesc {
             material: MaterialId::DISTANCE_FIELD,
             extras: extras.as_flattened(),
             color: rpixi_core::interface::ElementColor::Uniform(color),
-            ..sprite(0, [0.0, 0.0, 8.0 / scale, 1.0 / scale], field)
+            ..sprite(0, [0.0, 0.0, 8.0 / width, 1.0 / height], field)
         };
         stage.write(|writer| draw(writer, node, &[element]));
         let image = stage.capture(8, 1).await;
         for (x, texel) in (0..).zip(texels) {
-            let expected = covered(texel, range * scale, color);
+            let expected = covered(texel, range * (width + height) / 2.0, color);
             let found = premultiplied(pixel(&image, x, 0));
             let is_near = |(a, b): (f32, f32)| (a - b).abs() < 1.5;
             assert!(
@@ -214,6 +217,31 @@ async fn texts_with_distance_fields_keep_their_resources(backend: Backends) {
     play.scene.destroy(node).unwrap();
     assert_eq!(play.stats().await.draw_calls, 0);
     assert!(live(&play) <= before);
+}
+
+async fn distance_fields_follow_their_node_and_group(backend: Backends) {
+    let mut play = Play::new(backend).await;
+    play.scene.resources.insert(BitmapFontLibrary::new());
+    add_fields(&mut play);
+    let style = TextStyle {
+        font_family: vec!["Fields".to_owned()],
+        font_size: 40.0,
+        ..BitmapText::default_style()
+    };
+    let node = play.add(BitmapText::new("A", style));
+    let image = play.capture().await;
+    play.scene.set_position(node, [0.4, -0.3]).unwrap();
+    assert!(different(&play.capture().await, &image) > 0);
+    play.scene.set_round_pixels(node, true).unwrap();
+    assert_eq!(different(&play.capture().await, &image), 0);
+
+    play.scene.set_alpha(node, 0.5).unwrap();
+    let expected = covered([255; 4], 16.0, [1.0, 1.0, 1.0, 0.5])[3];
+    for is_group in [false, true] {
+        play.scene.set_render_group(node, is_group).unwrap();
+        let alpha = f32::from(play.pixel(30, 40).await[3]);
+        assert!((alpha - expected).abs() < 1.5, "{alpha}, {expected}");
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -507,6 +535,7 @@ async fn changed_texts_survive_losses(backend: Backends) {
 on_all_backends!(
     changed_texts_survive_losses,
     distance_fields_become_edges,
+    distance_fields_follow_their_node_and_group,
     fading_texts_only_upload_their_alpha,
     overlapping_texts_fade_evenly,
     shadows_only_change_what_they_cover,

@@ -108,6 +108,12 @@ fn letters_of_a_loaded_font_are_where_they_belong() {
             .view_contains(node, Point::new(0.0, 1.0))
             .unwrap()
     );
+    assert!(
+        !stage
+            .scene
+            .view_contains(node, Point::new(-34.0, -1.0))
+            .unwrap()
+    );
 }
 
 #[test]
@@ -151,6 +157,37 @@ fn pages_can_be_parts_of_textures_and_turned() {
             .collect();
         assert_eq!(uvs, expected, "{rotate:?}");
     }
+}
+
+#[test]
+fn distance_fields_and_pages_can_change() {
+    let mut stage = Stage::new();
+    let textures = &mut stage.scene.textures;
+    let descriptor = TextureDescriptor::new(32, 16);
+    let page = textures.create(descriptor, vec![255; 32 * 16 * 4]).unwrap();
+    let font = FONT.to_owned() + "distanceField fieldType=sdf distanceRange=4\n";
+    let data = BitmapFontData::parse(&font).unwrap();
+    let resources = &stage.scene.resources;
+    let mut library = resources.get_mut::<BitmapFontLibrary>().unwrap();
+    library.add(["Fields"], &data, vec![page.into()], textures);
+    drop(library);
+    let node = stage.add(BitmapText::new("AB", named("Fields", 20.0)));
+    let drawn = |stage: &mut Stage| {
+        stage.frame();
+        let element = stage.elements().remove(0);
+        assert_eq!(element.material, MaterialId::DISTANCE_FIELD);
+        let distances = element.extras.as_chunks::<4>().0.to_vec();
+        let distances: Vec<f32> = distances.into_iter().map(f32::from_ne_bytes).collect();
+        (distances, element.uvs[5])
+    };
+    assert_eq!(drawn(&mut stage), (vec![8.0; 8], [0.4375, 0.0]));
+    stage.change(node, |text: &mut BitmapText| {
+        text.style_mut().font_size = 5.0;
+    });
+    assert_eq!(drawn(&mut stage), (vec![2.0; 8], [0.4375, 0.0]));
+    // Now the font is only for a half of it.
+    stage.scene.textures.set_resolution(page, 2.0).unwrap();
+    assert_eq!(drawn(&mut stage), (vec![2.0; 8], [0.875, 0.0]));
 }
 
 #[test]
@@ -254,6 +291,35 @@ fn shadows_are_behind_the_letters() {
     let [red, green, blue, alpha] = picture.at(right - 2, row);
     assert_eq!([red, green], [0.0; 2]);
     assert!((blue - 0.5).abs() < 0.02 && (alpha - 0.5).abs() < 0.02);
+}
+
+#[test]
+fn emoji_cast_shadows_and_fade_with_the_fill() {
+    let mut stage = Stage::new();
+    let mut text = TextStyle {
+        drop_shadow: Some(DropShadow {
+            color: [0.0, 0.0, 1.0],
+            alpha: 1.0,
+            angle: std::f32::consts::FRAC_PI_2,
+            blur: 0.0,
+            distance: 40.0,
+        }),
+        ..style(30.0)
+    };
+    text.fill.alpha = 0.5;
+    stage.add(BitmapText::new("😀", text));
+    stage.frame();
+    let picture = stage.picture(60, 120);
+    let [left, top, right, bottom] = picture.ink().unwrap();
+    let middle = [(left + right) / 2, (top + bottom - 40) / 2];
+    let emoji = picture.at(middle[0], middle[1]);
+    let shadow = picture.at(middle[0], middle[1] + 40);
+    assert!((emoji[3] - 0.5).abs() < 0.02, "{emoji:?}");
+    let expected = [0.0, 0.0, 0.5, 0.5].into_iter().zip(shadow);
+    assert!(
+        expected.into_iter().all(|(a, b)| (a - b).abs() < 0.02),
+        "{shadow:?}"
+    );
 }
 
 #[test]
