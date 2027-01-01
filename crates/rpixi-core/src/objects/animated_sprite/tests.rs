@@ -387,3 +387,68 @@ fn callback_changes_and_seeks_survive_nested_notifications() {
     assert_eq!(sprite.current_frame(), 1);
     assert!(shown(&scene, sprite.node()).same_as(&sprite.textures()[1]));
 }
+
+#[test]
+fn reverse_boundary_and_next_step_agree_for_split_and_single_ticks() {
+    for looping in [true, false] {
+        for steps in [&[0.25, 11.75][..], &[12.0], &[0.25, 5.75, 6.0], &[6.0, 6.0]] {
+            let (mut scene, mut sprite) = sprite();
+            sprite.set_frames(&mut scene, timed(&[100.0; 3]).unwrap());
+            sprite.animation_speed = -1.0;
+            sprite.looping = looping;
+            sprite.goto_and_play(&mut scene, 2).unwrap();
+            let events = Rc::new(RefCell::new(Vec::new()));
+            let sink = events.clone();
+            sprite.on_loop(move |_, _| sink.borrow_mut().push("loop"));
+            let sink = events.clone();
+            sprite.on_complete(move |_, _| sink.borrow_mut().push("complete"));
+            for delta in steps {
+                sprite.update(&mut scene, *delta);
+            }
+            assert_eq!(sprite.current_frame(), 0, "{looping} {steps:?}");
+            assert!(
+                sprite.playing() && events.borrow().is_empty(),
+                "{looping} {steps:?}"
+            );
+            sprite.update(&mut scene, 0.25);
+            assert_eq!(sprite.current_frame(), if looping { 2 } else { 0 });
+            assert_eq!(sprite.playing(), looping);
+            assert_eq!(
+                *events.borrow(),
+                [if looping { "loop" } else { "complete" }]
+            );
+        }
+    }
+}
+
+#[test]
+fn reverse_playback_keeps_real_time_on_both_sides_of_the_boundary() {
+    for (delta, expected) in [(11.75 - 1e-10, 0), (11.75 + 1e-10, 2)] {
+        let (mut scene, mut sprite) = sprite();
+        sprite.set_frames(&mut scene, timed(&[100.0; 3]).unwrap());
+        sprite.animation_speed = -1.0;
+        sprite.goto_and_play(&mut scene, 2).unwrap();
+        sprite.update(&mut scene, 0.25);
+        sprite.update(&mut scene, delta);
+        assert_eq!(sprite.current_frame(), expected);
+        sprite.update(&mut scene, 2e-10);
+        assert_eq!(sprite.current_frame(), 2);
+    }
+}
+
+#[test]
+fn even_a_tiny_reverse_step_from_the_start_enters_the_previous_frame() {
+    let (mut scene, mut sprite) = sprite();
+    sprite.set_frames(&mut scene, timed(&[100.0; 3]).unwrap());
+    sprite.animation_speed = -1.0;
+    sprite.play();
+    sprite.update(&mut scene, 1e-18);
+    assert_eq!(sprite.current_frame(), 2);
+    assert!(sprite.playing());
+    sprite.goto_and_play(&mut scene, 2).unwrap();
+    sprite.looping = false;
+    sprite.update(&mut scene, 0.25);
+    sprite.update(&mut scene, 11.75 + 1e-10);
+    assert_eq!(sprite.current_frame(), 0);
+    assert!(!sprite.playing());
+}

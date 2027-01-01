@@ -102,20 +102,27 @@ impl AnimationFrames {
         // Measure from the beginning of the frame even on reverse playback.
         let duration = timing.durations[self.index(frame)];
         let mut remaining = (time - frame) * duration + ms;
-        // Reconstructing the fraction from the combined frame number can put a reverse step
-        // immediately before its exact boundary. Keep an exact arrival on the frame it starts.
-        if remaining < 0.0
-            && time != frame
-            && -remaining <= time.abs().max(1.0) * f64::EPSILON * duration
-        {
-            return frame;
+        // Include rounding of the ticker conversion and, for a partial frame, the stored
+        // fraction. The error can surface several frames later when durations cancel out.
+        let mut rounding = ms.abs() * (2.0 * f64::EPSILON);
+        if time != frame {
+            rounding += time.abs().max(1.0) * f64::EPSILON * duration;
         }
         // At most one trip around the sequence. Bound the work even when subtracting one of the
         // durations would leave exactly the same floating-point value.
         for _ in 0..=self.textures.len() {
             if remaining < 0.0 {
+                if -remaining <= rounding {
+                    return frame;
+                }
                 frame -= 1.0;
-                remaining += timing.durations[self.index(frame)];
+                let duration = timing.durations[self.index(frame)];
+                remaining += duration;
+                if remaining >= 0.0 {
+                    // A real step back can be smaller than one ULP of this frame's duration.
+                    return (frame + remaining / duration).min((frame + 1.0).next_down());
+                }
+                rounding += remaining.abs() * f64::EPSILON;
             } else {
                 let duration = timing.durations[self.index(frame)];
                 if remaining < duration {
