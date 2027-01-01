@@ -105,6 +105,7 @@ step node --test 'crates/rpixi-spine/compare/*.test.mjs'
 if $is_macos; then
     step node tests/visual/run.mjs test --locked -p rpixi-core --lib
     step node tests/visual/run.mjs test --locked -p game --bin game
+    step node tests/visual/run.mjs test --locked -p demos --test filters
     step node tests/visual/run.mjs test --locked -p rpixi --lib --test app --test assets
     step node crates/rpixi/tests/compare-svg.mjs
     step node tests/visual/run.mjs test --locked -p rpixi-render --test gpu
@@ -132,6 +133,7 @@ if $is_macos; then
     step node --test --test-concurrency=1 'benchmarks/tests/browser/*.test.mjs'
 else
     skip 'the contract tests of rpixi-core on wasm32: they need Chrome for Testing on macOS'
+    skip 'the game and shared demo filter tests on wasm32: they need Chrome for Testing on macOS'
     skip 'the tests of rpixi on wasm32: they need Chrome for Testing on macOS'
     skip 'compare-svg.mjs: it needs Chrome for Testing and the fonts of macOS'
     skip 'the pixel tests of rpixi-render with WebGPU and WebGL2, also in check mode: they need Chrome for Testing on macOS'
