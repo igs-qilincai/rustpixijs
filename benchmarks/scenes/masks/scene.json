@@ -1,5 +1,11 @@
 {
     "title": "Masks",
-    "measures": "Scissor, stencil and alpha masks: changing render passes.",
-    "missing": "W4 (d)"
+    "measures": "Each moving container clips ten sprites with a rectangle, a circle or a sprite with soft edges. The first two change the scissor or stencil state. The third changes render targets.",
+    "counts": [10, 100, 500],
+    "bracket": [1000],
+    "variants": {
+        "rectangle": { "params": { "mask": "rectangle" } },
+        "circle": { "params": { "mask": "circle" } },
+        "sprite": { "params": { "mask": "sprite" } }
+    }
 }

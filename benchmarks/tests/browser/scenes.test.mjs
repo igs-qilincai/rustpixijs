@@ -31,14 +31,23 @@ const KNOWN_DRAWS = {
     'blending/advanced': 31,
     'filters/color': 2,
     'filters/blur': 9,
+    // A stencil mask draws the shape twice. rpixi clips rectangles with a scissor.
+    'masks/rectangle': [30, 10],
+    'masks/circle': 30,
+    'masks/sprite': 20,
     'bitmap-text/static': 1,
     'bitmap-text/changed': 1,
     // PixiJS has a texture for each.
     'text/static': [7, 1],
     'text/changed': 1,
 };
-/** With WebGPU, where PixiJS and rpixi differ. rpixi begins another pass for what follows a filter, PixiJS goes on. */
-const KNOWN_PASSES = { 'blending/advanced': [21, 30] };
+/** WebGPU passes on the last frame, once the target has any stencil buffer it needs. */
+const KNOWN_PASSES = {
+    'blending/advanced': [21, 30],
+    'masks/rectangle': [1, 1],
+    'masks/circle': [1, 1],
+    'masks/sprite': [21, 21],
+};
 
 const scenes = readScenes();
 /** The smallest number of each variant, and never more than what takes seconds without optimizations. */
