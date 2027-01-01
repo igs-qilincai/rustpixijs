@@ -866,6 +866,9 @@ impl Extensions {
 mod tests {
     use super::*;
 
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
+
     #[test]
     fn projections_include_offset_and_resolution() {
         let projection = TargetInfo::projection_at(Point::new(10.0, 20.0), 200, 100, 2.0);
@@ -1010,6 +1013,39 @@ mod tests {
         clock.advance(1.);
         time.advance();
         assert_eq!(table.collect_idle(1., |table, _, _| table.clear()), 1);
+        assert!(table.is_empty());
+    }
+
+    #[test]
+    fn a_callback_can_restore_one_resource_and_leave_another_in_use() {
+        let clock = ManualClock::default();
+        let time = FrameTime::new(Rc::new(clock.clone()));
+        let mut table = ResourceTable::new(time.clone());
+        let [old, used, other] = [1, 2, 3].map(|value| table.insert(value));
+        clock.advance(5.);
+        time.advance();
+        assert_eq!(table.touch(used), Some(&2));
+        let mut restored = None;
+        let count = table.collect_idle(5., |table, handle, value| {
+            assert_eq!((handle, value), (old, 1));
+            assert!(table.touch(handle).is_none());
+            let fresh = table.insert(value);
+            assert_eq!(table.touch(fresh), Some(&1));
+            restored = Some(fresh);
+            assert_eq!(table.remove(other), Some(3));
+        });
+        assert_eq!((count, table.len()), (1, 2));
+        assert_eq!(table.get(restored.unwrap()), Some(&1));
+        assert_eq!(table.get(used), Some(&2));
+        assert_eq!(table.collect_idle(5., |_, _, _| unreachable!()), 0);
+        table.insert(4);
+        clock.advance(5.);
+        time.advance();
+        let count = table.collect_idle(5., |table, _, _| {
+            assert_eq!(table.remove(used), Some(2));
+            table.clear();
+        });
+        assert_eq!(count, 1);
         assert!(table.is_empty());
     }
 

@@ -125,7 +125,7 @@ if $is_macos; then
     step node tests/visual/run.mjs test --locked -p rpixi --lib --test app --test assets
     step node tests/visual/run.mjs test --locked -p rpixi --features basis --test assets -- basis::
     step node crates/rpixi/tests/compare-svg.mjs
-    step node tests/visual/run.mjs test --locked -p rpixi-render --test gpu
+    step node tests/visual/run.mjs test --locked -p rpixi-render --lib --test gpu
     # Again, comparing the state of WebGL2 with what webgl_filter.js recorded before every draw call.
     step env RPIXI_WEBGL_CALLS=check node tests/visual/run.mjs test --locked -p rpixi-render --test gpu -- --skip webgpu::
     step node tests/visual/run.mjs test --locked -p rpixi-spine --test gpu
@@ -153,7 +153,7 @@ else
     skip 'the game and shared demo filter tests on wasm32: they need Chrome for Testing on macOS'
     skip 'the tests of rpixi on wasm32: they need Chrome for Testing on macOS'
     skip 'compare-svg.mjs: it needs Chrome for Testing and the fonts of macOS'
-    skip 'the pixel tests of rpixi-render with WebGPU and WebGL2, also in check mode: they need Chrome for Testing on macOS'
+    skip 'the library and pixel tests of rpixi-render on wasm32, also in check mode: they need Chrome for Testing on macOS'
     skip 'the pixel tests of rpixi-spine with WebGPU and WebGL2, and its comparison with the official runtime: they need macOS'
     skip 'the visual scenes of M0 to M6a, and run.mjs selftest: they need Metal and Chrome for Testing on macOS'
     skip 'the self-tests of tests/demos, and drawing a port: they need Metal and Chrome for Testing on macOS'

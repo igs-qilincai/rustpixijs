@@ -380,6 +380,107 @@ async fn stage_with_clock(backend: Backends) -> (Stage, ManualClock) {
     (stage_with(options).await, clock)
 }
 
+/// BufferWriteCopy.test.ts. A pipe can allocate a buffer by size alone.
+/// Unlike a mesh buffer, its only copy must survive an idle collection.
+async fn a_size_only_buffer_survives_collection(backend: Backends) {
+    use rpixi_core::interface::{
+        AlphaMode, BlendMode, ElementKey, Payload, PipeId, TextureDescriptor,
+    };
+    use rpixi_render::registry::{
+        CustomItem, CustomPipe, DrawPass, Handle, PipeContext, TargetInfo,
+    };
+    use rpixi_render::wgpu;
+
+    struct Probe {
+        handle: Option<Handle<wgpu::Buffer>>,
+        output: wgpu::Texture,
+    }
+
+    impl CustomPipe for Probe {
+        fn prepare(
+            &mut self,
+            ctx: &mut PipeContext<'_>,
+            _: &CustomItem<'_>,
+            _: &TargetInfo,
+        ) -> Result<(), RenderError> {
+            if let Some(handle) = self.handle {
+                let buffer = ctx.resources.buffers.touch(handle).unwrap();
+                let mut encoder = ctx.gpu.device().create_command_encoder(&Default::default());
+                encoder.copy_buffer_to_texture(
+                    wgpu::TexelCopyBufferInfo {
+                        buffer,
+                        layout: Default::default(),
+                    },
+                    self.output.as_image_copy(),
+                    self.output.size(),
+                );
+                ctx.gpu.submit([encoder.finish()]);
+            } else {
+                let descriptor = wgpu::BufferDescriptor {
+                    label: None,
+                    size: 32,
+                    usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                };
+                let handle = ctx.resources.create_buffer(ctx.gpu, &descriptor);
+                let buffer = ctx.resources.buffers.get(handle).unwrap();
+                let bytes = bytemuck::bytes_of(&[1_u32, 2, 3, 4]);
+                ctx.gpu.queue().write_buffer(buffer, 0, bytes);
+                self.handle = Some(handle);
+            }
+            Ok(())
+        }
+
+        fn draw(
+            &mut self,
+            _: &mut PipeContext<'_>,
+            _: &mut DrawPass<'_>,
+            _: &CustomItem<'_>,
+            _: &TargetInfo,
+        ) -> Result<(), RenderError> {
+            unreachable!()
+        }
+
+        fn reset(&mut self) {
+            self.handle = None;
+        }
+    }
+
+    let (mut stage, clock) = stage_with_clock(backend).await;
+    // Straight alpha lets the test read the eight words without color conversion.
+    let descriptor = TextureDescriptor {
+        alpha_mode: AlphaMode::Straight,
+        ..TextureDescriptor::new(8, 1)
+    };
+    let id = stage.builder.textures.create_target(descriptor).unwrap();
+    let output = stage.renderer.texture(&stage.builder.textures, id).unwrap();
+    let pipe = PipeId("size-only");
+    stage.renderer.extensions().add_pipe(
+        pipe,
+        Probe {
+            handle: None,
+            output,
+        },
+    );
+    let mesh = numbers_mesh(&Buffer::new(BufferUsage::Uniform, vec![0; 32]));
+    let node = stage.builder.node();
+    stage.write(|writer| {
+        writer.begin_node(node);
+        writer.custom(ElementKey(0), pipe, BlendMode::Normal, Payload::new(()))?;
+        writer.custom(ElementKey(1), ID, BlendMode::Normal, Payload::new(mesh))
+    });
+    stage.renderer.upload(&mut stage.builder.frame()).unwrap();
+    let before = stage.renderer.stats().live_buffers;
+    clock.advance(60_001.);
+    stage.renderer.collect_garbage();
+    // The mesh still owns its vertices, indices and uniform, so all three can be uploaded again.
+    assert_eq!(stage.renderer.stats().live_buffers, before - 3);
+    stage.renderer.upload(&mut stage.builder.frame()).unwrap();
+    assert_eq!(stage.renderer.stats().buffer_uploads, 3);
+    let expected = [1_u32, 2, 3, 4, 0, 0, 0, 0];
+    assert_eq!(stage.read(id).await.pixels, bytemuck::bytes_of(&expected));
+}
+
 async fn only_new_bytes_are_uploaded(backend: Backends) {
     let (mut stage, clock) = stage_with_clock(backend).await;
     let numbers = |values: &[u32]| {
@@ -573,6 +674,7 @@ on_all_backends!(
     every_renderer_gets_the_changes,
     indices_can_change_in_parts,
     bytes_can_be_written_and_copied,
+    a_size_only_buffer_survives_collection,
     only_new_bytes_are_uploaded,
     freed_copies_come_back,
     textures_of_shaders_can_change,

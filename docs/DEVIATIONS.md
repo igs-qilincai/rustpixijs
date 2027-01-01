@@ -138,6 +138,21 @@ The test `tiling_offset_and_mip_bias_are_local_to_each_view` draws two views of 
 - **Ported test:** none covers this. The tests in `crates/rpixi-render/tests/gpu/compressed.rs` and
   `crates/rpixi/tests/assets/compressed.rs` do.
 
+## Preparing mixed resources and animated sprites
+
+PixiJS 8.24.0 assigns `TextureSource.uid` and `GraphicsContext.uid` from separate counters.
+`PrepareSystem` removes duplicates by number alone in `src/prepare/PrepareBase.ts`. When a texture
+source and a graphics context have the same number, only the first stays in the upload queue.
+rpixi keeps the first occurrence of each texture source, graphics context and view separately.
+
+In `src/prepare/PrepareQueue.ts`, the check for `Sprite` also matches `AnimatedSprite`, so the queue
+gets only the current frame's source. rpixi adds every frame of an animation registered with the
+application, in order, then removes duplicate sources. For a separately managed animation, use
+`Prepare::add_animation`.
+
+See `sources_textures_drawings_and_children_in_tree_order`, `adjacent_sources_and_animated_frames_share_one_upload`
+and `all_frames_are_uploaded_in_three_ticks` in `crates/rpixi/tests/app/prepare.rs`.
+
 ## Callbacks added during onRender
 
 - **Upstream:** they run in the same frame or in the next one, depending on their render group, and removing one can

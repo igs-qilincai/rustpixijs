@@ -747,7 +747,7 @@ milestone = "M6a"
 handling = "port"
 platform = "both"
 cases = 14
-note = "getQueue() is public, so queue contents and dedupe port directly. The spies on uploadGraphicsContext, uploadTextureSource, uploadText and _tick become RenderStats checks: at most uploadsPerFrame uploads per tick, three ticks for 12 sources, and no texture upload, triangulation or glyph rasterization on the first render afterwards. Promises become a completion signal of any async form."
+note = "rpixi/tests/app/prepare.rs checks queue order, deduplication, deleted entries and completion of every pending Future. On each GPU backend it checks RenderStats for four uploads per tick over three ticks for 12 sources, then zero reuploads on playback. The first draw of prepared graphics and text needs no texture upload, triangulation or glyph rasterization. See docs/DEVIATIONS.md for mixed queues and animated sprites."
 
 [[test]]
 path = "src/rendering/batcher/__tests__/Batcher.test.ts"
@@ -909,7 +909,7 @@ reason = "Checks the error for buffer copies on WebGL1, a backend rpixi does not
 cases = ["should not garbage collect a buffer with no data"]
 owner = "W4a"
 milestone = "M6a"
-reason = "Needs the GC policy: a buffer without CPU data must survive a collection that frees an equally idle buffer with data."
+reason = "Needs the GC policy. In rpixi-render/tests/gpu/buffers.rs, a_size_only_buffer_survives_collection reads back the eight words of a pipe's GPU-only buffer after collection frees equally idle mesh buffers with CPU data."
 
 [[test]]
 path = "src/rendering/renderers/__tests__/Extract.test.ts"
@@ -1696,7 +1696,7 @@ milestone = "M6a"
 handling = "partial"
 platform = "both"
 cases = 68
-note = "Run with the injectable clock of the resource registry; replace unload spies and private indices with which resources are still live (RenderStats live texture/buffer counts) and are rebuilt on next use. The two scheduler cases become 'collects after gcFrequency elapses' and 'never collects while disabled'; the _onTouch case becomes 'a Graphics or BitmapText in use keeps its dependent GPU data alive'; the runOnHash cases run on per-node cached GPU data."
+note = "rpixi-render/src/registry.rs uses a manual clock and checks handles before and after unload callbacks, including dependent removals, new and re-registered resources, recursive collection and clearing the table during a sweep. rpixi-render/tests/gpu/gc.rs checks the schedule, disabling and re-enabling it, protection from collection, cache rebuilding and live texture and buffer counts over 1000 frames. The graphics.rs and groups.rs tests in that directory check that drawing keeps dependent copies alive and that idle copies can be rebuilt."
 
 [[test.drop]]
 cases = ["GCSystem > constructor > should create a new instance"]
