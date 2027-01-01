@@ -1614,7 +1614,7 @@ backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
 strict = { tolerance = 4, max_diff = 8 }
-note = "exported holes come back as evenodd subpaths, so the parser needs them as well"
+note = "scenes/m6a/svg.rs draws the original on the left and reads its exported SVG back on the right, including the evenodd hole."
 
 [[scene]]
 id = "graphics-svg-fill-rule-comparison"

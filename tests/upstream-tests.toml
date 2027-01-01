@@ -260,7 +260,7 @@ milestone = "M6a"
 handling = "port"
 platform = "both"
 cases = 21
-note = "The Culler cases compare the culled flag and can also be checked with the RenderStats element count. The three CullerPlugin cases spy on cull(); port them by moving a cullable node between frames: by default culling uses the transforms of the previous render, with updateTransform enabled it uses the current ones. The padded-filter case asserts that padding does not keep a node visible (its title suggests otherwise); port the assertion, not the title."
+note = "rpixi/tests/app/culling.rs checks flags, the default use of previous transforms and the option to update before culling. As in the padded-filter assertion, padding cannot keep the node visible. On all three backends, the test also compares RenderStats element counts and pixels with and without culling."
 
 [[test]]
 path = "src/dom/__tests__/CanvasObserver.test.ts"
@@ -508,7 +508,7 @@ milestone = "M6a"
 handling = "partial"
 platform = "native"
 cases = 35
-note = "PLAN 4.1 suggests port, but most of the dropped cases only vary the JS calling convention. The ObservablePoint halves repeat the same values and fold into the Point assertions; the in-place rotation case becomes p = p.rotate(r)."
+note = "rpixi-core/src/math/extras/tests.rs checks the vector operations with Point values. The ObservablePoint cases share their numerical assertions and rotation preserves both original coordinates."
 
 [[test.drop]]
 cases = [
@@ -554,6 +554,7 @@ milestone = "M6a"
 handling = "partial"
 platform = "native"
 cases = 7
+note = "rpixi-core/src/math/extras/tests.rs checks containment, intersection and union, including narrow rectangles at large coordinates."
 
 [[test.drop]]
 cases = [
@@ -569,6 +570,7 @@ milestone = "M6a"
 handling = "port"
 platform = "native"
 cases = 1
+note = "rpixi-core/src/math/extras/tests.rs checks the strict tolerance and the default epsilon of JavaScript numbers."
 
 [[test]]
 path = "src/math-extras/__tests__/lineIntersection.test.ts"
@@ -577,7 +579,7 @@ milestone = "M6a"
 handling = "partial"
 platform = "native"
 cases = 5
-note = "A NaN point for parallel lines may become None."
+note = "rpixi-core/src/math/extras/tests.rs checks the unbounded lines. A pair without a unique intersection returns None."
 
 [[test.drop]]
 cases = ["lineIntersection > should return the same reference given"]
@@ -598,7 +600,7 @@ milestone = "M6a"
 handling = "partial"
 platform = "native"
 cases = 6
-note = "A NaN point for parallel or non-crossing segments may become None."
+note = "rpixi-core/src/math/extras/tests.rs checks the endpoints and returns None for parallel or non-crossing segments."
 
 [[test.drop]]
 cases = ["segmentIntersection > should return the same reference given"]
@@ -2737,9 +2739,9 @@ path = "src/scene/graphics/shared/__tests__/SVGExporter.test.ts"
 owner = "W4a"
 milestone = "M6a"
 handling = "port"
-platform = "native"
+platform = "both"
 cases = 19
-note = "All inputs are solid or gradient fills and strokes, so they stay inside the PLAN 4.1 limits for SVG export; keep the attribute-order and gradient-id normalisation."
+note = "rpixi-core/src/graphics/svg/export/tests.rs compares tag order and normalises attribute order and gradient ids. The inputs use solid and gradient fills and strokes. rpixi-render/tests/gpu/graphics.rs checks the pixels after a round trip on all three backends."
 
 [[test]]
 path = "src/scene/graphics/shared/__tests__/SVGParser.test.ts"
