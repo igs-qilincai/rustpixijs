@@ -105,16 +105,19 @@ export class Measurement {
         const warmedUp = await this.#warmUp(warmUp);
         passes.start();
         const times = [];
+        let count = 0;
         // In parts, because there cannot be any number of queries.
         while (times.length < frames) {
-            const count = Math.min(60, frames - times.length);
-            for (let i = 0; i < count; i++) {
+            const more = Math.min(60, frames - times.length);
+            for (let i = 0; i < more; i++) {
                 await this.frame();
                 passes.nextFrame();
             }
             await this.finish();
-            times.push(...timesOfFrames(await passes.take(this.#gpu.device), count));
+            const noted = await passes.take(this.#gpu.device);
+            count += noted.length;
+            times.push(...timesOfFrames(noted, more));
         }
-        return { gpuUs: countTimes(times), warmUp: warmedUp };
+        return { gpuUs: countTimes(times), passes: count / frames, warmUp: warmedUp };
     }
 }

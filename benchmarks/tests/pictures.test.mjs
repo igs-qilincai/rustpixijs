@@ -25,6 +25,12 @@ test('0.6 % of the pixels may differ by more', () => {
     assert.equal(comparePictures(picture(), picture(61, 5)).problem, '0.61 % of the pixels differ');
 });
 
+test('a scene can ask for equal pictures', () => {
+    assert.equal(comparePictures(picture(), picture(1, 5)).problem, undefined);
+    assert.equal(comparePictures(picture(), picture(1, 5), 0).problem, '0.01 % of the pixels differ');
+    assert.equal(comparePictures(picture(), picture(5000, 4), 0).problem, undefined);
+});
+
 test('pictures of one color are refused, even if they are equal', () => {
     const plain = new Uint8Array(400).fill(7);
     assert.equal(comparePictures(plain, plain).problem, 'nothing is drawn');

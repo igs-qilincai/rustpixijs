@@ -146,6 +146,23 @@ export async function memoryOf(pid) {
     return parseSize(last);
 }
 
+/**
+ * The same when it does not change any more. On macOS, a program of the desktop has 170 MB more for a second or two after
+ * it has started.
+ */
+export async function steadyMemoryOf(pid) {
+    const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    await pause(3000);
+    let before = await memoryOf(pid);
+    for (let i = 0; i < 5; i++) {
+        await pause(1000);
+        const now = await memoryOf(pid);
+        if (now === undefined || Math.abs(now - before) <= before * 0.05) return now;
+        before = now;
+    }
+    return before;
+}
+
 /** Such as `12M` or `1234K+`. */
 export function parseSize(text) {
     const [, number, unit] = text.trim().match(/^([\d.]+)([BKMGT])[+-]?$/) ?? [];

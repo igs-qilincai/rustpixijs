@@ -12,8 +12,9 @@ const OPTIONS = { ...SMOKE, headless: true, chrome: 'test', pixi: 'test' };
 const CASE = { id: 'sprites/moving/10', scene: 'sprites', variant: 'moving', count: 10, params: {} };
 const GROUPS = ['P-GPU', 'P-GL', 'R-GPU', 'R-GL'];
 
+/** 100 by 10 pixels. */
 function picture(value) {
-    const pixels = new Uint8Array(400).fill(value);
+    const pixels = new Uint8Array(4000).fill(value);
     pixels[0] = 255 - value;
     return pixels;
 }
@@ -29,7 +30,11 @@ class FakeBench {
         this.jobs.push({ group, ...job });
         const problem = job.metric === 'time' && this.problems.shift();
         if (problem) throw new Error(problem);
-        if (job.metric === 'picture') return { pixels: picture(this.pictures[group] ?? 50) };
+        if (job.metric === 'picture') {
+            const pixels = picture(this.pictures[group] ?? 50);
+            if (group === this.almost) pixels[1]++, (pixels[2] += 100);
+            return { pixels };
+        }
         if (job.metric === 'draws') return { counts: [{ all: 1, stats: this.stats ?? 1 }] };
         const frameMs = this.frameMs[job.count]?.[group] ?? 1;
         return { frameMs, longestMs: this.longestMs ?? frameMs, cpuUs: [[500, 1]], changeMs: 0.1 };
@@ -71,6 +76,14 @@ test('a group that draws something else is not measured', async () => {
     assert.deepEqual(session.failures.map(({ group, metric }) => [group, metric]), [['R-GPU', 'picture']]);
     const run = store.runs.find(({ group, metric }) => group === 'R-GPU' && metric === 'picture');
     assert.match(run.result.problem, /pixels differ/);
+});
+
+test('a scene decides how many pixels may differ', async () => {
+    const bench = new FakeBench();
+    bench.almost = 'R-GL';
+    assert.deepEqual((await measure(bench)).session.failures, []);
+    const { session } = await measure(bench, { cases: [{ ...CASE, maxShare: 0 }] });
+    assert.deepEqual(session.failures.map(({ group }) => group), ['R-GL']);
 });
 
 test('draw calls that rpixi counts differently are reported', async () => {

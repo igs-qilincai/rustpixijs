@@ -9,9 +9,10 @@ const TEXT_TOLERANCE = 0.05;
 /**
  * Compares two pictures as RGBA.
  *
+ * @param maxShare - 0 for scenes that show with a few pixels what has happened
  * @returns `share` of the pixels that differ, `worst` difference of a channel, and `problem` if they are refused
  */
-export function comparePictures(left, right) {
+export function comparePictures(left, right, maxShare = MAX_SHARE) {
     if (left.length !== right.length || left.length === 0) {
         return { share: 1, worst: 255, problem: 'the pictures have different sizes' };
     }
@@ -27,7 +28,7 @@ export function comparePictures(left, right) {
     const share = different / (left.length / 4);
     const result = { share, worst };
     if (isPlain(left) || isPlain(right)) result.problem = 'nothing is drawn';
-    else if (share > MAX_SHARE) result.problem = `${(share * 100).toFixed(2)} % of the pixels differ`;
+    else if (share > maxShare) result.problem = `${(share * 100).toFixed(2)} % of the pixels differ`;
     return result;
 }
 

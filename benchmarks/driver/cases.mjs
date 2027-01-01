@@ -38,6 +38,7 @@ export function casesOf(scenes, only = []) {
                 antialias: antialias ?? scene.antialias,
                 files: scene.files,
                 compares: scene.compares,
+                maxShare: scene.maxShare,
                 isBracket,
                 isCalibration: Boolean(scene.isCalibration),
             }));

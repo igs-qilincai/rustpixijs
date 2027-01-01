@@ -56,14 +56,25 @@ export function formatSummary(summary) {
     return `${formatMs(summary.median)} (${formatMs(summary.min)}–${formatMs(summary.max)})`;
 }
 
-/** `undefined` unless both sides have all repetitions: what did not fail is not a sample of what was asked for. */
-export function compareAll(ours, theirs, repetitions, clock) {
-    const isComplete = [ours, theirs].every((summary) => summary?.count >= repetitions);
-    return isComplete ? compare(ours, theirs, clock) : undefined;
+/**
+ * Compares a pair of groups. `undefined` unless both have all repetitions: what did not fail is not a sample of what was
+ * asked for.
+ *
+ * @param byGroup - summaries
+ * @param pair - ours and theirs
+ * @param rule.clockMs - see `compare`
+ * @param rule.floor - of the calibration, for the time per frame. What takes less than twice as long is `isNearFloor`
+ */
+export function compareAll(byGroup, pair, repetitions, { clockMs, floor } = {}) {
+    const [ours, theirs] = pair.map((group) => byGroup[group]);
+    if (![ours, theirs].every((summary) => summary?.count >= repetitions)) return undefined;
+    const isNearFloor = pair.some((group) => byGroup[group].median < 2 * floor?.[group]?.frame);
+    return { ...compare(ours, theirs, { clockMs }), isNearFloor };
 }
 
 export function formatVerdict(result) {
     if (!result) return '–';
+    if (result.isNearFloor) return 'near the limit of measuring';
     if (result.verdict === 'same') return 'no significant difference';
     if (!result.ratio) return `**${result.difference.toFixed(3)} ms ${result.verdict}**`;
     const times = Math.max(result.ratio, 1 / result.ratio);
@@ -76,14 +87,20 @@ export const table = (head, rows) =>
 export const isNumber = (value) => value !== undefined && Number.isFinite(value);
 
 /** One row with both pairs and the desktop. */
-function pairRow(name, byGroup, repetitions, clock) {
+function pairRow(name, byGroup, repetitions, rule) {
     const row = [name];
-    for (const [ours, theirs] of PAIRS) {
-        const [left, right] = [byGroup[theirs], byGroup[ours]];
-        row.push(formatSummary(left), formatSummary(right), formatVerdict(compareAll(right, left, repetitions, clock)));
+    for (const pair of PAIRS) {
+        const [ours, theirs] = pair;
+        const verdict = formatVerdict(compareAll(byGroup, pair, repetitions, rule));
+        row.push(formatSummary(byGroup[theirs]), formatSummary(byGroup[ours]), verdict);
     }
     return [...row, formatSummary(byGroup['R-N'])];
 }
+
+/** The others have no timestamps, or not yet. */
+const WITH_GPU_TIMES = ['P-GPU', 'R-GPU', 'R-N'];
+const GPU_HEADING =
+    'Time of the GPU per frame in ms, and the number of passes. It also depends on the pauses between the frames, so it does not tell which side is faster:';
 
 const PAIR_HEAD = ['P-GPU', 'R-GPU', 'R-GPU is', 'P-GL', 'R-GL', 'R-GL is', 'R-N'];
 
@@ -116,7 +133,7 @@ export function renderReport(data, scenes) {
     };
     const [time, cpu, gpu] = [summaries('time'), summaries('time', 'cpu'), summaries('gpu')];
     const change = summaries('time', 'change');
-    const clockOf = (of) => ([cpu, change].includes(of) ? { clockMs: CLOCK_MS } : undefined);
+    const ruleOf = (of) => (of === time ? { floor: calibration?.floor } : { clockMs: CLOCK_MS });
 
     for (const { name, title, measures, variants = {}, isCalibration } of isIn(scenes, cases)) {
         parts.push(`## ${title}`, '', measures, '');
@@ -127,7 +144,7 @@ export function renderReport(data, scenes) {
             parts.push(`### ${title}: ${variant}`, '');
             const rows = (of) => {
                 const measured = ids.filter((id) => Object.keys(of(id)).length > 0);
-                return measured.map((id) => pairRow(countOf(id), of(id), repetitions, clockOf(of)));
+                return measured.map((id) => pairRow(countOf(id), of(id), repetitions, ruleOf(of)));
             };
             const hasChanges = ids.some((id) => Object.values(change(id)).some((summary) => summary.median > CLOCK_MS));
             const section = (heading, list, head = PAIR_HEAD) => {
@@ -137,17 +154,16 @@ export function renderReport(data, scenes) {
             section('Time of the processor per frame in ms:', rows(cpu));
             if (hasChanges) section('Of this, for changing the scene, before it is drawn:', rows(change));
             section('95 and 99 % of all frames took the processor less than, in ms:', percentileRows(cases, ids), ALL);
-            section('Time of the GPU per frame in ms:', rows(gpu));
+            section(GPU_HEADING, gpuRows(cases, ids, gpu), WITH_GPU_TIMES);
             section('Draw calls per frame:', drawRows(cases, ids), ALL);
             section('Memory in MB, of the page and of the GPU process:', memoryRows(cases, ids), ALL);
             const most = mostObjects(ids, time, repetitions);
             if (most) parts.push(`Objects at 60 frames per second: ${most}.`, '');
             for (const id of isCalibration ? [] : ids) {
                 for (const [what, of] of [['time per frame', time], ['processor', cpu]]) {
-                    for (const [ours, theirs] of PAIRS) {
-                        const groups = of(id);
-                        const verdict = compareAll(groups[ours], groups[theirs], repetitions, clockOf(of));
-                        if (verdict) verdicts.push({ id, what, ours, theirs, ...verdict });
+                    for (const pair of PAIRS) {
+                        const verdict = compareAll(of(id), pair, repetitions, ruleOf(of));
+                        if (verdict) verdicts.push({ id, what, ours: pair[0], ...verdict });
                     }
                 }
             }
@@ -203,14 +219,30 @@ function describeCalibration(calibration) {
         '',
         table(['Known difference', 'Group', 'x is', 'Measured', 'Right'], rows),
         '',
-        'What a frame without any content takes, in ms. Times that are not much longer say little about a scene.',
+        'What a frame with a single sprite takes, in ms. It is the limit of measuring: if the time per frame is less than twice as long with either side, they are not compared.',
         '',
         table(['', ...floors], [
             ['Time per frame', ...floors.map((group) => formatMs(floor[group].frame))],
             ['Time of the processor', ...floors.map((group) => formatMs(floor[group].cpu))],
         ]),
         '',
+        ...describeIdle(calibration),
     ];
+}
+
+/** Why times of the GPU are not compared. */
+function describeIdle({ idle }) {
+    if (!idle || Object.keys(idle.factors).length === 0) return [];
+    const factors = Object.entries(idle.factors).map(([group, factor]) => `${factor.toFixed(2)} times as long with ${group}`);
+    return [`With ${idle.ms} ms more between the frames, the GPU takes ${factors.join(', and ')}, for the same work.`, ''];
+}
+
+function gpuRows(cases, ids, gpu) {
+    const cell = (id, group) => {
+        const passes = cases.get(id).gpu?.[group]?.[0].passes;
+        return `${formatSummary(gpu(id)[group])}${passes ? `, ${passes} ${passes === 1 ? 'pass' : 'passes'}` : ''}`;
+    };
+    return ids.filter((id) => cases.get(id).gpu).map((id) => [countOf(id), ...WITH_GPU_TIMES.map((group) => cell(id, group))]);
 }
 
 function percentileRows(cases, ids) {
@@ -273,7 +305,9 @@ function startAndSize(cases, repetitions) {
     return parts;
 }
 
-function overview(verdicts) {
+function overview(all) {
+    const verdicts = all.filter(({ isNearFloor }) => !isNearFloor);
+    const near = all.length - verdicts.length;
     if (verdicts.length === 0) return [];
     const count = (verdict) => verdicts.filter((one) => one.verdict === verdict).length;
     const slower = verdicts.filter((one) => one.verdict === 'slower');
@@ -285,7 +319,7 @@ function overview(verdicts) {
     return [
         '## Overview',
         '',
-        `Of ${verdicts.length} comparisons, rpixi is faster in ${count('faster')}, slower in ${count('slower')}, and ${count('same')} show no significant difference.`,
+        `Of ${verdicts.length} comparisons, rpixi is faster in ${count('faster')}, slower in ${count('slower')}, and ${count('same')} show no significant difference.${near > 0 ? ` ${near} more are near the limit of measuring, and not compared.` : ''}`,
         '',
         ...(list.length > 0 ? ['Where it is slower:', '', ...list, ''] : []),
     ];

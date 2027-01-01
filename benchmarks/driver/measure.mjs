@@ -6,7 +6,7 @@ import { join } from 'node:path';
 
 import { Chrome, GPU_TIMES } from './chrome.mjs';
 import { pathOf } from './cases.mjs';
-import { memoryOf } from './conditions.mjs';
+import { steadyMemoryOf } from './conditions.mjs';
 import { GROUPS, isNative } from './groups.mjs';
 import { OUTPUT } from './paths.mjs';
 
@@ -111,7 +111,7 @@ export async function runNative(program, args, { timeout = TIMEOUT } = {}) {
     child.stdout.setEncoding('utf8').on('data', (text) => {
         output += text;
         if (used || !output.startsWith('ready\n')) return;
-        used = memoryOf(child.pid).finally(() => child.stdin.end('\n'));
+        used = steadyMemoryOf(child.pid).finally(() => child.stdin.end('\n'));
     });
     child.stdin.on('error', () => {}); // The exit below reports a broken pipe.
     const code = await new Promise((resolve, reject) => {
@@ -134,7 +134,7 @@ export async function runNative(program, args, { timeout = TIMEOUT } = {}) {
 async function processMemory(chrome) {
     const [renderers, gpu] = await Promise.all(
         ['renderer', 'GPU'].map(async (type) => {
-            const sizes = await Promise.all((await chrome.processes(type)).map(memoryOf));
+            const sizes = await Promise.all((await chrome.processes(type)).map(steadyMemoryOf));
             return Math.max(...sizes.filter(Boolean));
         }),
     );

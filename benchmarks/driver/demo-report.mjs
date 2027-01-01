@@ -23,10 +23,12 @@ const METRICS = { time: 'Time per frame', cpu: 'Time of the processor' };
 class Results {
     #runs;
     #options;
+    #floor;
 
     constructor(data, id) {
         this.#runs = [...data.runs, ...data.disturbed].filter((run) => run.id === id && run.metric === 'time');
         this.#options = data.options;
+        this.#floor = data.calibration?.floor;
     }
 
     /** The repetitions that count. If a comparison was close, those that came later decide it alone. */
@@ -44,9 +46,9 @@ class Results {
     }
 
     compare(pair, metric) {
-        const [ours, theirs] = pair.map((group) => this.summary(group, metric));
+        const byGroup = Object.fromEntries(pair.map((group) => [group, this.summary(group, metric)]));
         const { wanted } = this.#counted(pair[0], pair);
-        return compareAll(ours, theirs, wanted, metric === 'cpu' ? { clockMs: CLOCK_MS } : undefined);
+        return compareAll(byGroup, pair, wanted, metric === 'cpu' ? { clockMs: CLOCK_MS } : { floor: this.#floor });
     }
 
     /** Whether the processor waits for the GPU most of the time. */
@@ -80,10 +82,10 @@ export function renderDemos(data, demos) {
         '',
         '## Overview',
         '',
-        'Only from the enlarged demos.',
+        'Only from the enlarged demos. Near the limit are those that do not take twice as long as a single sprite. They are not compared.',
         '',
     ];
-    const head = ['', 'Demos', 'Faster', 'No significant difference', 'Slower', 'Geometric mean'];
+    const head = ['', 'Demos', 'Faster', 'No significant difference', 'Slower', 'Near the limit', 'Geometric mean'];
     const overview = Object.keys(METRICS).flatMap((metric) => PAIRS.map((pair) => overviewOf(rows, pair, metric)));
     parts.push(table(head, overview), '');
     for (const [metric, title] of Object.entries(METRICS)) {
@@ -118,14 +120,16 @@ function pairCells(results, metric) {
 }
 
 function overviewOf(rows, pair, metric) {
-    const verdicts = rows.filter(({ copies }) => copies).flatMap(({ enlarged }) => enlarged.compare(pair, metric) ?? []);
+    const all = rows.filter(({ copies }) => copies).flatMap(({ enlarged }) => enlarged.compare(pair, metric) ?? []);
+    const verdicts = all.filter(({ isNearFloor }) => !isNearFloor);
     const count = (verdict) => verdicts.filter((one) => one.verdict === verdict).length;
     const ratios = verdicts.flatMap(({ ratio }) => ratio ?? []);
     const short = verdicts.length - ratios.length;
     const mean = ratios.length > 0 ? `${geometricMean(ratios).toFixed(2)}× as fast` : '–';
     const without = short > 0 ? `, without ${short} that ${short > 1 ? 'are' : 'is'} too short for a ratio` : '';
     const name = `${METRICS[metric]}, ${pair.join(' and ')}`;
-    return [name, verdicts.length, count('faster'), count('same'), count('slower'), mean + without];
+    const near = all.length - verdicts.length;
+    return [name, all.length, count('faster'), count('same'), count('slower'), near, mean + without];
 }
 
 function drawsOf(data, demo, group) {

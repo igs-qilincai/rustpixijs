@@ -162,7 +162,7 @@ test('a number of copies with which PixiJS fails is a result, and any other fail
 const ENVIRONMENT = { build: { commit: 'abc' } };
 const CALIBRATION = { checks: [], floor: {} };
 
-function reportOf(demos, times, { options = OPTIONS, more = [] } = {}) {
+function reportOf(demos, times, { options = OPTIONS, more = [], calibration = CALIBRATION } = {}) {
     const runs = Object.entries(times).flatMap(([key, list]) => {
         const [id, copies, group] = key.split(' ');
         return list.map(([frameMs, cpuMs, problem], i) => ({
@@ -179,7 +179,7 @@ function reportOf(demos, times, { options = OPTIONS, more = [] } = {}) {
     const ids = demos.flatMap(({ id }) => ['', '/1', '/4', '/16'].map((end) => id + end));
     const fingerprints = new Map(ids.map((id) => [id, 'new']));
     const own = more.map((run) => ({ repetition: 1, fingerprint: 'new', options, ...run }));
-    return renderDemos(exportData({ runs: [...own, ...runs], environment: ENVIRONMENT, calibration: CALIBRATION, fingerprints }), demos);
+    return renderDemos(exportData({ runs: [...own, ...runs], environment: ENVIRONMENT, calibration, fingerprints }), demos);
 }
 
 const three = (time, cpu) => [0, 1, 2].map((i) => [time + i / 1000, cpu]);
@@ -194,12 +194,21 @@ test('the overview only counts enlarged demos, and leaves times without a ratio 
         'b 4 P-GPU': three(8, 4), 'b 4 R-GPU': three(1, 0.03),
         'c 16 R-GPU': three(8, 4),
     });
-    assert.match(text, /\| Time per frame, R-GPU and P-GPU \| 2 \| 2 \| 0 \| 0 \| 4\.00× as fast \|/);
-    assert.match(text, /\| Time of the processor, R-GPU and P-GPU \| 2 \| 2 \| 0 \| 0 \| 4\.00× as fast, without 1 that is too short for a ratio \|/);
-    assert.match(text, /\| Time per frame, R-GL and P-GL \| 0 \| 0 \| 0 \| 0 \| – \|/);
+    assert.match(text, /\| Time per frame, R-GPU and P-GPU \| 2 \| 2 \| 0 \| 0 \| 0 \| 4\.00× as fast \|/);
+    assert.match(text, /\| Time of the processor, R-GPU and P-GPU \| 2 \| 2 \| 0 \| 0 \| 0 \| 4\.00× as fast, without 1 that is too short for a ratio \|/);
+    assert.match(text, /\| Time per frame, R-GL and P-GL \| 0 \| 0 \| 0 \| 0 \| 0 \| – \|/);
     // None is left out, whatever the reason is.
     assert.match(rowOf(text, 'Enlarged: time per frame', 'c'), /P-GPU: PixiJS does not support it/);
     assert.match(text, /## Not measured\n\nThese 1: d\./);
+});
+
+test('a demo that hardly takes longer than a single sprite is not compared', () => {
+    const calibration = { ...CALIBRATION, floor: { 'P-GPU': { frame: 1, cpu: 0 }, 'R-GPU': { frame: 1, cpu: 0 } } };
+    const demos = [demoOf('a', { copies: 16 }), demoOf('b', { copies: 16 })];
+    const times = { 'a 16 P-GPU': three(3, 1), 'a 16 R-GPU': three(1.9, 1), 'b 16 P-GPU': three(3, 1), 'b 16 R-GPU': three(2.1, 1) };
+    const text = reportOf(demos, times, { calibration });
+    assert.match(rowOf(text, 'Enlarged: time per frame', 'a'), /near the limit of measuring/);
+    assert.match(text, /\| Time per frame, R-GPU and P-GPU \| 2 \| 1 \| 0 \| 0 \| 1 \| 1\.43× as fast \|/);
 });
 
 test('if a comparison was close, only the later repetitions decide', () => {

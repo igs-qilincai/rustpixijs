@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { medianOf } from '../driver/stats.mjs';
 import { countDraws } from '../page/draws.js';
 import { Gpu } from '../page/gpu.js';
-import { timesOfFrames } from '../page/gpu-time.js';
+import { timePasses, timesOfFrames } from '../page/gpu-time.js';
 import { Measurement, countTimes } from '../page/measure.js';
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -82,6 +82,34 @@ test('a fence is asked until the GPU has reached it', async () => {
     };
     await new Gpu({ getContext: () => gl }, 'webgl2').finished();
     assert.equal(asked, 4);
+});
+
+test('queries are only made once the time counts', () => {
+    const noted = [];
+    let sets = 0;
+    globalThis.GPUDevice = class {
+        createCommandEncoder() {
+            return new GPUCommandEncoder();
+        }
+        createQuerySet() {
+            return { id: ++sets };
+        }
+    };
+    globalThis.GPUCommandEncoder = class {
+        beginRenderPass(descriptor) {
+            noted.push(descriptor.timestampWrites?.beginningOfPassWriteIndex);
+        }
+        beginComputePass() {}
+    };
+    const passes = timePasses();
+    const draw = () => new GPUDevice().createCommandEncoder().beginRenderPass({});
+    for (let i = 0; i < 5000; i++) draw();
+    assert.equal(sets, 0);
+    passes.start();
+    noted.length = 0;
+    for (let i = 0; i < 2049; i++) draw();
+    assert.equal(sets, 2);
+    assert.deepEqual([noted[0], noted[1], noted[2047], noted[2048]], [0, 2, 4094, 0]);
 });
 
 test('the time of passes that overlap counts once', () => {
@@ -161,10 +189,13 @@ test('both pages let other tasks run equally often, and the GPU only works for f
     const loaded = Promise.withResolvers();
     // Only starts when it is waited for, and loading takes longer.
     const gpu = { then: (resolve) => pause(30).then(() => (resolve(), pause(10))).then(loaded.resolve) };
+    // Only if nobody waits for the GPU.
+    const late = setTimeout(loaded.resolve, 1000);
     const slow = new Waiting('rpixi', [gpu]);
     const start = performance.now();
     await slow.for(loaded.promise, 1);
     const all = performance.now() - start;
+    clearTimeout(late);
     assert.ok(slow.ms > 8 && slow.ms < all - 28, `${slow.ms} of ${all}`);
 });
 

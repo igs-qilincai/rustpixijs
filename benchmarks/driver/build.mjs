@@ -32,7 +32,7 @@ export const DEMOS = join(OUTPUT, 'demos-web');
 const BUILD = join(OUTPUT, 'build.json');
 
 /** What decides how something is measured, besides the page. */
-export const DRIVERS = ['chrome.mjs', 'measure.mjs', 'recorder.mjs'].map((name) => join(HERE, 'driver', name));
+export const DRIVERS = ['chrome', 'conditions', 'measure', 'pictures', 'recorder'].map((name) => join(HERE, `driver/${name}.mjs`));
 
 /** Builds everything that is measured, and notes what it is made from. Sources can change before it is used. */
 export async function buildAll(log = console.log) {

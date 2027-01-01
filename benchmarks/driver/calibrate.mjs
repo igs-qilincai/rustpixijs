@@ -8,6 +8,8 @@ import { median, medianOf } from './stats.mjs';
 const DELAY_MS = 2;
 const EXTRA_MB = 64;
 const PASSES = 3;
+/** So much longer between frames that the GPU has nothing to do for a while. */
+const IDLE_MS = 8;
 /** Jobs never have different numbers of steps before memory is measured. */
 const STEPS = 30;
 
@@ -45,8 +47,8 @@ export function problemOf(calibration, fingerprint, metric, group, now = Date.no
 
 /**
  * @param recorder - see recorder.mjs. What is measured counts by the same rules as everything else
- * @returns `checks`, each with `isRight`, `floor`: what a frame without any content takes in each group, and `medians` of
- *     all jobs
+ * @returns `checks`, each with `isRight`, `floor`: what a frame with one sprite takes in each group, `idle`: how much longer
+ *     the GPU takes for the same when it has to wait, and `medians` of all jobs
  */
 export async function calibrate({ recorder, bench, groups, options, log = console.log }) {
     const { frames, minMs, warmUp } = options;
@@ -84,22 +86,30 @@ export async function calibrate({ recorder, bench, groups, options, log = consol
     const sprites = { scene: 'sprites', params: { moves: true }, count: 10_000 };
     const floor = {};
     for (const group of groups) {
-        const [empty, once, twice, plain, delayed] = await measure(group, 'time', {
-            empty: { scene: 'sprites', params: { moves: false }, count: 0 },
+        const [least, once, twice, plain, delayed] = await measure(group, 'time', {
+            'one sprite': { scene: 'sprites', params: { moves: false }, count: 1 },
             'fill/200': fill(200),
             'fill/400': fill(400),
             sprites,
             'sprites, later': { ...sprites, delayMs: DELAY_MS },
         });
-        floor[group] = empty;
-        log(`  ${group}: an empty frame takes ${empty.frame.toFixed(3)} ms, and ${empty.cpu.toFixed(3)} ms of the processor`);
+        floor[group] = least;
+        log(`  ${group}: one sprite takes ${least.frame.toFixed(3)} ms per frame, and ${least.cpu.toFixed(3)} ms of the processor`);
         check('time', 'twice as many pixels take x times as long', group, twice.frame / once.frame, 2, 0.1);
         check('time', 'a delay of 2 ms is x ms of the processor', group, delayed.cpu - plain.cpu, DELAY_MS, 0.1);
         check('time', 'a delay of 2 ms makes frames x ms longer', group, delayed.frame - plain.frame, DELAY_MS, 0.1);
     }
+    // Not a check, because it only tells how far the times of the GPU depend on something else than its work.
+    const idle = { ms: IDLE_MS, factors: {} };
     for (const group of groups.filter((group) => ['P-GPU', 'R-GPU'].includes(group))) {
-        const [once, twice] = await measure(group, 'gpu', { 'fill/200': fill(200), 'fill/400': fill(400) });
+        const [once, twice, later] = await measure(group, 'gpu', {
+            'fill/200': fill(200),
+            'fill/400': fill(400),
+            'fill/200, later': { ...fill(200), delayMs: IDLE_MS },
+        });
         check('gpu', 'twice as many pixels take the GPU x times as long', group, twice.gpu / once.gpu, 2, 0.1);
+        idle.factors[group] = later.gpu / once.gpu;
+        log(`  ${group}: with ${IDLE_MS} ms more between frames, the GPU takes ${idle.factors[group].toFixed(2)} times as long`);
     }
     for (const group of groups.filter((group) => !isNative(group))) {
         const extra = ['extraArrayMb', 'extraWasmMb'].map((kind) => [kind, { ...sprites, [kind]: EXTRA_MB }]);
@@ -109,5 +119,5 @@ export async function calibrate({ recorder, bench, groups, options, log = consol
             check('memory', name, group, including[i].memory - without.memory, EXTRA_MB, 0.15);
         }
     }
-    return { fingerprint: own, time, options, checks, floor, medians };
+    return { fingerprint: own, time, options, checks, floor, idle, medians };
 }

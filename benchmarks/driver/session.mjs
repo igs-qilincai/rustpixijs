@@ -49,10 +49,10 @@ export async function currentFingerprints(scenes) {
  *
  * @param known - fingerprints of the files of scenes, so that they are only read once
  */
-async function fingerprintOf({ scene, count, params, antialias, steps, files = {} }, known) {
+async function fingerprintOf({ scene, files = {}, count, params, antialias, steps, compares, maxShare }, known) {
     const key = JSON.stringify([scene, files]);
     if (!known.has(key)) known.set(key, filesOf(scene).then((list) => fingerprint([...list, ...Object.values(files).map(pathOf)])));
-    return fingerprint([], JSON.stringify([await known.get(key), count, params, antialias, steps]));
+    return fingerprint([], JSON.stringify([await known.get(key), count, params, antialias, steps, compares, maxShare]));
 }
 
 /** Everything that runs for a scene, on both sides. */
@@ -216,7 +216,7 @@ export class Session {
                     result =
                         one.compares === 'text'
                             ? compareTexts(own.blocks, other.blocks)
-                            : comparePictures(own.pixels, other.pixels);
+                            : comparePictures(own.pixels, other.pixels, one.maxShare);
                 } catch (error) {
                     result = { problem: withoutSecrets(error.message) };
                 }

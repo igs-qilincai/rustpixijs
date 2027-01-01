@@ -1,6 +1,7 @@
 {
     "title": "Hit test",
     "measures": "The pointer moves 100 times per frame over interactive nodes. Flat: only the stage listens. Hover: every node listens to the pointer entering and leaving it, and changes. Global: every node listens to all movements.",
+    "maxShare": 0,
     "counts": [
         10000
     ],

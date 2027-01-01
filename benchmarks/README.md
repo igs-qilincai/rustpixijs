@@ -34,8 +34,9 @@ No clock of either side runs between the frames. So PixiJS does not look for res
 which it would do every 30 s, and neither does rpixi.
 
 Before anything is measured, both draw 30 frames and the last one is compared: at most 0.6 % of the pixels may differ by
-more than 4 in any channel. Otherwise the group is not measured, and the report says so. Scenes whose texts cannot be
-the same pixel for pixel compare what the texts say and how large they are instead (`"compares": "text"`).
+more than 4 in any channel, or none for scenes that show with a few pixels what has happened (`maxShare`). Otherwise the
+group is not measured, and the report says so. Scenes whose texts cannot be the same pixel for pixel compare what the
+texts say and how large they are instead (`"compares": "text"`).
 
 ## Metrics
 
@@ -50,13 +51,17 @@ desktop. So none disturbs another.
   both sides: `onSubmittedWorkDone()`, or a fence that is asked between tasks. `src/desktop.rs` waits for the
   submission.
 - **Time of the GPU** (`gpu`): timestamps around every pass, which `page/gpu-time.js` adds to whatever passes either
-  side begins. Passes can overlap, so the time counts in which at least one was running. Only with WebGPU. The desktop
-  has to wait until `rpixi-render` can write timestamps. The feature `timestamp-query` is added to the request for the
-  device. Apart from it, both sides get the same features and limits as without measuring, which a test confirms.
+  side begins once the time counts. Passes can overlap, so the time counts in which at least one was running. How long
+  the GPU takes for the same work also depends on the pauses between the frames. So the report lists these times with
+  the number of passes, but does not compare them, and `calibrate` measures how much longer the same work takes with 8
+  ms more between the frames. Only with WebGPU. The desktop has to wait until `rpixi-render` can write timestamps. The
+  feature `timestamp-query` is added to the request for the device. Apart from it, both sides get the same features and
+  limits as without measuring, which a test confirms.
 - **Draw calls** (`draws`): `page/draws.js` counts what reaches the browser, with render bundles as often as they are
   used. rpixi says how many it made, and both numbers have to be the same.
 - **Memory** (`memory`): what the system says about the process of the page and that of the GPU, after 30 frames and a
-  garbage collection. `performance.measureUserAgentSpecificMemory()` does not count WASM memory: 64 MB more changed
+  garbage collection, and when it does not change any more: a program of the desktop has 170 MB more for a second or two
+  after it has started. `performance.measureUserAgentSpecificMemory()` does not count WASM memory: 64 MB more changed
   nothing, while 64 MB in an `ArrayBuffer` were found.
 - **First frame** and **download** (`start`): from the start of the navigation until the first frame is submitted, and
   the sizes of the files that the other runs use.
@@ -68,7 +73,7 @@ and take several times as long for the same work.
 
 - Before, `calibrate` has to find known differences: twice as many pixels, 2 ms more in every frame, and 64 MB more
   memory. What it does not find with a group is not measured with it. It is valid for 12 hours and for this build. It
-  also measures a frame without any content, which shows how much of a short time is not the scene.
+  also measures frames with a single sprite, which is the limit of measuring.
 - Warming up takes at least 5 s, until the medians of two sequences of 60 frames differ by at most 5 %, or 30 s. Then at
   least 600 frames are measured, and at least 2 s.
 - There are 5 repetitions. Each goes through all scenes and groups, in another order each time.
@@ -78,9 +83,12 @@ and take several times as long for the same work.
   If only such a frame is wrong three times in a row, it belongs to the result. These rules are the same for all groups.
   The report lists how often each group was measured again, why, and the times that did not count.
 - Nothing is concluded from less than all repetitions, and the report says what is missing.
-- Two results are only told apart if the ranges of their repetitions do not overlap and the medians differ by at least 5
-  %. The clock of browsers has steps of 0.005 ms. So medians of the processor that differ by up to 0.02 ms are not told
-  apart either, and there is no ratio if one is below 0.05 ms. This is not used for other times, which are more precise.
+- Two results are only told apart if the ranges of their repetitions do not overlap and the medians differ by at least
+  5 %. The clock of browsers has steps of 0.005 ms. So medians of the processor that differ by up to 0.02 ms are not
+  told apart either, and there is no ratio if one is below 0.05 ms. This is not used for other times, which are more
+  precise.
+- If the time per frame is less than twice that of a single sprite with either side, most of it is not the scene. The
+  report says so instead of comparing, and the overview leaves it out.
 - If anything changes on either side or in how it is measured, all groups of a scene are measured again. The report only
   uses the files that are there when it is written. `build` notes the commit that they are made from.
 
@@ -102,8 +110,8 @@ on the desktop.
   meantime. If something really has to be waited for, the frames that are with the GPU are waited for first, and that
   counts. Otherwise the GPU would finish them for free.
 - A group is only measured if its pictures pass the comparison of `tests/demos`, with the builds that are measured.
-  Those of PixiJS have to be there already (`node tests/demos/run.mjs pixi`). The others are drawn again, so `run.mjs
-  compare` of `tests/demos` calls its own build out of date afterwards.
+  Those of PixiJS have to be there already (`node tests/demos/run.mjs pixi`). The others are drawn again, so
+  `run.mjs compare` of `tests/demos` calls its own build out of date afterwards.
 
 `copies` finds out how many copies there have to be: the first number with which P-GL needs 4 ms per frame, or less if
 PixiJS fails with so many. With `--write`, it sets `copies` in `demos.toml`, before rpixi is measured for the first
@@ -115,12 +123,12 @@ because a new build means that everything is measured again.
 A scene is a directory in `scenes`. Those of later milestones are there already, and their README says what to write:
 
 - `scene.json`: `title`, `measures`, and `variants` with their `params`. `counts`, `bracket` and `antialias` can be
-  given for all variants or for one. `files` gives names to files that the scene loads, such as `{ "font":
-  "reference/some/font.ttf" }`. Remove `missing`.
+  given for all variants or for one. `"maxShare": 0` asks for equal pictures. `files` gives names to files that the
+  scene loads, such as `{ "font": "reference/some/font.ttf" }`. Remove `missing`.
 - `pixi.js`: exports `create({ PIXI, renderer, stage }, { count, params, files })`. It returns what is called with the
   number of each frame before it is drawn, or an object with this as `change`. `files` has the content by name. Plugins
-  that import `pixi.js` get the same one. For `"compares": "text"`, the object also has `blocks()`, which returns `{
-  text, size, lines, width, height }` of every text.
+  that import `pixi.js` get the same one. For `"compares": "text"`, the object also has `blocks()`, which returns
+  `{ text, size, lines, width, height }` of every text.
 - `rpixi.rs`: has `CREATE` with the same, see `src/scene.rs`.
 - `README.md`: what corresponds to what, and what differs and why.
 

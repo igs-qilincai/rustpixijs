@@ -117,7 +117,27 @@ test('a trial says that it is one', () => {
     assert.match(trialOf({}, { ...CALIBRATION, checks }), /because the calibration has found something wrong\./);
 });
 
-test('the report has the calibration and what an empty frame takes', () => {
+test('what hardly takes longer than a single sprite is not compared', () => {
+    const textOf = (frame) => {
+        const calibration = { ...CALIBRATION, floor: { 'P-GPU': { frame, cpu: 0.01 }, 'R-GPU': { frame: 0.1, cpu: 0.01 } } };
+        return renderReport(exportData(RUNS.slice(0, 20), { calibration }), SCENES);
+    };
+    assert.match(textOf(4.9), /Of 4 comparisons, rpixi is faster in 2, slower in 2,/);
+    const near = textOf(5.1);
+    assert.match(near, /\| 1000 \| 10\.0 \(10\.0–10\.0\) \| 5\.00 \(5\.00–5\.00\) \| near the limit of measuring \|/);
+    assert.match(near, /Of 3 comparisons, rpixi is faster in 1, .* 1 more are near the limit/);
+});
+
+test('times of the GPU are only listed, with what may change them', () => {
+    const gpu = (group, ms) => runsOf(1000, group, 1, { more: { metric: 'gpu', result: { gpuUs: [[ms * 1000, 600]], passes: 1 } } });
+    const idle = { ms: 8, factors: { 'P-GPU': 1.8, 'R-GPU': 1.5 } };
+    const text = renderReport(exportData([...gpu('P-GPU', 4), ...gpu('R-GPU', 2)], { calibration: { ...CALIBRATION, idle } }), SCENES);
+    assert.match(text, /\| Objects \| P-GPU \| R-GPU \| R-N \|\n.*\n\| 1000 \| 4\.00 \(4\.00–4\.00\), 1 pass \| 2\.00 \(2\.00–2\.00\), 1 pass \| – \|/);
+    assert.doesNotMatch(text, /faster\*\*|slower\*\*|## Overview/);
+    assert.match(text, /With 8 ms more between the frames, the GPU takes 1\.80 times as long with P-GPU, and 1\.50/);
+});
+
+test('the report has the calibration and what a single sprite takes', () => {
     const text = renderReport(exportData(RUNS), SCENES);
     assert.match(text, /\| twice as many \| P-GL \| 2 \| 2\.01 \| yes \|/);
     assert.match(text, /\| Time per frame \| 0\.100 \|/);

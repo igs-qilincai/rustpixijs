@@ -13,7 +13,8 @@ The pointer moves 100 times per frame, line by line over 10,000 interactive spri
 | Each frame | moves and scales the marker | the same |
 
 A marker shows where the last movement was, and by its size how often a listener was called. So the comparison of the
-pictures also shows that both sides had the same events. Both find what is under the pointer in what was drawn last into
-the canvas, so the stage is drawn there once.
+pictures also shows that both sides had the same events. The marker is small: when PixiJS called no listener of
+`globalpointermove`, only 64 pixels were different. So none may differ (`maxShare` in `scene.json`). Both find what is
+under the pointer in what was drawn last into the canvas, so the stage is drawn there once.
 
 On the desktop there are no events of a browser to create and dispatch, so R-N does less here.
