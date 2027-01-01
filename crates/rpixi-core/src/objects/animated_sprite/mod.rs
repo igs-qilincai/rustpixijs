@@ -48,7 +48,7 @@ enum Callback {
 pub struct AnimatedSprite {
     node: NodeId,
     frames: AnimationFrames,
-    time: f64,
+    time: frames::Playhead,
     shown: usize,
     playing: bool,
     /// Non-finite steps are ignored.
@@ -76,7 +76,7 @@ impl AnimatedSprite {
         Self {
             node: scene.create(Sprite::new(frames.textures()[0].clone())),
             frames,
-            time: 0.0,
+            time: frames::Playhead::default(),
             shown: 0,
             playing: options.auto_play,
             animation_speed: options.animation_speed,
@@ -102,7 +102,7 @@ impl AnimatedSprite {
     }
 
     pub fn current_frame(&self) -> usize {
-        self.frames.index(self.time)
+        self.frames.index(&self.time)
     }
 
     pub const fn playing(&self) -> bool {
@@ -120,7 +120,7 @@ impl AnimatedSprite {
     /// Stops and shows the first texture, even when another sequence was at its first frame.
     pub fn set_frames(&mut self, scene: &mut Scene, frames: AnimationFrames) {
         self.stop();
-        self.time = 0.0;
+        self.time = frames::Playhead::default();
         self.frames = frames;
         self.show(scene, 0);
     }
@@ -134,7 +134,7 @@ impl AnimatedSprite {
         if frame >= total {
             return Err(AnimationError::InvalidFrame { frame, total });
         }
-        self.time = frame as f64;
+        self.time = self.frames.start(frame);
         if frame != self.shown {
             self.show(scene, frame);
         }
@@ -159,16 +159,8 @@ impl AnimatedSprite {
             return;
         }
         let previous = self.current_frame();
-        let next = self.frames.advance(self.time, elapsed, self.looping);
-        let total = self.total_frames() as f64;
-        if !self.looping && !(0.0..total).contains(&next) {
+        if let Some(last) = self.frames.advance(&mut self.time, elapsed, self.looping) {
             self.stop();
-            let last = if next < 0.0 {
-                0
-            } else {
-                self.total_frames() - 1
-            };
-            self.time = last as f64;
             if last != self.shown {
                 self.show(scene, last);
             }
@@ -176,13 +168,6 @@ impl AnimatedSprite {
             return;
         }
 
-        // Retain PixiJS rounding for normal steps. Huge jumps must not leave the playhead too large
-        // to advance by a single frame on the next update.
-        self.time = if next.abs() > (1_u64 << 40) as f64 {
-            next % total
-        } else {
-            next
-        };
         let frame = self.current_frame();
         if frame == previous {
             return;

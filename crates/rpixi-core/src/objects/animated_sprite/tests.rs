@@ -452,3 +452,72 @@ fn even_a_tiny_reverse_step_from_the_start_enters_the_previous_frame() {
     assert_eq!(sprite.current_frame(), 0);
     assert!(!sprite.playing());
 }
+
+#[test]
+fn every_quarter_tick_split_arrives_at_zero_without_completing_or_wrapping() {
+    let (mut scene, mut sprite) = sprite();
+    sprite.animation_speed = -1.0;
+    sprite.on_complete(|_, _| panic!("completed early"));
+    sprite.on_loop(|_, _| panic!("wrapped early"));
+    for looping in [true, false] {
+        sprite.looping = looping;
+        let mut tried = 0;
+        for count in 2..=12 {
+            sprite.set_frames(&mut scene, timed(&vec![100.0; count]).unwrap());
+            for start in 1..count {
+                let ticks = (start * 6) as f64;
+                for quarter in 1..start * 24 {
+                    let first = quarter as f64 * 0.25;
+                    sprite.goto_and_play(&mut scene, start).unwrap();
+                    sprite.update(&mut scene, first);
+                    sprite.update(&mut scene, ticks - first);
+                    assert_eq!(
+                        sprite.current_frame(),
+                        0,
+                        "{looping} {count} {start} {first}"
+                    );
+                    assert!(sprite.playing());
+                    assert!(shown(&scene, sprite.node()).same_as(&sprite.textures()[0]));
+                    tried += 1;
+                }
+            }
+        }
+        assert_eq!(tried, 6798);
+    }
+}
+
+#[test]
+fn repeated_small_steps_match_the_same_elapsed_time_in_both_directions() {
+    let (mut scene, mut sprite) = sprite();
+    sprite.set_frames(&mut scene, timed(&[100.0; 5]).unwrap());
+    sprite.looping = false;
+    for divisions in [1, 4, 8, 10, 100] {
+        let steps_per_frame = 6 * divisions;
+        for reverse in [true, false] {
+            sprite.animation_speed = if reverse { -1.0 } else { 1.0 };
+            sprite
+                .goto_and_play(&mut scene, if reverse { 4 } else { 0 })
+                .unwrap();
+            for step in 1..=4 * steps_per_frame {
+                sprite.update(&mut scene, 1.0 / divisions as f64);
+                let elapsed = if reverse {
+                    4 * steps_per_frame - step
+                } else {
+                    step
+                };
+                assert_eq!(
+                    sprite.current_frame(),
+                    elapsed / steps_per_frame,
+                    "{reverse} {step} {divisions}"
+                );
+                assert!(sprite.playing());
+            }
+        }
+    }
+    sprite.set_frames(&mut scene, timed(&[500.0, 100.0]).unwrap());
+    sprite.play();
+    for _ in 0..30 {
+        sprite.update(&mut scene, 1.0);
+    }
+    assert_eq!(sprite.current_frame(), 1);
+}
