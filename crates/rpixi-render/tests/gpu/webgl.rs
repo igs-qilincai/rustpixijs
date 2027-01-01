@@ -41,6 +41,8 @@ extern "C" {
     fn count(context: &WebGl2RenderingContext) -> Object;
     #[wasm_bindgen(catch, js_name = checkProgramAfterFilter)]
     fn check_program_after_filter(install: &Function, change: &Function) -> Result<(), JsValue>;
+    #[wasm_bindgen(catch, js_name = checkProgramLeftAlone)]
+    fn check_program_left_alone(install: &Function, uninstall: &Function) -> Result<(), JsValue>;
     #[wasm_bindgen(catch, js_name = compareRandomCalls)]
     fn compare_random_calls(
         filter: &Object,
@@ -98,6 +100,13 @@ fn uninstalling_restores_the_requested_program() {
 fn reinstalling_restores_the_requested_program() {
     INSTALL
         .with(|install| check_program_after_filter(install, install))
+        .unwrap();
+}
+
+#[wasm_bindgen_test]
+fn uninstalling_skips_switched_deleted_and_lost_programs() {
+    INSTALL
+        .with(|install| UNINSTALL.with(|uninstall| check_program_left_alone(install, uninstall)))
         .unwrap();
 }
 

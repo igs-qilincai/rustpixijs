@@ -495,27 +495,64 @@ class Subject {
     }
 }
 
+/** Two identical programs whose 'first' uniforms are both set to 1. The filter keeps the first program in use. */
+function substituteProgram(install) {
+    const subject = new Subject();
+    const { gl } = subject;
+    const calls = count(gl);
+    const base = Object.getPrototypeOf(gl);
+    install(gl);
+    subject.link(5);
+    subject.link(5);
+    const [twin, requested] = subject.programs;
+    gl.useProgram(null);
+    gl.useProgram(twin);
+    gl.useProgram(requested);
+    if (!calls.useProgram || GL.prototype.getParameter.call(gl, gl.CURRENT_PROGRAM) !== twin) {
+        throw new Error('no substitution');
+    }
+    return { gl, calls, base, twin, requested, location: subject.firsts[1] };
+}
+
 /** Both uninstall and a new installation must leave the requested program in use, even after a flush. */
 export function checkProgramAfterFilter(install, change) {
     for (const flush of [false, true]) {
-        const subject = new Subject();
-        const { gl } = subject;
-        install(gl);
-        // Two identical programs whose 'first' uniforms are both set to 1.
-        subject.link(5);
-        subject.link(5);
-        const [twin, requested] = subject.programs;
-        const location = subject.firsts[1];
-        gl.useProgram(null);
-        gl.useProgram(twin);
-        gl.useProgram(requested);
-        if (GL.prototype.getParameter.call(gl, gl.CURRENT_PROGRAM) !== twin) throw new Error('no substitution');
+        const { gl, requested, location } = substituteProgram(install);
         if (flush) gl.flush();
         change(gl);
         if (gl.getParameter(gl.CURRENT_PROGRAM) !== requested) throw new Error('the twin is still in use');
         gl.uniform1i(location, 2);
         if (gl.getUniform(requested, location) !== 2 || gl.getError() !== gl.NO_ERROR) {
             throw new Error('could not change the uniform of the requested program');
+        }
+    }
+}
+
+/** Another user can go around the filter after a flush. A lost context can no longer use either program. */
+export function checkProgramLeftAlone(install, uninstall) {
+    for (const change of ['switch', 'delete', 'loss']) {
+        const { gl, calls, base, twin, requested } = substituteProgram(install);
+        gl.flush();
+        if (change === 'switch') {
+            GL.prototype.useProgram.call(gl, null);
+        } else if (change === 'delete') {
+            GL.prototype.deleteProgram.call(gl, requested);
+            if (gl.isProgram(requested)) throw new Error('the program was not deleted');
+        } else {
+            const extension = gl.getExtension('WEBGL_lose_context');
+            if (!extension) throw new Error('WEBGL_lose_context is missing');
+            extension.loseContext();
+            if (!gl.isContextLost()) throw new Error('the context was not lost');
+        }
+        // On a lost context a stray call would have no visible effect.
+        const before = calls.useProgram;
+        uninstall(gl);
+        if (Object.getPrototypeOf(gl) !== base) throw new Error(`${change}: filter still installed`);
+        if (calls.useProgram !== before) throw new Error(`${change}: unexpected useProgram`);
+        if (change === 'loss') continue;
+        const expected = change === 'switch' ? null : twin;
+        if (gl.getParameter(gl.CURRENT_PROGRAM) !== expected || gl.getError() !== gl.NO_ERROR) {
+            throw new Error(`${change}: program state changed`);
         }
     }
 }
