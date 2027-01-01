@@ -1,6 +1,6 @@
 # rpixi：以 Rust 重寫 PixiJS 的實作計畫
 
-狀態：v22，已通過子代理複核（2027-01-01）
+狀態：v23，已通過子代理複核（2027-01-01）
 基準版本：PixiJS 8.24.0（tag `v8.24.0`，MIT）
 工具鏈：Rust 1.101.0，targets `aarch64-apple-darwin`、`wasm32-unknown-unknown`
 鎖定版本：wgpu 31.0.1、winit 0.30.13（不用 0.31 beta）、accesskit_winit 0.34.3、cosmic-text 0.19.0。earcut 不用 crate，見「向量圖形」一項
@@ -111,7 +111,7 @@ examples/             桌面與 Web 共用範例
 | M4 文字 | Text、BitmapText、由字型檔動態產生 BitmapFont、SplitText、SDF | 列出 text-bitmap 中使用預製字型、可比對上游的場景；其餘自建基準圖；中英文換行測試；繪製階段的 alpha 與陰影測試（4.2 節文字規則的最後一項） |
 | M5 應用層 | Application、主執行緒的 OffscreenCanvas、ticker、事件、自訂游標圖片、資源載入、SVG 檔載入為貼圖（Web 照上游：以 data URI 交給 `Image`，畫到 2D canvas 後讀回，canvas 不設 `willReadFrequently`；桌面用 `resvg` 0.51.0，只在桌面編入，以 Cargo feature `svg` 控制，預設開啟，`<text>` 使用系統字型，與瀏覽器相同；沒有寬高時尺寸以鎖定的 Chrome 實測為準；`parseAsGraphicsContext` 由 Graphics 解析，照上游不套用 transform 與 viewBox）、spritesheet、AnimatedSprite、壓縮貼圖、擷取結果編碼為 PNG | 桌面與 Web 都能玩的小遊戲範例；事件語意測試 |
 | M6 其餘物件 | Mesh、Rope、Plane、PerspectiveMesh、TilingSprite、NineSliceSprite、ParticleContainer、culling、自訂 Shader／UniformGroup／Geometry／State、MRT、3D／array／cube 貼圖、prepare、GC、math-extras、SVG 匯出 | — |
-| M7 收尾 | 效能調校（含先前延後的兩項：`DrawPass` 略過重複設定，它可解參考到 wgpu 的 pass，外部直接使用後須清掉記錄；縮短 sprite 換貼圖的時間，目標沿用 W2-P 的 1.05 倍，未達時照實記錄）、API 文件、範例 | 調校前後的數據與改動說明；全部里程碑的場景、demo 與測試重跑通過 |
+| M7 收尾 | 效能調校（含先前延後的項目：`DrawPass` 略過重複設定，它可解參考到 wgpu 的 pass，外部直接使用後須清掉記錄；縮短 sprite 換貼圖的時間，目標沿用 W2-P 的 1.05 倍，未達時照實記錄；另試在主 pass 之前先畫完同一目標上各濾鏡的內容，減少主 pass 被打斷的次數；只用於不讀背景的濾鏡，並分批限制暫存貼圖，畫面不得改變）、API 文件、範例 | 調校前後的數據與改動說明；全部里程碑的場景、demo 與測試重跑通過 |
 | M8 Spine | skeleton、atlas、動畫、skin、mesh attachment、clipping、混色、雙色染色、slot 物件（在指定 slot 插入節點）、動畫事件、hit test | 骨架姿勢與頂點對照官方 runtime 的輸出；桌面與 Web 播放正確 |
 | M9 延伸 | GIF、HTMLText、DOM 疊層、accessibility、VideoSource | 第 1 節表格 |
 | MD 官網 demo | 第 4.2 節 | 每個 demo 的每一格都有結論：`full` 與 `adapted` 全部通過，`n/a` 經使用者同意，`unsupported` 附證據 |
@@ -405,10 +405,10 @@ W1 (c) 的結論：選用 `spine2d` =0.7.1。以官方 4.3 素材比對 1,091 �
 | Spine：多個骨架同時播放，骨架計算與算繪時間分開記錄 | 對照官方 `spine-pixi-v8` 4.3 |
 
 指標：
-- CPU 幀時間：Web 四組用同一支 JS harness，官網 demo 在 `demo.frame()` 前後、性能場景在 `step(i)` 前後讀 `performance.now()`；官網 demo 的時鐘、輸入與其他準備先在計時外的 `prepare` 完成。計時的部分同步完成更新與送出，以影格編號推進，不經過 ticker，也不得截圖（桌面播放器平時在 `frame()` 內截圖，計時時須關閉）。R-N 扣除取得 surface 貼圖與 present 的時間，只與自己比較。
-- 吞吐量：五組都量，是跨組比較的主要指標。算繪到同尺寸、同格式、同抗鋸齒的 RenderTexture，最多保留 2 幀未完成，結束時等全部完成，以總時間除以幀數。等待由同一支 JS harness 對底層物件執行，PixiJS 與 rpixi 共用：WebGPU 用 `queue.onSubmittedWorkDone()`；WebGL2 用 `fenceSync`，接著呼叫 `gl.flush()`，以 MessageChannel 逐 task 查詢 `getSyncParameter`；R-N 用 `device.poll` 等待指定的 submission。不用 `gl.finish()`（不會真的等待）、`readPixels` 或解除 vsync 的幀間隔（不等 GPU，會高估）。此值不含合成與顯示。正式測量前先校準：片段著色器負載加倍時，GPU 受限場景的時間應約加倍。
-- 60 fps 最大物件數：由吞吐量對物件數內插出每幀 16.7 ms 的點。
-- GPU 時間：只量 P-GPU、R-GPU、R-N，並開啟 WebGPU Developer Features。Web 由 harness 包裝 `beginRenderPass` 注入 timestamp，兩邊共用；PixiJS 以 `gpu` 選項傳入已啟用該 feature 的 device，並照抄上游的 `requiredFeatures` 與 `requiredLimits`、一併傳入 adapter。timestamp 要等 GPU 完成後才 resolve。
+- CPU 幀時間：Web 四組用同一支 JS harness，官網 demo 在 `demo.frame()` 前後、性能場景在 `step(i)` 前後讀 `performance.now()`；官網 demo 的時鐘、輸入與其他準備先在計時外的 `prepare` 完成。計時的部分同步完成更新與送出，以影格編號推進，不經過 ticker，也不得截圖（桌面播放器平時在 `frame()` 內截圖，計時時須關閉）。R-N 畫到貼圖，不經過 surface 與 present，只與自己比較。
+- 吞吐量：五組都量，是跨組比較的主要指標。算繪到同尺寸、同格式、同抗鋸齒的 RenderTexture，與 CPU 幀時間取自同一個不停頓的迴圈；送出前未完成的幀須少於 2。不以 60 fps 的間隔量 CPU 時間，因為處理器會在幀間降頻。結束時等全部完成，以總時間除以幀數。官網 demo 在 Web 照原樣畫到畫布，R-N 畫到同尺寸的貼圖；`prepare` 與 `settled()` 的時間從總時間扣除。為免 GPU 在扣除的時間裡繼續工作，兩端每步讓出執行緒的次數須相同；需要等待載入或影片定位時，先等已送出的幀完成（計入總時間），再等待。等待由同一支 JS harness 對底層物件執行，PixiJS 與 rpixi 共用：WebGPU 用 `queue.onSubmittedWorkDone()`；WebGL2 用 `fenceSync`，接著呼叫 `gl.flush()`，以 MessageChannel 逐 task 查詢 `getSyncParameter`；R-N 用 `device.poll` 等待指定的 submission。不用 `gl.finish()`（不會真的等待）、`readPixels` 或解除 vsync 的幀間隔（不等 GPU，會高估）。此值不含合成與顯示。正式測量前先校準：片段著色器負載加倍時，GPU 受限場景的時間應約加倍。
+- 60 fps 最大物件數：由吞吐量對物件數內插出每幀 16.7 ms 的點，用各次重複的中位數，且 16.7 ms 須落在兩個實測物件數之間。一般量測的 5 次全部完成後，中位數仍未超過 16.7 ms 的組，才加測更多物件，同樣重複 5 次。仍夾不住時，只寫高於或低於哪個實測物件數。
+- GPU 時間：只量 P-GPU、R-GPU、R-N。Web 量這一項時開啟 WebGPU Developer Features，由 harness 包裝 `requestDevice` 加上 `timestamp-query`，再包裝 `beginRenderPass` 注入 timestamp，兩端共用；自我測試確認包裝前後的 features 與 limits 只差這一項。R-N 用 `rpixi-render` 預設關閉的 timestamp。各 pass 的時間重疊時不重複計算。timestamp 要等 GPU 完成後才 resolve。
 - draw call 數：由同一支 harness 攔截底層 draw 呼叫計數。GPU 時間與 draw call 都與 CPU 時間分開跑。
 - 記憶體：用 `measureUserAgentSpecificMemory()`，先以已知大小的 ArrayBuffer 與 WASM 記憶體校準；無法涵蓋兩者時改報 renderer process 記憶體。R-N 另列，不跨平台比較。
 - 冷啟動：全新 profile，從導覽開始到第一幀送出，含 WASM 編譯。下載大小比較功能相同的建置，並列出 WASM 加 JS glue 的總和。
@@ -420,18 +420,22 @@ W1 (c) 的結論：選用 `spine2d` =0.7.1。以官方 4.3 素材比對 1,091 �
 - N 取 1、4、16、64、256 中第一個讓 P-GL 吞吐量達到每幀 4 ms 的值，五組相同；到 256 仍不足就用 256。PixiJS 任一後端在該級記憶體不足、報錯、頁面當掉，或一次量測（含暖機）超過 3 分鐘，就逐級退回，直到兩個後端都能跑完。N 只依 PixiJS 的結果決定，在量 rpixi 之前寫入 `tests/demos.toml`，之後不改。退回的原因，以及退回後未達 4 ms 者，都在 `benchmarks/DEMOS.md` 註明，不得據此推論 rpixi 較快。rpixi 在選定的 N 記憶體不足、報錯或當掉是缺陷，須修正，不得以此退回；若只是較慢，則量到跑完並照實記錄。
 - 不適合複製者（DOM、影片、全螢幕 shader）改為放大畫布，方式記在 `tests/demos.toml`。輸入座標改為相對畫布大小，並自檢放大後輸入仍會改變畫面；畫面由 DOM 顯示者改比整頁截圖。
 - 步數固定：第 1–300 步暖機，量第 301–600 步，五組相同，不套用下方的穩定條件。動畫較早結束者另訂區間，五組仍相同。
-- 重複 3 次，每次重新載入頁面，各組交錯。只有「放大」的兩組 Web 對照在差距 5%–15% 或範圍重疊時加測 5 次，以這 5 次為準；仍重疊就記為「無明顯差異」。
-- 統計只用「放大」：R-GPU／P-GPU 與 R-GL／P-GL 分開，CPU 時間與吞吐量分開，各列樣本數、各類較快／無明顯差異／較慢的數量與幾何平均。CPU 時間不到吞吐量時間一半者標示「GPU 受限」。R-N 只列數據。
+- 重複 3 次，每次開新的 Chrome 與全新 profile（R-N 重新啟動程式），各組交錯。只有「放大」的兩組 Web 對照，在 CPU 時間或吞吐量任一項差距 5%–15% 或範圍重疊時加測 5 次，以這 5 次為準；仍重疊就記為「無明顯差異」。CPU 時間已依下方 0.02 ms 的規則判定者，不因 CPU 時間加測。
+- 統計只用「放大」：R-GPU／P-GPU 與 R-GL／P-GL 分開，CPU 時間與吞吐量分開，各列樣本數、各類較快／無明顯差異／較慢的數量與幾何平均。只列差值的 CPU 時間仍計入快慢的數量，但不算入幾何平均，並註明有幾個。CPU 時間不到吞吐量時間一半者標示「GPU 受限」。R-N 只列數據。
 - `benchmarks/DEMOS.md`：一個 demo 一列，不省略較慢、`unsupported` 或 `n/a` 的項目，並註明 `adapted` 替換了什麼。
-- 以 demo 為單位存檔，可中斷續跑。全部跑完估計約 17 小時，螢幕須全程開啟，可分兩晚；每次載入的時間在 W6 開始前試跑校正。
+- 以 demo 為單位存檔，可中斷續跑。全部跑完估計 12 到 17 小時，不含固定場景與受干擾的重跑，螢幕須全程開啟，可分兩晚。W6 開始前先試跑，校正每次載入的時間；並讓 rpixi 在選定的 N 跑完全部 demo 一次，不記錄時間，當掉或報錯先修正，避免正式量測中途換版。
 
 方法：
 - 同一台機器、接電源、沒有其他高負載程式；前景有視窗。畫布大小、DPR、抗鋸齒、貼圖與更新邏輯完全相同。
 - 使用固定版本的 Chrome for Testing 與全新 profile，關閉背景與遮蔽視窗節流，螢幕固定 60 Hz。每輪前後記錄系統負載、溫度與螢幕鎖定狀態，並偵測畫面停頓；異常就重跑。
 - rpixi 的速度與下載大小必須來自同一份建置；報告列出最佳化等級、LTO、SIMD 與 `wasm-opt` 參數。PixiJS 用官方 production 版。
 - 頁面以 COOP／COEP 標頭提供，取得較精細的 `performance.now()`。
-- 每次重複都重新載入頁面。暖機至少 5 秒，直到相鄰兩段 60 幀的中位數相差 ≤ 5%，最長 30 秒；再量 600 幀，重複 5 次，各組交錯。
-- 統計單位是每次重複的代表值（CPU 與 GPU 時間取中位數，吞吐量取平均），報告 5 次的中位數與最小至最大範圍；p95、p99 由合併的 3,000 幀計算。範圍重疊或差距小於 5% 時，記為「無明顯差異」。
+- 正式量測前先校準，結果列入報告。未通過的指標與組別不得量測，修正後重新校準；換版或隔夜續跑時也重新校準。記憶體 API 涵蓋不到 WASM 時，依上方改報 renderer process，不算未通過。
+- 量時間、記憶體與冷啟動時，每次重複都開新的 Chrome 與全新 profile，R-N 重新啟動程式；draw call 數與畫面比對不計時，可以共用。固定場景暖機至少 5 秒，直到相鄰兩段 60 幀的中位數相差 ≤ 5%，最長 30 秒；再量至少 600 幀且至少 2 秒，重複 5 次，各組交錯。官網 demo 的暖機、步數與重複次數都照該節，不套用這些數字。
+- 單幀指迴圈中相鄰兩幀的間隔，官網 demo 扣除 `prepare` 與 `settled()`。單幀超過 max(100 ms, 平均的 20 倍) 即重跑該次，五組同一規則；連續 3 次都出現時，採用第 3 次的結果。報告逐組列出重跑次數、原因與未採用的值。
+- 重複次數不足者不下結論，並列出原因。任一端或 harness 換版後，受影響的場景與 demo 五組全部重新量測；報告的數據都來自同一版。
+- 兩端的定時資源回收都關閉，並在報告註明。
+- 統計單位是每次重複的代表值（CPU 與 GPU 時間取中位數，吞吐量取平均），報告 5 次的中位數與最小至最大範圍；p95、p99 由各次合併的全部幀計算。範圍重疊或差距小於 5% 時，記為「無明顯差異」。CPU 幀時間另有兩條，不適用於吞吐量與 GPU 時間：中位數相差 ≤ 0.02 ms 也記為「無明顯差異」；任一邊 < 0.05 ms 時只列差值，不列倍數。
 - 計時前先擷取一幀比對（只適用上方場景，官網 demo 依第 4.2 節），容許差異像素為 0.6%（等於 128×128 的 100 px），並同時套用第 4 節每通道容差 4 的嚴格守門。BitmapText 使用同一份預製字型，照此比對；Text 使用同一字型檔，改查字串、字級、行數相同，且文字區塊寬高相差 ≤ 5%；測試字串避開連續全形標點，Chrome 會將其縮窄。不符者不計，並列入報告。
 - PixiJS 每批貼圖數由裝置上限決定，本機 WebGPU 與 WebGL2 實測皆為 16，與 rpixi 相同；報告記錄每次的實測值。兩邊使用相同的 GPU 偏好設定。
 
