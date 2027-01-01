@@ -191,8 +191,10 @@ fn damaged_files_and_missing_images_are_errors() {
     world
         .assets
         .add_file("elsewhere/hero.atlas", ATLAS.as_bytes());
+    // Only one is missing, since pages load at the same time and the first error counts.
+    world.assets.add_file("elsewhere/other.png", PICTURE);
     let error = world.load::<SpineAtlas>("elsewhere/hero.atlas");
-    let error = error.expect_err("there are no images").to_string();
+    let error = error.expect_err("an image is missing").to_string();
     assert!(error.contains("elsewhere/page.png"), "{error}");
 }
 
