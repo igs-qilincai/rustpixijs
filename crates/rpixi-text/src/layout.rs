@@ -637,7 +637,8 @@ pub(crate) fn advances(
 /// Cuts text into parts that can be shaped on their own: words and single spaces. Fonts hardly ever connect them, and
 /// Chrome shapes words on their own as well. Text that may have to be reordered stays whole.
 pub(crate) fn pieces(text: &str) -> impl Iterator<Item = &str> {
-    let whole = !text.is_ascii() && text.chars().any(may_reorder);
+    let is_ascii = text.is_ascii();
+    let whole = !is_ascii && text.chars().any(may_reorder);
     let mut rest = text;
     std::iter::from_fn(move || {
         let end = if whole || rest.is_empty() {
@@ -645,13 +646,30 @@ pub(crate) fn pieces(text: &str) -> impl Iterator<Item = &str> {
         } else if rest.starts_with(' ') {
             // A combining mark can sit on a space.
             rest.graphemes(true).next().map_or(1, str::len)
-        } else {
+        } else if is_ascii {
             rest.find(' ').unwrap_or(rest.len())
+        } else {
+            end_of_word(rest)
         };
         let (piece, others) = rest.split_at(end);
         rest = others;
         (!piece.is_empty()).then_some(piece)
     })
+}
+
+/// Chrome also ends a word after a number that follows an ideograph or emoji, so "中7." is not kerned.
+fn end_of_word(text: &str) -> usize {
+    let (mut is_ideographic, mut is_number) = (false, false);
+    let end = text.char_indices().find_map(|(at, c)| {
+        let ends = is_number && matches!(c, '!'..='~' | '\u{2010}'..='\u{2027}');
+        is_number = is_ideographic && c.is_ascii_digit();
+        let is_end = c == ' ' || ends && !is_number;
+        is_ideographic = is_number
+            || matches!(c, '\u{2E80}'..='\u{312F}' | '\u{3190}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}')
+            || matches!(c, '\u{FE30}'..='\u{FE6F}' | '\u{FF00}'..='\u{FFEF}' | '\u{1F000}'..='\u{3FFFF}');
+        is_end.then_some(at)
+    });
+    end.unwrap_or(text.len())
 }
 
 /// Right-to-left letters, and characters that change the direction.

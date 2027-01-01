@@ -236,7 +236,7 @@ fn weights_have_the_coordinates_of_chrome() {
 /// where a line could end or where the font changes.
 #[test]
 fn words_have_the_widths_of_chrome() {
-    let mut fonts = library(&["Variable", "Sans", "Hebrew"]);
+    let mut fonts = library(&["Variable", "Sans", "TC", "Hebrew"]);
     let mut width = |families: &[&str], font_weight, text| {
         let style = TextStyle {
             font_size: 100.0,
@@ -259,10 +259,15 @@ fn words_have_the_widths_of_chrome() {
         ("7/", 96.9773),
         ("T-shirt", 333.0355),
         ("V.\u{A0}A", 193.7395),
-        // The second font has the tilde.
+        // The second font has the tilde, the third one the ideograph.
         ("Tn\u{303}", 122.9015),
+        ("\u{4E2D}7.5", 253.0924),
+        ("\u{4E2D}7:30", 323.4897),
+        ("\u{4E2D}17.5", 296.2183),
+        ("\u{4E2D}+7.", 244.067),
+        ("\u{4E2D}A7.", 253.7065),
     ] {
-        let width = width(&["Variable", "Sans"], 700, text);
+        let width = width(&["Variable", "Sans", "TC"], 700, text);
         assert!(near(width, expected), "{text:?}: {width}");
     }
     // What is next to each other may belong to different places, or run in different directions.
