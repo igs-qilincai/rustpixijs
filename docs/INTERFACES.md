@@ -395,6 +395,22 @@ group 0, the full node transform, premultiplied tint and alpha, and the pixel ro
 Set `Mesh::straight_alpha` for a custom fragment shader returning straight colors. A texture material
 reads the current alpha mode from the source on every draw.
 
+Three generated meshes expose their common material and buffers through the `mesh` field.
+Each is a view. Editing the existing buffers keeps the changes visible to every mesh that shares them.
+
+- `MeshPlane::with_grid` builds two triangles per cell. The grid dimensions count vertices. With
+  `auto_resize` enabled, the plane rebuilds its positions when the original logical size of its texture
+  changes. A change to the UV mapping alone preserves deformations.
+- `PerspectiveMesh::set_corners` projects a regular grid to four points in order from top left to top
+  right, bottom right and bottom left. A singular projection leaves the earlier positions intact.
+- `MeshRope` builds two vertices per point along a polyline. A positive `texture_scale` repeats the
+  image according to the length of each segment and sets the shared source to repeat. At zero, each
+  segment gets an equal part of the image. Set `auto_update` to false to group point edits and apply
+  them with `refresh`. A change to the texture's logical height rebuilds the rope in either mode.
+
+`plane_geometry`, `perspective_geometry` and `rope_geometry` build the same standalone geometry for
+applications that control their own updates.
+
 ### Shaders and pipelines
 
 - **Constants:** `Shader::overrides` replaces the values of `override` declarations in WGSL, for filters and meshes that

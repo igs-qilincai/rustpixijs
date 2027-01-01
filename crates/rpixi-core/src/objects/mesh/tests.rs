@@ -125,7 +125,7 @@ fn hits_use_strided_positions_and_the_same_subset_as_the_gpu() {
     assert!(!mesh.contains_point(right));
 }
 
-fn update(scene: &mut Scene, root: NodeId) -> FrameReport {
+pub(super) fn update(scene: &mut Scene, root: NodeId) -> FrameReport {
     let report = scene.update(&FrameInput {
         root,
         resolution: 1.,
@@ -135,7 +135,7 @@ fn update(scene: &mut Scene, root: NodeId) -> FrameReport {
     report
 }
 
-fn texture(scene: &mut Scene) -> Texture {
+pub(super) fn texture(scene: &mut Scene) -> Texture {
     scene
         .textures
         .create_target(TextureDescriptor::new(16, 8))

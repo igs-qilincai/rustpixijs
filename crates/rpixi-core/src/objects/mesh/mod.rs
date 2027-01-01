@@ -5,10 +5,17 @@
 
 mod geometry;
 #[cfg(test)]
+mod surface_tests;
+mod surfaces;
+#[cfg(test)]
 mod tests;
 mod triangles;
 
 pub use geometry::{attribute_stride, draw_range, geometry_bounds, vertex_count};
+pub use surfaces::{
+    MeshError, MeshPlane, MeshRope, PerspectiveMesh, perspective_geometry, plane_geometry,
+    rope_geometry,
+};
 
 use crate::bounds::Bounds;
 use crate::interface::{

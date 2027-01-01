@@ -95,6 +95,12 @@ impl Buffer {
         read(&self.0.content.borrow().data)
     }
 
+    /// Check every buffer of a multi-buffer edit before changing any of them.
+    /// Valid until control returns to user code.
+    pub(crate) fn is_in_use(&self) -> bool {
+        self.0.content.try_borrow_mut().is_err()
+    }
+
     /// Overwrites a part of the bytes.
     pub fn write(&self, offset: usize, bytes: &[u8]) -> Result<(), BufferError> {
         let range = offset..offset.saturating_add(bytes.len());

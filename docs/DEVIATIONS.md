@@ -112,6 +112,19 @@ draw ranges, interleaved vertex data and primitive restart. In
 `crates/rpixi-render/tests/gpu/mesh_views.rs`, `hits_follow_the_drawn_triangles` checks those pixel centers
 against the hit test in both the batcher and the mesh pipe.
 
+## Degenerate and resized meshes
+
+In PixiJS 8.24.0, constructing a `RopeGeometry` with no points asks for a negative index count.
+With one point the default scale gives NaN texture coordinates. At that scale, adding a third point
+to a two-point rope and calling `update()` retains the original four vertices and six indices
+(`src/scene/mesh-simple/RopeGeometry.ts`). rpixi draws no triangles for fewer than two points, keeps
+texture coordinates finite, and updates the vertex and index counts together as points are added
+or removed.
+
+Four coincident corners give NaN vertices in `src/scene/mesh-perspective/PerspectivePlaneGeometry.ts`.
+`PerspectiveMesh::set_corners` returns an error and keeps the last valid projection. Both cases are
+covered by `crates/rpixi-core/src/objects/mesh/surface_tests.rs`.
+
 ## Depth without a depth test
 
 - **Upstream:** what has `depthMask` but no `depthTest` writes depth on WebGPU, but not on WebGL, where the test also turns
