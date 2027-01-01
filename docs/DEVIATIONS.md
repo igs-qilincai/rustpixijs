@@ -541,6 +541,10 @@ Every deviation is listed here and confirmed in review.
 - **Ported test:** none expects exact widths. `crates/rpixi-text/tests/pixi.rs` compares rpixi with a recording of PixiJS in
   Chrome, and `crates/rpixi-text/EVALUATION.md` has the results.
 
+Known limit: the time for a very long line with right-to-left letters can grow with the square of its length. That happens
+if the font changes at almost every character, and an opening bracket is never closed or only digits or accented letters
+are in between. 100,000 such characters take up to 26 seconds. Most other lines of that length take 0.1 to 2 seconds.
+
 ## Right-to-left text with letter spacing or justified
 
 - **Upstream:** `CanvasTextGenerator.ts` draws such texts letter by letter, or word by word, each to the right of the last.

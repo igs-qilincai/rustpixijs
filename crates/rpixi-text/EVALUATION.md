@@ -18,7 +18,7 @@ same result on desktop and in WASM, and what does that mean for the shared inter
 5. Rasterize glyphs directly into an atlas and draw them as quads. Two cases need something else: text whose
    parts overlap while it is translucent has to be composited first, and very large text suits the vector
    pipeline better.
-6. Text adds about 547 KB to a gzipped WASM build, bitmap text alone about 42 KB. Each has a Cargo feature, `text`
+6. Text adds about 559 KB to a gzipped WASM build, bitmap text alone about 42 KB. Each has a Cargo feature, `text`
    and `bitmap-text`. Making distance fields has another one, `distance-fields`, which is off by default.
 7. A real Traditional Chinese font confirms these results. Its glyphs are complete, correct and not clipped,
    and loading it takes no noticeable time, even with all 20,950 glyphs.
@@ -224,7 +224,7 @@ Not possible with these libraries:
   "中T中T…". 32,000 characters took 0.5 s, and 100,000 of "א中" 26 s. `FontLibrary` shapes long texts in pieces, if there
   are places where nothing connects and nothing is reordered across. That makes it 0.2 s. Random texts look the same in
   pieces and as a whole. Right-to-left text has no such places without Latin letters or ideographs: 100,000 characters of
-  Hebrew words with commas take 0.6 s.
+  Hebrew words with commas take 0.6 s. `docs/DEVIATIONS.md` has the slowest cases.
 - Parts of a word from different fonts are set side by side from left to right, also in right-to-left text: the comma in
   "עולם, 100" stood on the far right. `FontLibrary` puts them in order.
 - `cosmic-text` has no way to set an axis other than `wght`. Its `ShapeLine` is public, though, so that the glyphs can be
@@ -510,12 +510,12 @@ The code is not taken from another project. At 100 px, a glyph takes
 | --- | --- | --- | --- | --- |
 | `bitmap-text` | Parser of bitmap fonts | 59,184 | 25,496 | 21,514 |
 | | Everything | 101,969 | 42,313 | 33,999 |
-| `text` | Layout | 1,089,914 | 449,443 | 354,788 |
-| | Everything | 1,347,382 | 558,753 | 441,665 |
-| both | Everything | 1,415,835 | 589,346 | 467,560 |
-| `distance-fields` | Everything | 1,451,064 | 604,357 | 479,894 |
+| `text` | Layout | 1,090,156 | 449,497 | 354,937 |
+| | Everything | 1,347,624 | 558,843 | 441,800 |
+| both | Everything | 1,416,076 | 589,390 | 467,146 |
+| `distance-fields` | Everything | 1,451,304 | 604,445 | 479,910 |
 
-Optical sizes and what was corrected with them take about 10 KB of that, gzipped.
+Optical sizes and what was corrected with them take about 11 KB of that, gzipped.
 
 About 10 KB of `bitmap-text`, gzipped, are the tables of `unicode-segmentation`, which are needed to split emoji and
 letters with accents as PixiJS does.
