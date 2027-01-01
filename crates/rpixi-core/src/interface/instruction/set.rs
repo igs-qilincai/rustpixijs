@@ -194,6 +194,8 @@ impl InstructionSet {
         self.elements.len()
     }
 
+    // Renderers read many of these. Passing them on through memory takes longer than using them.
+    #[inline(always)]
     pub fn element(&self, index: u32) -> Option<ElementRef<'_>> {
         let element = self.elements.get(index as usize)?;
         let geometry = self.geometry(element.shape)?;
@@ -222,6 +224,7 @@ impl InstructionSet {
         })
     }
 
+    #[inline(always)]
     fn geometry(&self, shape: Shape) -> Option<GeometryRef<'_>> {
         Some(match shape {
             Shape::Quad(index) => {
@@ -345,9 +348,7 @@ impl InstructionSet {
         slot: NodeSlot,
         desc: &ElementDesc<'_>,
     ) -> Result<(), ContractError> {
-        let Some(Item::Element(index)) = self.find(slot, desc.key) else {
-            return Err(ContractError::UnknownKey(desc.key));
-        };
+        let index = self.find_element(slot, desc.key)?;
         self.check_unchanged(index, desc)?;
         let element = &mut self.elements[index as usize];
         element.texture = desc.texture;
@@ -369,12 +370,46 @@ impl InstructionSet {
             _ => {}
         }
         overwrite(&mut self.extras, element.first_extra, desc.extras);
+        self.element_changed(index);
+        Ok(())
+    }
 
+    /// Does the same as [`InstructionSet::update_element`] for a quad with a new texture or place, without comparing
+    /// everything that has to stay.
+    pub(crate) fn update_quad(
+        &mut self,
+        slot: NodeSlot,
+        key: ElementKey,
+        texture: Option<TextureId>,
+        rect: Rectangle,
+        uvs: [[f32; 2]; 4],
+    ) -> Result<(), ContractError> {
+        let index = self.find_element(slot, key)?;
+        let element = &mut self.elements[index as usize];
+        let Shape::Quad(quad) = element.shape else {
+            return Err(ContractError::StructureChanged {
+                key,
+                part: "kind of geometry",
+            });
+        };
+        element.texture = texture;
+        self.quads[quad as usize] = Quad { rect, uvs };
+        self.element_changed(index);
+        Ok(())
+    }
+
+    fn find_element(&mut self, slot: NodeSlot, key: ElementKey) -> Result<u32, ContractError> {
+        match self.find(slot, key) {
+            Some(Item::Element(index)) => Ok(index),
+            _ => Err(ContractError::UnknownKey(key)),
+        }
+    }
+
+    fn element_changed(&mut self, index: u32) {
         let revision = self.touch();
         if self.elements[index as usize].listed.replace(revision) != Some(revision) {
             self.changes.elements.push(index);
         }
-        Ok(())
     }
 
     fn check_unchanged(&self, index: u32, desc: &ElementDesc<'_>) -> Result<(), ContractError> {

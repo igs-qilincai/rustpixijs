@@ -1,11 +1,11 @@
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 
-use slotmap::SlotMap;
+use slotmap::{Key as _, SlotMap};
 
 use super::node::{Inputs, Node, SpriteInput};
 use crate::interface::{
-    ChangeNotifier, ChangeQueue, NodeId, Texture, TextureId, TextureLayout, TextureLibrary,
+    ChangeNotifier, ChangeQueue, NodeId, Texture, TextureLayout, TextureLibrary,
 };
 
 /// Identifies an entry. This is no node, but [`ChangeQueue`] reports ids of this type.
@@ -176,20 +176,20 @@ impl SpriteTextures {
     }
 }
 
-/// Finds textures again. What it leaves out only makes that slower.
+/// Finds textures again, by source and frame. What it leaves out only makes that slower. Processors have to wait when
+/// they compare several small fields at once that were just written, so these are large.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct Key {
-    source: TextureId,
-    frame: [u32; 4],
-}
+struct Key(u64, u64, u64);
 
 impl Key {
     fn new(texture: &Texture) -> Self {
         let frame = texture.frame().frame.unwrap_or_default();
-        Self {
-            source: texture.source(),
-            frame: [frame.x, frame.y, frame.width, frame.height].map(f32::to_bits),
-        }
+        let pair = |a: f32, b: f32| u64::from(a.to_bits()) << 32 | u64::from(b.to_bits());
+        Self(
+            texture.source().data().as_ffi(),
+            pair(frame.x, frame.y),
+            pair(frame.width, frame.height),
+        )
     }
 }
 
@@ -209,23 +209,15 @@ impl Hasher for KeyHasher {
         }
     }
 
-    fn write_u32(&mut self, value: u32) {
-        self.write_u64(u64::from(value));
-    }
-
     fn write_u64(&mut self, value: u64) {
         self.0 = (self.0.rotate_left(5) ^ value).wrapping_mul(0x517C_C1B7_2722_0A95);
-    }
-
-    fn write_usize(&mut self, value: usize) {
-        self.write_u64(value as u64);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::interface::{NodeKind, TextureDescriptor, TextureFrame};
+    use crate::interface::{NodeKind, TextureDescriptor, TextureFrame, TextureId};
     use crate::shapes::Rectangle;
 
     #[cfg(target_arch = "wasm32")]

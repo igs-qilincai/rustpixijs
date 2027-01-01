@@ -1,16 +1,17 @@
 use std::collections::HashMap;
 
 use super::Scene;
+use super::dependencies::Dependencies;
 use super::emit::{Emitter, Place};
-use super::masks::copied_state;
+use super::masks::{Hidden, copied_state};
 use super::node::{Callback, Flags, Inputs, ManyInputs, Node, State, Values};
 use super::space::{Space, Spaces};
 use super::sprite::Sprite;
 use crate::interface::{
     BlendMode, Counters, FrameError, FrameErrorKind, FrameInput, FrameReport, InstructionSet,
     NodeId, NodeKind, NodeSlot, OnRenderContext, Placement, Preload, PrepareContext, RenderFrame,
-    RenderGroup, RenderGroups, SceneError, Structure, UpdateContext, ValidateContext, View,
-    ViewInputs, ViewServices,
+    RenderGroup, RenderGroups, SceneError, Structure, TextureLibrary, UpdateContext,
+    ValidateContext, View, ViewInputs, ViewServices,
 };
 use crate::math::Matrix;
 
@@ -384,10 +385,19 @@ impl Scene {
             return false;
         }
         node.flags.remove(Flags::QUEUED);
+        let mut old = Inputs::None;
         if !node.has(Flags::PREPARED) {
-            self.prepare_sprite(id);
+            old = prepare_sprite(&mut self.dependencies, &self.textures, id, node);
         }
-        self.update_view(id, report);
+        let mut target = UpdateTarget {
+            id,
+            spaces: &mut self.spaces,
+            groups: &mut self.groups,
+            run: self.run,
+            report,
+        };
+        target.write_all(node, &self.copies, &self.hidden_masks);
+        self.dependencies.release(&old, &mut self.nodes);
         true
     }
 
@@ -567,30 +577,9 @@ impl Scene {
         changed
     }
 
-    /// Sprites look at nothing but their texture, and there are many of them. They have nothing to validate.
     pub(super) fn prepare_sprite(&mut self, id: NodeId) {
-        let Some(node) = self.nodes.get_mut(id) else {
-            return;
-        };
-        let NodeKind::Sprite(sprite) = &mut node.kind else {
-            return;
-        };
-        node.flags
-            .insert(Flags::PREPARED | Flags::IN_USE | Flags::VALIDATED);
-        node.flags.remove(Flags::WRITTEN);
-        let old = match node.inputs {
-            Inputs::Sprite(input) => Some(input.texture),
-            _ => None,
-        };
-        let new = sprite.texture().map(|texture| {
-            self.dependencies
-                .sprite_texture(texture, old, &self.textures)
-        });
-        sprite.arrange(new.and_then(|texture| self.dependencies.sprite_layout(texture)));
-        if new != old {
-            let new = new.map(|texture| self.dependencies.add_sprite(texture, id));
-            let new = new.map_or(Inputs::None, Inputs::Sprite);
-            let old = std::mem::replace(&mut node.inputs, new);
+        if let Some(node) = self.nodes.get_mut(id) {
+            let old = prepare_sprite(&mut self.dependencies, &self.textures, id, node);
             self.dependencies.release(&old, &mut self.nodes);
         }
     }
@@ -624,6 +613,36 @@ impl Scene {
         }
         true
     }
+}
+
+/// Sprites look at nothing but their texture, and there are many of them. They have nothing to validate. Returns inputs
+/// that still have to be released.
+#[inline]
+fn prepare_sprite(
+    dependencies: &mut Dependencies,
+    textures: &TextureLibrary,
+    id: NodeId,
+    node: &mut Node,
+) -> Inputs {
+    let NodeKind::Sprite(sprite) = &mut node.kind else {
+        return Inputs::None;
+    };
+    node.flags
+        .insert(Flags::PREPARED | Flags::IN_USE | Flags::VALIDATED);
+    node.flags.remove(Flags::WRITTEN);
+    let old = match node.inputs {
+        Inputs::Sprite(input) => Some(input.texture),
+        _ => None,
+    };
+    let new = sprite
+        .texture()
+        .map(|texture| dependencies.sprite_texture(texture, old, textures));
+    sprite.arrange(new.and_then(|texture| dependencies.sprite_layout(texture)));
+    if new == old {
+        return Inputs::None;
+    }
+    let new = new.map(|texture| dependencies.add_sprite(texture, id));
+    std::mem::replace(&mut node.inputs, new.map_or(Inputs::None, Inputs::Sprite))
 }
 
 /// Views that validate and write.
@@ -863,11 +882,6 @@ impl Scene {
         let Some(node) = self.nodes.get_mut(id) else {
             return;
         };
-        let is_shown = node.has(Flags::SHOWN) || self.hidden_masks.contains_key(&id);
-        if !node.has(Flags::VALIDATED) || !is_shown || node.has(Flags::WRITTEN) {
-            return;
-        }
-        node.flags.insert(Flags::WRITTEN);
         let mut target = UpdateTarget {
             id,
             spaces: &mut self.spaces,
@@ -875,24 +889,7 @@ impl Scene {
             run: self.run,
             report,
         };
-        if let Some(slot) = node.slot.get() {
-            match &node.kind {
-                // There are many of them.
-                NodeKind::Sprite(sprite) => target.write_sprite(sprite, node.space, slot),
-                kind => {
-                    if let Some(view) = kind.view() {
-                        target.write(view, node.space, slot);
-                    }
-                }
-            }
-        }
-        if node.has(Flags::COPIED)
-            && let (Some(places), Some(view)) = (self.copies.get(&id), node.kind.view())
-        {
-            for place in places {
-                target.write(view, place.space, place.slot);
-            }
-        }
+        target.write_all(node, &self.copies, &self.hidden_masks);
     }
 }
 
@@ -905,13 +902,48 @@ struct UpdateTarget<'a> {
 }
 
 impl UpdateTarget<'_> {
+    /// Lets the view of a node write into all places where it is drawn, unless they are up to date.
+    #[inline]
+    fn write_all(
+        &mut self,
+        node: &mut Node,
+        copies: &HashMap<NodeId, Vec<Place>>,
+        hidden_masks: &HashMap<NodeId, Hidden>,
+    ) {
+        let id = self.id;
+        let is_shown = node.has(Flags::SHOWN) || hidden_masks.contains_key(&id);
+        if !node.has(Flags::VALIDATED) || !is_shown || node.has(Flags::WRITTEN) {
+            return;
+        }
+        node.flags.insert(Flags::WRITTEN);
+        if let Some(slot) = node.slot.get() {
+            match &node.kind {
+                // There are many of them.
+                NodeKind::Sprite(sprite) => self.write_sprite(sprite, node.space, slot),
+                kind => {
+                    if let Some(view) = kind.view() {
+                        self.write(view, node.space, slot);
+                    }
+                }
+            }
+        }
+        if node.has(Flags::COPIED)
+            && let (Some(places), Some(view)) = (copies.get(&id), node.kind.view())
+        {
+            for place in places {
+                self.write(view, place.space, place.slot);
+            }
+        }
+    }
+
     /// Like [`Self::write`] for a view that has only one element.
     fn write_sprite(&mut self, sprite: &Sprite, space: u32, slot: NodeSlot) {
         let id = self.id;
         let Some((space, set, report)) = self.open(space, slot) else {
             return;
         };
-        if let Err(error) = set.update_element(slot, &sprite.element()) {
+        let (texture, rect, uvs) = sprite.drawn_quad();
+        if let Err(error) = set.update_quad(slot, Sprite::KEY, texture, rect, uvs) {
             space.outdated = true;
             report.errors.push(FrameError {
                 node: Some(id),

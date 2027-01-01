@@ -4,8 +4,8 @@
 use crate::bounds::Bounds;
 use crate::interface::{
     ChangeNotifier, ElementDesc, ElementKey, EmitContext, GeometryRef, PrepareContext,
-    RemoveContext, Structure, Texture, TextureFrame, TextureLayout, TextureLibrary, UpdateContext,
-    ValidateContext, View,
+    RemoveContext, Structure, Texture, TextureFrame, TextureId, TextureLayout, TextureLibrary,
+    UpdateContext, ValidateContext, View,
 };
 use crate::math::Point;
 use crate::shapes::Rectangle;
@@ -36,6 +36,9 @@ pub struct Sprite {
 }
 
 impl Sprite {
+    /// That of its only element.
+    pub(super) const KEY: ElementKey = ElementKey(0);
+
     /// The anchor is the default one of the texture.
     pub fn new(texture: impl Into<Texture>) -> Self {
         let texture = texture.into();
@@ -137,20 +140,23 @@ impl Sprite {
         self.needs_fit = false;
     }
 
-    /// Empty without a texture, so that a texture can be set later without a new structure.
+    /// What it draws. Empty without a texture, so that a texture can be set later without a new structure.
     #[inline]
-    pub(super) fn element(&self) -> ElementDesc<'static> {
-        let geometry = GeometryRef::Quad {
-            rect: if self.has_source {
-                self.quad
-            } else {
-                Rectangle::EMPTY
-            },
-            uvs: self.uvs,
+    pub(super) fn drawn_quad(&self) -> (Option<TextureId>, Rectangle, [[f32; 2]; 4]) {
+        let rect = if self.has_source {
+            self.quad
+        } else {
+            Rectangle::EMPTY
         };
+        let texture = self.texture.as_ref().map(Texture::source);
+        (texture, rect, self.uvs)
+    }
+
+    fn element(&self) -> ElementDesc<'static> {
+        let (texture, rect, uvs) = self.drawn_quad();
         ElementDesc {
-            texture: self.texture.as_ref().map(Texture::source),
-            ..ElementDesc::new(ElementKey(0), geometry)
+            texture,
+            ..ElementDesc::new(Self::KEY, GeometryRef::Quad { rect, uvs })
         }
     }
 

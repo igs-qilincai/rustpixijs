@@ -198,6 +198,65 @@ fn updates_have_to_keep_the_structure() {
     assert_eq!(set.update_element(slot, &triangle(0)), Ok(()));
 }
 
+fn quad(key: u64, texture: Option<TextureId>, x: f32) -> ElementDesc<'static> {
+    let geometry = GeometryRef::Quad {
+        rect: Rectangle::new(x, 0.0, 2.0, 3.0),
+        uvs: [[x, 0.0]; 4],
+    };
+    ElementDesc {
+        texture,
+        color: ElementColor::Uniform([0.5; 4]),
+        blend: BlendMode::Add,
+        extras: &[1, 2, 3, 4],
+        ..ElementDesc::new(ElementKey(key), geometry)
+    }
+}
+
+#[test]
+fn quads_can_be_updated_alone() {
+    let (mut set, errors) = write(|writer| {
+        writer.element(&quad(0, None, 0.0))?;
+        writer.element(&quad(1, None, 1.0))?;
+        writer.element(&triangle(2))
+    });
+    assert_eq!(errors, []);
+    let (slot, seen) = (NodeSlot(0), set.revision());
+    let texture = Some(TextureId::default());
+    let update = |set: &mut InstructionSet, key, x| {
+        let rect = Rectangle::new(x, 0.0, 2.0, 3.0);
+        set.update_quad(slot, ElementKey(key), texture, rect, [[x, 0.0]; 4])
+    };
+
+    let mut other = set.clone();
+    set.begin_frame();
+    other.begin_frame();
+    update(&mut set, 1, 5.0).unwrap();
+    other.update_element(slot, &quad(1, texture, 5.0)).unwrap();
+    for index in 0..3 {
+        let [a, b] = [&set, &other].map(|set| format!("{:?}", set.element(index)));
+        assert_eq!(a, b);
+    }
+    assert_eq!(set.structure_revision(), seen);
+
+    // Listed once, whoever does it.
+    set.update_element(slot, &quad(1, None, 6.0)).unwrap();
+    update(&mut set, 0, 7.0).unwrap();
+    update(&mut set, 1, 8.0).unwrap();
+    let PendingChanges::Changes(changes) = set.pending(Some(seen)) else {
+        panic!("the structure has not changed");
+    };
+    assert_eq!(changes.elements, [1, 0]);
+
+    let revision = set.revision();
+    let unknown = ContractError::UnknownKey(ElementKey(3));
+    assert_eq!(update(&mut set, 3, 0.0), Err(unknown));
+    assert!(matches!(
+        update(&mut set, 2, 0.0),
+        Err(ContractError::StructureChanged { .. })
+    ));
+    assert_eq!(set.revision(), revision);
+}
+
 #[test]
 fn every_renderer_finds_out_what_it_has_missed() {
     let (mut set, _) = write(|writer| {
