@@ -10,6 +10,7 @@
 //             memory    `steps` frames, and then the driver finds out what the processes use
 //             start     when the first frame is there, from the beginning of the navigation
 //   frames, minMs, alone, warmUp    see measure.js
+//   processes    the frames that `globalThis.drawRelaxed()` draws afterwards, while the driver watches the processes
 //   delayMs   makes every change take so much longer. Shows that a difference is measured as large as it is
 //   extraArrayMb, extraWasmMb          more memory, to show that it is found
 
@@ -101,8 +102,16 @@ async function run() {
     const display = isTimed ? [await watchDisplay()] : undefined;
     const result = await metrics[job.metric]();
     display?.push(await watchDisplay());
-    const errors = [...gpu.errors(), ...(bench.errors?.() ?? [])];
-    if (errors.length > 0) throw new Error(errors.join('; '));
+    const check = () => {
+        const errors = [...gpu.errors(), ...(bench.errors?.() ?? [])];
+        if (errors.length > 0) throw new Error(errors.join('; '));
+    };
+    check();
+    globalThis.drawRelaxed = async () => {
+        const drawn = await measurement.relaxed(job.processes);
+        check();
+        return drawn;
+    };
     return { ...result, ...bench.info, display, isVisible: document.visibilityState === 'visible' };
 }
 

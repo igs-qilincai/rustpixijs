@@ -26,6 +26,7 @@ const METRICS = { time: 'Time per frame', cpu: 'Time of the main thread' };
 const DEMO_NOTES = [
     '- All copies of a demo have the same texts, and both sides can use again what they made for one of them. So 16 copies are not like 16 times as many different texts',
     '- `limited outside the main thread`: on average, its time is less than half of the time per frame. The GPU, or the process of Chrome for it, needs the rest. Both times are from different steps, so this is only a hint',
+    '- If a single frame has more commands than Chrome takes at once, the main thread waits for it, and that is in its time. Nothing marks this here, unlike in the report about the scenes',
 ];
 
 function describeSteps({ until, skip }) {

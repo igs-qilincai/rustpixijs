@@ -4,6 +4,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
+import { usedBetween } from '../driver/measure.mjs';
 import { Recorder, inTurn, pausesOf } from '../driver/recorder.mjs';
 import { exportData } from '../driver/report.mjs';
 import { SMOKE, Session, sourcesOf } from '../driver/session.mjs';
@@ -55,14 +56,14 @@ const QUIET = {
     since: async () => ({ cpu: { mean: 0, most: 0, isBusy: false }, gpu: undefined }),
 };
 
-async function measure(bench, { options = OPTIONS, cases = [CASE], file, metrics = ['time'], watcher = QUIET, ...rest } = {}) {
+async function measure(bench, { options = OPTIONS, cases = [CASE], file, metrics = ['time'], watcher = QUIET, groups = GROUPS, ...rest } = {}) {
     const directory = file ? undefined : mkdtempSync(join(tmpdir(), 'rpixi-session-'));
     const store = new Store(file ?? join(directory, 'runs.jsonl'));
     const session = new Session({ bench, store, watcher, options, isStrict: false, log: () => {}, ...rest });
     // Builds are not needed to find out what is measured.
     session.fingerprintOf = async () => 'build';
     try {
-        await session.scenes(cases, GROUPS, metrics);
+        await session.scenes(cases, groups, metrics);
     } finally {
         if (directory) rmSync(directory, { recursive: true });
     }
@@ -236,6 +237,28 @@ test('what the calibration has found wrong is not measured', async () => {
     const { session } = await measure(bench, { problemOf });
     assert.deepEqual(bench.times().sort(), ['P-GL 10', 'P-GPU 10', 'R-GPU 10']);
     assert.deepEqual(session.failures.map(({ group, metric }) => [group, metric]), [['R-GL', 'time']]);
+});
+
+test('what the processes use is only measured with the calibration for it, which the desktop does not need', async () => {
+    const bench = new FakeBench();
+    const problemOf = (metric, group) => (metric === 'processes' && ['P-GL', 'R-N'].includes(group) ? 'the calibration has failed' : undefined);
+    const { session } = await measure(bench, { problemOf, groups: [...GROUPS, 'R-N'] });
+    assert.deepEqual(bench.times().sort(), ['P-GPU 10', 'R-GL 10', 'R-GPU 10', 'R-N 10']);
+    assert.deepEqual(session.failures.map(({ group, metric }) => [group, metric]), [['P-GL', 'time']]);
+    assert.ok(bench.jobs.filter(({ metric }) => metric === 'time').every(({ processes }) => processes === OPTIONS.processes));
+});
+
+test('what the processes used is the difference, and the page is the renderer that used most', () => {
+    const processes = (renderer, other, gpu) => [
+        { type: 'browser', id: 1, cpuTime: 9 + renderer },
+        { type: 'renderer', id: 2, cpuTime: renderer },
+        { type: 'renderer', id: 3, cpuTime: other },
+        { type: 'GPU', id: 4, cpuTime: gpu },
+    ];
+    const { page, gpu } = usedBetween(processes(1, 50, 4), [...processes(1.5, 50.1, 4.25), { type: 'renderer', id: 5, cpuTime: 7 }]);
+    assert.ok(Math.abs(page - 500) < 1e-6 && Math.abs(gpu - 250) < 1e-6, `${page}, ${gpu}`);
+    const another = processes(1, 50, 4).map((one) => (one.type === 'GPU' ? { ...one, id: 6 } : one));
+    assert.throws(() => usedBetween(processes(1, 50, 4), another), /another process now, GPU/);
 });
 
 const BUSY = { others: { cpu: { isBusy: true, most: 400 } } };

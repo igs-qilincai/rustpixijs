@@ -23,13 +23,14 @@ import { Watcher, problemsOf, startProblemsOf, stayAwake } from './driver/condit
 import { renderDemos } from './driver/demo-report.mjs';
 import { DemoBench, DemoSession, FULL_DEMOS, SMOKE_DEMOS, demoFingerprint } from './driver/demos.mjs';
 import { readEnvironment } from './driver/environment.mjs';
-import { GROUPS } from './driver/groups.mjs';
+import { GROUPS, checkedFor } from './driver/groups.mjs';
 import { Bench } from './driver/measure.mjs';
 import { OUTPUT, PIXI } from './driver/paths.mjs';
 import { Recorder } from './driver/recorder.mjs';
 import { exportData, formatSummary, renderReport } from './driver/report.mjs';
 import { serve } from './driver/server.mjs';
 import { FULL, METRICS, SMOKE, Session, currentFingerprints } from './driver/session.mjs';
+import { expectedOf } from './driver/stats.mjs';
 import { Store, assertPublic } from './driver/store.mjs';
 
 const USAGE = `usage: node benchmarks/run.mjs <command> [options]
@@ -172,7 +173,7 @@ async function measure(use) {
             const recorder = new Recorder({ store: openStore('runs.jsonl'), options, ...shared });
             const found = { ...(await calibrate({ recorder, bench, groups: chosen, options })), isTrial: !isFormal };
             await bench.close();
-            const describe = ({ name, value, expected }) => `${name}: ${value.toFixed(2)} instead of ${expected}`;
+            const describe = (check) => `${check.name}: ${check.value.toFixed(2)} instead of ${expectedOf(check)}`;
             const wrong = found.checks.filter((check) => !check.isRight);
             const problems = [...recorder.failures, ...wrong.map((check) => ({ ...check, id: 'calibration', problem: describe(check) }))];
             calibration = withOthers(withHistory(found, calibration, chosen, problems), calibration);
@@ -184,7 +185,7 @@ async function measure(use) {
             console.log('The calibration is too old, so it is repeated');
             failures.push(...(await calibrateTwice(groups, calibrateNow)));
         };
-        const isCalibrated = () => groups.every((group) => !problemNow('time', group));
+        const isCalibrated = () => groups.every((group) => !checkedFor('time', group).some((metric) => problemNow(metric, group)));
         failures.push(...((await use({ bench, versions, shared, calibrateNow, isCalibrated, renew })) ?? []));
         if (failures.length === 0) return;
         console.log(`\n${failures.length} measurements are missing:`);

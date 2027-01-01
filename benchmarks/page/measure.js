@@ -1,6 +1,6 @@
 // How frames are measured. src/desktop.rs does the same.
 
-import { awake } from './gpu.js';
+import { awake, nap } from './gpu.js';
 import { timesOfFrames } from './gpu-time.js';
 
 /** How frames follow each other. Less than `most` are with the GPU when another one starts. */
@@ -12,6 +12,8 @@ export const PACES = {
      * thread wait in the middle of drawing, which would look like work.
      */
     alone: { most: 1, isAwake: true },
+    /** For what the processes use of the processor. Asking for the GPU all the time would be most of it. */
+    relaxed: { most: 2, rest: nap },
 };
 /** Medians that differ by less than this are the same, whatever their ratio is. The clock has steps of 0.005 ms. */
 const SAME_MS = 0.01;
@@ -69,7 +71,7 @@ export class Measurement {
      * @param pace - one of `PACES`
      * @returns how long the change and all of it took on this thread
      */
-    async frame({ most, isAwake } = PACES.together) {
+    async frame({ most, isAwake, rest } = PACES.together) {
         while (this.#underWay.length >= most) {
             const last = this.#underWay.shift();
             await (isAwake ? awake(last) : last);
@@ -80,7 +82,7 @@ export class Measurement {
         const changed = performance.now();
         this.#bench.draw();
         const end = performance.now();
-        this.#underWay.push(this.#gpu.finished());
+        this.#underWay.push(this.#gpu.finished(rest));
         return [changed - start, end - start];
     }
 
@@ -136,6 +138,12 @@ export class Measurement {
         const together = await this.#measure({ frames, minMs }, PACES.together);
         const apart = await this.#measure(alone, PACES.alone);
         return { ...describeLoops({ together, alone: apart }), changeMs: median(apart.change), warmUp: warmedUp };
+    }
+
+    /** Draws while the driver watches what the processes use. Returns how many frames there were, and how long each took. */
+    async relaxed(job) {
+        const { times, ms } = await this.#measure(job, PACES.relaxed);
+        return { frames: times.length, frameMs: ms / times.length };
     }
 
     async gpuTime({ frames, warmUp }, passes) {

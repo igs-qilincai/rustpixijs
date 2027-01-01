@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import {
     CLOCK_MS,
     compare,
+    expectedOf,
     geometricMean,
     meanOf,
     median,
@@ -13,6 +14,7 @@ import {
     quantile,
     quantileOf,
     summarize,
+    waitingShare,
 } from '../driver/stats.mjs';
 
 const around = (middle, spread = 0) => summarize([middle - spread, middle, middle + spread]);
@@ -75,4 +77,14 @@ test('the geometric mean treats twice and half as fast the same', () => {
 
 test('the mean has the few frames that take much longer', () => {
     assert.equal(meanOf([[100, 9], [1100, 1]]), 200);
+});
+
+test('a main thread that takes clearly longer than its process works has waited', () => {
+    assert.equal(waitingShare(4, 2), 0.5);
+    // The process also does other things, so it usually uses more.
+    for (const [thread, ofProcess] of [[4, 5], [4, 3.5], [0.04, 0.01]]) assert.equal(waitingShare(thread, ofProcess), undefined);
+});
+
+test('a check says what it asks for', () => {
+    assert.deepEqual([{ expected: 2, tolerance: 0.1 }, { most: 5 }].map(expectedOf), ['2', 'at most 5']);
 });

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 import { DRIVERS, fingerprint, nativeProgram, packageFiles, sizes, webDirectory } from './build.mjs';
 import { casesOf, pathOf, writtenScenes } from './cases.mjs';
-import { GROUPS, PICTURE_OF, WITH_GPU_TIMES } from './groups.mjs';
+import { GROUPS, PICTURE_OF, WITH_GPU_TIMES, checkedFor } from './groups.mjs';
 import { HERE, NPM, PIXI } from './paths.mjs';
 import { comparePictures, compareTexts } from './pictures.mjs';
 import { Recorder, inTurn } from './recorder.mjs';
@@ -19,6 +19,8 @@ export const FULL = {
     minMs: 2000,
     /** One at a time, for the time of the main thread. */
     alone: { frames: 200, minMs: 500 },
+    /** For what the processes of Chrome use of the processor. */
+    processes: { frames: 200, minMs: 1000 },
     warmUp: { minMs: 5000, maxMs: 30_000, segment: 60, tolerance: 0.05 },
 };
 /** Only shows that everything works. */
@@ -27,6 +29,7 @@ export const SMOKE = {
     frames: 60,
     minMs: 0,
     alone: { frames: 30, minMs: 0 },
+    processes: { frames: 30, minMs: 0 },
     warmUp: { minMs: 200, maxMs: 3000, segment: 30, tolerance: 0.05 },
 };
 /** Frames before the picture is taken and before memory is measured. */
@@ -129,8 +132,8 @@ export class Session {
     }
 
     #jobOf({ scene, count, params, antialias, files, steps = STEPS }) {
-        const { frames, minMs, alone, warmUp } = this.#options;
-        return { scene, count, params, antialias, files, steps, frames, minMs, alone, warmUp };
+        const { frames, minMs, alone, processes, warmUp } = this.#options;
+        return { scene, count, params, antialias, files, steps, frames, minMs, alone, processes, warmUp };
     }
 
     /**
@@ -179,7 +182,8 @@ export class Session {
     }
 
     #isTrusted(metric, group, groups) {
-        const problem = groups.includes(group) && this.#problemOf(metric, group);
+        if (!groups.includes(group)) return false;
+        const problem = checkedFor(metric, group).map((one) => this.#problemOf(one, group)).find(Boolean);
         if (problem) this.failures.push({ id: 'everything', group, metric, problem });
         return !problem;
     }
@@ -277,7 +281,9 @@ function describe({ id, group, metric, repetition, result }) {
         time: () => {
             const cpu = (medianOf(result.cpuUs) / 1000).toFixed(3);
             const change = result.changeMs.toFixed(3);
-            return `${result.frameMs.toFixed(3)} ms per frame, ${cpu} ms of the main thread, ${change} ms for changes`;
+            const { page, gpu } = result.used ?? {};
+            const used = page === undefined ? '' : `; the processes used ${page.toFixed(3)} + ${gpu.toFixed(3)} ms`;
+            return `${result.frameMs.toFixed(3)} ms per frame, ${cpu} ms of the main thread, ${change} ms for changes${used}`;
         },
         gpu: () => `${(medianOf(result.gpuUs) / 1000).toFixed(3)} ms of the GPU`,
         memory: () => {

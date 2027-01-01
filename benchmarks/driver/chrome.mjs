@@ -108,10 +108,12 @@ export class Chrome {
         });
     }
 
-    /** The ids of its processes by type, such as `GPU` and `renderer`. */
-    async processes(type) {
-        const { processInfo } = await this.send('SystemInfo.getProcessInfo');
-        return processInfo.filter((info) => info.type === type).map((info) => info.id);
+    /**
+     * Its processes, each with its `id`, `type`, such as `GPU` and `renderer`, and `cpuTime`, the seconds that all its threads
+     * have used of the processor so far.
+     */
+    async processes() {
+        return (await this.send('SystemInfo.getProcessInfo')).processInfo;
     }
 
     /** Opens a page in the window that is there already, in front of everything else. */

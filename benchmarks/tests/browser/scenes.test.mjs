@@ -115,6 +115,20 @@ test('times of the GPU and memory are there', async () => {
     }
 });
 
+test('the time of a scene is there, and what the processes of Chrome use', async () => {
+    const chosen = cases.filter(({ id }) => id.startsWith('sprites/moving/'));
+    const { session, store } = await measure(chosen, ALL, ['time'], { name: 'time' });
+    assert.deepEqual(session.failures, []);
+    const runs = store.runs.filter(({ metric }) => metric === 'time');
+    assert.deepEqual(runs.map(({ group }) => group).sort(), ALL.toSorted());
+    for (const { group, result } of runs) {
+        const text = `${group}: ${JSON.stringify(result)}`;
+        assert.ok(result.frameMs > 0 && result.alone.frameMs > 0 && result.frames >= OPTIONS.frames, text);
+        if (group === 'R-N') assert.equal(result.used, undefined);
+        else assert.ok(result.used.page > 0 && result.used.gpu > 0 && result.used.frames >= OPTIONS.processes.frames, text);
+    }
+});
+
 test('a side that draws something else is refused', async () => {
     const chosen = cases.filter(({ id }) => id.startsWith('sprites/static/'));
     // 50 sprites less than the other groups.

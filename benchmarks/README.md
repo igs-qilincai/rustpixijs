@@ -52,7 +52,17 @@ desktop. So none disturbs another.
   - The report lists how long the calls take while there is another frame as well, but does not compare it.
   - It is no measure of all work. What the process for the GPU does is not in it, such as rasterizing the texts that
     PixiJS draws with a canvas. This is part of the time per frame.
-  - If a single frame is so large that the page has to wait for its own commands, that still counts.
+  - If a single frame is so large that the page has to wait for its own commands, that still counts. The report marks
+    it where it can tell: a thread that works uses as much of the processor as its time. So if the process of the page
+    uses at least 20 % less than the mean of this time, the rest is waiting. The reverse is not certain. The process
+    also does other things, and the processor is slower when it is asked, so there can be waiting without a mark.
+- **What the processes use** (`time`, only in browsers): how much of the processor the process of the page and the one
+  for the GPU have used, as Chrome says itself, per frame. All their threads count, also those that collect garbage
+  and compile. So it is not the time of the main thread with that of the process for the GPU added. At least 200 other
+  frames at the end of each run are for this, and at least 1 s, with less than two at the GPU. Here the page sleeps
+  while it waits, and only asks for a fence once per millisecond, or asking would be most of what it does. The
+  processor slows down then, so the numbers are too large, and more so the longer the page waits. They tell which
+  process has the work, and are not compared. The report lists where rpixi uses more.
 - **Time per frame** (`time`): how long all frames take, until the GPU is done with the last one, divided by their
   number. A frame only starts when less than two are with the GPU. `page/gpu.js` waits for the GPU in the same way for
   both sides: `onSubmittedWorkDone()`, or a fence that is asked between tasks. `src/desktop.rs` waits for the
@@ -80,12 +90,15 @@ with one frame at a time.
 ## When a result counts
 
 - Before, `calibrate` has to find known differences: twice as many pixels, 2 ms more in every frame, and 64 MB more
-  memory. What it does not find with a group is not measured with it. It is valid for 12 hours, for this build and this
+  memory. The 2 ms have to be there in the time of the main thread, in the time per frame, and in what the process of
+  the page uses. At most 5 % of the time that more pixels take may be time of the main thread, or there is waiting in
+  it. What it does not find with a group is not measured with it. It is valid for 12 hours, for this build and this
   version of Chrome, and `--group` does it again for some groups. What something disturbed is missing, and what an
   earlier calibration found still counts for it, which the report marks as kept. One that was only tried out does not
-  count. It also measures frames with a single sprite.
+  count. It also measures frames with a single sprite. Demos do not need what the processes use.
 - Warming up takes at least 5 s, until the medians of two sequences of 60 frames differ by at most 5 %, or 30 s. Then at
-  least 600 frames are measured, and at least 2 s. Another 200 and at least 0.5 s are for the time of the main thread.
+  least 600 frames are measured, and at least 2 s. Another 200 and at least 0.5 s are for the time of the main thread,
+  and then the frames for the processes follow.
 - There are 5 repetitions. Each goes through all scenes and groups, in another order each time.
 - A run only starts when no compiler is running, other programs use less than 250 % of a core and 5 % of the GPU, the
   machine is on power and not hot, and the screen is not locked. It is repeated if that changes meanwhile, if the

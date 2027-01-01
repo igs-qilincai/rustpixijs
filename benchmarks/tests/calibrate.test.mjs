@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { calibrateTwice, problemOf, withHistory, withOthers } from '../driver/calibrate.mjs';
+import { calibrate, calibrateTwice, problemOf, withHistory, withOthers } from '../driver/calibrate.mjs';
+import { isNative } from '../driver/groups.mjs';
+import { SMOKE } from '../driver/session.mjs';
 
 const TIME = '2026-01-01T20:00:00Z';
 const LATER = Date.parse('2026-01-01T22:00:00Z');
@@ -26,6 +28,54 @@ test('only what was right in a calibration of this build is measured', () => {
         assert.match(problemOf(CALIBRATION, other, 'time', 'P-GPU', LATER), /not calibrated with this browser/);
     }
     assert.match(problemOf(undefined, BUILD, 'time', 'P-GPU', LATER), /not calibrated/);
+});
+
+/**
+ * Calibrates with groups that take so many milliseconds for these jobs. The GPU needs one hundredth for each thing that is
+ * drawn.
+ *
+ * @param waits - the share of the time of the GPU that gets into the time of the main thread
+ * @param page - what the process of the page uses for a main thread that takes so long
+ */
+async function checksWith({ groups = ['P-GL', 'R-N'], waits = 0, page = (ms) => ms + 0.5 } = {}) {
+    const bench = {
+        async run(group, { metric, scene, count, delayMs = 0, extraArrayMb = 0, extraWasmMb = 0 }) {
+            if (metric === 'memory') return { processes: { renderer: (100 + extraArrayMb + extraWasmMb) * 1024 ** 2 } };
+            const [gpuMs, cpuMs] = scene === 'fill' ? [count / 100, 0.1] : [0.1, count / 1e4 + delayMs];
+            const counted = [[1000 * (cpuMs + waits * gpuMs), 200]];
+            const used = isNative(group) ? undefined : { page: page(cpuMs), gpu: 1 };
+            return { frameMs: Math.max(gpuMs, cpuMs), cpuUs: counted, gpuUs: [[gpuMs * 1000, 200]], used };
+        },
+    };
+    const recorder = { measure: async (_, start) => ({ result: await start() }) };
+    return calibrate({ recorder, bench, groups, options: { ...SMOKE, chrome: 'Chrome/1' }, fingerprint: 'new', log: () => {} });
+}
+
+const wrongIn = ({ checks }) => checks.filter(({ isRight }) => !isRight).map(({ metric, group }) => `${metric} ${group}`);
+
+test('a calibration finds what it has to, and nothing is asked of the desktop that it does not have', async () => {
+    const calibration = await checksWith();
+    assert.deepEqual(wrongIn(calibration), []);
+    const namesOf = (group) => calibration.checks.filter((one) => one.group === group).map(({ metric }) => metric);
+    assert.deepEqual(namesOf('P-GL'), ['time', 'time', 'time', 'time', 'processes', 'memory', 'memory']);
+    assert.deepEqual(namesOf('R-N'), ['time', 'time', 'time', 'time', 'gpu']);
+    assert.ok(Math.abs(calibration.medians['P-GL']['sprites, later'].page - 3.5) < 1e-6);
+});
+
+test('waiting for the GPU must not get into the time of the main thread', async () => {
+    assert.deepEqual(wrongIn(await checksWith({ waits: 0.04 })), []);
+    const calibration = await checksWith({ groups: ['P-GL'], waits: 0.06 });
+    assert.deepEqual(wrongIn(calibration), ['time P-GL']);
+    const build = { fingerprint: 'new', chrome: 'Chrome/1' };
+    assert.match(problemOf(calibration, build, 'time', 'P-GL'), /x % is time of the main thread, 6\.00 instead of at most 5$/);
+});
+
+test('if the processes are wrong, the time still counts', async () => {
+    const calibration = await checksWith({ groups: ['P-GL'], page: () => 1 });
+    assert.deepEqual(wrongIn(calibration), ['processes P-GL']);
+    const build = { fingerprint: 'new', chrome: 'Chrome/1' };
+    assert.equal(problemOf(calibration, build, 'time', 'P-GL'), undefined);
+    assert.match(problemOf(calibration, build, 'processes', 'P-GL'), /0\.00 instead of 2$/);
 });
 
 test('a calibration does not last until the next day', () => {

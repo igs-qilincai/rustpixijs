@@ -1,9 +1,22 @@
 // Turns raw data into tables. Everything that is concluded here follows from the rules in stats.mjs.
 
-import { GROUPS, PAIRS, WITH_GPU_TIMES } from './groups.mjs';
-import { CLOCK_MS, compare, median, medianOf, merge, objectsWithin, quantileOf, summarize } from './stats.mjs';
+import { GROUPS, PAIRS, WITH_GPU_TIMES, isNative } from './groups.mjs';
+import {
+    CLOCK_MS,
+    compare,
+    expectedOf,
+    meanOf,
+    median,
+    medianOf,
+    merge,
+    objectsWithin,
+    quantileOf,
+    summarize,
+    waitingShare,
+} from './stats.mjs';
 
 const ALL = Object.keys(GROUPS);
+const IN_BROWSERS = ALL.filter((group) => !isNative(group));
 
 /**
  * What is published: the runs that count, and why others do not.
@@ -47,6 +60,10 @@ const VALUES = {
     cpu: (result) => medianOf(result.cpuUs) / 1000,
     change: (result) => result.changeMs,
     held: (result) => result.heldMs,
+    page: (result) => result.used?.page,
+    gpuProcess: (result) => result.used?.gpu,
+    used: (result) => result.used && result.used.page + result.used.gpu,
+    waiting: (result) => result.used && (waitingShare(meanOf(result.cpuUs) / 1000, result.used.page) ?? 0),
     gpu: (result) => medianOf(result.gpuUs) / 1000,
     start: (result) => result.firstFrameMs,
 };
@@ -116,6 +133,9 @@ const GPU_HEADING =
 const HELD_HEADING =
     'How long the same takes on the main thread while the GPU still has the frame before, in ms. The browser can let the thread wait then, and nothing tells waiting from work, so this is not compared:';
 
+const USED_HEADING =
+    'What the processes of Chrome use of the processor per frame, in ms: that of the page, and the one for the GPU. All threads count, also those that collect garbage or compile. The processor slows down while they wait, so the longer they wait, the more it is. It only tells which process has the work, and is not compared:';
+
 const PAIR_HEAD = ['P-GPU', 'R-GPU', 'R-GPU is', 'P-GL', 'R-GL', 'R-GL is', 'R-N'];
 
 /**
@@ -130,6 +150,8 @@ export function renderReport(data, scenes) {
     // What the tables compare as well, but the overview does not count.
     const apart = [];
     const missing = [];
+    const waiting = [];
+    const usesMore = [];
     const { frames, minMs, warmUp } = options;
     const parts = [
         '# Performance of rpixi and PixiJS',
@@ -152,6 +174,7 @@ export function renderReport(data, scenes) {
     const [time, cpu, gpu] = [summaries('time'), summaries('time', 'cpu'), summaries('gpu')];
     const change = summaries('time', 'change');
     const held = summaries('time', 'held');
+    const [page, gpuProcess, used, waits] = ['page', 'gpuProcess', 'used', 'waiting'].map((name) => summaries('time', name));
     const ruleOf = (of) => (of === time ? { floor: calibration?.floor } : { clockMs: CLOCK_MS });
 
     for (const { name, title, measures, variants = {}, isCalibration } of isIn(scenes, cases)) {
@@ -171,9 +194,15 @@ export function renderReport(data, scenes) {
             };
             section('Time per frame in ms, drawn as fast as possible:', rows(time));
             section('Time of the main thread per frame in ms, with one frame at a time:', rows(cpu));
+            const waitingHere = ids.flatMap((id) => describeWaiting(id, waits(id)));
+            waiting.push(...waitingHere);
+            if (waitingHere.length > 0) parts.push(`${WAITING} ${waitingHere.join('; ')}.`, '');
             if (hasChanges) section('Of this, for changing the scene, before it is drawn:', rows(change));
             section('95 and 99 % of these frames took the main thread less than, in ms:', percentileRows(cases, ids), ALL);
             section(HELD_HEADING, heldRows(ids, held), ALL);
+            const usedHead = IN_BROWSERS.flatMap((group) => [`${group}, page`, `${group}, GPU process`]);
+            section(USED_HEADING, usedRows(ids, page, gpuProcess), usedHead);
+            usesMore.push(...ids.flatMap((id) => describeUsesMore(id, used(id), repetitions)));
             section(GPU_HEADING, gpuRows(cases, ids, gpu), WITH_GPU_TIMES);
             section('Draw calls per frame:', drawRows(cases, ids), ALL);
             section('Memory in MB, of the page and of the GPU process:', memoryRows(cases, ids), ALL);
@@ -197,7 +226,7 @@ export function renderReport(data, scenes) {
         const verdict = compareAll(summaries('start')('start'), pair, repetitions);
         if (verdict) apart.push({ id: 'First frame', what: 'from the start of the navigation', ours: pair[0], ...verdict });
     }
-    parts.push(...startAndSize(cases, repetitions), ...overview({ verdicts, apart, missing }), ...notMeasured(scenes, cases));
+    parts.push(...startAndSize(cases, repetitions), ...overview({ verdicts, apart, missing, waiting, usesMore }), ...notMeasured(scenes, cases));
     parts.push(...incomplete(data), ...refusedPictures(runs), ...disturbedRuns(data));
     return `${parts.join('\n').trimEnd()}\n`;
 }
@@ -255,8 +284,8 @@ function describeCalibration(calibration) {
     const { checks, floor, history } = calibration;
     const isKept = ({ time }) => time !== history.at(-1).time;
     const rows = checks.map((check) => {
-        const { name, group, value, expected, isRight, time } = check;
-        return [name, group, expected, value.toFixed(2), isRight ? 'yes' : '**no**', `${momentOf(time)}${isKept(check) ? ', kept' : ''}`];
+        const { name, group, value, isRight, time } = check;
+        return [name, group, expectedOf(check), value.toFixed(2), isRight ? 'yes' : '**no**', `${momentOf(time)}${isKept(check) ? ', kept' : ''}`];
     });
     const kept = ['What is kept is from an earlier calibration of this build, because the last one did not measure it.', ''];
     const floors = ALL.filter((group) => floor[group]);
@@ -309,6 +338,30 @@ function gpuRows(cases, ids, gpu) {
 function heldRows(ids, held) {
     const measured = ids.filter((id) => Object.keys(held(id)).length > 0);
     return measured.map((id) => [countOf(id), ...ALL.map((group) => formatSummary(held(id)[group]))]);
+}
+
+function usedRows(ids, page, gpuProcess) {
+    const measured = ids.filter((id) => Object.keys(page(id)).length > 0);
+    const cells = (id, group) => [page, gpuProcess].map((of) => formatSummary(of(id)[group]));
+    return measured.map((id) => [countOf(id), ...IN_BROWSERS.flatMap((group) => cells(id, group))]);
+}
+
+const WAITING =
+    'The process of the page uses clearly less of the processor than this time, so the main thread waits in it, probably because a single frame has more commands than Chrome takes at once. At least so much of it is not work:';
+
+/** @param byGroup - summaries of the share of waiting, which is 0 if there is nothing to tell */
+function describeWaiting(id, byGroup) {
+    const groups = Object.entries(byGroup).filter(([, { median }]) => median > 0);
+    return groups.map(([group, { median }]) => `${id}, ${group}, ${(100 * median).toFixed(0)} %`);
+}
+
+/** Where both processes together use more with rpixi, by whatever little. */
+function describeUsesMore(id, byGroup, repetitions) {
+    return PAIRS.flatMap((pair) => {
+        const [ours, theirs] = pair.map((group) => byGroup[group]);
+        if (![ours, theirs].every((summary) => summary?.count >= repetitions) || ours.median <= theirs.median) return [];
+        return [`- ${id}, ${pair[0]}: ${formatMs(ours.median)} ms instead of ${formatMs(theirs.median)}`];
+    });
 }
 
 function percentileRows(cases, ids) {
@@ -375,8 +428,10 @@ function startAndSize(cases, repetitions) {
  * @param verdicts - what is counted
  * @param apart - what is not, but nobody may overlook where rpixi is slower
  * @param missing - comparisons for which one side has no complete result
+ * @param waiting - from `describeWaiting`, because a time that is not only work says less about the work
+ * @param usesMore - from `describeUsesMore`
  */
-function overview({ verdicts, apart, missing }) {
+function overview({ verdicts, apart, missing, waiting, usesMore }) {
     if (verdicts.length + apart.length === 0) return [];
     const count = (verdict) => verdicts.filter((one) => one.verdict === verdict).length;
     const near = count('near');
@@ -388,6 +443,8 @@ function overview({ verdicts, apart, missing }) {
         ...describeSlower(verdicts),
         ...describeSlower(apart, 'Not counted above, but slower as well'),
         ...(missing.length > 0 ? [`Not compared, because one side has no complete result: ${missing.join(', ')}.`, ''] : []),
+        ...(waiting.length > 0 ? [`Times of the main thread that have waiting in them, at least so much: ${waiting.join('; ')}.`, ''] : []),
+        ...(usesMore.length > 0 ? ['Not compared, but the processes of Chrome together use more of the processor with rpixi here, per frame:', '', ...usesMore, ''] : []),
         'Memory, downloads, draw calls, times of the GPU, and the slowest frames are only in the tables. Nothing here tells where rpixi needs more of them.',
         '',
     ];

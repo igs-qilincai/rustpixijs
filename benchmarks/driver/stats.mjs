@@ -9,6 +9,8 @@ export const SAME = 0.05;
 export const CLOCK_MS = 0.02;
 /** Times below this are only a few steps of the clock, so their ratio says nothing. */
 const SHORT_MS = 0.05;
+/** Smaller shares of waiting could be chance. */
+const WAITING = 0.2;
 export const FRAME_60_FPS_MS = 1000 / 60;
 
 export function quantile(values, share) {
@@ -41,6 +43,20 @@ export const medianOf = (counted) => quantileOf(counted, 0.5);
 export function meanOf(counted) {
     const sum = (valueOf) => counted.reduce((total, pair) => total + valueOf(pair), 0);
     return sum(([time, count]) => time * count) / sum(([, count]) => count);
+}
+
+/**
+ * How much of its time the main thread only waits at least. A thread that works uses as much of the processor as its time,
+ * and its process cannot use less than that.
+ *
+ * @param threadMs - the mean time of the main thread for a frame
+ * @param processMs - what the process of the page used of the processor for a frame. Other threads, which collect garbage
+ *     for example, and a processor that is slower can hide that the thread waits
+ * @returns a share, or `undefined` if it is too small to tell
+ */
+export function waitingShare(threadMs, processMs) {
+    const share = 1 - processMs / threadMs;
+    return threadMs >= SHORT_MS && share >= WAITING ? share : undefined;
 }
 
 /** The frames of several runs together. */
@@ -84,6 +100,9 @@ export function objectsWithin(points, limit = FRAME_60_FPS_MS) {
     const [[fromCount, fromTime], [toCount, toTime]] = [sorted[next - 1], sorted[next]];
     return { count: Math.round(fromCount + ((toCount - fromCount) * (limit - fromTime)) / (toTime - fromTime)) };
 }
+
+/** What the value of a check of the calibration has to be. */
+export const expectedOf = ({ expected, most }) => (most === undefined ? `${expected}` : `at most ${most}`);
 
 export function geometricMean(ratios) {
     return Math.exp(ratios.reduce((sum, ratio) => sum + Math.log(ratio), 0) / ratios.length);

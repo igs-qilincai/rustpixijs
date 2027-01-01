@@ -5,7 +5,7 @@ import { test } from 'node:test';
 
 import { medianOf } from '../driver/stats.mjs';
 import { countDraws } from '../page/draws.js';
-import { Gpu, awake } from '../page/gpu.js';
+import { Gpu, awake, nap } from '../page/gpu.js';
 import { timePasses, timesOfFrames } from '../page/gpu-time.js';
 import { Measurement, PACES, countTimes, describeLoops } from '../page/measure.js';
 import { numberOf } from '../page/random.js';
@@ -22,7 +22,7 @@ const busy = (ms) => {
  */
 function pretend({ gpuMs = 2, changeMs = 0, blockedMs = 0 } = {}) {
     let [waiting, last] = [0, Promise.resolve()];
-    const seen = { waiting: [], steps: [], drawn: 0, done: 0 };
+    const seen = { waiting: [], steps: [], rests: [], drawn: 0, done: 0 };
     const bench = {
         change(step) {
             seen.waiting.push(waiting);
@@ -34,7 +34,8 @@ function pretend({ gpuMs = 2, changeMs = 0, blockedMs = 0 } = {}) {
             if (waiting > 0) busy(blockedMs);
         },
     };
-    const finished = () => {
+    const finished = (rest) => {
+        seen.rests.push(rest);
         waiting++;
         last = last.then(() => pause(gpuMs)).then(() => {
             waiting--;
@@ -85,6 +86,19 @@ test('the thread does not sleep while it waits for a single frame', async () => 
     await measurement.finish();
 });
 
+test('the frames for the processes overlap as well, and the thread may sleep', async () => {
+    const { seen, measurement } = pretend({ gpuMs: 20 });
+    const before = performance.eventLoopUtilization();
+    const { frames, frameMs } = await measurement.relaxed({ frames: 5, minMs: 0 });
+    const { utilization } = performance.eventLoopUtilization(before);
+    assert.ok(utilization < 0.5, `${utilization}`);
+    assert.deepEqual(seen.waiting, [0, 1, 1, 1, 1]);
+    assert.ok(seen.rests.every((rest) => rest === nap));
+    assert.equal(frames, 5);
+    assert.ok(frameMs >= 20 && seen.done === 5, `${frameMs}`);
+    assert.ok((await measurement.relaxed({ frames: 1, minMs: 90 })).frames > 1);
+});
+
 test('a loop that there was not is missing, and not zero', () => {
     const loop = { times: [1, 3], ms: 10, longestMs: 7 };
     assert.deepEqual(describeLoops({ together: loop }), { frames: 2, frameMs: 5, longestMs: 7, heldMs: 2 });
@@ -123,6 +137,12 @@ test('a fence is asked until the GPU has reached it', async () => {
     };
     await new Gpu({ getContext: () => gl }, 'webgl2').finished();
     assert.equal(asked, 4);
+    // Or asking would be most of what the process of the page does.
+    const end = performance.now() + 50;
+    asked = 0;
+    gl.getSyncParameter = () => (asked++, performance.now() > end ? 1 : 0);
+    await new Gpu({ getContext: () => gl }, 'webgl2').finished(nap);
+    assert.ok(asked > 3 && asked <= 52, `${asked}`);
 });
 
 test('queries are only made once the time counts', () => {

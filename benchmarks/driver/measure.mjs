@@ -50,6 +50,7 @@ export class Bench {
             await page.open(`${this.#server.url}/page/index.html#${encodeURIComponent(JSON.stringify(job))}`);
             const result = await page.evaluate(RESULT, { timeout: TIMEOUT });
             if (page.messages.length > 0) result.messages = page.messages;
+            if (job.metric === 'time' && job.processes) result.used = await measureProcesses(chrome, page);
             if (job.metric === 'memory') {
                 // Otherwise it would be chance how much garbage there still is.
                 await page.send('HeapProfiler.collectGarbage');
@@ -127,14 +128,40 @@ export async function runNative(program, args, { timeout = TIMEOUT } = {}) {
     return result;
 }
 
+/** What the processes of Chrome use of the processor for each frame, in milliseconds. Other frames than those before. */
+async function measureProcesses(chrome, page) {
+    const before = await chrome.processes();
+    const { frames, frameMs } = await page.evaluate('globalThis.drawRelaxed()', { timeout: TIMEOUT });
+    const { page: ofPage, gpu } = usedBetween(before, await chrome.processes());
+    return { frames, frameMs, page: ofPage / frames, gpu: gpu / frames };
+}
+
+/**
+ * The milliseconds of the processor that the process of the page and that for the GPU used, with all their threads. The
+ * page is the only one, so the renderer that used most is that of the page.
+ *
+ * @param before - from `Chrome.processes`, like `after`
+ */
+export function usedBetween(before, after) {
+    const earlier = new Map(before.map(({ id, cpuTime }) => [id, cpuTime]));
+    const [page, gpu] = ['renderer', 'GPU'].map((type) => {
+        const own = after.filter((one) => one.type === type && earlier.has(one.id));
+        if (own.length === 0) throw new Error(`there is another process now, ${type}`);
+        return 1000 * Math.max(...own.map(({ id, cpuTime }) => cpuTime - earlier.get(id)));
+    });
+    return { page, gpu };
+}
+
 /**
  * What the system says. `performance.measureUserAgentSpecificMemory()` does not count the memory of WASM. The page is the
  * only one, so the largest renderer is that of the page.
  */
 async function processMemory(chrome) {
+    const processes = await chrome.processes();
     const [renderers, gpu] = await Promise.all(
         ['renderer', 'GPU'].map(async (type) => {
-            const sizes = await Promise.all((await chrome.processes(type)).map(steadyMemoryOf));
+            const ids = processes.filter((one) => one.type === type).map(({ id }) => id);
+            const sizes = await Promise.all(ids.map(steadyMemoryOf));
             return Math.max(...sizes.filter(Boolean));
         }),
     );

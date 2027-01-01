@@ -48,6 +48,15 @@ export async function awake(promise) {
     return promise;
 }
 
+/**
+ * Lets this thread sleep for a moment. Timers that are started by others take at least 4 ms after a few times, so this one
+ * is started by a message.
+ */
+export async function nap() {
+    await task();
+    await new Promise((resolve) => setTimeout(resolve, 1));
+}
+
 export class Gpu {
     /** The one that the canvas is drawn with. PixiJS opens another one before, to find out whether it can. */
     device;
@@ -60,8 +69,12 @@ export class Gpu {
         if (!this.#gl && !this.device) throw new Error(`there is no ${backend}`);
     }
 
-    /** Resolves when everything is done that was submitted so far. */
-    async finished() {
+    /**
+     * Resolves when everything is done that was submitted so far.
+     *
+     * @param rest - what happens until a fence is asked again. Its status only changes between tasks
+     */
+    async finished(rest = task) {
         if (this.device) {
             await this.device.queue.onSubmittedWorkDone();
             return;
@@ -69,10 +82,9 @@ export class Gpu {
         const gl = this.#gl;
         const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
         gl.flush();
-        // Its status only changes between tasks.
         while (gl.getSyncParameter(sync, gl.SYNC_STATUS) !== gl.SIGNALED) {
             if (gl.isContextLost()) throw new Error('the context is lost');
-            await task();
+            await rest();
         }
         gl.deleteSync(sync);
     }

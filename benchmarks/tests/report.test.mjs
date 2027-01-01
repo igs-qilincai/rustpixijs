@@ -78,6 +78,32 @@ test('the time of the main thread is not the time per frame, and has quantiles o
     assert.match(held, /^\n\n\| Objects \| P-GPU \| P-GL \| R-GPU \| R-GL \| R-N \|\n.*\n\| 1000 \| 9\.00 \(9\.00–9\.00\) \| 3\.60 /);
 });
 
+test('what the processes use is listed for the page and the GPU, and where rpixi uses more, but not compared', () => {
+    const using = (runs, page, gpu) => runs.map((run, i) => ({ ...run, result: { ...run.result, used: { page: page + i / 1000, gpu } } }));
+    const runs = [
+        ...using(runsOf(1000, 'P-GPU', 10), 8, 3), ...using(runsOf(1000, 'R-GPU', 5), 9, 1),
+        ...using(runsOf(1000, 'P-GL', 4), 3, 2), ...using(runsOf(1000, 'R-GL', 4), 3, 2.5),
+        ...runsOf(1000, 'R-N', 1),
+    ];
+    const text = renderReport(exportData(runs), SCENES);
+    const [, used] = text.split('What the processes of Chrome use of the processor per frame, in ms');
+    assert.match(used, /is not compared:\n\n\| Objects \| P-GPU, page \| P-GPU, GPU process \| P-GL, page \| P-GL, GPU process \| R-GPU, page \| R-GPU, GPU process \| R-GL, page \| R-GL, GPU process \|\n/);
+    assert.match(used, /\n\| 1000 \| 8\.00 \(8\.00–8\.00\) \| 3\.00 \(3\.00–3\.00\) \| 3\.00 \(3\.00–3\.00\) \| 2\.00 /);
+    assert.match(text, /use more of the processor with rpixi here, per frame:\n\n- sprites\/moving\/1000, R-GL: 5\.50 ms instead of 5\.00\n\n/);
+    assert.match(text, /Of 4 comparisons,/);
+    assert.doesNotMatch(renderReport(exportData(RUNS), SCENES), /processes of Chrome/);
+});
+
+test('the report marks times of the main thread that have waiting in them', () => {
+    // The mean of the main thread is 0.61 of the time per frame.
+    const using = (runs, page) => runs.map((run) => ({ ...run, result: { ...run.result, used: { page, gpu: 1 } } }));
+    const runs = [...using(runsOf(1000, 'P-GL', 10), 3.05), ...using(runsOf(1000, 'R-GL', 10), 6), ...using(runsOf(2000, 'P-GL', 20), 13)];
+    const text = renderReport(exportData(runs), SCENES);
+    assert.match(text, /At least so much of it is not work: sprites\/moving\/1000, P-GL, 50 %\.\n/);
+    assert.match(text, /Times of the main thread that have waiting in them, at least so much: sprites\/moving\/1000, P-GL, 50 %\.\n/);
+    assert.doesNotMatch(renderReport(exportData(RUNS), SCENES), /waiting in them/);
+});
+
 test('the step of the clock hides differences between single frames, but not between the means of many', () => {
     const text = renderReport(exportData([...runsOf(1000, 'P-GPU', 0.11), ...runsOf(1000, 'R-GPU', 0.1)]), SCENES);
     const [, time, cpu] = text.split(/(?=Time (?:per frame|of the main thread per frame) in ms)/);
@@ -230,6 +256,8 @@ test('times of the GPU are only listed, with what may change them', () => {
 test('the report has the calibration and what a single sprite takes', () => {
     const text = renderReport(exportData(RUNS), SCENES);
     assert.match(text, /\| twice as many \| P-GL \| 2 \| 2\.01 \| yes \| 2026-01-01 20:00 UTC \|/);
+    const most = { ...CALIBRATION, checks: [{ ...CALIBRATION.checks[0], expected: undefined, most: 5 }] };
+    assert.match(renderReport(exportData(RUNS, { calibration: most }), SCENES), /\| twice as many \| P-GL \| at most 5 \| 2\.01 \|/);
     assert.match(text, /\| Time per frame \| 0\.100 \|/);
     assert.doesNotMatch(text, /kept/);
 });
