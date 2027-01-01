@@ -23,7 +23,7 @@ import { Watcher, problemsOf, startProblemsOf, stayAwake } from './driver/condit
 import { renderDemos } from './driver/demo-report.mjs';
 import { DemoBench, DemoSession, FULL_DEMOS, SMOKE_DEMOS, demoFingerprint } from './driver/demos.mjs';
 import { readEnvironment } from './driver/environment.mjs';
-import { GROUPS, checkedFor } from './driver/groups.mjs';
+import { GROUPS, isNative } from './driver/groups.mjs';
 import { Bench } from './driver/measure.mjs';
 import { OUTPUT, PIXI } from './driver/paths.mjs';
 import { Recorder } from './driver/recorder.mjs';
@@ -185,7 +185,8 @@ async function measure(use) {
             console.log('The calibration is too old, so it is repeated');
             failures.push(...(await calibrateTwice(groups, calibrateNow)));
         };
-        const isCalibrated = () => groups.every((group) => !checkedFor('time', group).some((metric) => problemNow(metric, group)));
+        const isCalibrated = () =>
+            groups.every((group) => !problemNow('time', group) && (isNative(group) || !problemNow('processes', group)));
         failures.push(...((await use({ bench, versions, shared, calibrateNow, isCalibrated, renew })) ?? []));
         if (failures.length === 0) return;
         console.log(`\n${failures.length} measurements are missing:`);

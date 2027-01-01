@@ -95,7 +95,10 @@ with one frame at a time.
   it. What it does not find with a group is not measured with it. It is valid for 12 hours, for this build and this
   version of Chrome, and `--group` does it again for some groups. What something disturbed is missing, and what an
   earlier calibration found still counts for it, which the report marks as kept. One that was only tried out does not
-  count. It also measures frames with a single sprite. Demos do not need what the processes use.
+  count. It also measures frames with a single sprite.
+- What the processes use is only told. So if the calibration is wrong about it, everything else is measured all the
+  same, and the report says why it is missing, and that nothing marks there whether the main thread waits. Runs that are
+  done without it are not repeated for it. Another `--name` measures everything again.
 - Warming up takes at least 5 s, until the medians of two sequences of 60 frames differ by at most 5 %, or 30 s. Then at
   least 600 frames are measured, and at least 2 s. Another 200 and at least 0.5 s are for the time of the main thread,
   and then the frames for the processes follow.

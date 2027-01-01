@@ -152,6 +152,7 @@ export function renderReport(data, scenes) {
     const missing = [];
     const waiting = [];
     const usesMore = [];
+    const unknownUse = IN_BROWSERS.filter((group) => runs.some((run) => run.group === group && run.result.usedProblem));
     const { frames, minMs, warmUp } = options;
     const parts = [
         '# Performance of rpixi and PixiJS',
@@ -159,6 +160,7 @@ export function renderReport(data, scenes) {
         ...trial(data, 5),
         ...describeEnvironment(data),
         ...describeBatches(runs),
+        ...describeUnknownUse(runs),
         `- ${repetitions} repetitions of at least ${frames} frames and ${minMs / 1000} s, after ${warmUp.minMs / 1000} to ${warmUp.maxMs / 1000} s of warming up`,
         '- Each value is the median of the repetitions, with the lowest and highest. If one is missing, nothing is compared',
         ...NOTES,
@@ -226,7 +228,7 @@ export function renderReport(data, scenes) {
         const verdict = compareAll(summaries('start')('start'), pair, repetitions);
         if (verdict) apart.push({ id: 'First frame', what: 'from the start of the navigation', ours: pair[0], ...verdict });
     }
-    parts.push(...startAndSize(cases, repetitions), ...overview({ verdicts, apart, missing, waiting, usesMore }), ...notMeasured(scenes, cases));
+    parts.push(...startAndSize(cases, repetitions), ...overview({ verdicts, apart, missing, waiting, usesMore, unknownUse }), ...notMeasured(scenes, cases));
     parts.push(...incomplete(data), ...refusedPictures(runs), ...disturbedRuns(data));
     return `${parts.join('\n').trimEnd()}\n`;
 }
@@ -244,7 +246,8 @@ export function trial({ options, calibration }, repetitions, reasons = []) {
     if (options.repetitions < repetitions) reasons.push('it was too short');
     if (options.headless) reasons.push('there was no window');
     if (!calibration) reasons.push('this build was not calibrated');
-    else if (!calibration.checks.every((check) => check.isRight)) reasons.push('the calibration has found something wrong');
+    // What the processes use is only told, and is left out then.
+    else if (!calibration.checks.every((check) => check.isRight || check.metric === 'processes')) reasons.push('the calibration has found something wrong');
     return reasons.length > 0 ? [`> **Only a trial**, because ${reasons.join(', and ')}. Nothing can be concluded from it.`, ''] : [];
 }
 
@@ -268,6 +271,18 @@ function describeBatches(runs) {
     const ofGroup = (group) => runs.find((run) => run.group === group && run.result.texturesPerBatch)?.result.texturesPerBatch;
     const list = ALL.filter(ofGroup).map((group) => `${group} ${ofGroup(group)}`);
     return list.length > 0 ? [`- Textures in a batch: ${list.join(', ')}`] : [];
+}
+
+/** Why it is not known what the processes use, and what else is not known then. */
+function describeUnknownUse(runs) {
+    return IN_BROWSERS.flatMap((group) => {
+        const timed = runs.filter((run) => run.group === group && run.metric === 'time');
+        const without = timed.filter(({ result }) => result.usedProblem);
+        if (without.length === 0) return [];
+        const problems = [...new Set(without.map(({ result }) => result.usedProblem))].join('; ');
+        const missing = `What the processes of Chrome use is missing for ${group}, in ${without.length} of ${timed.length} runs: ${problems}`;
+        return [`- ${missing}. So nothing marks there whether the main thread waits for its own frame. The other numbers do not depend on it`];
+    });
 }
 
 /** The levels of optimization and so on, as Cargo.toml has them, in one line. */
@@ -430,11 +445,13 @@ function startAndSize(cases, repetitions) {
  * @param missing - comparisons for which one side has no complete result
  * @param waiting - from `describeWaiting`, because a time that is not only work says less about the work
  * @param usesMore - from `describeUsesMore`
+ * @param unknownUse - the groups for which nothing tells the last two
  */
-function overview({ verdicts, apart, missing, waiting, usesMore }) {
+function overview({ verdicts, apart, missing, waiting, usesMore, unknownUse }) {
     if (verdicts.length + apart.length === 0) return [];
     const count = (verdict) => verdicts.filter((one) => one.verdict === verdict).length;
     const near = count('near');
+    const unknown = unknownUse.length > 0 ? `Not known for ${unknownUse.join(', ')}, or not everywhere: what the processes of Chrome use, and whether the main thread waits. The reason is at the beginning.` : undefined;
     return [
         '## Overview',
         '',
@@ -445,6 +462,7 @@ function overview({ verdicts, apart, missing, waiting, usesMore }) {
         ...(missing.length > 0 ? [`Not compared, because one side has no complete result: ${missing.join(', ')}.`, ''] : []),
         ...(waiting.length > 0 ? [`Times of the main thread that have waiting in them, at least so much: ${waiting.join('; ')}.`, ''] : []),
         ...(usesMore.length > 0 ? ['Not compared, but the processes of Chrome together use more of the processor with rpixi here, per frame:', '', ...usesMore, ''] : []),
+        ...(unknown ? [unknown, ''] : []),
         'Memory, downloads, draw calls, times of the GPU, and the slowest frames are only in the tables. Nothing here tells where rpixi needs more of them.',
         '',
     ];

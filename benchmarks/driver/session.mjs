@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 import { DRIVERS, fingerprint, nativeProgram, packageFiles, sizes, webDirectory } from './build.mjs';
 import { casesOf, pathOf, writtenScenes } from './cases.mjs';
-import { GROUPS, PICTURE_OF, WITH_GPU_TIMES, checkedFor } from './groups.mjs';
+import { GROUPS, PICTURE_OF, WITH_GPU_TIMES, isNative } from './groups.mjs';
 import { HERE, NPM, PIXI } from './paths.mjs';
 import { comparePictures, compareTexts } from './pictures.mjs';
 import { Recorder, inTurn } from './recorder.mjs';
@@ -126,7 +126,14 @@ export class Session {
     /** See `Recorder.measure`. */
     async #measure(one, group, metric, repetition, job) {
         const fingerprint = await this.fingerprintOf(one);
-        const start = () => this.#bench.run(group, { ...this.#jobOf(one), metric, ...job });
+        // Only told, so without it the times count all the same.
+        const usedProblem = metric === 'time' ? this.#usedProblem(group) : undefined;
+        const start = async () => {
+            const wanted = { ...this.#jobOf(one), metric, ...job };
+            if (usedProblem) delete wanted.processes;
+            const result = await this.#bench.run(group, wanted);
+            return usedProblem ? { ...result, usedProblem } : result;
+        };
         const isTimed = ['time', 'gpu', 'start'].includes(metric);
         return this.#recorder.measure({ id: one.id, group, metric, repetition, fingerprint }, start, { isTimed });
     }
@@ -182,10 +189,18 @@ export class Session {
     }
 
     #isTrusted(metric, group, groups) {
-        if (!groups.includes(group)) return false;
-        const problem = checkedFor(metric, group).map((one) => this.#problemOf(one, group)).find(Boolean);
+        const problem = groups.includes(group) && this.#problemOf(metric, group);
         if (problem) this.failures.push({ id: 'everything', group, metric, problem });
+        else if (metric === 'time' && groups.includes(group)) {
+            const usedProblem = this.#usedProblem(group);
+            if (usedProblem) this.failures.push({ id: 'everything', group, metric: 'processes', problem: usedProblem });
+        }
         return !problem;
+    }
+
+    /** Why it is not known what the processes of Chrome use, if the calibration has shown it. */
+    #usedProblem(group) {
+        return isNative(group) ? undefined : this.#problemOf('processes', group);
     }
 
     /** Larger numbers of objects are only needed until a group takes longer than a frame of the display. */

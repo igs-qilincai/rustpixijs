@@ -94,6 +94,22 @@ test('what the processes use is listed for the page and the GPU, and where rpixi
     assert.doesNotMatch(renderReport(exportData(RUNS), SCENES), /processes of Chrome/);
 });
 
+test('if nothing is known about the processes of a group, the report says why, and the times still count', () => {
+    const problem = 'the calibration has failed: a delay, 1.50 instead of 2';
+    const without = (run) => ({ ...run, result: { ...run.result, usedProblem: problem } });
+    const runs = [...RUNS.slice(0, 5), ...RUNS.slice(5, 10).map((run, i) => (i < 2 ? without(run) : run)), ...RUNS.slice(10)];
+    const checks = [...CALIBRATION.checks, { ...CALIBRATION.checks[0], metric: 'processes', group: 'R-GPU', isRight: false }];
+    const textOf = (list) => renderReport(exportData(runs, { calibration: { ...CALIBRATION, checks: list } }), SCENES);
+    const text = textOf(checks);
+    assert.match(text, /\n- What the processes of Chrome use is missing for R-GPU, in 2 of 10 runs: the calibration has failed: a delay, 1\.50 instead of 2\. So nothing marks there whether the main thread waits/);
+    assert.match(text, /\nNot known for R-GPU, or not everywhere: what the processes of Chrome use, and whether the main thread waits\./);
+    assert.match(text, /\| 1000 \| 10\.0 \(10\.0–10\.0\) \| 5\.00 \(5\.00–5\.00\) \| \*\*2\.00× faster\*\* \|/);
+    assert.doesNotMatch(text, /Only a trial/);
+    // Anything else that is wrong still makes it one.
+    assert.match(textOf([...checks, { ...checks[1], metric: 'gpu' }]), /Only a trial/);
+    assert.doesNotMatch(renderReport(exportData(RUNS), SCENES), /is missing for|Not known for/);
+});
+
 test('the report marks times of the main thread that have waiting in them', () => {
     // The mean of the main thread is 0.61 of the time per frame.
     const using = (runs, page) => runs.map((run) => ({ ...run, result: { ...run.result, used: { page, gpu: 1 } } }));

@@ -239,13 +239,18 @@ test('what the calibration has found wrong is not measured', async () => {
     assert.deepEqual(session.failures.map(({ group, metric }) => [group, metric]), [['R-GL', 'time']]);
 });
 
-test('what the processes use is only measured with the calibration for it, which the desktop does not need', async () => {
+test('if the calibration is wrong about what the processes use, only that is not measured, and the run says why', async () => {
     const bench = new FakeBench();
     const problemOf = (metric, group) => (metric === 'processes' && ['P-GL', 'R-N'].includes(group) ? 'the calibration has failed' : undefined);
-    const { session } = await measure(bench, { problemOf, groups: [...GROUPS, 'R-N'] });
-    assert.deepEqual(bench.times().sort(), ['P-GPU 10', 'R-GL 10', 'R-GPU 10', 'R-N 10']);
-    assert.deepEqual(session.failures.map(({ group, metric }) => [group, metric]), [['P-GL', 'time']]);
-    assert.ok(bench.jobs.filter(({ metric }) => metric === 'time').every(({ processes }) => processes === OPTIONS.processes));
+    const { session, store } = await measure(bench, { problemOf, groups: [...GROUPS, 'R-N'] });
+    assert.deepEqual(bench.times().sort(), ['P-GL 10', 'P-GPU 10', 'R-GL 10', 'R-GPU 10', 'R-N 10']);
+    assert.deepEqual(session.failures.map(({ group, metric }) => [group, metric]), [['P-GL', 'processes']]);
+    for (const { group, metric, processes } of bench.jobs) {
+        if (metric === 'time') assert.equal(processes, group === 'P-GL' ? undefined : OPTIONS.processes, group);
+    }
+    for (const { group, metric, result } of store.runs) {
+        if (metric === 'time') assert.equal(result.usedProblem, group === 'P-GL' ? 'the calibration has failed' : undefined, group);
+    }
 });
 
 test('what the processes used is the difference, and the page is the renderer that used most', () => {
