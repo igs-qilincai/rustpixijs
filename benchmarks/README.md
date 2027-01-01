@@ -36,7 +36,7 @@ which it would do every 30 s, and neither does rpixi.
 Before anything is measured, both draw 30 frames and the last one is compared: at most 0.6 % of the pixels may differ by
 more than 4 in any channel, or none for scenes that show with a few pixels what has happened (`maxShare`). Otherwise the
 group is not measured, and the report says so. Scenes whose texts cannot be the same pixel for pixel compare what the
-texts say and how large they are instead (`"compares": "text"`).
+texts say, how large they are, and how bright each part of the picture is instead (`"compares": "text"`).
 
 ## Metrics
 

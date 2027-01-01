@@ -1,3 +1,10 @@
+/**
+ * What a label shows in a frame. Each one has a number of its own, like the points of players, because Chrome and rpixi
+ * remember words: one number for all labels would only be laid out once. It always has five digits, or the side that has
+ * drawn more frames would have more letters.
+ */
+export const numberOf = (step, index, count) => 10_000 + ((step * count + index) % 90_000);
+
 /** The same numbers as src/random.rs: mulberry32. */
 export class Random {
     #state;

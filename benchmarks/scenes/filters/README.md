@@ -20,4 +20,5 @@ Containers with 20 sprites each, which move a little in every frame, so nothing 
 - There is nothing between the containers. Sprites after a filter would need another render pass with rpixi, but not
   with PixiJS, see `advanced` in [../blending](../blending/README.md).
 - With WebGPU, PixiJS 8.24.0 cannot draw more than 120 containers of `blur` or 1023 of `color`, because it has no room
-  for the uniforms of more filters. So there are no larger numbers.
+  for the uniforms of more filters. The size of that buffer is not an option. PixiJS with WebGL and rpixi have no such
+  limit. But the pictures of R-GPU and R-N are compared with those of P-GPU, so there are no larger numbers.

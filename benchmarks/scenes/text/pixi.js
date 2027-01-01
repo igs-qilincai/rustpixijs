@@ -1,6 +1,6 @@
 // Labels with the letters of a font file. rpixi.rs has the same with rpixi.
 
-import { Random } from '/page/random.js';
+import { Random, numberOf } from '/page/random.js';
 import { SIZE } from '/page/size.js';
 
 const FAMILY = 'Rpixi Test Sans';
@@ -20,7 +20,9 @@ export async function create({ PIXI, stage }, { count, params: { changes }, file
     return {
         change(step) {
             if (!changes) return;
-            for (const [index, label] of labels.entries()) label.text = `Label ${index}\nframe ${step}`;
+            for (const [index, label] of labels.entries()) {
+                label.text = `Label ${index}\nframe ${numberOf(step, index, count)}`;
+            }
         },
         blocks: () =>
             labels.map(({ text, width, height }) => {

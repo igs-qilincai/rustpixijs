@@ -1,3 +1,8 @@
+/// What a label shows in a frame, see `page/random.js`.
+pub const fn number_of(step: u32, index: usize, count: usize) -> usize {
+    10_000 + (step as usize * count + index) % 90_000
+}
+
 /// The same numbers as `page/random.js`: mulberry32.
 pub struct Random(u32);
 

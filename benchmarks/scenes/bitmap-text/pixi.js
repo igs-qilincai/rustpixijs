@@ -1,6 +1,6 @@
 // Labels with the letters of a prepared font. rpixi.rs has the same with rpixi.
 
-import { Random } from '/page/random.js';
+import { Random, numberOf } from '/page/random.js';
 import { SIZE } from '/page/size.js';
 import { sourceOf } from '/page/textures.js';
 
@@ -11,14 +11,16 @@ export function create({ PIXI, stage }, { count, params: { changes }, files }) {
     const labels = [];
     for (let index = 0; index < count; index++) {
         const label = new PIXI.BitmapText({ text: `Label ${index}\nframe 0`, style });
-        const x = Math.floor(random.between(0, SIZE[0] - 130));
+        const x = Math.floor(random.between(0, SIZE[0] - 140));
         label.position.set(x, Math.floor(random.between(0, SIZE[1] - 36)));
         stage.addChild(label);
         labels.push(label);
     }
     return (step) => {
         if (!changes) return;
-        for (const [index, label] of labels.entries()) label.text = `Label ${index}\nframe ${step}`;
+        for (const [index, label] of labels.entries()) {
+            label.text = `Label ${index}\nframe ${numberOf(step, index, count)}`;
+        }
     };
 }
 

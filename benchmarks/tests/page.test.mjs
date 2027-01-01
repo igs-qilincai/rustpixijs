@@ -8,6 +8,7 @@ import { countDraws } from '../page/draws.js';
 import { Gpu, awake } from '../page/gpu.js';
 import { timePasses, timesOfFrames } from '../page/gpu-time.js';
 import { ALONE, Measurement, countTimes } from '../page/measure.js';
+import { numberOf } from '../page/random.js';
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -192,4 +193,15 @@ test('draw calls are counted, also those of bundles each time that they are used
 
 test('times are counted by microseconds, from the shortest to the longest', () => {
     assert.deepEqual(countTimes([0.1, 0.0052, 0.1, 2, 0.0049]), [[5, 2], [100, 2], [2000, 1]]);
+});
+
+test('no label shows a number that was there a short time ago, or one with more digits', () => {
+    for (const count of [10, 1000, 10_000]) {
+        const seen = new Set();
+        for (let step = 1; seen.size < 90_000; step++) {
+            for (let index = 0; index < count; index++) seen.add(numberOf(step, index, count));
+            assert.equal(seen.size, step * count);
+        }
+        assert.ok([...seen].every((number) => `${number}`.length === 5));
+    }
 });

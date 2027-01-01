@@ -1,9 +1,10 @@
 # BitmapText
 
-Labels of two lines in one style, such as `Label 17` and `frame 1234`, with the letters of a prepared font.
+Labels of two lines in one style, such as `Label 17` and `frame 12345`, with the letters of a prepared font.
 
 - **static**: nothing changes. What is left is drawing.
-- **changed**: each label shows the number of the frame, so its text has to be laid out again.
+- **changed**: each label shows another number in every frame, so its text has to be laid out again. It always has five
+  digits, as in [../text](../text/README.md).
 
 | | PixiJS | rpixi |
 | --- | --- | --- |

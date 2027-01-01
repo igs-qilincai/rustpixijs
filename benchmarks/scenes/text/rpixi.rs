@@ -7,7 +7,7 @@ use rpixi_text::style::{FillStyle, TextStyle};
 use rpixi_text::text::Text;
 use serde::Deserialize;
 
-use crate::random::Random;
+use crate::random::{Random, number_of};
 use crate::scene::{Block, Content, Create, Error, Options, SIZE};
 
 pub const CREATE: Option<Create> = Some(create);
@@ -60,10 +60,12 @@ impl Content for Labels {
         if !self.changes {
             return Ok(());
         }
+        let count = self.labels.len();
         for (index, label) in self.labels.iter().enumerate() {
+            let number = number_of(step, index, count);
             let label = cx.scene.view_mut::<Text>(*label);
             let label = label.ok_or("a label is missing")?;
-            label.set_text(format_args!("Label {index}\nframe {step}"));
+            label.set_text(format_args!("Label {index}\nframe {number}"));
         }
         Ok(())
     }

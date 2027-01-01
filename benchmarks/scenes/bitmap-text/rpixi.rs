@@ -8,7 +8,7 @@ use rpixi_text::bitmap_text::BitmapText;
 use rpixi_text::style::TextStyle;
 use serde::Deserialize;
 
-use crate::random::Random;
+use crate::random::{Random, number_of};
 use crate::scene::{Content, Create, Error, Options, SIZE};
 
 pub const CREATE: Option<Create> = Some(create);
@@ -40,7 +40,7 @@ fn create(
     for index in 0..options.count {
         let text = format_args!("Label {index}\nframe 0");
         let label = cx.scene.create_view(BitmapText::new(text, style.clone()));
-        let x = random.between(0.0, f64::from(SIZE[0]) - 130.0).floor();
+        let x = random.between(0.0, f64::from(SIZE[0]) - 140.0).floor();
         let y = random.between(0.0, f64::from(SIZE[1]) - 36.0).floor();
         cx.scene.set_position(label, [x as f32, y as f32])?;
         cx.scene.add_child(stage, label)?;
@@ -77,10 +77,12 @@ impl Content for Labels {
         if !self.changes {
             return Ok(());
         }
+        let count = self.labels.len();
         for (index, label) in self.labels.iter().enumerate() {
+            let number = number_of(step, index, count);
             let label = cx.scene.view_mut::<BitmapText>(*label);
             let label = label.ok_or("a label is missing")?;
-            label.set_text(format_args!("Label {index}\nframe {step}"));
+            label.set_text(format_args!("Label {index}\nframe {number}"));
         }
         Ok(())
     }

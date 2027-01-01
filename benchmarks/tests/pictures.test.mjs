@@ -37,7 +37,7 @@ test('pictures of one color are refused, even if they are equal', () => {
 });
 
 const block = { text: 'a', size: 20, lines: 2, width: 100, height: 50 };
-const side = (...blocks) => ({ blocks, pixels: picture() });
+const side = (...blocks) => ({ blocks, pixels: picture(), width: 100 });
 
 test('texts have to be laid out alike, and their sizes may differ by 5 %', () => {
     const problemOf = (change) => compareTexts(side({ ...block, ...change }), side(block)).problem;
@@ -55,8 +55,27 @@ test('texts that are missing, or that nobody can see, are refused', () => {
     assert.match(compareTexts(side(block), side(block, block)).problem, /not as many/);
     const { width, ...rest } = block;
     assert.match(compareTexts(side(rest), side(rest)).problem, /the width of text 0 is missing/);
-    const plain = { blocks: [block], pixels: new Uint8Array(40_000).fill(7) };
+    const plain = { ...side(block), pixels: new Uint8Array(40_000).fill(7) };
     assert.equal(compareTexts(plain, side(block)).problem, 'nothing is drawn');
+    const short = { ...side(block), pixels: picture().subarray(400) };
+    assert.match(compareTexts(short, side(block)).problem, /different sizes/);
+});
+
+test('texts have to be seen at the same places, even if their letters differ', () => {
+    /** Bars of 2 by 12 pixels next to each other, like letters. */
+    const drawn = (left, top, bars, strength = 255) => {
+        const pixels = new Uint8Array(40_000);
+        for (let i = 0; i < bars * 12; i++) {
+            const start = (top + (i % 12)) * 100 + left + Math.floor(i / 12) * 4;
+            pixels.fill(strength, start * 4, start * 4 + 8);
+        }
+        return { ...side(block), pixels };
+    };
+    const model = drawn(16, 18, 10);
+    assert.equal(compareTexts(drawn(16, 18, 10, 200), model).problem, undefined);
+    assert.equal(compareTexts(drawn(17, 18, 10), model).problem, undefined);
+    assert.match(compareTexts(drawn(16, 50, 10), model).problem, /a square of 16 pixels differs by 96/);
+    assert.match(compareTexts(drawn(16, 18, 5), model).problem, /a square of 16 pixels differs by 72/);
 });
 
 test('pictures of different sizes are refused', () => {
