@@ -107,6 +107,26 @@ fn snapshots_follow_reuse_resize_resolution_and_destruction() {
 }
 
 #[test]
+fn signed_trim_extents_reverse_coordinates() {
+    let (textures, texture) = target(32, 16, 1.0);
+    for (width, height) in [(-32.0, 16.0), (32.0, -16.0), (-32.0, -16.0)] {
+        let x = if width < 0.0 { 32.0 } else { 0.0 };
+        let y = if height < 0.0 { 16.0 } else { 0.0 };
+        texture.set_frame(TextureFrame {
+            trim: Some(Rectangle::new(x, y, width, height)),
+            ..TextureFrame::default()
+        });
+        let matrix = TextureMatrix::new(&texture, &textures).unwrap();
+        let mut uvs = [[0.0, 0.0], [0.5, 0.25], [1.0, 1.0]];
+        matrix.multiply_uvs(&mut uvs);
+        let start = [x / 32.0, y / 16.0];
+        assert_eq!(uvs[0], start);
+        assert_eq!(uvs[1], [0.5, if height < 0.0 { 0.75 } else { 0.25 }]);
+        assert_eq!(uvs[2], [1.0 - start[0], 1.0 - start[1]]);
+    }
+}
+
+#[test]
 fn empty_trim_has_no_uv_mapping() {
     let (textures, texture) = target(16, 16, 1.0);
     for (width, height) in [(0.0, 1.0), (1.0, 0.0)] {

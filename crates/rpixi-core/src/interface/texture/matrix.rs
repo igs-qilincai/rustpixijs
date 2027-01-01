@@ -62,7 +62,7 @@ impl TextureMatrix {
         let [[x, y], [right_x, right_y], _, [bottom_x, bottom_y]] = uvs;
         let mut map_coord = Matrix::new(right_x - x, right_y - y, bottom_x - x, bottom_y - y, x, y);
         if let Some(trim) = trim {
-            if trim.width <= 0.0 || trim.height <= 0.0 {
+            if trim.width == 0.0 || trim.height == 0.0 {
                 return None;
             }
             // Convert to the trimmed rectangle before applying the atlas transform.
