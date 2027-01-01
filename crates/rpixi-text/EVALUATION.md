@@ -19,20 +19,22 @@ same result on desktop and in WASM, and what does that mean for the shared inter
    parts overlap while it is translucent has to be composited first, and very large text suits the vector
    pipeline better.
 6. Text adds about 521 KB to a gzipped WASM build, bitmap text alone about 42 KB. Each has a Cargo feature, `text`
-   and `bitmap-text`.
+   and `bitmap-text`. Making distance fields has another one, `distance-fields`, which is off by default.
 7. A real Traditional Chinese font confirms these results. Its glyphs are complete, correct and not clipped,
    and loading it takes no noticeable time, even with all 20,950 glyphs.
 
 ## How to run it
 
 ```sh
-cargo test -p rpixi-text                             # all tests, with a recording of PixiJS
+cargo test -p rpixi-text                             # with a recording of PixiJS
+cargo test -p rpixi-text --features distance-fields  # all tests
 node crates/rpixi-text/eval/pixi.mjs FILE 600 7      # records PixiJS with 600 cases of each kind, seed 7
 PIXI_CASES=FILE cargo test -p rpixi-text --test pixi -- --nocapture
 DAMAGED_FONT_ROUNDS=1000 cargo test -p rpixi-text --test damaged_fonts -- --nocapture
 node crates/rpixi-text/eval/web.mjs [output dir]     # native against Chrome, and against canvas and CSS
 crates/rpixi-text/eval/size.sh                       # WASM size of each part
-cargo run --release -p rpixi-text --example update_bench       # time and allocations of changing texts
+# Time and allocations of changing texts. With the feature `distance-fields`, also the time of making those.
+cargo run --release -p rpixi-text --example update_bench
 cargo run --release -p rpixi-text --example text_eval -- bench
 cargo run --release -p rpixi-text --example text_eval -- bench-font FONT
 cargo run --release -p rpixi-text --example text_eval -- atlas
@@ -127,12 +129,16 @@ seeds 11 to 20, outside of the tests:
 | Position of every line, word and character of split text | 4,926 | 0 |
 | Bitmap fonts made from vector fonts: glyphs, kerning, pages, and texts set in them | 12,000 | 4 |
 
-- Numbers may differ by 0.05 % and a small amount on top: 0.15 units for positions in bitmap text, 2 px for trimmed
-  text, whose edges depend on the rasterizer, and 1 to 5 px for places on the pages of bitmap fonts, because PixiJS
-  rounds sizes up that are whole but for a rounding error. In 3 of the 4 differences, such a glyph goes to the next row.
-  The fourth and the trimmed text, which has small capitals with a wide stroke, were not examined.
-- With the seeds 2 to 6, 3 of 15,000 texts break at another place, because a line fills the width up to less than
-  0.1 px. Chrome rounds the advances of variable fonts, rpixi does not.
+- Numbers may differ by a small amount, such as 0.05 px for widths, 0.02 units for positions in bitmap text, and 2 px
+  for trimmed text, whose edges depend on the rasterizer.
+- The libraries below are less exact than Chrome. What makes up for it was found with single cases, which are tests now.
+  The table is from before that, and its 5 differences came from the last two points:
+  - `harfrust` rounds the advances and the kerning of variable fonts to whole units of the font. `src/variations.rs`
+    adds what is missing. Without it, 3 of 15,000 texts break at another place, and widths differ by up to 0.05 %.
+  - `swash` rounds the points of outlines to 1/64 pixel. That turns the short edges of a "W" at 8 px so far that the
+    miter between them exceeds the limit, and the stroke ends 18 px too low. rpixi scales outlines itself.
+  - Chrome rounds advances to 1/65536 pixel, but not the extent of what is drawn. A "V" that is exactly 60 px wide
+    gets a cell of 61 px in a bitmap font, and the glyphs after it move. `DynamicBitmapFont` computes sizes alike.
 - The texts have no full-width punctuation side by side. Splits in which PixiJS loses or moves characters are left
   out, see `docs/DEVIATIONS.md`, and so are shadows that PixiJS cuts off.
 
@@ -432,10 +438,11 @@ The parser reports `Sdf` or `Msdf` and the range. Drawing them needs:
 2. Pages uploaded without premultiplying, with linear filtering and without mipmaps.
 3. A break in the batch, or a per-vertex flag, between distance field text and sprites.
 
-PixiJS only loads distance fields. `GlyphCell::distance_field` can also make them, as an extension: for the fill of fonts
-with outlines, without strokes, shadows and emoji. The code is not taken from another project. At 100 px, a glyph takes
+PixiJS only loads distance fields. With the Cargo feature `distance-fields`, which is off by default,
+`GlyphCell::distance_field` can also make them: for the fill of fonts with outlines, without strokes, shadows and emoji.
+The code is not taken from another project. At 100 px, a glyph takes
 0.6 ms (SDF) or 1.0 ms (MSDF) for Latin and 1.4 or 2.3 ms for Chinese, 4.2 ms at most. Enlarged four times, fields of
-42 px differ from drawn glyphs by 2.6 % to 4.3 % of their coverage, in `tests/dynamic_font.rs`.
+42 px differ from drawn glyphs by 2.6 % to 4.3 % of their coverage, in `tests/distance_field.rs`.
 
 ## WASM size
 
@@ -447,8 +454,8 @@ with outlines, without strokes, shadows and emoji. The code is not taken from an
 | | Everything | 101,898 | 42,292 | 34,074 |
 | `text` | Layout | 1,012,219 | 413,471 | 325,891 |
 | | Everything | 1,268,463 | 520,959 | 412,455 |
-| both | Everything but making distance fields | 1,336,324 | 551,933 | 437,057 |
-| | Everything | 1,371,506 | 566,276 | 450,071 |
+| both | Everything | 1,336,324 | 551,933 | 437,057 |
+| `distance-fields` | Everything | 1,371,506 | 566,276 | 450,071 |
 
 About 10 KB of `bitmap-text`, gzipped, are the tables of `unicode-segmentation`, which are needed to split emoji and
 letters with accents as PixiJS does.

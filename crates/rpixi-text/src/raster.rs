@@ -207,7 +207,7 @@ fn styled(mut outline: Outline, key: &GlyphKey, is_bold: bool, size: f32) -> Opt
 }
 
 /// The filled outline of a glyph relative to its origin, in pixels, y up. `None` for color glyphs as well.
-#[cfg(feature = "bitmap-text")]
+#[cfg(feature = "distance-fields")]
 pub(crate) fn glyph_outline(fonts: &mut FontLibrary, key: &GlyphKey) -> Option<Outline> {
     let size = f32::from_bits(key.size);
     if !size.is_finite() || size <= 0.0 {

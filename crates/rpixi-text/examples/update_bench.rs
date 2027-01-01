@@ -7,7 +7,7 @@ use std::hint::black_box;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
 
-use rpixi_text::bitmap_font::{BitmapFace, DistanceField, DistanceFieldKind};
+use rpixi_text::bitmap_font::BitmapFace;
 use rpixi_text::bitmap_layout::BitmapTextLayout;
 use rpixi_text::dynamic_font::{DynamicBitmapFont, DynamicFontOptions};
 use rpixi_text::font::{FontDescriptor, FontLibrary};
@@ -195,47 +195,61 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("Bitmap fonts from vector fonts, per glyph");
     const LETTERS: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
     for (name, text) in [("62 Latin letters", LETTERS), ("Chinese", CHINESE)] {
-        let mut per_glyph = |what: &str, kind: Option<DistanceFieldKind>, skip_kerning| {
+        for (what, skip_kerning) in [("measuring", true), ("measuring with kerning", false)] {
             let options = DynamicFontOptions {
                 skip_kerning,
-                distance_field: kind.map(|kind| DistanceField { kind, range: 4.0 }),
                 ..DynamicFontOptions::default()
             };
-            let (mut fastest, mut slowest_glyph) = (f64::INFINITY, 0.0_f64);
+            let mut fastest = f64::INFINITY;
             for _ in 0..5 {
                 let mut font =
                     DynamicBitmapFont::for_all_sizes(&mut fonts, &style, options.clone()).unwrap();
                 let start = Instant::now();
                 let cells = font.ensure_characters(&mut fonts, text).unwrap();
-                let Some(field) = options.distance_field else {
-                    fastest = fastest.min(start.elapsed().as_secs_f64() / cells.len() as f64);
-                    continue;
-                };
-                let (start, mut slowest) = (Instant::now(), 0.0_f64);
-                for cell in &cells {
-                    let start = Instant::now();
-                    black_box(cell.distance_field(&mut fonts, field));
-                    slowest = slowest.max(start.elapsed().as_secs_f64());
-                }
-                let mean = start.elapsed().as_secs_f64() / cells.len() as f64;
-                if mean < fastest {
-                    (fastest, slowest_glyph) = (mean, slowest);
-                }
+                fastest = fastest.min(start.elapsed().as_secs_f64() / cells.len() as f64);
             }
-            print!(
+            println!(
                 "{:<46} {:>8.1} µs",
                 format!("{name}, {what}"),
                 fastest * 1e6
             );
-            match kind {
-                Some(_) => println!(", slowest {:>8.1} µs", slowest_glyph * 1e6),
-                None => println!(),
-            }
-        };
-        per_glyph("measuring", None, true);
-        per_glyph("measuring with kerning", None, false);
-        per_glyph("SDF at 100 px", Some(DistanceFieldKind::Sdf), true);
-        per_glyph("MSDF at 100 px", Some(DistanceFieldKind::Msdf), true);
+        }
+        #[cfg(feature = "distance-fields")]
+        distance_fields(&mut fonts, &style, name, text);
     }
     Ok(())
+}
+
+#[cfg(feature = "distance-fields")]
+fn distance_fields(fonts: &mut FontLibrary, style: &TextStyle, name: &str, text: &str) {
+    use rpixi_text::bitmap_font::{DistanceField, DistanceFieldKind};
+
+    for kind in [DistanceFieldKind::Sdf, DistanceFieldKind::Msdf] {
+        let field = DistanceField { kind, range: 4.0 };
+        let options = DynamicFontOptions {
+            distance_field: Some(field),
+            ..DynamicFontOptions::default()
+        };
+        let mut font = DynamicBitmapFont::for_all_sizes(fonts, style, options).unwrap();
+        let cells = font.ensure_characters(fonts, text).unwrap();
+        let (mut fastest, mut slowest_glyph) = (f64::INFINITY, 0.0_f64);
+        for _ in 0..5 {
+            let (start, mut slowest) = (Instant::now(), 0.0_f64);
+            for cell in &cells {
+                let start = Instant::now();
+                black_box(cell.distance_field(fonts, field));
+                slowest = slowest.max(start.elapsed().as_secs_f64());
+            }
+            let mean = start.elapsed().as_secs_f64() / cells.len() as f64;
+            if mean < fastest {
+                (fastest, slowest_glyph) = (mean, slowest);
+            }
+        }
+        println!(
+            "{:<46} {:>8.1} µs, slowest {:>8.1} µs",
+            format!("{name}, {kind:?} at 100 px"),
+            fastest * 1e6,
+            slowest_glyph * 1e6
+        );
+    }
 }

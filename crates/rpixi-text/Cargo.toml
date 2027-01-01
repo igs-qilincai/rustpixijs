@@ -21,6 +21,8 @@ text = [
 ]
 # Fonts prepared as images. Needs no fonts, shaping or rasterizer.
 bitmap-text = ["dep:roxmltree", "dep:unicode-segmentation"]
+# Makes distance fields from fonts loaded at run time, which PixiJS cannot do. Loaded ones only need `bitmap-text`.
+distance-fields = ["bitmap-text", "text"]
 
 [dependencies]
 cosmic-text = { version = "=0.19.0", default-features = false, features = ["std", "swash"], optional = true }
@@ -55,6 +57,10 @@ required-features = ["bitmap-text"]
 [[test]]
 name = "dynamic_font"
 required-features = ["bitmap-text", "text"]
+
+[[test]]
+name = "distance_field"
+required-features = ["distance-fields"]
 
 [[test]]
 name = "paint"

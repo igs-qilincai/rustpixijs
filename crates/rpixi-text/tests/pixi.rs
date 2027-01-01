@@ -347,7 +347,7 @@ fn plain_text() {
     measured("measured");
 }
 
-/// Two cases of larger recordings, in which a tenth of a pixel decides.
+/// Cases of larger recordings, in which a tenth of a pixel decides.
 #[test]
 fn full_lines_in_variable_fonts() {
     let mut fonts = library();
@@ -369,6 +369,15 @@ fn full_lines_in_variable_fonts() {
                 "wordWrapWidth": 165, "breakWords": true,
             }),
             &["supercali", "fragilistic"],
+        ),
+        (
+            "100 mm<a>state-of-the-art  <b>quick </b>mm</a>lazy\t<a>mm\n</a>",
+            json!({
+                "fontFamily": ["Rpixi Test Variable"], "fontSize": 33.5, "fontWeight": "700", "whiteSpace": "pre",
+                "wordWrap": true, "wordWrapWidth": 158, "breakWords": true,
+                "tagStyles": { "a": { "fontSize": 10, "letterSpacing": 0 }, "b": { "fontSize": 24, "letterSpacing": 4 } },
+            }),
+            &["100 mmstate-", "of-the-art  quick", "mmlazy\tmm"],
         ),
     ] {
         let layout = layout_text(&mut fonts, text, &self::style(&style)).unwrap();

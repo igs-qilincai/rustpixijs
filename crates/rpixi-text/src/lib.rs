@@ -8,7 +8,9 @@
 //! `EVALUATION.md` has the measurements behind the choice of libraries, and comparisons with PixiJS.
 //!
 //! The Cargo feature `bitmap-text` has `bitmap_font`, `bitmap_layout` and its part of `split`, `text` everything else but
-//! the types in `style`. `dynamic_font` needs both. Both are on by default. A game that only uses bitmap fonts saves most of the download without `text`.
+//! the types in `style`. `dynamic_font` needs both. Both are on by default. A game that only uses bitmap fonts saves most of the
+//! download without `text`. `distance-fields`, which is off by default, lets `dynamic_font` make fonts with distance
+//! fields.
 
 #[cfg(feature = "bitmap-text")]
 pub mod bitmap_font;
@@ -40,7 +42,7 @@ pub mod wrap;
 mod color_bitmap;
 #[cfg(feature = "text")]
 mod color_layers;
-#[cfg(all(feature = "bitmap-text", feature = "text"))]
+#[cfg(feature = "distance-fields")]
 mod distance_field;
 mod error;
 

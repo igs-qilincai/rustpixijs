@@ -6,13 +6,13 @@
 use rpixi_core::interface::{Gradient, Paint};
 use rpixi_core::shapes::Rectangle;
 
-use crate::bitmap_font::{BitmapFace, BitmapGlyph, BitmapMetrics, DistanceField};
-use crate::distance_field::{self, Shape};
+#[cfg(feature = "distance-fields")]
+use crate::bitmap_font::DistanceField;
+use crate::bitmap_font::{BitmapFace, BitmapGlyph, BitmapMetrics};
 use crate::error::TextError;
 use crate::font::{FontLibrary, Lettering};
 use crate::layout::{TextLayout, advance, layout_text};
 use crate::paint::{GlyphDraw, GlyphPart, ResolvedGradient};
-use crate::raster::glyph_outline;
 use crate::style::{FillStyle, FontStyle, FontVariant, TextStyle, finite, non_negative};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -78,6 +78,7 @@ pub struct DynamicFontOptions {
     pub is_tintable: Option<bool>,
     /// Makes images that stay sharp at every size. PixiJS can only load such fonts. Only the fill is drawn, and without
     /// emoji.
+    #[cfg(feature = "distance-fields")]
     pub distance_field: Option<DistanceField>,
 }
 
@@ -89,6 +90,7 @@ impl Default for DynamicFontOptions {
             padding: 4.0,
             page_size: 512,
             is_tintable: None,
+            #[cfg(feature = "distance-fields")]
             distance_field: None,
         }
     }
@@ -108,7 +110,7 @@ pub struct GlyphCell {
     pub height: u32,
     /// The glyph, placed relative to the page.
     pub layout: TextLayout,
-    resolution: f32,
+    pub(crate) resolution: f32,
 }
 
 impl GlyphCell {
@@ -119,25 +121,6 @@ impl GlyphCell {
             let has_stroke = draw.style.stroke_width() > 0.0;
             !(draw.is_shadow && has_stroke && draw.part == GlyphPart::Fill)
         })
-    }
-
-    /// Opaque RGBA pixels for the cell, `width` times `height` in rows. `None` if there is nothing to draw, which is
-    /// also so for emoji.
-    pub fn distance_field(&self, fonts: &mut FontLibrary, field: DistanceField) -> Option<Vec<u8>> {
-        let mut shape = Shape::default();
-        let size = self.layout.base_style()?.font_size;
-        for glyph in &self.layout.glyphs {
-            let key = glyph.raster(size, self.resolution, None).0;
-            let Some(outline) = glyph_outline(fonts, &key) else {
-                continue;
-            };
-            let place = |position: f32, start: u32| {
-                f64::from(position) * f64::from(self.resolution) - f64::from(start)
-            };
-            let (x, y) = (place(glyph.x, self.x), place(glyph.y, self.y));
-            shape.add(outline.points(), outline.verbs(), x, y);
-        }
-        distance_field::draw(&shape, self.width as usize, self.height as usize, field)
     }
 }
 
@@ -208,6 +191,7 @@ impl DynamicBitmapFont {
         style.font_size = BASE_SIZE;
         style.word_wrap = false;
         style.tag_styles = None;
+        #[cfg(feature = "distance-fields")]
         if let Some(field) = &mut options.distance_field {
             field.range = non_negative(field.range).max(1.0);
             style.stroke = None;
@@ -232,6 +216,7 @@ impl DynamicBitmapFont {
                 .into_iter()
                 .find(|height| *height != 0.0)
                 .unwrap_or(BASE_SIZE),
+            #[cfg(feature = "distance-fields")]
             distance_field: options.distance_field,
             is_tintable,
             ..BitmapMetrics::new(BASE_SIZE)

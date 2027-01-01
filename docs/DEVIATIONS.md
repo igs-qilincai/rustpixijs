@@ -495,8 +495,7 @@ Every deviation is listed here and confirmed in review.
   and so on, falls back to the loaded ones in the order in which they were added. Without any font, a text is an error.
   In loaded fonts, lines and widths are those of Chrome, except that
   - full-width punctuation marks keep their width, while Chrome sets them closer to each other,
-  - there is no kerning across hyphens and dashes, as in "–T",
-  - a line that fills the width up to less than about 0.1 px can break elsewhere in variable fonts.
+  - there is no kerning across hyphens and dashes, as in "–T".
 - **Example:** at 26 px, 繁體中文，測試「標點」。 is 312 px wide. Upstream measures 299 px.
 - **Ported test:** none expects exact widths. `crates/rpixi-text/tests/pixi.rs` compares rpixi with a recording of PixiJS in
   Chrome, and `crates/rpixi-text/EVALUATION.md` has the results.

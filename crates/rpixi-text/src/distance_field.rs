@@ -9,6 +9,9 @@ use std::collections::{HashMap, HashSet};
 use swash::zeno::{Vector, Verb};
 
 use crate::bitmap_font::{DistanceField, DistanceFieldKind};
+use crate::dynamic_font::GlyphCell;
+use crate::font::FontLibrary;
+use crate::raster::glyph_outline;
 
 /// More lines than any real glyph has. The time grows with their square.
 const MAX_LINES: usize = 8192;
@@ -21,6 +24,27 @@ const FLATNESS: f64 = 0.01;
 
 /// Sine of the angle from which on two lines make a corner, about 8 degrees.
 const CORNER: f64 = 0.14;
+
+impl GlyphCell {
+    /// Opaque RGBA pixels for the cell, `width` times `height` in rows. `None` if there is nothing to draw, which is
+    /// also so for emoji.
+    pub fn distance_field(&self, fonts: &mut FontLibrary, field: DistanceField) -> Option<Vec<u8>> {
+        let mut shape = Shape::default();
+        let size = self.layout.base_style()?.font_size;
+        for glyph in &self.layout.glyphs {
+            let key = glyph.raster(size, self.resolution, None).0;
+            let Some(outline) = glyph_outline(fonts, &key) else {
+                continue;
+            };
+            let place = |position: f32, start: u32| {
+                f64::from(position) * f64::from(self.resolution) - f64::from(start)
+            };
+            let (x, y) = (place(glyph.x, self.x), place(glyph.y, self.y));
+            shape.add(outline.points(), outline.verbs(), x, y);
+        }
+        draw(&shape, self.width as usize, self.height as usize, field)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Vec2 {
@@ -601,12 +625,7 @@ impl Nearest {
 
 /// Draws the distance field as opaque RGBA pixels in rows, which is what the shader of PixiJS reads. `None` if there
 /// is nothing to draw, or too much.
-pub(crate) fn draw(
-    shape: &Shape,
-    width: usize,
-    height: usize,
-    field: DistanceField,
-) -> Option<Vec<u8>> {
+fn draw(shape: &Shape, width: usize, height: usize, field: DistanceField) -> Option<Vec<u8>> {
     let lines: Vec<Line> = shape.contours.iter().flatten().copied().collect();
     let is_near = |line: &Line| {
         let distance = line.to.x.abs().max(line.to.y.abs());

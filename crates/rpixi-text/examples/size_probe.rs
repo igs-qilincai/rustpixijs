@@ -90,7 +90,7 @@ mod text {
         };
         for cell in font.ensure_characters(fonts, text).into_iter().flatten() {
             std::hint::black_box(cell.draws().count());
-            #[cfg(probe = "fields")]
+            #[cfg(all(feature = "distance-fields", probe = "fields"))]
             if let Some(field) = font.face().metrics().distance_field {
                 std::hint::black_box(cell.distance_field(fonts, field));
             }
