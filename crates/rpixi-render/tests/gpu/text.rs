@@ -9,11 +9,13 @@ use rpixi_core::interface::{
 use rpixi_core::math::Matrix;
 use rpixi_render::wgpu::Backends;
 use rpixi_render::{RendererOptions, WgpuRenderer};
+use rpixi_text::atlas::GlyphAtlas;
 use rpixi_text::bitmap_font::BitmapFontData;
 use rpixi_text::bitmap_library::BitmapFontLibrary;
 use rpixi_text::bitmap_text::BitmapText;
 use rpixi_text::font::{FontDescriptor, FontLibrary};
 use rpixi_text::style::{DropShadow, FillStyle, StrokeStyle, TextStyle};
+use rpixi_text::text::Text;
 
 use crate::graphics::Play;
 use crate::harness::*;
@@ -36,6 +38,7 @@ fn add_fonts(play: &mut Play) {
     }
     play.scene.resources.insert(fonts);
     play.scene.resources.insert(BitmapFontLibrary::new());
+    play.scene.resources.insert(GlyphAtlas::new());
 }
 
 fn style(font_size: f32) -> TextStyle {
@@ -213,21 +216,99 @@ async fn texts_with_distance_fields_keep_their_resources(backend: Backends) {
     assert!(live(&play) <= before);
 }
 
-/// Bitmap texts with and without colors of their own.
-fn add_texts(play: &mut Play) -> Vec<NodeId> {
-    let texts = [("Hamburg", style(20.0)), ("Ag😀", outlined())];
-    let nodes: Vec<_> = texts
-        .into_iter()
-        .map(|(text, style)| play.add(BitmapText::new(text, style)))
-        .collect();
-    play.scene.set_position(nodes[1], [4.0, 40.0]).unwrap();
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Kind {
+    Bitmap,
+    Text,
+}
+
+/// Texts with and without colors of their own.
+fn add_texts(play: &mut Play, kind: Kind) -> Vec<NodeId> {
+    let mut nodes = Vec::new();
+    for (text, style, y) in [("Hamburg", style(20.0), 0.0), ("Ag😀", outlined(), 24.0)] {
+        let node = match kind {
+            Kind::Bitmap => play.add(BitmapText::new(text, style)),
+            Kind::Text => play.add(Text::new(text, style)),
+        };
+        play.scene.set_position(node, [4.0, y]).unwrap();
+        nodes.push(node);
+    }
     nodes
 }
 
+fn change(play: &mut Play, node: NodeId, change: impl FnOnce(&mut String, &mut TextStyle)) {
+    macro_rules! apply {
+        ($view:expr) => {{
+            let view = $view;
+            let mut text = view.text().to_owned();
+            change(&mut text, view.style_mut());
+            view.set_text(text);
+        }};
+    }
+    if play.scene.view::<Text>(node).is_some() {
+        apply!(play.scene.view_mut::<Text>(node).unwrap());
+    } else {
+        apply!(play.scene.view_mut::<BitmapText>(node).unwrap());
+    }
+}
+
 async fn texts_fade_evenly(backend: Backends) {
+    for kind in [Kind::Bitmap, Kind::Text] {
+        let mut play = Play::new(backend).await;
+        add_fonts(&mut play);
+        let nodes = add_texts(&mut play, kind);
+        fade(&mut play, nodes).await;
+    }
+}
+
+/// Stroke, shadow and fill cover each other, and so do the letters.
+async fn overlapping_texts_fade_evenly(backend: Backends) {
+    for letter_spacing in [0.0, -4.0] {
+        let mut play = Play::new(backend).await;
+        add_fonts(&mut play);
+        let style = TextStyle {
+            drop_shadow: Some(DropShadow {
+                color: [0.0, 0.6, 0.2],
+                ..DropShadow::default()
+            }),
+            letter_spacing,
+            ..outlined()
+        };
+        let node = play.add(Text::new("Ag😀", style));
+        // Each letter is drawn on its own, until the text becomes transparent.
+        let before = play.stats().await;
+        fade(&mut play, vec![node]).await;
+        let after = play.stats().await;
+        assert_eq!((before.draw_calls, after.draw_calls), (1, 1));
+    }
+}
+
+/// Neither pictures nor letters are made or uploaded again if only the alpha changes.
+async fn fading_texts_only_upload_their_alpha(backend: Backends) {
     let mut play = Play::new(backend).await;
     add_fonts(&mut play);
-    let nodes = add_texts(&mut play);
+    let plain = TextStyle {
+        drop_shadow: Some(DropShadow::default()),
+        ..style(20.0)
+    };
+    let nodes = [plain, outlined()].map(|style| play.add(Text::new("Ag😀", style)));
+    play.stats().await;
+    for (index, alpha) in [0.5, 0.25, 1.0, 0.0, 0.75, 1.0, 0.5]
+        .into_iter()
+        .enumerate()
+    {
+        for node in nodes {
+            play.scene.set_alpha(node, alpha).unwrap();
+        }
+        let stats = play.stats().await;
+        // The letters with a shadow become a picture when they become transparent.
+        assert_eq!(stats.texture_uploads > 0, index == 0, "{alpha}");
+        assert_eq!(stats.glyph_rasterizations > 0, index == 0, "{alpha}");
+        assert!(index == 0 || stats.uploaded_bytes < 4096, "{stats:?}");
+    }
+}
+
+async fn fade(play: &mut Play, nodes: Vec<NodeId>) {
     let whole = play.capture().await;
     let ink = whole
         .pixels
@@ -250,12 +331,75 @@ async fn texts_fade_evenly(backend: Backends) {
     }
 }
 
+async fn shadows_only_change_what_they_cover(backend: Backends) {
+    let mut play = Play::new(backend).await;
+    add_fonts(&mut play);
+    let plain = TextStyle {
+        fill: FillStyle {
+            color: [0.2, 0.4, 1.0],
+            ..FillStyle::default()
+        },
+        ..style(40.0)
+    };
+    let node = play.add(Text::new("Ag", plain));
+    let without = play.capture().await;
+    for (blur, alpha, reach) in [(0.0, 1.0, 0), (4.0, 1.0, 6), (0.0, 0.5, 0)] {
+        let shadow = DropShadow {
+            color: [1.0, 0.0, 0.0],
+            alpha,
+            blur,
+            angle: 0.0,
+            distance: 7.0,
+        };
+        change(&mut play, node, |_, style| style.drop_shadow = Some(shadow));
+        let with = play.capture().await;
+        let size = with.width as i32;
+        let alpha_at = |x: i32, y: i32| {
+            let inside = (0..size).contains(&x) && (0..size).contains(&y);
+            if inside {
+                pixel(&without, x as u32, y as u32)[3]
+            } else {
+                0
+            }
+        };
+        let mut full = 0;
+        for (x, y) in (0..size).flat_map(|y| (0..size).map(move |x| (x, y))) {
+            let [before, after] = [&without, &with].map(|image| pixel(image, x as u32, y as u32));
+            let around = (-reach..=reach)
+                .flat_map(|dy| (-reach..=reach).map(move |dx| (x - 7 + dx, y + dy)))
+                .map(|(x, y)| alpha_at(x, y));
+            let (least, most) = around.fold((255, 0), |(least, most), alpha| {
+                (least.min(alpha), most.max(alpha))
+            });
+            let is_same = before.iter().zip(after).all(|(a, b)| a.abs_diff(b) <= 1);
+            assert!(
+                is_same || (most > 0 && before[3] < 255),
+                "{x}, {y}: {before:?}, {after:?}"
+            );
+            if least == 255 && before[3] == 0 {
+                full += 1;
+                let expected = [255, 0, 0, (alpha * 255.0) as u8];
+                let is_near = |(a, b): (u8, u8)| a.abs_diff(b) <= 1;
+                assert!(after.into_iter().zip(expected).all(is_near), "{after:?}");
+            }
+        }
+        assert!(reach > 0 || full > 100, "{full}");
+    }
+}
+
 fn different(a: &CapturedImage, b: &CapturedImage) -> usize {
     let pairs = a.pixels.iter().zip(&b.pixels);
     pairs.filter(|(a, b)| a.abs_diff(**b) > 1).count()
 }
 
 async fn texts_come_back_with_a_new_device(backend: Backends) {
+    for kind in [Kind::Bitmap, Kind::Text] {
+        come_back(backend, kind).await;
+    }
+}
+
+/// Also ported from src/scene/text/__tests__/Text.test.ts, the cases about a lost context and a lost device.
+async fn come_back(backend: Backends, kind: Kind) {
     let device = Device::new();
     let options = RendererOptions {
         screen: device.screen(),
@@ -265,7 +409,7 @@ async fn texts_come_back_with_a_new_device(backend: Backends) {
     };
     let mut play = Play::with(WgpuRenderer::new(options).await.unwrap());
     add_fonts(&mut play);
-    let nodes = add_texts(&mut play);
+    let nodes = add_texts(&mut play, kind);
     let mut before = play.capture().await;
 
     for new_text in [None, Some("new x😀")] {
@@ -276,10 +420,7 @@ async fn texts_come_back_with_a_new_device(backend: Backends) {
         // Meanwhile, letters are added to the font.
         if let Some(text) = new_text {
             for node in &nodes {
-                play.scene
-                    .view_mut::<BitmapText>(*node)
-                    .unwrap()
-                    .set_text(text);
+                change(&mut play, *node, |old, _| text.clone_into(old));
             }
             play.update();
             let mut frame = play.scene.render_frame().unwrap();
@@ -295,12 +436,13 @@ async fn texts_come_back_with_a_new_device(backend: Backends) {
             assert!(different(&before, &after) > 100);
             let mut other = Play::new(backend).await;
             add_fonts(&mut other);
-            let nodes = add_texts(&mut other);
+            let nodes = add_texts(&mut other, kind);
             // Glyphs are at the same place in the font then, which makes a difference for its mipmaps.
             other.update();
             for node in nodes {
-                let view = other.scene.view_mut::<BitmapText>(node).unwrap();
-                view.set_text(new_text.unwrap_or_default());
+                change(&mut other, node, |old, _| {
+                    new_text.unwrap_or_default().clone_into(old);
+                });
             }
             before = other.capture().await;
         }
@@ -308,15 +450,19 @@ async fn texts_come_back_with_a_new_device(backend: Backends) {
     }
 }
 
-fn change_text(random: &mut Random, text: &mut BitmapText) {
-    match random.below(6) {
-        0 => text.set_text(random.pick(&["", "Hamburg", "new 123", "Ag😀"])),
-        1 => text.style_mut().font_size = random.pick(&[12.0, 20.0, 30.0]),
-        2 => text.style_mut().fill.color = random.pick(&[[1.0; 3], [1.0, 0.0, 0.5]]),
-        3 => text.style_mut().letter_spacing = random.pick(&[0.0, 4.0]),
-        4 => text.set_style(outlined()),
-        _ => text.set_style(style(24.0)),
-    }
+fn change_text(random: &mut Random, play: &mut Play, node: NodeId) {
+    change(play, node, |text, style| match random.below(6) {
+        0 => random
+            .pick(&["", "Hamburg", "new 123", "Ag😀"])
+            .clone_into(text),
+        1 => style.font_size = random.pick(&[12.0, 20.0, 30.0]),
+        2 => style.fill.color = random.pick(&[[1.0; 3], [1.0, 0.0, 0.5]]),
+        3 => style.letter_spacing = random.pick(&[0.0, 4.0]),
+        4 => *style = outlined(),
+        _ => *style = self::style(24.0),
+    });
+    let alpha = random.pick(&[1.0, 1.0, 0.5]);
+    play.scene.set_alpha(node, alpha).unwrap();
 }
 
 /// Two scenes with the same changes, one of which loses its device all the time.
@@ -333,7 +479,8 @@ async fn changed_texts_survive_losses(backend: Backends) {
         let mut other = Play::new(backend).await;
         add_fonts(&mut play);
         add_fonts(&mut other);
-        let nodes = [add_texts(&mut play), add_texts(&mut other)];
+        let kind = [Kind::Bitmap, Kind::Text][seed as usize % 2];
+        let nodes = [add_texts(&mut play, kind), add_texts(&mut other, kind)];
         let (mut random, mut same) = (Random::new(seed), Random::new(seed));
         for step in 0..8 {
             if step % 3 == seed as usize % 3 {
@@ -349,7 +496,7 @@ async fn changed_texts_survive_losses(backend: Backends) {
                 (&mut other, &nodes[1], &mut same),
             ] {
                 let node = random.pick(nodes);
-                change_text(random, play.scene.view_mut::<BitmapText>(node).unwrap());
+                change_text(random, play, node);
                 images.push(play.capture().await);
             }
             assert_eq!(different(&images[0], &images[1]), 0, "{seed}, {step}");
@@ -360,6 +507,9 @@ async fn changed_texts_survive_losses(backend: Backends) {
 on_all_backends!(
     changed_texts_survive_losses,
     distance_fields_become_edges,
+    fading_texts_only_upload_their_alpha,
+    overlapping_texts_fade_evenly,
+    shadows_only_change_what_they_cover,
     texts_with_distance_fields_keep_their_resources,
     texts_fade_evenly,
     texts_come_back_with_a_new_device,

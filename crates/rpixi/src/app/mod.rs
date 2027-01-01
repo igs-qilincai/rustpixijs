@@ -170,7 +170,10 @@ impl App {
     fn with_parts(renderer: impl AppRenderer, clock: Rc<dyn Clock>, assets: Assets) -> Self {
         let mut scene = Scene::new();
         #[cfg(feature = "text")]
-        scene.resources.insert(rpixi_text::font::FontLibrary::new());
+        {
+            scene.resources.insert(rpixi_text::font::FontLibrary::new());
+            scene.resources.insert(rpixi_text::atlas::GlyphAtlas::new());
+        }
         #[cfg(feature = "bitmap-text")]
         scene
             .resources
