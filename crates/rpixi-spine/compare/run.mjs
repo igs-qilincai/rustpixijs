@@ -101,7 +101,9 @@ function runsOf({ animations, skins, slots, hasClipping }, hasObjects) {
 
 /** Squares in some of the slots. */
 function objectsOf({ slots }, [scale]) {
-    return slots.map((slot, i) => ({ slot, size: 40 / scale, color: [255, 64, 160], follow: i % 2 === 1 }));
+    return slots.map((slot, i) => ({
+        slot, size: 40 / scale, color: [255, 64, 160], follow: i % 2 === 1, tint: i % 2 === 0,
+    }));
 }
 
 /** Scale and position with which a box fills the picture. */

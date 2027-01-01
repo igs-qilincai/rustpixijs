@@ -39,12 +39,12 @@ function advance(spine, { shots }, step, visit) {
 
 /** Puts squares into slots. */
 function addObjects(spine, { objects }) {
-    for (const { slot, size, color, follow } of objects) {
+    for (const { slot, size, color, follow, tint } of objects) {
         const square = new Sprite({ texture: Texture.WHITE, anchor: 0.5, width: size, height: size, tint: `rgb(${color})` });
         // Its transform becomes that of the slot.
         const holder = new Container();
         holder.addChild(square);
-        spine.addSlotObject(slot, holder, { followAttachmentTimeline: follow });
+        spine.addSlotObject(slot, holder, { followAttachmentTimeline: follow, followSlotColor: tint });
     }
 }
 

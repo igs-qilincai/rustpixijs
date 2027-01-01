@@ -66,6 +66,8 @@ the order of the skeleton, and behaves like the official runtime for PixiJS, `sp
 - **Two colors:** if any slot has a dark color, the whole skeleton is drawn with a material for two colors. Renderers only
   know it after `rpixi_spine::register(renderer.extensions())`. `Spine::set_two_color` overrides the choice.
 - **Slots with nodes:** `Spine::add_slot_object` draws any other node right after a slot and moves it with the bone.
+  Its alpha follows the skeleton and slot. Set `SlotObjectOptions::follow_slot_color` to multiply its tint by their
+  colors as well, or `follow_attachment` to hide it when the slot has no attachment. Both options default to false.
 - **Bounds:** those of the bounding box attachments, or if there is none, of all images, even where they are clipped or
   transparent. `Spine::visible_bounds` leaves those parts out.
 

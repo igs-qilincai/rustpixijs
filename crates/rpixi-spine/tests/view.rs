@@ -357,6 +357,39 @@ fn nodes_follow_their_slots() {
 }
 
 #[test]
+fn a_slot_can_tint_a_node_without_overwriting_its_color() {
+    let mut stage = Stage::new();
+    let object = stage.object();
+    stage.scene.set_tint(object, [128, 255, 200]).unwrap();
+    stage.scene.set_alpha(object, 0.5).unwrap();
+    let options = SlotObjectOptions {
+        follow_slot_color: true,
+        ..SlotObjectOptions::default()
+    };
+    stage.add(ARM, object, options);
+    stage.frame();
+    // The attachment itself is only half red. It has no say in the color of the node.
+    assert_eq!(stage.scene.drawn_tint(object), Some([128, 128, 0]));
+    stage.view().set_color([0.5, 0.25, 1.0, 0.5]);
+    assert!(!stage.frame());
+    assert_eq!(stage.scene.drawn_tint(object), Some([63, 32, 0]));
+    let alpha = stage.element(object, 0).colors[0][3];
+    assert!((alpha - 0.25 * 128.0 / 255.0).abs() < 1e-5);
+
+    stage.add(ARM, object, SlotObjectOptions::default());
+    stage.frame();
+    assert_eq!(stage.scene.drawn_tint(object), Some([128, 255, 200]));
+    assert_eq!(stage.element(object, 0).colors[0][3], alpha);
+    stage.add(ARM, object, options);
+    stage.frame();
+    Spine::remove_slot_object(&mut stage.scene, stage.spine, ARM).unwrap();
+    stage.scene.add_child(stage.root, object).unwrap();
+    stage.frame();
+    assert_eq!(stage.scene.drawn_tint(object), Some([128, 255, 200]));
+    assert_eq!(stage.element(object, 0).colors[0][3], 0.5);
+}
+
+#[test]
 fn nodes_are_hidden_with_their_slots() {
     let mut stage = Stage::new();
     let (object, follower) = (stage.object(), stage.object());
@@ -364,6 +397,7 @@ fn nodes_are_hidden_with_their_slots() {
     stage.add(HAT, object, SlotObjectOptions::default());
     let options = SlotObjectOptions {
         follow_attachment: true,
+        ..SlotObjectOptions::default()
     };
     stage.add(HAT, follower, options);
     assert_eq!(stage.scene.parent(object), None, "a slot has one node");

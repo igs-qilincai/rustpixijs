@@ -47,6 +47,8 @@ struct Square {
     color: [u8; 3],
     /// Only there while the slot has an attachment.
     follow: bool,
+    #[serde(default)]
+    tint: bool,
 }
 
 /// See `compare/shots.mjs`.
@@ -150,6 +152,7 @@ impl Player {
             scene.add_child(holder, sprite)?;
             let options = SlotObjectOptions {
                 follow_attachment: square.follow,
+                follow_slot_color: square.tint,
             };
             Spine::add_slot_object(scene, node, square.slot, holder, options)?;
         }

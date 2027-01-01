@@ -160,7 +160,8 @@ impl Spine {
         self.skeleton.color()
     }
 
-    /// Unlike the tint of the node, this also colors what follows a slot.
+    /// The alpha also applies to nodes in slots. They follow the color if
+    /// [`follow_slot_color`](crate::SlotObjectOptions::follow_slot_color) is set.
     pub fn set_color(&mut self, color: [f32; 4]) {
         self.skeleton.set_color(color);
         self.changed();

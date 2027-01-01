@@ -1312,8 +1312,9 @@ These compare `rpixi-spine` with the official runtime for PixiJS, `spine-pixi-v8
   (`spine-ts/spine-pixi-v8/src/darktint/darkTintBit.ts`), so a skeleton that fades out as a render group leaves a glow.
   rpixi fades both colors. The test `tint_and_alpha_of_the_node_apply` in `crates/rpixi-spine/tests/gpu/two_color.rs`
   covers it.
-- **Nodes in slots:** upstream overwrites the transform and the alpha of the node in every update. In rpixi, its own apply
-  on top of those of the slot, so that a node can be moved relative to its bone without another one around it.
+- **Nodes in slots:** upstream overwrites the transform and alpha of the node at every update, and also its tint when
+  `followSlotColor` is enabled. In rpixi, the node's own values apply on top of those of the slot. This lets the node
+  keep its own color and move relative to its bone without another node around it.
 - **Clipped nodes in slots:** if a clipping attachment starts while another one still has an effect, upstream ignores it for
   the meshes, but not for the nodes in the slots that follow (`updateAndSetPixiMask` in `src/Spine.ts`). rpixi ignores it
   for both. Inverse clipping attachments do not clip nodes at all, where upstream shows the wrong side.

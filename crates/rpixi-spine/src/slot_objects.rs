@@ -12,6 +12,8 @@ use crate::{Spine, SpineError};
 pub struct SlotObjectOptions {
     /// Hides the node while the slot has no attachment.
     pub follow_attachment: bool,
+    /// Multiplies the node's tint by the colors of the skeleton and slot. Off by default.
+    pub follow_slot_color: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -35,13 +37,19 @@ impl SlotObject {
         let Some(bone) = bone.filter(|bone| bone.is_active()) else {
             return hidden;
         };
-        let alpha = (skeleton.color()[3] * slot.applied_color()[3]).clamp(0.0, 1.0);
+        let (color, applied) = (skeleton.color(), slot.applied_color());
+        let alpha = (color[3] * applied[3]).clamp(0.0, 1.0);
+        let tint = if self.options.follow_slot_color {
+            std::array::from_fn(|i| (255.0 * color[i] * applied[i]) as u8)
+        } else {
+            [255; 3]
+        };
         let has_attachment = slot.applied_attachment().is_some();
         Placement {
             transform: bone_matrix(bone),
+            tint,
             alpha,
             visible: alpha > 0.0 && (has_attachment || !self.options.follow_attachment),
-            ..Placement::default()
         }
     }
 }
@@ -65,7 +73,7 @@ impl Spine {
     /// Draws a node right after a slot, and moves, turns, scales and fades it along with that slot. It becomes a child of
     /// `node`, which has the skeleton.
     ///
-    /// Its own transform and alpha apply on top of those of the slot. A slot has one such node at most: another one takes
+    /// Its own transform, tint and alpha apply on top of those of the slot. A slot has one such node at most: another one takes
     /// its place. A node can only be in one slot, and leaves it with [`Spine::remove_slot_object`] or when it gets another
     /// parent.
     pub fn add_slot_object(
