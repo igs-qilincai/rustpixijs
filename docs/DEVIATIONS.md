@@ -763,6 +763,33 @@ masks in each other, each used twice, took longer than that and needed 3 GB unti
 - **Example:** 64 holes around (20, 20), one of which begins with (20, 20), (20, 20).
 - **Ported test:** none covers this. `crates/rpixi-core/src/graphics/build/earcut/tests.rs` does.
 
+## Batch mode after the first frame
+
+- **Upstream:** `batchMode` and `customShader` of a `GraphicsContext` are only read when its shapes changed
+  (`updateGpuContext` in `src/scene/graphics/shared/AbstractGraphicsContextSystem.ts`). Until then, a context that was
+  drawn before stays batched or not batched.
+- **rpixi:** both take effect in the next frame.
+- **Example:** a context with one rectangle was drawn and gets `batchMode = 'no-batch'`. Upstream batches it until
+  something is drawn into it.
+- **Ported test:** none covers this. `batch_modes` in `crates/rpixi-core/src/graphics/tests/modes.rs` does.
+
+## Graphics with a shader of their own
+
+- **Upstream:** a `GraphicsContext` with a `customShader` is never batched, so each of its nodes is a draw call.
+- **rpixi:** `GraphicsContext::set_material` takes a material of the batcher, and the drawing is batched with others that
+  have the same one, whatever its size. Only `DashLineShader` works as upstream.
+- **Example:** 100 small drawings with the same shader are one draw call instead of 100.
+- **Ported test:** none covers this. `batch_modes` in `crates/rpixi-core/src/graphics/tests/modes.rs` does.
+
+## Number of large Graphics on WebGPU
+
+- **Upstream:** more than 2,046 drawings that are not batched in one call of `render` throw
+  `UniformBufferBatch: ubo batch got too big`, because their uniforms share one buffer with a fixed size
+  (`src/rendering/renderers/gpu/buffer/UboBatch.ts`). WebGL has no such limit.
+- **rpixi:** the buffer grows.
+- **Example:** 2,047 nodes that show a context with 1,000 circles.
+- **Ported test:** none covers this. `many_large_graphics_are_drawn` in `crates/rpixi-render/tests/gpu/graphics.rs` does.
+
 ## Limits of Graphics
 
 - **Upstream:** the time and memory for a drawing are only limited by its numbers, so that a single one of them can

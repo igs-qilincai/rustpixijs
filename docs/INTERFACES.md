@@ -283,6 +283,29 @@ Shaders and pipelines:
 - **Targets:** `RenderTarget::texture(id)` is a whole texture, `RenderTarget::from(&texture)` the frame of one.
 - **Textures of other code:** `bind_texture` and `unbind_texture` need the library that the id belongs to.
 
+### Graphics
+
+`rpixi-render/src/graphics` draws what `rpixi-core/src/graphics` prepares. Both belong to line (a) of W3.
+
+- **Small drawings are batched**, with one element for each texture, all others get a draw call of their own. As in PixiJS,
+  the limit is 400 coordinates of plain graphics or 400 vertices of smooth ones, and `BatchMode` overrides it.
+- **`GraphicsDrawing`** is the payload for the pipe `GraphicsDrawing::PIPE`. It names its context with
+  `WeakGraphicsContext`, and `revision` changes with the vertices. Everybody can write another pipe for it.
+- **The copy on the GPU** belongs to the context. All nodes that show it, in any render group, use the same one. It is
+  freed in the next frame after the context is gone, or if it was not drawn for `RendererOptions::max_idle_ms`.
+- **What a frame costs:** nothing is divided into triangles or uploaded if nothing changed. Moving, tinting or fading a
+  large drawing uploads its uniforms, at most 256 bytes each. Drawing into a context uploads its vertices and indices once,
+  however many nodes show it. `graphics_that_stay_the_same_cost_nothing` and
+  `graphics_drawn_again_keep_their_buffers` in `rpixi-render/tests/gpu/graphics.rs` check this.
+- **Smooth lines:** the materials `SmoothGraphics::MATERIAL` and `SmoothGraphics::TEXTURED_MATERIAL` are always there.
+  `GraphicsContext::set_dash_line` is the `DashLineShader` of PixiJS, whose lengths are read when drawing.
+- **Own shaders** are materials of the batcher, set with `GraphicsContext::set_material`. They are used whatever the
+  size and `BatchMode` are.
+- **Textures that repeat:** filling or stroking with a texture switches its source to `WrapMode::Repeat` for good, as
+  PixiJS does. Sprites with the same source repeat at their edges from then on.
+- **Two random tests** compare changed drawings with new ones, `changed_graphics_look_like_new_ones` in
+  `rpixi-core/tests/scene` and `random_graphics.rs` in `rpixi-render/tests/gpu`. `RPIXI_SEEDS=0..400` takes more scenes.
+
 ## The application
 
 `App` in `rpixi::app` owns a scene, a renderer and `Services`: ticker, assets, events, a texture pool, the background

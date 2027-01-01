@@ -2620,7 +2620,7 @@ milestone = "M2"
 handling = "partial"
 platform = "both"
 cases = 11
-note = "Pixel cases run offscreen and in the browser because upstream asserts them on both WebGL and WebGPU and the antialiasing is computed in the shader from its own vertex format; the instanceof/renderPipeId case becomes \"a smooth graphics node offers the Graphics drawing API, keeps default and custom labels, and is routed to the smooth pipeline\", and clone cases compare shared versus separate context handles."
+note = "Pixel cases run offscreen and in the browser because upstream asserts them on both WebGL and WebGPU and the antialiasing is computed in the shader from its own vertex format; the instanceof/renderPipeId case becomes \"a smooth graphics node offers the Graphics drawing API, keeps default and custom labels, and is routed to the smooth pipeline\", and clone cases compare shared versus separate context handles. Left: of 'should be a Graphics with its own render pipe', the default label. Nodes of the kind Custom have none, because Scene::label only knows sprites and graphics."
 
 [[test.drop]]
 cases = ["SmoothGraphics > should draw like a Graphics on the canvas renderer"]
@@ -2649,7 +2649,7 @@ milestone = "M2"
 handling = "port"
 platform = "native"
 cases = 2
-note = "Upstream uses the excluded Canvas 2D renderer, but the asserted pixels (translucent linear/radial gradient and sub-frame texture fill keep their unpremultiplied colour) must hold for any renderer, so render the same shapes offscreen through wgpu; the it.each case at line 11 counts once but has two gradient types to port."
+note = "Upstream uses the excluded Canvas 2D renderer, but the asserted pixels (translucent linear/radial gradient and sub-frame texture fill keep their unpremultiplied colour) must hold for any renderer, so render the same shapes offscreen through wgpu; the it.each case at line 11 counts once but has two gradient types to port. The texture fill is in global space, because in local space only the canvas renderer cuts out the frame."
 
 [[test]]
 path = "src/scene/graphics/__tests__/Graphics.Destroy.test.ts"
@@ -2658,7 +2658,7 @@ milestone = "M2"
 handling = "port"
 platform = "native"
 cases = 11
-note = "Context ownership is observed by whether the context handle is still valid and whether remaining Graphics nodes are still marked dirty (instead of listener counts and nulled fields), and GPU cleanup by the live texture and buffer counts in RenderStats; one line owns the file because destroying needs scene, context and resource registry together."
+note = "Context ownership is observed by whether the context handle is still valid and whether remaining Graphics nodes are still marked dirty (instead of listener counts and nulled fields), and GPU cleanup by the live texture and buffer counts in RenderStats; one line owns the file because destroying needs scene, context and resource registry together. Destroying a node has no options here: a context lives as long as somebody has it, and textures until their library destroys them, so the cases with options check exactly that."
 
 [[test]]
 path = "src/scene/graphics/__tests__/Graphics.Drawing.test.ts"

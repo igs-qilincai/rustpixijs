@@ -4,7 +4,7 @@ const WIDTH = 1024;
 const HEIGHT = 768;
 
 const SMALL = { shapes: 1 };
-// Too many vertices for the batches of PixiJS. On WebGPU, it fails with more than 255 of them in a frame.
+// Too many vertices for the batches of PixiJS. On WebGPU, it fails with more than 2046 of them in a frame.
 const LARGE = { shapes: 32, graphics: 200 };
 export const CASES = {
     'static, small': { ...SMALL, graphics: 20_000, change: 'nothing' },
