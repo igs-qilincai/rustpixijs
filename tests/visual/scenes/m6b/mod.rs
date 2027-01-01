@@ -39,6 +39,7 @@ pub const SCENES: &[Scene] = &[
     levels::MIP,
     volume::ARRAY,
     volume::VOLUME,
+    volume::RANGED,
 ];
 
 fn add(cx: &mut SceneContext, view: impl View) -> Result<NodeId, SceneError> {
