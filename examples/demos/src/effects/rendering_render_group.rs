@@ -1,5 +1,7 @@
 // Ported from PixiJS v8.24.0 examples/rendering_render-group.ts.
 
+use std::collections::HashMap;
+
 use rpixi::app::Context;
 use rpixi_core::interface::{NodeKind, Texture};
 use rpixi_core::math::Point;
@@ -26,6 +28,7 @@ fn plant(cx: &mut Context<'_>, demo: &DemoApp, texture: &Texture) -> DemoResult 
     let world = scene.create(NodeKind::Container);
     // Moving it only changes a uniform.
     scene.set_render_group(world, true)?;
+    let mut heights = HashMap::new();
     for _ in 0..100_000 {
         let y = demo.random() * WORLD_SIZE;
         let x = demo.random() * WORLD_SIZE;
@@ -35,8 +38,10 @@ fn plant(cx: &mut Context<'_>, demo: &DemoApp, texture: &Texture) -> DemoResult 
         scene.set_position(tree, [x as f32, y as f32])?;
         scene.set_scale(tree, [0.25; 2])?;
         scene.add_child(world, tree)?;
+        heights.insert(tree, y);
     }
-    scene.sort_children_by_key(world, |scene, tree| scene.position(tree).y)?;
+    // Not the positions in the scene: a hundred trees only differ in `f64` from the next one.
+    scene.sort_children_by_key(world, |_, tree| heights[&tree])?;
     scene.add_child(demo.stage(), world)?;
 
     let mouse = std::rc::Rc::new(std::cell::Cell::new(Point::ZERO));
