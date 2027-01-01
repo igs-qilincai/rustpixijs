@@ -179,6 +179,9 @@ impl Scene {
     fn layer_changed(&mut self, layer: NodeId, node: NodeId) {
         self.reach_changed = true;
         self.restructure(layer);
+        for changed in [self.parent(node), Some(layer)] {
+            self.bounds_changed(changed);
+        }
         // It may also be a mask.
         self.appearance_changed(node);
     }

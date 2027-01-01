@@ -1,11 +1,11 @@
 // Ported from PixiJS v8.24.0 src/scene/layers/__tests__/RenderLayer.test.ts (MIT, see THIRD_PARTY_NOTICES.md).
 
+use rpixi_core::bounds::Bounds;
 use rpixi_core::interface::{
-    CacheOptions, Effects, Filter, FilterProgram, InstructionSet, Mask, NodeId, NodeKind, Payload,
-    PipeId, SceneError, SectionKind,
+    CacheOptions, Effects, Filter, FilterProgram, Mask, MaskMethod, NodeId, NodeKind, Payload,
+    PipeId, SceneError, Section, SectionKind,
 };
-use rpixi_core::scene::{RenderLayer, Scene};
-use rpixi_core::shapes::Rectangle;
+use rpixi_core::scene::{RenderLayer, Scene, Sprite};
 
 use crate::support::World;
 
@@ -16,17 +16,30 @@ fn start() -> (World, NodeId, [NodeId; 2]) {
     (world, layer, containers)
 }
 
+/// All sections of the last frame.
+fn sections(world: &World) -> impl Iterator<Item = &Section> {
+    let groups = world.render_groups().iter();
+    groups.flat_map(|(_, group)| group.instructions.sections())
+}
+
+fn corners(bounds: &Bounds) -> [f32; 4] {
+    let area = bounds.rectangle();
+    [area.left(), area.top(), area.right(), area.bottom()]
+}
+
 /// The bounds of all sections with filters, in the coordinates of the group that draws them.
 fn filtered(world: &World) -> Vec<[f32; 4]> {
-    let sets = world
-        .render_groups()
-        .iter()
-        .map(|(_, group)| &group.instructions);
-    let sections = sets.flat_map(InstructionSet::sections);
-    let filters = sections.filter(|section| matches!(section.kind, SectionKind::Filter { .. }));
-    let corners = |area: Rectangle| [area.left(), area.top(), area.right(), area.bottom()];
-    filters
-        .map(|section| corners(section.bounds.rectangle()))
+    sections(world)
+        .filter(|section| matches!(section.kind, SectionKind::Filter { .. }))
+        .map(|section| corners(&section.bounds))
+        .collect()
+}
+
+/// The bounds of everything that has an alpha mask, and those of the masks.
+fn masked(world: &World) -> Vec<[[f32; 4]; 2]> {
+    sections(world)
+        .filter(|section| matches!(section.kind, SectionKind::Mask { .. }))
+        .map(|section| [corners(&section.bounds), corners(&section.mask_bounds)])
         .collect()
 }
 
@@ -77,6 +90,53 @@ fn filters_around_layers_know_what_these_draw() {
     let before = revisions(&world);
     world.frame(root);
     assert_eq!(revisions(&world), before);
+}
+
+/// What has an alpha mask is drawn into a texture with the size of these bounds.
+#[test]
+fn alpha_masks_around_layers_know_what_these_draw() {
+    let (mut world, layer, [elsewhere, user]) = start();
+    let root = world.group();
+    let block = world.block(0.0, 0.0, 4.0, 4.0);
+    let texture = world.texture(32, 32);
+    let mask = world.create(Sprite::new(texture));
+    world.add(elsewhere, [block]);
+    world.add(user, [layer]);
+    world.add(root, [elsewhere, user, mask]);
+    world.move_to(elsewhere, 8.0, 2.0);
+    world.attach_to_layer(layer, block).unwrap();
+    world.set_mask(user, Some(Mask::new(mask))).unwrap();
+    world.frame(root);
+    let area = [0.0, 0.0, 32.0, 32.0];
+    assert_eq!(masked(&world), [[[8.0, 2.0, 12.0, 6.0], area]]);
+    world.move_to(elsewhere, 9.0, 2.0);
+    world.frame(root);
+    assert_eq!(masked(&world), [[[9.0, 2.0, 13.0, 6.0], area]]);
+}
+
+/// Here, the layer draws a part of the mask.
+#[test]
+fn alpha_masks_can_contain_layers() {
+    for layer_is_mask in [false, true] {
+        let (mut world, layer, [holder, shapes]) = start();
+        let root = world.group();
+        let user = world.block(0.0, 0.0, 16.0, 16.0);
+        let [inside, moved] = [(); 2].map(|()| world.block(0.0, 0.0, 4.0, 4.0));
+        world.add(shapes, [moved]);
+        world.add(holder, [inside, layer]);
+        world.add(root, [user, shapes, holder]);
+        world.move_to(shapes, 8.0, 8.0);
+        world.attach_to_layer(layer, moved).unwrap();
+        let mask = Mask {
+            method: Some(MaskMethod::Alpha),
+            ..Mask::new(if layer_is_mask { layer } else { holder })
+        };
+        world.set_mask(user, Some(mask)).unwrap();
+        world.frame(root);
+        let start = if layer_is_mask { 8.0 } else { 0.0 };
+        let area = [start, start, 12.0, 12.0];
+        assert_eq!(masked(&world), [[[0.0, 0.0, 16.0, 16.0], area]]);
+    }
 }
 
 /// "should initialize with default options", "should accept custom options"

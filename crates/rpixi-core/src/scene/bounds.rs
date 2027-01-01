@@ -37,8 +37,8 @@ pub(super) struct Measure<'a> {
     pub seen: Vec<NodeId>,
     /// Whether the result depends on nodes that are elsewhere.
     pub is_volatile: bool,
-    /// Whether there is a layer, or a node that a layer draws.
-    pub has_layers: bool,
+    /// Counts nodes in layers where these draw them, instead of below their parents. Only for what was drawn.
+    pub with_layers: bool,
 }
 
 impl<'a> Measure<'a> {
@@ -49,7 +49,7 @@ impl<'a> Measure<'a> {
             masks: HashMap::new(),
             seen: Vec::new(),
             is_volatile: false,
-            has_layers: false,
+            with_layers: false,
         }
     }
 
@@ -104,6 +104,26 @@ impl<'a> Measure<'a> {
                 continue;
             };
             self.seen.push(id);
+            if let NodeKind::RenderLayer(layer) = &node.kind {
+                let children = if self.with_layers {
+                    layer.children()
+                } else {
+                    &[]
+                };
+                for &child in children {
+                    let Some(node) = scene.nodes.get(child) else {
+                        continue;
+                    };
+                    if node.has(Flags::IS_MASK) || !scene.is_drawn(child) {
+                        // Nobody would say when that changes.
+                        self.is_volatile = true;
+                        continue;
+                    }
+                    let transform = self.transform_elsewhere(child, node, None);
+                    self.add_node(child, node, transform, &mut stack, bounds);
+                }
+                continue;
+            }
             let area = node.extras.as_ref().and_then(|extras| extras.bounds_area);
             if let Some(area) = area {
                 bounds.add_rect(&area, Some(&transform));
@@ -119,31 +139,46 @@ impl<'a> Measure<'a> {
                 let Some(node) = scene.nodes.get(child) else {
                     continue;
                 };
+                if self.with_layers && node.has(Flags::LAYERED) {
+                    continue;
+                }
                 // A layer that is hidden itself does not hide its nodes.
-                self.has_layers |= node.is_layer() || node.has(Flags::LAYERED);
-                if !self.is_measured(node) {
+                let is_layer = self.with_layers && node.is_layer() && !node.has(Flags::IS_MASK);
+                if !is_layer && !self.is_measured(node) {
                     continue;
                 }
                 let mut transform = transform;
                 transform.append(&node.placed_transform());
-                if node.has(Flags::MASKED) {
-                    let masked = self.measure(child, transform, true);
-                    if !masked.is_empty() {
-                        bounds.add_bounds(&masked, Some(&Matrix::IDENTITY));
-                    }
-                } else if node.children.is_empty()
-                    && node.extras.is_none()
-                    && let Some(view) = node.kind.view()
-                {
-                    self.seen.push(child);
-                    let own = view.bounds();
-                    if !own.is_empty() {
-                        bounds.add_bounds(&own, Some(&transform));
-                    }
-                } else {
-                    stack.push((child, transform));
-                }
+                self.add_node(child, node, transform, &mut stack, bounds);
             }
+        }
+    }
+
+    /// Adds what is below another node, now or from the stack.
+    fn add_node(
+        &mut self,
+        id: NodeId,
+        node: &Node,
+        transform: Matrix,
+        stack: &mut Vec<(NodeId, Matrix)>,
+        bounds: &mut Bounds,
+    ) {
+        if node.has(Flags::MASKED) && !node.is_layer() {
+            let masked = self.measure(id, transform, true);
+            if !masked.is_empty() {
+                bounds.add_bounds(&masked, Some(&Matrix::IDENTITY));
+            }
+        } else if node.children.is_empty()
+            && node.extras.is_none()
+            && let Some(view) = node.kind.view()
+        {
+            self.seen.push(id);
+            let own = view.bounds();
+            if !own.is_empty() {
+                bounds.add_bounds(&own, Some(&transform));
+            }
+        } else {
+            stack.push((id, transform));
         }
     }
 
@@ -183,7 +218,7 @@ impl<'a> Measure<'a> {
                 matches!(mask_use, Some(MaskUse::Shown | MaskUse::Hidden))
             }
         };
-        let transform = self.mask_transform(mask.node, node, around);
+        let transform = self.transform_elsewhere(mask.node, node, around);
         let mut bounds = if !is_visible {
             Bounds::default()
         } else if let Frame::Local(_) = self.frame {
@@ -203,14 +238,16 @@ impl<'a> Measure<'a> {
         Some(bounds)
     }
 
-    /// The nodes between a mask and the measured node move the mask, but they may not count themselves.
-    fn watch_parents(&mut self, mask: NodeId, root: NodeId) {
+    /// The nodes between a mask and the measured node move the mask, but they may not count themselves. The same goes
+    /// for nodes in layers.
+    fn watch_parents(&mut self, node: NodeId, root: NodeId) {
         let scene = self.scene;
-        let parents = std::iter::successors(scene.parent(mask), |node| scene.parent(*node));
+        let parents = std::iter::successors(scene.parent(node), |node| scene.parent(*node));
         self.seen.extend(parents.take_while(|node| *node != root));
     }
 
-    fn mask_transform(&mut self, id: NodeId, node: &Node, around: Option<NodeId>) -> Matrix {
+    /// The transform of a mask, or of a node that a layer draws.
+    fn transform_elsewhere(&mut self, id: NodeId, node: &Node, around: Option<NodeId>) -> Matrix {
         let scene = self.scene;
         match self.frame {
             Frame::Local(root) => {
@@ -346,7 +383,7 @@ impl Scene {
 
     /// The fast bounds of a node, relative to the space that contains it. `layers` is `None` if they do not count,
     /// otherwise the one in which the node is.
-    pub(super) fn fast_bounds(&self, top: NodeId, layers: Option<Option<NodeId>>) -> Bounds {
+    fn fast_bounds(&self, top: NodeId, layers: Option<Option<NodeId>>) -> Bounds {
         enum Step {
             Begin,
             /// Everything below a node with effects or a render group was added.

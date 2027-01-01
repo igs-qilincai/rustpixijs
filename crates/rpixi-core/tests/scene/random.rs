@@ -11,8 +11,8 @@ use std::rc::Rc;
 use rpixi_core::graphics::GraphicsDrawing;
 use rpixi_core::interface::testing::{RecordingRenderer, Step};
 use rpixi_core::interface::{
-    BlendMode, CacheOptions, ElementDesc, EventMode, FrameReport, HitArea, Mask, MaskMethod,
-    NodeId, NodeKind, Payload, TextureId,
+    BlendMode, CacheOptions, Effects, ElementDesc, EventMode, Filter, FilterProgram, FrameReport,
+    HitArea, Mask, MaskMethod, NodeId, NodeKind, Payload, PipeId, TextureId,
 };
 use rpixi_core::math::Point;
 use rpixi_core::scene::{NodeEvent, NodeEventKind, RenderLayer};
@@ -71,6 +71,13 @@ pub fn copy(
         new.set_bounds_area(copy, old.bounds_area(node)).unwrap();
         new.set_event_mode(copy, old.event_mode(node)).unwrap();
         new.set_hit_area(copy, old.hit_area(node).cloned()).unwrap();
+        if let Some(effects) = old.effects(node) {
+            let effects = Effects {
+                filters: effects.filters.clone(),
+                ..Effects::default()
+            };
+            new.set_effects(copy, effects).unwrap();
+        }
         let interactive = old.interactive_children(node);
         new.set_interactive_children(copy, interactive).unwrap();
         for child in old.children(node) {
@@ -262,7 +269,7 @@ impl Run {
         let other = random.pick(nodes);
         let count = world.children(node).len();
         let place = random.below(count + 1);
-        let action = random.below(36);
+        let action = random.below(37);
         let result = match action {
             0..3 => return self.create(),
             3 => {
@@ -428,6 +435,20 @@ impl Run {
                     _ => _ = world.add_child(at, node),
                 }
                 format!("{moved:?} in {parent:?}: {result:?}, then {at:?}")
+            }
+            36 => {
+                let pipe = FilterProgram::Pipe {
+                    pipe: PipeId("test"),
+                    parameters: Payload::new(()),
+                };
+                let filters = (!random.one_in(3)).then(|| [Filter::new(pipe)].into());
+                let result = format!("{}", filters.is_some());
+                let effects = Effects {
+                    filters,
+                    ..Effects::default()
+                };
+                world.set_effects(node, effects).unwrap();
+                result
             }
             _ => return,
         };
