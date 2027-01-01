@@ -80,7 +80,8 @@ export class Recorder {
                 : undefined;
             if (isStrict && result) {
                 problems.push(...problemsOf(conditions.after, this.#options), ...pausesOf(result));
-                if (conditions.others?.isBusy) problems.push('other programs were busy');
+                if (conditions.others?.cpu?.isBusy) problems.push('other programs were busy');
+                if (conditions.others?.gpu?.isBusy) problems.push('other programs used the GPU');
             }
             const isLast = attempt === ATTEMPTS;
             // A pause that is there every time belongs to what is measured. Nothing else does.
@@ -101,7 +102,7 @@ export class Recorder {
 
     async #waitForQuiet() {
         for (let hasWaited = false; ; hasWaited = true) {
-            await this.#watcher.quiet(() => this.#log('  waiting for other programs'));
+            await this.#watcher.quiet((names) => this.#log(`  waiting for other programs: ${names.join(', ')}`));
             const problems = problemsOf(await this.#watcher.conditions(), this.#options);
             if (problems.length === 0) return;
             if (!problems.every((problem) => problem.includes('hot'))) {

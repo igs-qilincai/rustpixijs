@@ -432,6 +432,13 @@ function refusedPictures(runs) {
     return ['## Not measured, because the pictures differ', '', ...list, ''];
 }
 
+/** @param uses - what `Watcher.since` says about one resource, of every run */
+function describeUse(uses) {
+    if (uses.length === 0) return '–';
+    const most = Math.max(...uses.map((use) => use.most));
+    return `${median(uses.map(({ mean }) => mean)).toFixed(0)}, at most ${most.toFixed(0)}`;
+}
+
 /** How often each group had to be measured again and why, and what came out when it did not count. */
 export function disturbedRuns({ runs, disturbed }) {
     const isTimed = ({ metric }) => ['time', 'gpu', 'start'].includes(metric);
@@ -441,10 +448,15 @@ export function disturbedRuns({ runs, disturbed }) {
         const again = disturbed.filter((run) => isTimed(run) && run.group === group);
         const own = counted.filter((run) => run.group === group);
         const pauses = again.filter((run) => run.problem.includes('a frame took'));
-        return [group, own.length, again.length, pauses.length, own.filter((run) => run.pause).length];
+        const use = ['cpu', 'gpu'].map((resource) => describeUse(own.flatMap(({ conditions }) => conditions?.others?.[resource] ?? [])));
+        return [group, own.length, again.length, pauses.length, own.filter((run) => run.pause).length, ...use];
     });
     const head = ['Group', 'Runs that count', 'Did not count', 'of these, for a long frame', 'Counted with a long frame'];
-    const parts = ['## Disturbed runs', '', 'The same rules hold for all groups. The data has the times of these runs as well.', ''];
+    head.push('Others, % of a core', 'Others, % of the GPU');
+    const rules =
+        'The same rules hold for all groups. The data has the times of these runs as well. The last columns tell what other ' +
+        'programs used during the runs that count: the median, and the most at any time.';
+    const parts = ['## Disturbed runs', '', rules, ''];
     parts.push(table(head, rows), '');
     const list = disturbed.filter(isTimed).map(({ id, group, metric, repetition, attempt, problem, result }) => {
         const value = result && VALUES[metric](result);

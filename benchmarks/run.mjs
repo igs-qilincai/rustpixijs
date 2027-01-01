@@ -18,7 +18,7 @@ import {
     withOthers,
 } from './driver/calibrate.mjs';
 import { casesOf, readScenes, writtenScenes } from './driver/cases.mjs';
-import { Watcher, stayAwake } from './driver/conditions.mjs';
+import { Watcher, problemsOf, startProblemsOf, stayAwake } from './driver/conditions.mjs';
 import { renderDemos } from './driver/demo-report.mjs';
 import { DemoBench, DemoSession, FULL_DEMOS, SMOKE_DEMOS, demoFingerprint } from './driver/demos.mjs';
 import { readEnvironment } from './driver/environment.mjs';
@@ -105,9 +105,33 @@ async function save(file, text) {
 
 const saveJson = (file, data) => save(file, `${JSON.stringify(data)}\n`);
 
+let hasStarted = false;
+
+/**
+ * Finds out whether the machine is quiet enough at all, and lists the largest programs if it is not. Only at the
+ * start: a run that takes all night waits for what comes later, and does not stop.
+ */
+async function checkStart() {
+    if (hasStarted || flags.smoke) return;
+    hasStarted = true;
+    const watcher = new Watcher();
+    try {
+        console.log('Looking at what other programs do for 10 seconds');
+        const use = await watcher.usual();
+        const problems = [...problemsOf(await watcher.conditions(), flags), ...(use ? startProblemsOf(use) : [])];
+        if (problems.length === 0) return;
+        const text = `The machine is not ready for a formal run:\n${problems.map((problem) => `  ${problem}`).join('\n')}`;
+        if (isFormal) throw new Error(`${text}\nSee the list in benchmarks/README.md`);
+        console.log(`${text}\nThis one only tries things out, so it goes on`);
+    } finally {
+        watcher.close();
+    }
+}
+
 /** Runs `use` with everything that measuring needs, and lists what it could not measure. */
 async function measure(use) {
     await readBuild();
+    await checkStart();
     const server = await serve(webDirectory(false));
     const bench = new Bench({ server, native: await nativeProgram(), headless: flags.headless });
     const watcher = new Watcher({ isOff: flags.smoke });
@@ -262,6 +286,7 @@ const commands = {
         if (!data.options && !demoData.options) throw new Error('nothing was measured with the present build');
     },
     async all() {
+        await checkStart();
         if (!flags['no-build']) await commands.build();
         const [last, fingerprint] = [await readJson('calibration.json'), await calibrationFingerprint()];
         // Goes on without it if that was done a moment ago. What is wrong is not measured.

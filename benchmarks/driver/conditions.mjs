@@ -4,17 +4,20 @@ import { execFile, execFileSync, spawn } from 'node:child_process';
 import { loadavg } from 'node:os';
 import { promisify } from 'node:util';
 
-/** Percent of one core that all other programs together may use. */
-const LIMIT = 250;
-/** They disturb even if they use little. */
+/** What all other programs together may use: percent of one core, and percent of the time of the GPU. */
+export const LIMITS = { cpu: 250, gpu: 5 };
+/** The same before a formal run begins. Lower, because it goes up and down by so much while nothing special happens. */
+export const START_LIMITS = { cpu: 150, gpu: 2 };
+/** They disturb even if they use little of the processor. */
 const COMPILERS = /rustc|cargo|clang|wasm-opt|rust-lld/;
 const THERMAL_STATES = ['nominal', 'fair', 'serious', 'critical'];
 
 const isMac = process.platform === 'darwin';
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function ask(program, args) {
     try {
-        return (await promisify(execFile)(program, args, { timeout: 10_000 })).stdout;
+        return (await promisify(execFile)(program, args, { timeout: 10_000, maxBuffer: 2 ** 26 })).stdout;
     } catch {
         return '';
     }
@@ -52,33 +55,105 @@ export function problemsOf({ isOnPower, isLowPower, thermal, isLocked }, { headl
 
 /** One line of `top`: process group, percent of a core, and name. */
 export function parseTop(line) {
-    const [, group, cpu, command] = line.match(/^\d+[*+-]?\s+(\d+)[*+-]?\s+([\d.]+)\s+(.*)$/) ?? [];
-    return group && { group, cpu: Number(cpu), command: command.trim() };
+    const [, group, use, command] = line.match(/^\d+[*+-]?\s+(\d+)[*+-]?\s+([\d.]+)\s+(.*)$/) ?? [];
+    return group && { group, use: Number(use), command: command.trim() };
 }
+
+/**
+ * Nanoseconds of the GPU that programs have used so far, by their connections to its driver, from what `ioreg` prints.
+ * `undefined` if this driver does not say it.
+ */
+export function parseGpuTimes(text) {
+    if (!text.includes('"AppUsage"')) return undefined;
+    const times = new Map();
+    for (const node of text.split('+-o ')) {
+        const [, pid, command] = node.match(/"IOUserClientCreator" = "pid (\d+), (.*)"/) ?? [];
+        const id = node.match(/\bid (0x[\da-f]+)/)?.[1];
+        if (!pid || !id) continue;
+        const parts = [...node.matchAll(/"accumulatedGPUTime"=(\d+)/g)];
+        times.set(id, { pid, command, time: parts.reduce((sum, [, time]) => sum + Number(time), 0) });
+    }
+    return times;
+}
+
+/**
+ * What programs have used of the GPU between two looks, in percent of `ms`, for each of their connections.
+ *
+ * @param before, after - from `parseGpuTimes`. Connections whose process is not in `groups` are taken out of `after`,
+ *     so that the next look counts them, when it is known whose they are
+ * @param groups - the process groups by process
+ */
+export function gpuUseBetween(before, after, ms, groups) {
+    for (const [id, { pid }] of after) if (!groups.has(pid)) after.delete(id);
+    return [...after].map(([id, { pid, command, time }]) => {
+        const use = ((time - (before.get(id)?.time ?? 0)) / 1e6 / ms) * 100;
+        return { group: groups.get(pid), use: Math.max(0, use), command };
+    });
+}
+
+const totalOf = (programs) => programs.reduce((sum, { use }) => sum + use, 0);
 
 /** Whether these processes, without our own, disturb a measurement. */
-export function isBusy(others, limit = LIMIT) {
-    const total = others.reduce((sum, { cpu }) => sum + cpu, 0);
-    return total > limit || others.some(({ command, cpu }) => COMPILERS.test(command) && cpu > 5);
+export function isBusy(others, limit = LIMITS.cpu) {
+    return totalOf(others) > limit || others.some(({ command, use }) => COMPILERS.test(command) && use > 5);
 }
 
-/** Keeps an eye on what other programs do, one look per second. */
+export const isGpuBusy = (others, limit = LIMITS.gpu) => totalOf(others) > limit;
+
+/** Means over some looks at one resource, each with `programs`. The largest programs come first. */
+export function usual(looks) {
+    const uses = new Map();
+    for (const { programs } of looks) {
+        for (const { command, use } of programs) uses.set(command, (uses.get(command) ?? 0) + use / looks.length);
+    }
+    const programs = [...uses].map(([command, use]) => ({ command, use })).sort((a, b) => b.use - a.use);
+    return { total: totalOf(programs), programs };
+}
+
+/** Why a formal run cannot begin. `cpu` and `gpu` are from `usual`, and `gpu` is `undefined` if nothing is known. */
+export function startProblemsOf({ cpu, gpu }) {
+    const problems = [];
+    const describe = ({ total, programs }, of) => {
+        const largest = programs.slice(0, 5).filter(({ use }) => use >= 0.5).map(({ command, use }) => `${command} ${use.toFixed(0)} %`);
+        return `${total.toFixed(0)} % ${of} (${largest.join(', ')})`;
+    };
+    if (isBusy(cpu.programs, START_LIMITS.cpu)) {
+        problems.push(`other programs use ${describe(cpu, 'of a core')}, and it has to be less than ${START_LIMITS.cpu} %, without compilers`);
+    }
+    if (gpu && isGpuBusy(gpu.programs, START_LIMITS.gpu)) {
+        problems.push(`other programs use ${describe(gpu, 'of the GPU')}, and it has to be less than ${START_LIMITS.gpu} %`);
+    }
+    return problems;
+}
+
+/** Keeps an eye on what other programs do with the processor and the GPU, one look per second. */
 export class Watcher {
     #top;
-    #samples = [];
+    /** Looks by resource, each with `time`, `total`, `isBusy` and `programs`. `undefined` if nothing is known. */
+    #looks = { cpu: [], gpu: [] };
     #isOff;
+    #own;
 
-    /** @param isOff - nothing counts as disturbing. For trying things out */
-    constructor({ isOff = false } = {}) {
+    /**
+     * @param isOff - nothing counts as disturbing. For trying things out
+     * @param own - the process group that is not one of the others
+     */
+    constructor({ isOff = false, own } = {}) {
         this.#isOff = isOff || !isMac;
         if (this.#isOff) return;
-        const own = execFileSync('ps', ['-o', 'pgid=', '-p', `${process.pid}`]).toString().trim();
+        this.#own = own ?? execFileSync('ps', ['-o', 'pgid=', '-p', `${process.pid}`]).toString().trim();
+        this.#watchProcessor();
+        this.#watchGpu();
+    }
+
+    #add(resource, time, all) {
+        const programs = all.filter(({ group, command }) => group !== this.#own && !command.startsWith('top'));
+        const isTooMuch = resource === 'cpu' ? isBusy(programs) : isGpuBusy(programs);
+        this.#looks[resource].push({ time, total: totalOf(programs), isBusy: isTooMuch, programs });
+    }
+
+    #watchProcessor() {
         let [rest, current] = ['', undefined];
-        const end = () => {
-            if (!current) return;
-            const total = current.others.reduce((sum, { cpu }) => sum + cpu, 0);
-            this.#samples.push({ time: current.time, total, isBusy: isBusy(current.others) });
-        };
         const args = ['-l', '0', '-s', '1', '-n', '40', '-o', 'cpu', '-stats', 'pid,pgrp,cpu,command'];
         this.#top = spawn('top', args, { stdio: ['ignore', 'pipe', 'ignore'] });
         this.#top.on('error', () => (this.#isOff = true));
@@ -87,13 +162,36 @@ export class Watcher {
             rest = lines.pop();
             for (const line of lines) {
                 if (line.startsWith('Processes:')) {
-                    end();
-                    current = { time: Date.now(), others: [] };
+                    if (current) this.#add('cpu', current.time, current.programs);
+                    current = { time: Date.now(), programs: [] };
                 }
-                const process = parseTop(line);
-                if (process && process.group !== own && !process.command.startsWith('top')) current?.others.push(process);
+                const program = parseTop(line);
+                if (program) current?.programs.push(program);
             }
         });
+    }
+
+    /** How busy the GPU is says nothing, because we are what keeps it busy. So this asks who has used it. */
+    async #watchGpu() {
+        let [before, last, known] = [undefined, 0, new Map()];
+        while (!this.#isOff) {
+            const now = performance.now();
+            const [processes, clients] = await Promise.all([
+                ask('ps', ['-axo', 'pid=,pgid=']),
+                ask('ioreg', ['-r', '-c', 'IOAccelerator', '-l', '-w0']),
+            ]);
+            const after = parseGpuTimes(clients);
+            if (!after) {
+                this.#looks.gpu = undefined;
+                return;
+            }
+            const groups = new Map(processes.trim().split('\n').map((line) => line.trim().split(/\s+/)));
+            // One of them may have ended in the meantime.
+            const all = new Map([...known, ...groups]);
+            if (before) this.#add('gpu', Date.now(), gpuUseBetween(before, after, now - last, all));
+            [before, last, known] = [after, now, groups];
+            await new Promise((resolve) => setTimeout(resolve, 1000).unref());
+        }
     }
 
     /** See `readConditions`. */
@@ -101,32 +199,57 @@ export class Watcher {
         return readConditions();
     }
 
-    /** Waits until the last two looks found nothing. */
+    /** What others use over some seconds, see `startProblemsOf`. `undefined` if nothing is known. */
+    async usual(seconds = 10) {
+        if (this.#isOff) return undefined;
+        const start = Date.now();
+        await pause((seconds + 1) * 1000);
+        const of = (looks) => looks && usual(looks.filter(({ time }) => time > start));
+        return { cpu: of(this.#looks.cpu), gpu: of(this.#looks.gpu) };
+    }
+
+    /**
+     * Waits until the last two looks found nothing.
+     *
+     * @param onWait - gets the names of the largest programs. They tell about the user, so they may not be stored
+     */
     async quiet(onWait) {
-        const isQuiet = () => {
-            const last = this.#samples.slice(-2);
-            return last.length === 2 && Date.now() - last[1].time < 2500 && !last.some((sample) => sample.isBusy);
-        };
+        const last = () => Object.values(this.#looks).filter(Boolean).map((looks) => looks.slice(-2));
+        const isQuiet = (two) => two.length === 2 && Date.now() - two[1].time < 2500 && !two.some((look) => look.isBusy);
         let hasWaited = false;
-        while (!this.#isOff && !isQuiet()) {
-            if (!hasWaited && this.#samples.length > 2) {
-                onWait?.();
+        while (!this.#isOff && !last().every(isQuiet)) {
+            const busy = last().filter((two) => two.length === 2 && two.some((look) => look.isBusy));
+            if (!hasWaited && busy.length > 0) {
+                onWait?.(busy.flatMap((two) => usual(two).programs.slice(0, 3).map(({ command }) => command)));
                 hasWaited = true;
             }
-            await new Promise((resolve) => setTimeout(resolve, 300));
+            await pause(300);
         }
     }
 
-    /** The most that others used since then, in percent of one core, and whether that was too much. */
+    /**
+     * What others used since then, as the mean and the most, in percent of one core and of the time of the GPU, and
+     * whether it was too much.
+     */
     async since(start) {
         if (this.#isOff) return undefined;
-        await new Promise((resolve) => setTimeout(resolve, 1100));
-        const samples = this.#samples.filter((sample) => sample.time >= start);
-        const mostOthers = Math.round(Math.max(0, ...samples.map((sample) => sample.total)));
-        return { mostOthers, isBusy: samples.some((sample) => sample.isBusy) };
+        await pause(1100);
+        const use = (looks) => {
+            const seen = looks?.filter(({ time }) => time >= start) ?? [];
+            if (seen.length === 0) return undefined;
+            const totals = seen.map(({ total }) => total);
+            const round = (value) => Math.round(value * 10) / 10;
+            return {
+                mean: round(totals.reduce((sum, total) => sum + total, 0) / totals.length),
+                most: round(Math.max(...totals)),
+                isBusy: seen.some((look) => look.isBusy),
+            };
+        };
+        return { cpu: use(this.#looks.cpu), gpu: use(this.#looks.gpu) };
     }
 
     close() {
+        this.#isOff = true;
         this.#top?.kill();
     }
 }
@@ -151,7 +274,6 @@ export async function memoryOf(pid) {
  * it has started.
  */
 export async function steadyMemoryOf(pid) {
-    const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     await pause(3000);
     let before = await memoryOf(pid);
     for (let i = 0; i < 5; i++) {

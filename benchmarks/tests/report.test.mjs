@@ -100,9 +100,20 @@ test('what was disturbed is listed, and does not count', () => {
     const data = exportData([...disturbed, ...RUNS]);
     const text = renderReport(data, SCENES);
     assert.doesNotMatch(text, /\| 70\.0/);
-    assert.match(text, /\| R-GPU \| 10 \| 5 \| 0 \| 0 \|/);
+    assert.match(text, /\| R-GPU \| 10 \| 5 \| 0 \| 0 \| – \| – \|/);
     assert.match(text, /- sprites\/moving\/1000 R-GPU time #1, attempt 1: 70\.0 ms, busy/);
     assert.equal(data.disturbed[0].result.frameMs, 70);
+});
+
+test('the report tells what other programs used during the runs that count', () => {
+    const during = (cpu, gpu) => ({ conditions: { others: { cpu: { mean: cpu, most: 2 * cpu }, gpu: gpu && { mean: gpu, most: 3 * gpu } } } });
+    const runs = [40, 50, 60, 70, 80].map((cpu, i) => ({ ...RUNS[i], ...during(cpu, 1) }));
+    const old = runsOf(1000, 'R-GPU', 5).map((run) => ({ ...run, ...during(30) }));
+    const busy = { ...RUNS[0], ...during(900, 90), problem: 'other programs were busy', attempt: 1 };
+    const text = renderReport(exportData([busy, ...runs, ...old]), SCENES);
+    assert.match(text, /\| Others, % of a core \| Others, % of the GPU \|\n/);
+    assert.match(text, /\| P-GPU \| 5 \| 1 \| 0 \| 0 \| 60, at most 160 \| 1, at most 3 \|/);
+    assert.match(text, /\| R-GPU \| 5 \| 0 \| 0 \| 0 \| 30, at most 60 \| – \|/);
 });
 
 test('a trial says that it is one', () => {

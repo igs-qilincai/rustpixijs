@@ -73,16 +73,19 @@ and take several times as long for the same work.
 
 - Before, `calibrate` has to find known differences: twice as many pixels, 2 ms more in every frame, and 64 MB more
   memory. What it does not find with a group is not measured with it. It is valid for 12 hours and for this build, and
-  `--group` does it again for some groups. One that was only tried out does not count. It also measures frames with a
-  single sprite.
+  `--group` does it again for some groups. What something disturbed is missing, and an earlier calibration of the same
+  build still counts for it. One that was only tried out does not count. It also measures frames with a single sprite.
 - Warming up takes at least 5 s, until the medians of two sequences of 60 frames differ by at most 5 %, or 30 s. Then at
   least 600 frames are measured, and at least 2 s.
 - There are 5 repetitions. Each goes through all scenes and groups, in another order each time.
-- A run only starts when no compiler is running, other programs use less than two and a half cores, the machine is on
-  power and not hot, and the screen is not locked. It is repeated if that changes meanwhile, if the display is not
-  refreshed 60 times per second before and after, or if a single frame takes longer than 100 ms and 20 times the mean.
-  If only such a frame is wrong three times in a row, it belongs to the result. These rules are the same for all groups.
-  The report lists how often each group was measured again, why, and the times that did not count.
+- A run only starts when no compiler is running, other programs use less than 250 % of a core and 5 % of the GPU, the
+  machine is on power and not hot, and the screen is not locked. It is repeated if that changes meanwhile, if the
+  display is not refreshed 60 times per second before and after, or if a single frame takes longer than 100 ms and 20
+  times the mean. If only such a frame is wrong three times in a row, it belongs to the result. These rules are the same
+  for all groups. The report lists how often each group was measured again, why, and the times that did not count, and
+  what other programs used during the runs that count.
+- Once per second, the driver asks `top` for the processor, and the driver of the GPU for the time that each program has
+  used it. Only GPUs of Apple tell this; with others, nothing is known about it and nothing is refused for it.
 - Nothing is concluded from less than all repetitions, and the report says what is missing.
 - Two results are only told apart if the ranges of their repetitions do not overlap and the medians differ by at least
   5 %. The clock of browsers has steps of 0.005 ms. So medians of the processor that differ by up to 0.02 ms are not
@@ -100,6 +103,27 @@ and take several times as long for the same work.
 
 Objects at 60 frames per second are interpolated between the two measured numbers around 16.7 ms. The numbers in
 `bracket` are only measured for groups whose median has not reached this time with the number before.
+
+## Before a formal run
+
+The command looks at the machine for 10 seconds first. It does not start if other programs use too much, and lists the
+largest ones, or if the power, the heat or the lock of the screen is wrong. Later it waits for other programs instead, so
+they do not stop it in the middle of the night.
+
+- Restart the machine and wait some minutes. Services of macOS such as `dasd` can keep a core busy for days.
+- Stop Docker, close browsers and editors, and let nothing compile, back up or synchronize.
+- All other programs together use less than **150 % of a core and 2 % of the GPU** on average. Both go up and down, so
+  the limits during a run are higher. With about 200 % on average, every second run was refused and two groups could not
+  be calibrated.
+- The machine is on power, does not save energy, and is not hot.
+- The screen is unlocked, shows the window of Chrome and is refreshed 60 times per second.
+
+With `--headless`, the screen may be locked and the command only tells what is wrong, because such a run only tries
+things out.
+
+What is not known yet: a complete calibration of P-GPU and R-GPU in one go, and how much the window uses of the GPU
+through the window server of macOS, which counts as another program. Both limits for the GPU come from a machine with a
+locked screen, where other programs used 0 % most of the time and 1.3 % at most.
 
 ## The demos of the website
 

@@ -52,7 +52,7 @@ class FakeBench {
 const QUIET = {
     conditions: async () => ({ load: 1 }),
     quiet: async () => {},
-    since: async () => ({ mostOthers: 0, isBusy: false }),
+    since: async () => ({ cpu: { mean: 0, most: 0, isBusy: false }, gpu: undefined }),
 };
 
 async function measure(bench, { options = OPTIONS, cases = [CASE], file, metrics = ['time'], watcher = QUIET, ...rest } = {}) {
@@ -238,6 +238,8 @@ test('what the calibration has found wrong is not measured', async () => {
     assert.deepEqual(session.failures.map(({ group, metric }) => [group, metric]), [['R-GL', 'time']]);
 });
 
+const BUSY = { others: { cpu: { isBusy: true, most: 400 } } };
+
 /** One measurement with a machine that says these things after each attempt. */
 async function attempt(afterwards, result = { frameMs: 1, longestMs: 1, cpuUs: [[500, 1]] }) {
     const directory = mkdtempSync(join(tmpdir(), 'rpixi-recorder-'));
@@ -247,7 +249,7 @@ async function attempt(afterwards, result = { frameMs: 1, longestMs: 1, cpuUs: [
     const watcher = {
         quiet: async () => (isOver = false),
         conditions: async () => ({ thermal: 'nominal', ...now().conditions }),
-        since: async () => ({ isBusy: false, ...now().others }),
+        since: async () => ({ cpu: { isBusy: false }, gpu: { isBusy: false }, ...now().others }),
     };
     const recorder = new Recorder({ store, watcher, options: { headless: true }, isStrict: true, log: () => {} });
     const start = async () => {
@@ -264,22 +266,22 @@ async function attempt(afterwards, result = { frameMs: 1, longestMs: 1, cpuUs: [
 }
 
 test('times do not count while other programs are busy or the machine is hot', async () => {
-    const busy = { others: { isBusy: true, mostOthers: 400 } };
     const hot = { conditions: { thermal: 'serious' } };
-    const { done, store, attempts } = await attempt([busy, hot]);
+    const { done, store, attempts } = await attempt([BUSY, hot]);
     assert.equal(attempts(), 3);
     assert.equal(done.attempt, 3);
     assert.deepEqual(store.runs.map(({ problem }) => problem), ['other programs were busy', 'the machine is hot (serious)', undefined]);
+    const drawing = await attempt([{ others: { gpu: { isBusy: true, most: 30 } } }]);
+    assert.deepEqual(drawing.store.runs.map(({ problem }) => problem), ['other programs used the GPU', undefined]);
 });
 
 test('the third attempt only counts if nothing but a long frame was wrong', async () => {
-    const busy = { others: { isBusy: true, mostOthers: 400 } };
-    const never = await attempt([busy, busy, busy]);
+    const never = await attempt([BUSY, BUSY, BUSY]);
     assert.equal(never.done, undefined);
     assert.equal(never.recorder.failures.length, 1);
     const slow = { frameMs: 1, longestMs: 500, cpuUs: [[500, 1]] };
     assert.ok((await attempt([], slow)).done.pause);
-    assert.equal((await attempt([{}, {}, busy], slow)).done, undefined);
+    assert.equal((await attempt([{}, {}, BUSY], slow)).done, undefined);
 });
 
 test('what runs in the page decides whether something is measured again', () => {
