@@ -265,7 +265,7 @@ Shaders and pipelines:
 
 ## The application
 
-`App` in `rpixi::app` owns a scene, a renderer and `Services`: ticker, assets, fonts, a texture pool, the background
+`App` in `rpixi::app` owns a scene, a renderer and `Services`: ticker, assets, a texture pool, the background
 color and tasks. It lends them as a `Context` to everything that runs between two updates of the scene:
 
 | | Signature |

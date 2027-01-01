@@ -6,16 +6,18 @@
 //! src/scene/container/__tests__/display-status.test.ts. What is private there is observed through pixels and
 //! statistics.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use rpixi_core::color::Color;
 use rpixi_core::interface::{
-    AlphaMode, BlendMode, Buffer, BufferUsage, RenderError, Renderer, Shader, ShaderResource,
-    State, TextureDescriptor, TextureFormat, TextureId, UniformGroup, UniformValue, VertexFormat,
+    AlphaMode, BlendMode, Buffer, BufferUsage, ElementKey, Payload, PipeId, RenderError, Renderer,
+    Shader, ShaderResource, State, TextureDescriptor, TextureFormat, TextureId, UniformGroup,
+    UniformValue, VertexFormat,
 };
 use rpixi_core::math::Matrix;
 use rpixi_core::shapes::Rectangle;
+use rpixi_render::registry::{CustomItem, CustomPipe, DrawPass, PipeContext, TargetInfo};
 use rpixi_render::wgpu::Backends;
 use rpixi_render::{GenerateTextureOptions, RendererOptions, WgpuRenderer, png_data_url};
 
@@ -291,7 +293,8 @@ async fn unreadable_formats_are_named(backend: Backends) {
     };
     let formats = [TextureFormat::Rgba8Unorm, TextureFormat::Bgra8Unorm];
     let readable = formats.map(&mut create);
-    let float = create(TextureFormat::Rgba16Float);
+    let unreadable = [TextureFormat::Rgba16Float, TextureFormat::R32Float];
+    let unreadable = unreadable.map(|format| (format, create(format)));
     let node = stage.builder.node();
     let red = colored(0, [0.0, 0.0, 1.0, 1.0], [1.0, 0.0, 0.0, 0.503]);
     stage.write(|writer| draw(writer, node, &[red]));
@@ -299,10 +302,12 @@ async fn unreadable_formats_are_named(backend: Backends) {
         stage.render_to(id, None, None).unwrap();
         assert_eq!(stage.read(id).await.pixels, HALF_RED);
     }
-    let library = &stage.builder.textures;
-    let read = stage.renderer.read_texture(library, float, None, TIMEOUT);
-    let error = read.await.unwrap_err().to_string();
-    assert!(error.contains("Rgba16Float"), "{error}");
+    for (format, id) in unreadable {
+        let library = &stage.builder.textures;
+        let read = stage.renderer.read_texture(library, id, None, TIMEOUT);
+        let error = read.await.unwrap_err().to_string();
+        assert!(error.contains(&format!("{format:?}")), "{error}");
+    }
 }
 
 async fn invisible_roots_only_clear(backend: Backends) {
@@ -438,7 +443,57 @@ async fn geometries_can_be_drawn_in_part(backend: Backends) {
     }
 }
 
+/// Notes whether its target has a depth buffer, but does not ask for one.
+struct Probe(Rc<Cell<Option<bool>>>);
+
+impl CustomPipe for Probe {
+    fn prepare(
+        &mut self,
+        _: &mut PipeContext<'_>,
+        _: &CustomItem<'_>,
+        target: &TargetInfo,
+    ) -> Result<(), RenderError> {
+        self.0.set(Some(target.depth_stencil.is_some()));
+        Ok(())
+    }
+
+    fn draw(
+        &mut self,
+        _: &mut PipeContext<'_>,
+        _: &mut DrawPass<'_>,
+        _: &CustomItem<'_>,
+        _: &TargetInfo,
+    ) -> Result<(), RenderError> {
+        Ok(())
+    }
+
+    fn reset(&mut self) {}
+}
+
+/// Ported from PixiJS v8.24.0 src/rendering/renderers/shared/view/__tests__/ViewSystem.test.ts.
+async fn renderers_can_ask_for_depth(backend: Backends) {
+    const PROBE: PipeId = PipeId("probe");
+    for depth in [false, true] {
+        let options = RendererOptions {
+            depth,
+            ..options(backend)
+        };
+        let mut stage = Stage::with(options).await;
+        let seen = Rc::new(Cell::new(None));
+        let extensions = stage.renderer.extensions();
+        extensions.add_pipe(PROBE, Probe(seen.clone()));
+        let node = stage.builder.node();
+        stage.write(|writer| {
+            writer.begin_node(node);
+            writer.custom(ElementKey(0), PROBE, BlendMode::Normal, Payload::new(()))
+        });
+        stage.capture(1, 1).await;
+        assert_eq!(seen.get(), Some(depth));
+    }
+}
+
 on_all_backends!(
+    renderers_can_ask_for_depth,
     targets_continue_where_they_stopped,
     targets_belong_to_the_library,
     pipelines_fit_their_target,

@@ -368,7 +368,7 @@ async fn buffers_grow_with_their_content(backend: Backends) {
     let node = stage.builder.node();
     let mut live = Vec::new();
     // The last step is so small that the buffers of the one before have room for it.
-    for count in [1, 30, 34, 36, 20_000, 20_001] {
+    for count in [1, 30, 34, 36, 19_999, 20_000] {
         stage.write(|writer| {
             writer.begin_node(node);
             for index in 0..count {

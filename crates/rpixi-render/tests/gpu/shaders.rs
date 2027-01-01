@@ -51,6 +51,8 @@ async fn resources_are_found_by_name(backend: Backends) {
     let colors = texture(&mut stage.builder.textures, 2, &[RED, GREEN, BLUE, WHITE]);
     let look = look();
     let shader = Shader::new(source(TEXTURED))
+        // The shader does not have this one.
+        .with("aTexture", ShaderResource::Texture(colors))
         .with("uTexture", ShaderResource::Texture(colors))
         .with("look", ShaderResource::Uniforms(look.clone()));
     let geometry = square();

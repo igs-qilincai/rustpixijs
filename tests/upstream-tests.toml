@@ -826,6 +826,10 @@ cases = 31
 note = "Kept cases that compare bind group keys become draws: change, unload or destroy the resource, draw again and check the pixels (or the returned error); same-size versus resized data is checked with the RenderStats buffer counters, and the _touch cases with the last-used time in the resource registry."
 
 [[test.drop]]
+cases = ["BindGroup layout > should have no layout when keyed by number"]
+reason = "Tests groups whose resources have numbers. The resources of an rpixi shader only have names."
+
+[[test.drop]]
 cases = ["BindGroup > should let a bufferResource know if it has changed correctly"]
 reason = "Compares only the private _resourceId of a BufferResource; the visible effect is kept through the case that binds that resource in a group."
 
@@ -983,10 +987,19 @@ reason = "Checks how plain and typed JavaScript arrays are cast or kept by refer
 path = "src/rendering/renderers/__tests__/GeometryIndexCount.test.ts"
 owner = "W2b"
 milestone = "M1"
-handling = "port"
+handling = "partial"
 platform = "both"
 cases = 11
-note = "PLAN 4.1 suggests partial, but every case has a visible result: the captured drawElements and drawIndexed arguments become how many of the two quads are drawn, and the WebGL and WebGPU groups become one test run per backend."
+note = "The captured drawElements and drawIndexed arguments become how many of the two quads are drawn, and the WebGL and WebGPU groups become one test run per backend."
+
+[[test.drop]]
+cases = [
+    "Buffer indexFormat > should take the format and count from the data when the buffer has any",
+    "Buffer indexFormat > should take the format from the option and the count from the size when it has no data",
+    "Geometry indexCount on WebGL > should draw a size-only index buffer with its indexFormat and its size in indices",
+    "Geometry indexCount on WebGPU > should bind a size-only index buffer with its indexFormat and draw its size in indices",
+]
+reason = "Tests the choice between 16-bit and 32-bit indices. Those of rpixi always have 32 bits, and a buffer always has data."
 
 [[test]]
 path = "src/rendering/renderers/__tests__/GlBackBufferSystem.test.ts"
@@ -1070,6 +1083,13 @@ handling = "partial"
 platform = "both"
 cases = 40
 note = "Cases that spy on beginRenderPass or startRenderPass become pixel tests of the same bind sequence: a requested clear erases, a rebind, reopen, pop or restored binding without clear keeps earlier draws."
+
+[[test.drop]]
+cases = [
+    "RenderTargetSystem push/pop replay > throws on an unbalanced pop",
+    "RenderTargetSystem getBindState > throws when nothing is bound yet",
+]
+reason = "Tests misuse of the stack of targets and of the bound one. Every render call of rpixi names its target, so there is neither."
 
 [[test.drop]]
 cases = ["RenderTargetSystem > should return a render target for canvas elements"]
@@ -1825,6 +1845,10 @@ cases = ["Buffer > should set static correctly"]
 reason = "Tests a usage flag that only selects the STATIC_DRAW or DYNAMIC_DRAW hint in GL, which wgpu does not expose."
 
 [[test.drop]]
+cases = ["Buffer > should not update with setDataAndSize dontSyncGPU"]
+reason = "Tests an option that keeps a change from the GPU until update() is called. Every change of a buffer counts in rpixi."
+
+[[test.drop]]
 cases = ["Buffer > destroy should only emit a single change event"]
 reason = "Asserts only how many internal change events destroy() emits."
 
@@ -1869,6 +1893,10 @@ handling = "partial"
 platform = "native"
 cases = 7
 note = "The two buffer cases are observed by drawing: after the group's buffer is unloaded the next draw still shows the right uniform values, and after the buffer is replaced, unloading the old one changes nothing."
+
+[[test.drop]]
+cases = ["UniformGroup > should create correct default values uniforms"]
+reason = "Tests uniforms with a type but no value. A UniformValue of rpixi is always a value, which also says what type it is."
 
 [[test.drop]]
 cases = [
@@ -1960,7 +1988,11 @@ milestone = "M1"
 handling = "partial"
 platform = "both"
 cases = 13
-note = "External means a wgpu texture created outside the engine; two upstream scenes also use it. Placeholder sharing is observed through the live texture count, 'update' as the next frame showing the new texture, and the view and bind key case as correct pixels after the swap."
+note = "External means a wgpu texture created outside the engine; two upstream scenes also use it. 'update' is observed as the next frame showing the new texture, and the view and bind key case as correct pixels after the swap."
+
+[[test.drop]]
+cases = ["ExternalSource > should share placeholder between multiple instances"]
+reason = "Asserts which internal object stands for a missing texture. A target of rpixi that nothing is bound to is an empty texture of its own, which looks the same."
 
 [[test.drop]]
 cases = ["ExternalSource > should initialize WebGL placeholder with 1x1 pixel texture"]
@@ -1991,10 +2023,14 @@ reason = "Asserts the private _premultiplyAlpha flag and the GL unpack state aft
 path = "src/rendering/renderers/shared/texture/__tests__/GenerateTexture.test.ts"
 owner = "W2b"
 milestone = "M1"
-handling = "port"
+handling = "partial"
 platform = "native"
 cases = 3
 note = "instanceof checks become a returned texture of at least 1x1 pixel for an empty container."
+
+[[test.drop]]
+cases = ["GenerateTexture > should generate texture from options with default anchor"]
+reason = "Tests an option that is copied to the new Texture. In rpixi the result is a TextureId, and the anchor is given to the Texture that is made of it."
 
 [[test]]
 path = "src/rendering/renderers/shared/texture/__tests__/TexturePool.test.ts"

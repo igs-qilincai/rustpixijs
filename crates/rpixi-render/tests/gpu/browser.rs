@@ -8,7 +8,7 @@ use rpixi_core::math::Matrix;
 use rpixi_render::gpu::Screen;
 use rpixi_render::wgpu::{self, Backends};
 use rpixi_render::{RendererOptions, WgpuRenderer};
-use wasm_bindgen::JsCast;
+use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use wasm_bindgen_test::wasm_bindgen_test;
 use web_sys::{
@@ -95,9 +95,13 @@ fn red_dot(stage: &mut Stage) {
 }
 
 async fn the_canvas_shows_what_was_drawn(backend: Backends) {
-    for antialias in [false, true] {
+    for (antialias, depth) in [(false, false), (true, false), (false, true)] {
         let canvas = new_canvas();
-        let mut stage = on_canvas(backend, &canvas, |options| options.antialias = antialias).await;
+        let mut stage = on_canvas(backend, &canvas, |options| {
+            options.antialias = antialias;
+            options.depth = depth;
+        })
+        .await;
         red_dot(&mut stage);
         draw_screen(&mut stage, Some([0.0, 0.0, 1.0, 0.5]), 1.0).unwrap();
         assert_eq!(rows(&shown(&canvas)), ["bRbb", "bbbb"]);
@@ -188,6 +192,11 @@ async fn the_canvas_has_the_format_asked_for(backend: Backends) {
     let is_webgpu = stage.renderer.info().backend == Backend::WebGpu;
     let mut possible = vec![preferred];
     if is_webgpu {
+        let get = |from: &JsValue, name: &str| Reflect::get(from, &name.into()).unwrap();
+        let gpu = get(&get(&js_sys::global(), "navigator"), "gpu");
+        let ask: Function = get(&gpu, "getPreferredCanvasFormat").unchecked_into();
+        let name = ask.call0(&gpu).unwrap().as_string();
+        assert_eq!(name, Some(format!("{preferred:?}").to_lowercase()));
         possible.extend(formats);
         possible.push(wgpu::TextureFormat::Rgba16Float);
     }

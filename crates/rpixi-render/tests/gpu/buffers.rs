@@ -463,6 +463,34 @@ async fn textures_of_shaders_can_change(backend: Backends) {
     );
 }
 
+/// Like a texture of a sprite, one that only a shader uses is not idle.
+async fn textures_of_shaders_stay_while_used(backend: Backends) {
+    let (mut stage, clock) = stage_with_clock(backend).await;
+    let library = &mut stage.builder.textures;
+    let [first, second] = [RED, GREEN].map(|color| texture(library, 1, &[color]));
+    let source = source(
+        "@group(2) @binding(0) var uTexture: texture_2d<f32>;
+        @vertex fn vs_main(@location(0) aPosition: vec2f) -> @builtin(position) vec4f {
+            return vec4f(aPosition, 0.0, 1.0);
+        }
+        @fragment fn fs_main() -> @location(0) vec4f {
+            return textureLoad(uTexture, vec2i(0), 0);
+        }",
+    );
+    let shader = Shader::new(source).with("uTexture", ShaderResource::Texture(first));
+    let mut mesh = Mesh::new(everything(), shader);
+    // Also one that takes the place of another.
+    for (id, expected) in [(first, RED), (second, GREEN)] {
+        mesh.shader.set("uTexture", ShaderResource::Texture(id));
+        assert_eq!(colors_of(&mut stage, mesh.clone()).await, [expected; 16]);
+        for _ in 0..4 {
+            clock.advance(31_000.0);
+            assert_eq!(stage.capture(1, 1).await.pixels, expected);
+            assert_eq!(stage.renderer.stats().texture_uploads, 0);
+        }
+    }
+}
+
 on_all_backends!(
     ranges_are_bound_on_their_own,
     every_change_arrives,
@@ -472,4 +500,5 @@ on_all_backends!(
     only_new_bytes_are_uploaded,
     freed_copies_come_back,
     textures_of_shaders_can_change,
+    textures_of_shaders_stay_while_used,
 );

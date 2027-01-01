@@ -194,17 +194,21 @@ async fn mipmaps_are_generated_or_uploaded(backend: Backends) {
 
 async fn mipmaps_of_targets_follow_what_is_drawn(backend: Backends) {
     let mut stage = Stage::new(backend).await;
-    let descriptor = TextureDescriptor {
-        mip_level_count: 3,
-        generate_mipmaps: true,
-        ..TextureDescriptor::new(4, 4)
-    };
-    let id = stage.builder.textures.create_target(descriptor).unwrap();
-    for (clear, expected) in [([1.0, 0.0, 0.0, 1.0], "R"), ([0.0, 1.0, 0.0, 1.0], "G")] {
-        stage.write(|_| Ok(()));
-        stage.render_to(id, Some(clear), None).unwrap();
-        show(&mut stage, &[id]);
-        assert_eq!(rows(&stage.capture(1, 1).await), [expected]);
+    // Textures with several samples per pixel cannot have mipmaps themselves.
+    for antialias in [false, true] {
+        let descriptor = TextureDescriptor {
+            mip_level_count: 3,
+            generate_mipmaps: true,
+            antialias,
+            ..TextureDescriptor::new(4, 4)
+        };
+        let id = stage.builder.textures.create_target(descriptor).unwrap();
+        for (clear, expected) in [([1.0, 0.0, 0.0, 1.0], "R"), ([0.0, 1.0, 0.0, 1.0], "G")] {
+            stage.write(|_| Ok(()));
+            stage.render_to(id, Some(clear), None).unwrap();
+            show(&mut stage, &[id]);
+            assert_eq!(rows(&stage.capture(1, 1).await), [expected], "{antialias}");
+        }
     }
 }
 

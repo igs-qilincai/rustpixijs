@@ -62,6 +62,14 @@ async fn new_targets_are_transparent(backend: Backends) {
             .render_to(id, Some([1.0, 0.0, 0.0, 0.5]), shift(1.0, 0.0))
             .unwrap();
         assert_eq!(rows(&stage.read(id).await), ["rGr"]);
+        // Nothing stays unless it is asked for.
+        let options = RenderOptions {
+            target: target(id),
+            ..RenderOptions::default()
+        };
+        let mut frame = stage.builder.frame();
+        stage.renderer.render(&mut frame, &options).unwrap();
+        assert_eq!(rows(&stage.read(id).await), ["G.."]);
 
         // Another size drops the content.
         stage.builder.textures.resize_target(id, 2, 1).unwrap();

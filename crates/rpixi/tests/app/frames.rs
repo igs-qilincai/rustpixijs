@@ -263,6 +263,13 @@ fn the_size_of_the_screen_is_known_everywhere() {
         let log = watch(cx.scene, stage, "stage");
         cx.render_stage().unwrap();
         assert_eq!(log.take(), [("stage", 0.0, 2.0)]);
+
+        // As many pixels as before, but a texture of the same size now has fewer.
+        cx.resize(393.0, 852.0, 3.0);
+        assert_eq!(cx.app.pool.optimal_size(393.0, 852.0, 3.0), (1179, 2556));
+        assert_eq!(cx.app.pool.optimal_size(393.0, 852.0, 1.0), (393, 852));
+        cx.resize(1179.0, 2556.0, 1.0);
+        assert_eq!(cx.app.pool.optimal_size(393.0, 852.0, 1.0), (512, 1024));
     });
 }
 
