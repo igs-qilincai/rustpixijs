@@ -1,6 +1,6 @@
 # rpixi：以 Rust 重寫 PixiJS 的實作計畫
 
-狀態：v20，已通過子代理複核（2027-01-01）
+狀態：v21，已通過子代理複核（2027-01-01）
 基準版本：PixiJS 8.24.0（tag `v8.24.0`，MIT）
 工具鏈：Rust 1.101.0，targets `aarch64-apple-darwin`、`wasm32-unknown-unknown`
 鎖定版本：wgpu 31.0.1、winit 0.30.13（不用 0.31 beta）、accesskit_winit 0.34.3、cosmic-text 0.19.0。earcut 不用 crate，見「向量圖形」一項
@@ -242,7 +242,7 @@ PixiJS 的 `SoftLightBlend` 在 WGSL 把 `select` 的兩個分支寫反，與 GL
 
 | 風險 | 對策 |
 |---|---|
-| WASM 體積過大 | W1 實測只含 sprite 的 spike，gzip 後含 JS：WebGPU 加 WebGL2 約 0.82 MB，WebGPU-only 約 0.13 MB；完整文字功能約再加 0.5 MB。依第 4 節每個里程碑重量 |
+| WASM 體積過大 | W1 實測只含 sprite 的 spike，gzip 後含 JS：WebGPU 加 WebGL2 約 0.82 MB，WebGPU-only 約 0.13 MB；完整文字功能約再加 0.5 MB。依第 4 節每個里程碑重量。M1（2027-01-01，W2-P 新增專用 profile 之前的 release 設定）：sprite 應用 WebGPU 加 WebGL2 1.06 MB、WebGPU-only 0.40 MB，前者加文字功能 1.25 MB，當時的 7 個 demo 全部 1.32 MB |
 | WebGL2 與 WebGPU 行為差異 | 兩者都逐場景驗收。上游自己就有 5 個場景的兩後端基準圖互相矛盾（cube-texture、mrt-render-to-mip-level、multiple-render-targets、non-premultiplied-alpha、render-to-cube-face-depth），採用哪一張以 `scenes.toml` 為準 |
 | MSAA 深度複製在 wgpu WebGL2 後端可能無法重現 | 由 M6 確認並回報 |
 | wgpu 約每季一個大版本 | 鎖定版本；型別限制在 render crate |
@@ -279,6 +279,7 @@ PixiJS 的 `SoftLightBlend` 在 WGSL 把 `select` 的兩個分支寫反，與 GL
 - 每條負責驗收的工作線，另擁有 `tests/visual/scenes/<里程碑>/**`。各里程碑的模組由 W1 (b) 預先建立並宣告，之後不改共用登記檔；`scenes.toml` 與 `upstream-tests.toml` 的修改由主 session 核可。M6 在 `scenes.toml` 與場景目錄中分成 `M6a`、`M6b`，各歸一條工作線；兩者都通過才算 M6 完成。
 - 同時進行的實作工作線以 4 條為上限。
 - 合併逐條進行：複核通過、rebase 到最新 `main`、重跑完整檢查後才合併。
+- 凡改動 `crates/`、`examples/demos` 的共用部分或 wgpu 版本的線，rebase 到最新 main 後、合併前，須執行 `node tests/demos/run.mjs ports`，全部已移植的 demo 在 R-GPU、R-GL、R-N 都通過，並在報告附上最後一行統計；有任何一格失敗就不合併。PixiJS 端的圖不在或過期時，先執行 `run.mjs pixi`。
 
 | 波次 | 工作線與檔案範圍 | 前置 |
 |---|---|---|
@@ -288,17 +289,17 @@ PixiJS 的 `SoftLightBlend` 在 WGSL 把 `select` 的兩個分支寫反，與 GL
 | W2 | (a) `rpixi-core/src/{scene,hit_test}/**`；(b) `rpixi-render/**`，含共用的 shader 資源綁定 `rpixi-render/src/shader/**`，並實作 `RenderStats` 與資源登記表、偵測 context 遺失，且能由貼圖庫的來源資料重建；(c) `rpixi-core/src/graphics/**`；(d) `rpixi/src/assets/**` | W1.5 |
 | W2-D | 與 W2 平行，不寫引擎程式，不計入 4 條上限。範圍：`tests/demos.toml`、`tests/demos/**`、`scripts/fetch-reference.sh`、`examples/demos/**`、根 `Cargo.toml` 的成員一行與 `Cargo.lock`。沿用 `tests/visual/driver/**`，需要修改時回報；`scripts/check.sh` 由 W2.5 接上 | 計畫 v12 通過；建立 `examples/demos/**` 與修改根 `Cargo.toml` 要等 W1.5 合併 |
 | W2.5 | 單一子代理：M1 整合與驗收，並記錄 sprite 場景的初步幀時間，供日後發現效能退步；另移植至少 3 個 demo 並通過驗證 | W2 |
-| W2-P | 與 W2.5 平行。範圍：`rpixi-render/src/{gpu,batch}/**`、`rpixi-render/src/renderer/record.rs`、`examples/spike/**` 的量測工具、根 `Cargo.toml` 的 profile。wgpu 的 WebGL2 後端不比對既有狀態，draw call 多時落後 PixiJS。(1) 在 rpixi 自己使用的 WebGL2 context 上過濾重複的狀態呼叫，不維護 wgpu 的分支。只過濾列明的高頻呼叫，其餘原樣通過；每次送出前清空記錄，context 遺失、還原或換 renderer 時重設，同一 context 不重複安裝；不用 `eval` 或 `Function::new`。另設檢查模式：每個 draw 前查詢真實的 GL 狀態，須與記錄一致。(2) 評估靜態批次使用 render bundle。(3) 縮短大量 sprite 換貼圖的時間：在 `InstructionSet` 新增只供 core 內部使用的方法（`pub(crate)`），由場景直接改寫 sprite 的四邊形、UV 與貼圖，省去建立並逐項檢查整份 `ElementDesc`。變更仍記入同一份 `Changes`，公開介面與 batcher 的讀取方式不變。可另改 `rpixi-core/src/interface/instruction/**`、`rpixi-core/src/scene/{frame,sprite,sprite_textures,dependencies}.rs` 與 `docs/INTERFACES.md` 的對應數字，core 的其他檔案不在範圍內。量測場景使用正式的 `Scene`，加入 `examples/spike/**`：10,000 個 sprite 每幀換來源、換圖集區塊、保持設定的寬高，共三種。目標是整幀 CPU 時間（換貼圖、`Scene::update`、`Renderer::render`）不超過 PixiJS（換貼圖、`render()`）的 1.05 倍，兩端都在 WebGL2 與 WebGPU 量，並註明建置設定。只更新的時間另列，不作為門檻。(4) 評估各 crate 分別設定 `opt-level`；profile 與 `[patch]` 一樣只在最上層 workspace 有效，建議值寫入 README。驗收：像素測試在三個後端通過，WebGL2 另在檢查模式與關閉過濾時各跑一次，畫面都相同。(3) 另須通過隨機場景測試 20,000 個種子（`RPIXI_SEEDS=0..20000`，release）。改動前後交錯量 3 次取中位數，三種換貼圖的更新時間都要縮短，100,000 個 sprite 靜態與全部移動不得變慢 5% 以上，否則不合併這一項。「64 貼圖靜態」「混色交錯」「每批 2 貼圖」三個場景與 PixiJS 交錯量 3 次取中位數，WebGL2 每幀吞吐時間不超過 PixiJS 的 1.05 倍，WebGPU 不比原本慢 5% 以上；CPU 時間一併記錄。未達標時列出差距與原因，由主 session 決定是否接受 | W2 (b) 合併；(3) 另須等 W2 (a) 合併 |
-| W3 | (a) M2：`rpixi-render/src/graphics/**`、`rpixi-core/src/graphics/**`；(b) filter、混色、cacheAsTexture：`rpixi-render/src/{filter,render_group}/**`；(c) 排版與字型解析：`rpixi-text/**`；(d) 事件、Application、ticker：`rpixi/src/{events,app}/**`、`rpixi-core/src/hit_test/**` | W2.5、W2-P |
+| W2-P | 與 W2.5 平行。範圍：`rpixi-render/src/{gpu,batch}/**`、`rpixi-render/src/renderer/record.rs`、`rpixi-render/src/buffer.rs`、`rpixi-render/src/shader/mod.rs`、`rpixi-render/tests/gpu/**`、`rpixi-core/src/interface/contract/sprites.rs`、`examples/spike/**` 的量測工具、根 `Cargo.toml` 的 profile。wgpu 的 WebGL2 後端不比對既有狀態，draw call 多時落後 PixiJS。(1) 在 rpixi 自己使用的 WebGL2 context 上過濾重複的狀態呼叫，不維護 wgpu 的分支。只過濾列明的高頻呼叫，其餘原樣通過；每次送出前清空記錄，context 遺失、還原或換 renderer 時重設，同一 context 不重複安裝；不用 `eval` 或 `Function::new`。另設檢查模式：每個 draw 前查詢真實的 GL 狀態，須與記錄一致。(2) 評估靜態批次使用 render bundle。(3) 縮短大量 sprite 換貼圖的時間：在 `InstructionSet` 新增只供 core 內部使用的方法（`pub(crate)`），由場景直接改寫 sprite 的四邊形、UV 與貼圖，省去建立並逐項檢查整份 `ElementDesc`。變更仍記入同一份 `Changes`，公開介面與 batcher 的讀取方式不變。可另改 `rpixi-core/src/interface/instruction/**`、`rpixi-core/src/scene/{frame,sprite,sprite_textures,dependencies}.rs` 與 `docs/INTERFACES.md` 的對應數字，core 的其他檔案不在範圍內。量測場景使用正式的 `Scene`，加入 `examples/spike/**`：10,000 個 sprite 每幀換來源、換圖集區塊、保持設定的寬高，共三種。目標是整幀 CPU 時間（換貼圖、`Scene::update`、`Renderer::render`）不超過 PixiJS（換貼圖、`render()`）的 1.05 倍，兩端都在 WebGL2 與 WebGPU 量，並註明建置設定。只更新的時間另列，不作為門檻。(4) 評估各 crate 分別設定 `opt-level`；profile 與 `[patch]` 一樣只在最上層 workspace 有效，建議值寫入 README。驗收：像素測試在三個後端通過，WebGL2 另在檢查模式與關閉過濾時各跑一次，畫面都相同。(3) 另須通過隨機場景測試 20,000 個種子（`RPIXI_SEEDS=0..20000`，release）。改動前後交錯量 3 次取中位數，三種換貼圖的更新時間都要縮短，100,000 個 sprite 靜態與全部移動不得變慢 5% 以上，否則不合併這一項。「64 貼圖靜態」「混色交錯」「每批 2 貼圖」三個場景與 PixiJS 交錯量 3 次取中位數，WebGL2 每幀吞吐時間不超過 PixiJS 的 1.05 倍，WebGPU 不比原本慢 5% 以上；CPU 時間一併記錄。未達標時列出差距與原因，由主 session 決定是否接受 | W2 (b) 合併；(3) 另須等 W2 (a) 合併 |
+| W3 | (a) M2：`rpixi-render/src/graphics/**`、`rpixi-core/src/graphics/**`；(b) filter、混色、cacheAsTexture：`rpixi-render/src/{filter,render_group}/**`；(c) 排版與字型解析：`rpixi-text/**`；(d) 事件、Application、ticker：`rpixi/src/{events,app}/**`、`rpixi/tests/**`、`rpixi/Cargo.toml`、`rpixi-core/src/hit_test/**` | (c)、(d)：W2.5；(a)、(b)：W2.5、W2-P |
 | W3.5 | (a) mask 與 M3 驗收：`rpixi-render/src/{mask,filter,render_group}/**`；(b) 文字渲染與 M4 驗收：`rpixi-render/src/text/**`、`rpixi-text/**`；(c) 性能測試工具：`benchmarks/**`（可改根 `Cargo.toml` 的成員與 `scripts/check.sh`）；完成 harness，以及 sprite、巢狀樹、混色、Graphics、filter、hit test 場景的兩端實作，並預先建立其餘場景的目錄 | W3 |
 | W4 | (a) M6a 物件與工具：TilingSprite、NineSliceSprite、ParticleContainer、culling、prepare、GC、math-extras、SVG 匯出；(b) M6b Mesh 與材質：Mesh、Rope、Plane、PerspectiveMesh、自訂 Shader 的公開 API、MRT、3D／array／cube 貼圖；(c) M8；(d) M5 其餘與 M5 驗收：AnimatedSprite、壓縮貼圖、小遊戲，以及 demo 共用模組 `examples/demos/src/common/**`（easing 與 easeEach、含標籤、`call`、`defaults` 與相對位置參數的 timeline、stagger 含 amount、keyframe、yoyo、repeatDelay、set、from、fromTo 與 immediateRender、quickTo、函式值與 random、getProperty、restart／paused／kill／timeScale、onUpdate／onComplete、PixiPlugin 屬性、Physics2D、Inertia、DropShadowFilter、DustMotesFilter，以及 1280×720 設計尺寸的共用 `setup`；後兩者以 PixiJS repo 的 MIT 版本 `examples/shared/` 為準，不取官網 repo 的版本）。各線在 `benchmarks/scenes/<名稱>/**` 補上兩端場景：(a) ParticleContainer、TilingSprite、NineSliceSprite；(b) Mesh；(c) Spine；(d) mask、Text、BitmapText | W3.5 |
 | W4.5 | (a) M9：GIF、HTMLText、DOM 疊層、accessibility、VideoSource。官網 demo 三線，範圍為 `examples/demos/src/<分組>/**`（objects、content、effects，依 `tests/demos.toml` 的 `group`）：(b) gsap，以及其餘 graphics、container、sprite；(c) text、events、assets、文件頁與官網 repo 的 demo；(d) mesh、filters、rendering、misc，以及所有依賴 M9 的 demo。未列的類別由主 session 平衡數量。引擎缺陷由主 session 指派給其中一線修正，不另開第五線 | W4 |
 | W5 | MD 驗收（全部 demo 重跑一次），接著 M7 | W4.5 |
 | W6 | M10：由未參與調校的子代理單獨執行，期間不得有其他工作線在跑 | W5 |
 
-W2-P 進行期間，W2.5 不改 W2-P 範圍內的檔案，需要修改時回報。兩線的性能量測不得同時進行，量測時也不得有其他建置。W2.5 的初步幀時間在 W2-P 合併後才記錄。
+W2-P 進行期間，W2.5 不改 W2-P 範圍內的檔案，需要修改時回報。兩線的性能量測不得同時進行，量測時也不得有其他建置。W3 (c)、(d) 提早開工時也一樣：不改 W2-P 範圍內的檔案。純 CPU 的建置與測試優先放到別的機器；W2-P 要量測時由主 session 通知，暫停本機的建置、測試，以及 `run.mjs ports` 等用到 GPU 或 Chrome 的工作。(d) 的裝置與 context 遺失恢復會走到 W2-P 正在改的 `rpixi-render/src/gpu/webgl.rs`，排在 W2-P 合併後再做，其餘項目可先做。sprite 場景的初步幀時間由主 session 指派，在 W2-P 合併後、W3 (a) 與 (b) 合併前量完。
 
-W2 (c) 刪除 SVG 影像模式（`svg/{image,sweep,outline}.rs`、相關測試，以及 `docs/DEVIATIONS.md` 的對應段落），並以自己移植的 earcut 3.0.2 取代 `earcut` crate，由 `rpixi-core` 公開，`rpixi-text` 的評估工具改用同一份。W2 (c) 另可修改 `rpixi-text/Cargo.toml`、`rpixi-text/eval/vector.rs`、`Cargo.lock` 與 `scripts/check.sh`：後者加跑 `rpixi-core` 與 `rpixi-text` 的 release 測試，因為有些錯誤只在 release 出現。其他 crate 有大量純計算的程式時再加入。同時更新 `docs/DEVIATIONS.md` 中 earcut 與工作量上限的段落，寫明步數上限、最壞情況約需的時間與會被略過的圖形；`THIRD_PARTY_NOTICES.md` 改為移植的檔案與 3.0.2 的版權年份。W2 (d) 內建兩個平台的點陣化，應用程式不必再設定 `set_svg_backend`；`parseAsGraphicsContext` 等 (c) 合併後接上。W2 (d) 另可修改 `rpixi/Cargo.toml`、`Cargo.lock`、`scenes.toml` 與 `upstream-tests.toml` 的 SVG 備註，以及 `scripts/check.sh` 的 `single_version`：`resvg` 的文字功能會帶入另一版 skrifa，改為只檢查 `rpixi-text` 的相依樹。
+W2 (c) 刪除 SVG 影像模式（`svg/{image,sweep,outline}.rs`、相關測試，以及 `docs/DEVIATIONS.md` 的對應段落），並以自己移植的 earcut 3.0.2 取代 `earcut` crate，由 `rpixi-core` 公開，`rpixi-text` 的評估工具改用同一份。W2 (c) 另可修改 `rpixi-text/Cargo.toml`、`rpixi-text/eval/vector.rs`、`Cargo.lock` 與 `scripts/check.sh`：後者加跑 `rpixi-core` 與 `rpixi-text` 的 release 測試，因為有些錯誤只在 release 出現。其他 crate 有大量純計算的程式時再加入。同時更新 `docs/DEVIATIONS.md` 中 earcut 與工作量上限的段落，寫明步數上限、最壞情況約需的時間與會被略過的圖形；`THIRD_PARTY_NOTICES.md` 改為移植的檔案與 3.0.2 的版權年份。W2 (d) 內建兩個平台的點陣化，應用程式不必設定；`parseAsGraphicsContext` 已在 (c) 合併後接上，`set_svg_backend` 已移除。W2 (d) 另可修改 `rpixi/Cargo.toml`、`Cargo.lock`、`scenes.toml` 與 `upstream-tests.toml` 的 SVG 備註，以及 `scripts/check.sh` 的 `single_version`：`resvg` 的文字功能會帶入另一版 skrifa，改為只檢查 `rpixi-text` 的相依樹。
 
 PixiJS 端的性能場景依官方效能指南撰寫，由複核者確認沒有刻意寫慢。W3.5 與 W4 的驗收線各移植至少 3 個所屬里程碑的 demo，以便提早發現功能缺口。W5 的調校開始前凍結場景、demo 與 PixiJS 端，之後的修改由主 session 核可。
 
@@ -395,7 +396,7 @@ W1 (c) 的結論：選用 `spine2d` =0.7.1。以官方 4.3 素材比對 1,091 �
 | Spine：多個骨架同時播放，骨架計算與算繪時間分開記錄 | 對照官方 `spine-pixi-v8` 4.3 |
 
 指標：
-- CPU 幀時間：Web 四組用同一支 JS harness，在 `step(i)` 前後讀 `performance.now()`。`step` 同步完成更新與送出，以影格編號推進，不經過 ticker。R-N 扣除取得 surface 貼圖與 present 的時間，只與自己比較。
+- CPU 幀時間：Web 四組用同一支 JS harness，官網 demo 在 `demo.frame()` 前後、性能場景在 `step(i)` 前後讀 `performance.now()`；官網 demo 的時鐘、輸入與其他準備先在計時外的 `prepare` 完成。計時的部分同步完成更新與送出，以影格編號推進，不經過 ticker，也不得截圖（桌面播放器平時在 `frame()` 內截圖，計時時須關閉）。R-N 扣除取得 surface 貼圖與 present 的時間，只與自己比較。
 - 吞吐量：五組都量，是跨組比較的主要指標。算繪到同尺寸、同格式、同抗鋸齒的 RenderTexture，最多保留 2 幀未完成，結束時等全部完成，以總時間除以幀數。等待由同一支 JS harness 對底層物件執行，PixiJS 與 rpixi 共用：WebGPU 用 `queue.onSubmittedWorkDone()`；WebGL2 用 `fenceSync`，接著呼叫 `gl.flush()`，以 MessageChannel 逐 task 查詢 `getSyncParameter`；R-N 用 `device.poll` 等待指定的 submission。不用 `gl.finish()`（不會真的等待）、`readPixels` 或解除 vsync 的幀間隔（不等 GPU，會高估）。此值不含合成與顯示。正式測量前先校準：片段著色器負載加倍時，GPU 受限場景的時間應約加倍。
 - 60 fps 最大物件數：由吞吐量對物件數內插出每幀 16.7 ms 的點。
 - GPU 時間：只量 P-GPU、R-GPU、R-N，並開啟 WebGPU Developer Features。Web 由 harness 包裝 `beginRenderPass` 注入 timestamp，兩邊共用；PixiJS 以 `gpu` 選項傳入已啟用該 feature 的 device，並照抄上游的 `requiredFeatures` 與 `requiredLimits`、一併傳入 adapter。timestamp 要等 GPU 完成後才 resolve。
@@ -405,7 +406,7 @@ W1 (c) 的結論：選用 `spine2d` =0.7.1。以官方 4.3 素材比對 1,091 �
 
 官網 demo（第 4.2 節的 115 個，逐一比較）：
 - 前置：該格已通過畫面比對。未通過者退回修正後再量，不得以「不計」結案。
-- 「原樣」負載：內容與參數不變，量 CPU 幀時間與 draw call 數。計時由外層提供一個同步函式：推進時鐘，執行到期的計時器與該步的影格回呼（含 PixiJS Ticker 與 GSAP），並完成全部份數的更新、繪製與送出。輸入、資源載入與影片定位都在計時外先完成。「不經過 ticker」只適用上方的固定場景。只供檢查用的包裝（例如文字追蹤）在量測時關閉。rpixi 端的範圍相同，「放大」也用同一個函式。
+- 「原樣」負載：內容與參數不變，量 CPU 幀時間與 draw call 數。計時由外層提供同步函式 `demo.frame()`：執行到期的計時器與該步的影格回呼（含 PixiJS Ticker 與 GSAP），並完成全部份數的更新、繪製與送出。時鐘、輸入、資源載入與影片定位先在計時外的 `prepare` 完成；`frame()` 觸發的載入，之後以 `settled()` 等待，也不計時。「不經過 ticker」只適用上方的固定場景。只供檢查用的包裝（例如文字追蹤）在量測時關閉。rpixi 端的範圍相同，「放大」也用同一個函式。
 - 「放大」負載：另加量吞吐量，總結以此為準。外層的 `Application` 讓 N 份 demo 共用 renderer 與時鐘，每份有自己的 stage 與相同的 `app.screen`，排格用的變換加在 stage 外層的節點；排成 √N×√N 格，每份縮為 1/√N，總像素大致不變。rpixi 端用相同排法，輸入只送第 1 份。
 - N 取 1、4、16、64、256 中第一個讓 P-GL 吞吐量達到每幀 4 ms 的值，五組相同；到 256 仍不足就用 256。PixiJS 任一後端在該級記憶體不足、報錯、頁面當掉，或一次量測（含暖機）超過 3 分鐘，就逐級退回，直到兩個後端都能跑完。N 只依 PixiJS 的結果決定，在量 rpixi 之前寫入 `tests/demos.toml`，之後不改。退回的原因，以及退回後未達 4 ms 者，都在 `benchmarks/DEMOS.md` 註明，不得據此推論 rpixi 較快。rpixi 在選定的 N 記憶體不足、報錯或當掉是缺陷，須修正，不得以此退回；若只是較慢，則量到跑完並照實記錄。
 - 不適合複製者（DOM、影片、全螢幕 shader）改為放大畫布，方式記在 `tests/demos.toml`。輸入座標改為相對畫布大小，並自檢放大後輸入仍會改變畫面；畫面由 DOM 顯示者改比整頁截圖。
@@ -413,7 +414,7 @@ W1 (c) 的結論：選用 `spine2d` =0.7.1。以官方 4.3 素材比對 1,091 �
 - 重複 3 次，每次重新載入頁面，各組交錯。只有「放大」的兩組 Web 對照在差距 5%–15% 或範圍重疊時加測 5 次，以這 5 次為準；仍重疊就記為「無明顯差異」。
 - 統計只用「放大」：R-GPU／P-GPU 與 R-GL／P-GL 分開，CPU 時間與吞吐量分開，各列樣本數、各類較快／無明顯差異／較慢的數量與幾何平均。CPU 時間不到吞吐量時間一半者標示「GPU 受限」。R-N 只列數據。
 - `benchmarks/DEMOS.md`：一個 demo 一列，不省略較慢、`unsupported` 或 `n/a` 的項目，並註明 `adapted` 替換了什麼。
-- 以 demo 為單位存檔，可中斷續跑。全部跑完估計約 17 小時，螢幕須全程開啟，可分兩晚；每次載入的時間由 W2.5 移植第一批 demo 時校正。
+- 以 demo 為單位存檔，可中斷續跑。全部跑完估計約 17 小時，螢幕須全程開啟，可分兩晚；每次載入的時間在 W6 開始前試跑校正。
 
 方法：
 - 同一台機器、接電源、沒有其他高負載程式；前景有視窗。畫布大小、DPR、抗鋸齒、貼圖與更新邏輯完全相同。
