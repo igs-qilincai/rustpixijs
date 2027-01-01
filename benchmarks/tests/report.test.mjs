@@ -100,6 +100,22 @@ test('Spine reports the medians of pose and draw samples side by side, including
     assert.doesNotMatch(text, /Of this, for changing the scene/);
 });
 
+test('Spine reports exclude old startup and size records without altering the default runs', () => {
+    const runs = [
+        { id: 'start', metric: 'start', group: 'R-GPU', result: { firstFrameMs: 123 } },
+        { id: 'size', metric: 'size', result: { WASM: { raw: 4096, gzip: 2048, brotli: 1024 } } },
+    ].map((run) => ({ ...run, options: OPTIONS, fingerprint: 'same', repetition: 1 }));
+    const fingerprints = new Map(runs.map(({ id }) => [id, 'same']));
+    const before = structuredClone(runs);
+    const make = (spine) => exportAll({ runs, fingerprints, environment: { ...ENVIRONMENT, build: { ...BUILD, spine } } });
+    assert.equal(make(true).runs.length, 0);
+    assert.deepEqual(runs, before);
+    const text = renderReport(make(false), SCENES);
+    assert.match(text, /default benchmark build omits Spine/);
+    assert.match(text, /## Download/);
+    assert.match(text, /## First frame/);
+});
+
 test('what the processes use is listed for the page and the GPU, and where rpixi uses more, but not compared', () => {
     const using = (runs, page, gpu) => runs.map((run, i) => ({ ...run, result: { ...run.result, used: { page: page + i / 1000, gpu } } }));
     const runs = [

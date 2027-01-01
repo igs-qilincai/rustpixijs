@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { usedBetween } from '../driver/measure.mjs';
 import { Recorder, inTurn, pausesOf } from '../driver/recorder.mjs';
 import { exportData } from '../driver/report.mjs';
-import { SMOKE, Session, sourcesOf } from '../driver/session.mjs';
+import { SMOKE, Session, requireDefaultBuild, sourcesOf } from '../driver/session.mjs';
 import { Store } from '../driver/store.mjs';
 
 const OPTIONS = { ...SMOKE, headless: true, chrome: 'test', pixi: 'test' };
@@ -48,6 +48,19 @@ class FakeBench {
         return this.jobs.filter((job) => job.metric === 'time').map(({ group, count }) => `${group} ${count}`);
     }
 }
+
+test('startup and size are only available with the default build', async () => {
+    if (process.env.RPIXI_BENCH_SPINE !== '1') {
+        assert.doesNotThrow(requireDefaultBuild);
+        return;
+    }
+    const bench = new FakeBench();
+    const session = new Session({ bench, options: OPTIONS });
+    assert.throws(requireDefaultBuild, /default build/);
+    await assert.rejects(session.start(GROUPS), /default build/);
+    await assert.rejects(session.size(), /default build/);
+    assert.deepEqual(bench.jobs, []);
+});
 
 /** A machine on which nothing else happens. */
 const QUIET = {

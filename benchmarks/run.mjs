@@ -18,7 +18,7 @@ import {
     withHistory,
     withOthers,
 } from './driver/calibrate.mjs';
-import { casesOf, readScenes, writtenScenes } from './driver/cases.mjs';
+import { SPINE_ENABLED, casesOf, readScenes, writtenScenes } from './driver/cases.mjs';
 import { Watcher, problemsOf, startProblemsOf, stayAwake } from './driver/conditions.mjs';
 import { renderDemos } from './driver/demo-report.mjs';
 import { DemoBench, DemoSession, FULL_DEMOS, SMOKE_DEMOS, demoFingerprint } from './driver/demos.mjs';
@@ -29,7 +29,7 @@ import { OUTPUT, PIXI } from './driver/paths.mjs';
 import { Recorder } from './driver/recorder.mjs';
 import { exportData, formatSummary, renderReport } from './driver/report.mjs';
 import { serve } from './driver/server.mjs';
-import { FULL, METRICS, SMOKE, Session, currentFingerprints } from './driver/session.mjs';
+import { FULL, METRICS, SMOKE, Session, currentFingerprints, requireDefaultBuild } from './driver/session.mjs';
 import { expectedOf } from './driver/stats.mjs';
 import { Store, assertPublic } from './driver/store.mjs';
 
@@ -39,7 +39,7 @@ const USAGE = `usage: node benchmarks/run.mjs <command> [options]
   build              build rpixi for browsers and the desktop
   calibrate          check that known differences are found, and as large as they are
   scenes             measure scenes
-  start              measure the time until the first frame, and the size of downloads
+  start              measure the time until the first frame, and the size of downloads (default build only)
   check-demos        only run the demos of rpixi, each with as many copies as will be measured
   copies             find out how many copies of each demo have to be measured, which only PixiJS decides
   parts              compare the time per frame of demos in parts with that of all steps in a row
@@ -90,7 +90,8 @@ function choose(text, possible) {
 }
 
 const name = flags.name ?? (flags.smoke ? 'smoke' : 'full');
-const directory = join(OUTPUT, 'runs', name);
+// Keep the default runs, calibration and reports intact even when both commands use the same name.
+const directory = join(OUTPUT, 'runs', name, SPINE_ENABLED ? 'with-spine' : '');
 const groups = choose(flags.group, Object.keys(GROUPS));
 /** Which steps of the demos are measured, if it is not as in a formal run. */
 const ownSteps = {
@@ -250,11 +251,13 @@ const commands = {
     calibrate: () => measure(({ calibrateNow }) => calibrateNow()),
     scenes: (metrics = choose(flags.metric, METRICS)) =>
         measureScenes((session) => session.scenes(casesOf(readScenes(), flags.scene?.split(',')), groups, metrics)),
-    start: () =>
-        measureScenes(async (session) => {
+    start() {
+        requireDefaultBuild();
+        return measureScenes(async (session) => {
             await session.size();
             await session.start(groups);
-        }),
+        });
+    },
     'check-demos': () => measureDemos((session, demos) => session.check(demos, groups)),
     copies: () =>
         measureDemos(async (session, demos) => {
@@ -329,7 +332,7 @@ const commands = {
         const steps = [
             () => commands.scenes(chosen.filter((metric) => !isLong(metric) || metric === 'time')),
             ...chosen.filter((metric) => isLong(metric) && metric !== 'time').map((metric) => () => commands.scenes([metric])),
-            commands.start,
+            ...(SPINE_ENABLED ? [] : [commands.start]),
             commands.demos,
         ];
         for (const step of steps) {

@@ -40,12 +40,20 @@ const START = { id: 'start', scene: 'sprites', count: 1, params: { moves: false 
 /** What is downloaded does not depend on the scene either. */
 const SIZE = { ...START, id: 'size' };
 
+/** The optional runtime changes both the download and startup costs of rpixi. */
+export function requireDefaultBuild() {
+    if (SPINE_ENABLED) {
+        throw new Error('Startup and download size require the default build. Unset RPIXI_BENCH_SPINE and run node benchmarks/run.mjs build.');
+    }
+}
+
 export const METRICS = ['picture', 'draws', 'time', 'gpu', 'memory'];
 
 /** What the results of today are made with. Everything else in the store is out of date. */
 export async function currentFingerprints(scenes) {
     const files = new Map();
-    const cases = [...casesOf(scenes, writtenScenes(scenes)), START, SIZE];
+    const cases = casesOf(scenes, writtenScenes(scenes));
+    if (!SPINE_ENABLED) cases.push(START, SIZE);
     return new Map(await Promise.all(cases.map(async (one) => [one.id, await fingerprintOf(one, files)])));
 }
 
@@ -279,6 +287,7 @@ export class Session {
 
     /** How long it takes until something is there, each time in a new Chrome. */
     async start(groups) {
+        requireDefaultBuild();
         for (let repetition = 1; repetition <= this.#options.repetitions; repetition++) {
             for (const group of inTurn(groups, 0, repetition)) {
                 const run = await this.#measure(START, group, 'start', repetition);
@@ -288,6 +297,7 @@ export class Session {
     }
 
     async size() {
+        requireDefaultBuild();
         const fingerprint = await this.fingerprintOf(SIZE);
         const run = { id: SIZE.id, metric: 'size', repetition: 1, fingerprint, options: this.#options };
         if (this.#store.find(run)) return;

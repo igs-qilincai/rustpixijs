@@ -26,7 +26,10 @@ const IN_BROWSERS = ALL.filter((group) => !isNative(group));
  * @param calibration - from calibrate.mjs, of the same build. Left out if it was another browser
  */
 export function exportData({ runs, environment, fingerprints, calibration }) {
-    const made = runs.filter(({ id, fingerprint }) => fingerprints.get(id) === fingerprint);
+    const made = runs.filter(({ id, fingerprint }) => {
+        if (environment?.build?.spine && (id === 'start' || id === 'size')) return false;
+        return fingerprints.has(id) && fingerprints.get(id) === fingerprint;
+    });
     const options = made.at(-1)?.options;
     const current = made.filter((run) => JSON.stringify(run.options) === JSON.stringify(options));
     const plain = ({ options, ...run }) => run;
@@ -292,7 +295,9 @@ export function describeEnvironment({ environment, options }) {
     return [
         `- ${processor}, ${cores} cores, ${gpuCores ?? '?'} GPU cores, ${memoryGb} GB, ${system}, ${displays[0] ?? 'no display'}`,
         `- ${options.chrome}, PixiJS ${options.pixi}, rpixi at ${build.commit}${changes}`,
-        ...(build.spine ? ['- The benchmark build includes Spine. Startup and download size require the default build.'] : []),
+        build.spine
+            ? '- The benchmark build includes Spine. Startup and download size require the default build.'
+            : '- The default benchmark build omits Spine.',
         `- ${build.rustc}, ${build.hasSimd ? 'with' : 'without'} SIMD, \`wasm-opt ${build.wasmOpt}\`, and this profile: \`${settingsOf(build.profile)}\``,
     ];
 }
@@ -464,7 +469,7 @@ function startAndSize(cases, repetitions) {
     if (size) {
         const files = Object.entries(Object.values(size)[0][0]);
         const rows = files.map(([name, { raw, gzip, brotli }]) => [name, ...[raw, gzip, brotli].map((n) => (n / 1024).toFixed(0))]);
-        parts.push('## Download', '', 'In KB. rpixi includes all scenes and the font libraries. PixiJS is complete; bundlers can leave out parts of it.', '');
+        parts.push('## Download', '', 'In KB. rpixi includes the default scenes and the font libraries. PixiJS is complete and bundlers can leave out parts of it.', '');
         parts.push(table(['File', 'Raw', 'gzip', 'Brotli'], rows), '');
     }
     return parts;

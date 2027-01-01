@@ -19,6 +19,8 @@ what follows from them.
 
 The [Spine scene](scenes/spine/README.md) requires a Spine Editor license and separate reference files.
 It is disabled by default. Set `RPIXI_BENCH_SPINE=1` for both the build and the run to include it.
+With this flag the tool uses `target/benchmarks/runs/<name>/with-spine/` for the entire run. The default build
+keeps its previous directory and records. Only the default build measures startup and download size.
 
 | Group | What runs |
 | --- | --- |

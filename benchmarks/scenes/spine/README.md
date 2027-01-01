@@ -18,8 +18,10 @@ RPIXI_BENCH_SPINE=1 node benchmarks/run.mjs scenes --scene spine --name spine-ch
 
 This is a smoke test. The flag selects the optional `benchmarks/spine` Cargo feature on the desktop and the web.
 The page loads the official runtime before creating the PixiJS renderer for this scene. The other scenes can run
-without the runtime installed. Use the same flag for a report and rebuild after changing it. Keep the default build
-for download size and startup measurements.
+without the runtime installed. Use the same flag for a report and rebuild after changing it.
+The optional build writes results below `target/benchmarks/runs/<name>/with-spine/`. This keeps the default
+calibration, measurements and reports intact. With Spine enabled, `all` omits the startup and size measurements
+and `start` exits with instructions for rebuilding the default package.
 
 ## Work per frame
 
