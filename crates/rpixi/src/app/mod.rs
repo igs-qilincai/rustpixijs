@@ -8,6 +8,7 @@ mod context;
 #[cfg(not(target_arch = "wasm32"))]
 mod desktop;
 mod renderer;
+mod resize;
 mod tasks;
 pub mod testing;
 mod ticker;
@@ -28,14 +29,17 @@ use rpixi_render::{RendererOptions, WgpuRenderer};
 
 pub use context::{Context, Services};
 #[cfg(not(target_arch = "wasm32"))]
-pub use desktop::{RunError, WindowOptions, run};
+pub use desktop::{RunError, WindowInput, WindowOptions, run};
 pub use renderer::AppRenderer;
+pub use resize::ResizeListenerId;
 pub use tasks::TaskId;
 pub use ticker::{Tick, Ticker, TickerCallback, TickerId, UpdatePriority};
 #[cfg(target_arch = "wasm32")]
 pub use web::WebApp;
 
 use crate::assets::Assets;
+use crate::events::{EventFeatures, EventSystem};
+use resize::ResizeListeners;
 use tasks::Tasks;
 use ticker::Step;
 
@@ -48,6 +52,12 @@ pub struct AppOptions<'a> {
     pub background: Color,
     /// Otherwise nothing is drawn until [`Ticker::start`] is called.
     pub auto_start: bool,
+    pub event_features: EventFeatures,
+    /// What the screen gets its size from, instead of the width and height of the renderer. In a window of the desktop,
+    /// it always follows the window.
+    pub resize_to: Option<ResizeTo>,
+    /// Gives a canvas the size on the page that fits its resolution. A window of the desktop always has it.
+    pub auto_density: bool,
     /// For another platform or parsers of one's own. They serve one application at a time.
     pub assets: Assets,
 }
@@ -59,9 +69,31 @@ impl Default for AppOptions<'_> {
             renderer: RendererOptions::default(),
             background: default_background(),
             auto_start: true,
+            event_features: EventFeatures::default(),
+            resize_to: None,
+            auto_density: false,
             assets: Assets::new(),
         }
     }
+}
+
+/// What the size of the screen follows.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub enum ResizeTo {
+    /// The window or the page.
+    Window,
+    /// The inside of an element, without its scroll bars. It is measured again when the size of the window changes, and
+    /// by [`Context::fit`] and [`Services::queue_resize`].
+    #[cfg(target_arch = "wasm32")]
+    Element(web_sys::HtmlElement),
+}
+
+/// What [`App::destroy`] leaves over.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DestroyOptions {
+    /// Destroys everything below the stage, too. Otherwise the children of the stage stay without a parent.
+    pub children: bool,
 }
 
 fn default_background() -> Color {
@@ -99,6 +131,7 @@ impl App {
         .await?;
         let mut app = Self::with_parts(renderer, clock, options.assets);
         app.services.background = options.background;
+        app.services.events.features = options.event_features;
         if options.auto_start {
             app.services.ticker.start();
         }
@@ -125,7 +158,14 @@ impl App {
                 assets,
                 pool: TexturePool::default(),
                 background: default_background(),
+                events: EventSystem::new(EventFeatures::default()),
                 stage,
+                drawn: None,
+                resize_listeners: ResizeListeners::default(),
+                #[cfg(target_arch = "wasm32")]
+                page: web::Page::default(),
+                #[cfg(not(target_arch = "wasm32"))]
+                window: None,
                 renderer: Box::new(renderer),
                 clock,
                 tasks,
@@ -135,6 +175,21 @@ impl App {
         };
         app.with(|cx| cx.update_pool());
         app
+    }
+
+    /// Ends the application and frees everything on the GPU. What is left of the scene is returned. Dropping the
+    /// application instead frees that as well.
+    pub fn destroy(mut self, options: &DestroyOptions) -> Scene {
+        let stage = self.services.stage;
+        self.services.has_ended = true;
+        // Both fail if the stage was destroyed before.
+        _ = if options.children {
+            self.scene.destroy(stage)
+        } else {
+            self.scene.destroy_keeping_children(stage)
+        };
+        self.services.renderer.destroy();
+        self.scene
     }
 
     /// Lends the context without a callback. What is drawn into the screen is only shown by the next [`App::with`] or
@@ -176,6 +231,7 @@ impl App {
         if ticker.is_started()
             && let Some(tick) = ticker.begin(now_ms)
         {
+            cx.repeat_move(&tick);
             while !cx.app.has_ended
                 && let Some(step) = cx.app.ticker.next_step()
             {

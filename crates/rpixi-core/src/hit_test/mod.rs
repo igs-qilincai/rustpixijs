@@ -48,30 +48,83 @@ impl Scene {
     /// Everything counts at its present place, whether there was a frame since it changed or not. As in PixiJS,
     /// render layers make no difference, and of a mask only the node itself counts, but not its children.
     pub fn hit_test(&mut self, root: NodeId, point: Point) -> Result<Hit, SceneError> {
-        Search::run(self, root, point, false)
+        let mut tester = HitTester::default();
+        Search::run(self, root, point, Extent::First, &mut tester)?;
+        Ok(tester.hit)
     }
 
     /// Like [`Scene::hit_test`], and collects all interactive nodes. This is what PixiJS does when a pointer moves.
     ///
     /// It goes on behind nodes that are not interactive themselves as long as no interactive one was found.
     pub fn hit_test_all(&mut self, root: NodeId, point: Point) -> Result<Hit, SceneError> {
-        Search::run(self, root, point, true)
+        let mut tester = HitTester::default();
+        tester.test_all(self, root, point, true)?;
+        Ok(tester.hit)
     }
+}
+
+/// Keeps its memory from one hit test to the next, for those that follow every movement of a pointer.
+#[derive(Default)]
+pub struct HitTester {
+    hit: Hit,
+    levels: Vec<Level>,
+}
+
+impl HitTester {
+    /// Like [`Scene::hit_test_all`]. Only fills [`Hit::interactive`] if `collects` is set.
+    pub fn test_all(
+        &mut self,
+        scene: &mut Scene,
+        root: NodeId,
+        point: Point,
+        collects: bool,
+    ) -> Result<&mut Hit, SceneError> {
+        let mut interactive = std::mem::take(&mut self.hit.interactive);
+        interactive.clear();
+        self.hit = Hit {
+            interactive,
+            ..Hit::default()
+        };
+        let extent = Extent::All { collects };
+        Search::run(scene, root, point, extent, self)?;
+        Ok(&mut self.hit)
+    }
+
+    /// Gives back the memory of a list that was taken out of the result.
+    pub fn reuse(&mut self, interactive: Vec<NodeId>) {
+        if interactive.capacity() > self.hit.interactive.capacity() {
+            self.hit.interactive = interactive;
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Extent {
+    /// Ends when something was found.
+    First,
+    All {
+        collects: bool,
+    },
 }
 
 struct Search<'a> {
     scene: &'a mut Scene,
     root: NodeId,
     point: Point,
-    /// Whether to go on after something was found.
-    all: bool,
-    hit: Hit,
+    extent: Extent,
+    hit: &'a mut Hit,
     /// The nodes around the present one, from the outside to the inside.
-    levels: Vec<Level>,
+    levels: &'a mut Vec<Level>,
 }
 
 impl<'a> Search<'a> {
-    fn run(scene: &'a mut Scene, root: NodeId, point: Point, all: bool) -> Result<Hit, SceneError> {
+    fn run(
+        scene: &'a mut Scene,
+        root: NodeId,
+        point: Point,
+        extent: Extent,
+        tester: &'a mut HitTester,
+    ) -> Result<(), SceneError> {
         if !scene.contains(root) {
             return Err(SceneError::UnknownNode(root));
         }
@@ -83,10 +136,11 @@ impl<'a> Search<'a> {
             scene,
             root,
             point,
-            all,
-            hit: Hit::default(),
-            levels: Vec::new(),
+            extent,
+            hit: &mut tester.hit,
+            levels: &mut tester.levels,
         };
+        search.levels.clear();
         let mut found = search.begin(root, mode, transform, false);
         while !search.levels.is_empty() {
             found = search.step(found);
@@ -94,7 +148,7 @@ impl<'a> Search<'a> {
         if let Some(Found::Target(target)) = found {
             search.hit.target.get_or_insert(target);
         }
-        Ok(search.hit)
+        Ok(())
     }
 
     /// Goes on in the last level. `found` is the result of its last child.
@@ -104,7 +158,7 @@ impl<'a> Search<'a> {
             if matches!(found, Found::Waiting) && self.scene.is_interactive(level.node) {
                 found = Found::Target(level.node);
             }
-            if !self.all {
+            if self.extent == Extent::First {
                 // Nothing that is further below matters.
                 self.levels.pop();
                 return Some(found);
@@ -158,7 +212,7 @@ impl<'a> Search<'a> {
         }
         let is_ignored = is_ignored || self.hit.target.is_some();
         let is_pruned = !is_ignored && self.is_pruned(node, &transform);
-        if is_pruned && !self.all {
+        if is_pruned && self.extent == Extent::First {
             return None;
         }
         let has_children = self.scene.interactive_children(node);
@@ -185,8 +239,8 @@ impl<'a> Search<'a> {
     /// Tests the node itself, after its children.
     fn end(&mut self, level: &Level) -> Option<Found> {
         let is_interactive = self.scene.is_interactive(level.node);
-        if self.all {
-            if is_interactive {
+        if let Extent::All { collects } = self.extent {
+            if is_interactive && collects {
                 self.hit.interactive.push(level.node);
             }
             if level.is_ignored || self.hit.target.is_some() {

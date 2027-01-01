@@ -14,9 +14,11 @@ use rpixi_render::{GenerateTextureOptions, WgpuRenderer};
 #[cfg(feature = "text")]
 use rpixi_text::font::FontLibrary;
 
+use super::resize::ResizeListeners;
 use super::tasks::{Finish, Tasks};
 use super::{AppRenderer, TaskId, Ticker};
 use crate::assets::{AssetStores, Assets};
+use crate::events::EventSystem;
 
 /// What event handlers, callbacks of the ticker and finished tasks can work with.
 ///
@@ -38,7 +40,15 @@ pub struct Services {
     pub pool: TexturePool,
     /// What the screen is filled with before the stage is drawn.
     pub background: Color,
+    /// Input and the mouse cursor.
+    pub events: EventSystem,
     pub(super) stage: NodeId,
+    pub(super) drawn: Option<NodeId>,
+    pub(super) resize_listeners: ResizeListeners,
+    #[cfg(target_arch = "wasm32")]
+    pub(super) page: super::web::Page,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) window: Option<std::sync::Arc<winit::window::Window>>,
     pub(super) renderer: Box<dyn AppRenderer>,
     pub(super) clock: Rc<dyn Clock>,
     pub(super) tasks: Tasks,
@@ -59,6 +69,11 @@ impl Services {
     /// Draws another node from now on. The old one stays in the scene.
     pub const fn set_stage(&mut self, node: NodeId) {
         self.stage = node;
+    }
+
+    /// What was last drawn into the screen. It gets the events.
+    pub const fn drawn(&self) -> Option<NodeId> {
+        self.drawn
     }
 
     /// The visible area in logical units.
@@ -142,6 +157,9 @@ impl Context<'_> {
         options: &RenderOptions,
         delta_ms: f32,
     ) -> Result<(), RenderError> {
+        if options.target == RenderTarget::Screen {
+            self.app.drawn = Some(node);
+        }
         let resolution = match options.target {
             RenderTarget::Texture { id, .. } => {
                 let source = self.scene.textures.get(id);
@@ -238,13 +256,6 @@ impl Context<'_> {
             let finish: Finish = Box::new(move |cx| finish(cx, result));
             finish
         }))
-    }
-
-    /// Changes the size of the screen, given in logical units, and its resolution. The stage has to be drawn again
-    /// after that.
-    pub fn resize(&mut self, width: f32, height: f32, resolution: f32) {
-        self.app.renderer.resize(width, height, resolution);
-        self.update_pool();
     }
 
     pub(super) fn update_pool(&mut self) {

@@ -46,7 +46,7 @@ fn shown(canvas: &HtmlCanvasElement) -> Vec<String> {
     })
 }
 
-async fn next_frame() {
+pub async fn next_frame() {
     let frame = Promise::new(&mut |resolve: Function, _| {
         window().request_animation_frame(&resolve).unwrap();
     });

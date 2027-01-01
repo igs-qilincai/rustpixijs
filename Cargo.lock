@@ -2563,6 +2563,7 @@ dependencies = [
  "rpixi-text",
  "serde",
  "serde_json",
+ "slotmap",
  "svgtypes",
  "thiserror 2.0.28",
  "ttf-parser",

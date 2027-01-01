@@ -42,6 +42,51 @@ pub enum EventType {
     GlobalTouchMove,
 }
 
+impl EventType {
+    /// Number of types.
+    pub(super) const COUNT: usize = Self::GlobalTouchMove as usize + 1;
+
+    /// The name in PixiJS, which is that of the DOM if there is such an event.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Click => "click",
+            Self::ContextMenu => "contextmenu",
+            Self::MouseDown => "mousedown",
+            Self::MouseEnter => "mouseenter",
+            Self::MouseLeave => "mouseleave",
+            Self::MouseMove => "mousemove",
+            Self::MouseOut => "mouseout",
+            Self::MouseOver => "mouseover",
+            Self::MouseUp => "mouseup",
+            Self::MouseUpOutside => "mouseupoutside",
+            Self::PointerCancel => "pointercancel",
+            Self::PointerDown => "pointerdown",
+            Self::PointerEnter => "pointerenter",
+            Self::PointerLeave => "pointerleave",
+            Self::PointerMove => "pointermove",
+            Self::PointerOut => "pointerout",
+            Self::PointerOver => "pointerover",
+            Self::PointerTap => "pointertap",
+            Self::PointerUp => "pointerup",
+            Self::PointerUpOutside => "pointerupoutside",
+            Self::RightClick => "rightclick",
+            Self::RightDown => "rightdown",
+            Self::RightUp => "rightup",
+            Self::RightUpOutside => "rightupoutside",
+            Self::Tap => "tap",
+            Self::TouchCancel => "touchcancel",
+            Self::TouchEnd => "touchend",
+            Self::TouchEndOutside => "touchendoutside",
+            Self::TouchMove => "touchmove",
+            Self::TouchStart => "touchstart",
+            Self::Wheel => "wheel",
+            Self::GlobalMouseMove => "globalmousemove",
+            Self::GlobalPointerMove => "globalpointermove",
+            Self::GlobalTouchMove => "globaltouchmove",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum EventPhase {
     /// Not on its way.
@@ -87,6 +132,8 @@ pub struct PointerData {
     pub tilt_x: f32,
     pub tilt_y: f32,
     pub twist: f32,
+    /// The device behind it, such as one of several pens. 0 if it is not known.
+    pub persistent_device_id: i32,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -106,8 +153,13 @@ pub struct WheelData {
 }
 
 /// An event on its way through the scene.
+///
+/// [`Scene::to_local`](rpixi_core::scene::Scene::to_local) converts [`FederatedEvent::global`] to the coordinates of a
+/// node, like `getLocalPosition` of PixiJS.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FederatedEvent {
+    /// What has happened. As in PixiJS, it is not always what the listener waits for: `mousedown` is the same event as
+    /// [`EventType::PointerDown`], and `pointertap` and `tap` the same as [`EventType::Click`].
     pub kind: EventType,
     pub phase: EventPhase,
     /// The node under the pointer.
@@ -122,7 +174,9 @@ pub struct FederatedEvent {
     pub global: Point,
     /// Position in the window, in logical units.
     pub client: Point,
-    /// Position on the screen.
+    /// Position in the document, which differs if the page is scrolled.
+    pub page: Point,
+    /// The same as [`FederatedEvent::global`] in PixiJS as well, and not the position on the display.
     pub screen: Point,
     /// Since the last event of the pointer.
     pub movement: Point,
@@ -152,6 +206,7 @@ impl FederatedEvent {
             time_ms: 0.0,
             global: Point::default(),
             client: Point::default(),
+            page: Point::default(),
             screen: Point::default(),
             movement: Point::default(),
             modifiers: Modifiers::default(),
@@ -193,32 +248,26 @@ impl FederatedEvent {
     pub const fn immediate_propagation_stopped(&self) -> bool {
         self.immediate_propagation_stopped
     }
-}
 
-/// The mouse cursor over a node.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub enum Cursor {
-    #[default]
-    Default,
-    None,
-    Pointer,
-    Text,
-    Wait,
-    Progress,
-    Help,
-    Crosshair,
-    Move,
-    NotAllowed,
-    Grab,
-    Grabbing,
-    ZoomIn,
-    ZoomOut,
-    /// Along both horizontal directions. The same holds for the other three.
-    EwResize,
-    NsResize,
-    NeswResize,
-    NwseResize,
-    /// A name that the application defines.
-    Custom(String),
+    /// Lets it start from the beginning.
+    pub(super) const fn restart(&mut self) {
+        self.propagation_stopped = false;
+        self.immediate_propagation_stopped = false;
+    }
+
+    /// Takes over everything that the platform says, but neither the target nor how far it came.
+    pub(super) fn copy_input(&mut self, from: &Self) {
+        let mut path = std::mem::take(&mut self.path);
+        path.clear();
+        *self = Self {
+            path,
+            phase: EventPhase::None,
+            target: None,
+            current_target: None,
+            default_prevented: false,
+            propagation_stopped: false,
+            immediate_propagation_stopped: false,
+            ..*from
+        };
+    }
 }

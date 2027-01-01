@@ -47,6 +47,7 @@ rpixi-text.workspace = true
 serde.workspace = true
 # Animations and images of spritesheets keep the order of the file.
 serde_json = { version = "=1.0.158", features = ["preserve_order"] }
+slotmap = "=1.1.1"
 thiserror.workspace = true
 web-time = "=1.1.0"
 winit.workspace = true
@@ -80,27 +81,44 @@ js-sys.workspace = true
 wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true
 web-sys = { workspace = true, features = [
+    "AddEventListenerOptions",
     "Blob",
     "BlobPropertyBag",
     "CanvasRenderingContext2d",
+    "CssStyleDeclaration",
     "Document",
+    "DomRect",
     "Element",
+    "Event",
+    "EventTarget",
     "Headers",
     "HtmlCanvasElement",
+    "HtmlElement",
     "HtmlImageElement",
     "ImageBitmap",
     "ImageBitmapOptions",
     "ImageData",
+    "MouseEvent",
+    "Node",
     "OffscreenCanvas",
     "OffscreenCanvasRenderingContext2d",
+    "PointerEvent",
     "PremultiplyAlpha",
     "Response",
     "WebGl2RenderingContext",
     "WebGlFramebuffer",
     "WebGlTexture",
+    "WheelEvent",
     "Window",
 ] }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test.workspace = true
-web-sys = { workspace = true, features = ["WebglLoseContext"] }
+web-sys = { workspace = true, features = [
+    "MouseEventInit",
+    "PointerEventInit",
+    "ShadowRoot",
+    "ShadowRootInit",
+    "ShadowRootMode",
+    "WebglLoseContext",
+] }

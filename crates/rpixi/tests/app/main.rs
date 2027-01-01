@@ -7,6 +7,7 @@ wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
 #[cfg(target_arch = "wasm32")]
 mod canvas;
 mod drawing;
+mod events;
 mod frames;
 mod reuse;
 mod support;

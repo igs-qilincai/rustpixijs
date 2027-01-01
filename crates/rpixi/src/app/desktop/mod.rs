@@ -1,5 +1,10 @@
 //! Runs an application in a window.
 
+mod cursor;
+mod input;
+
+use std::cell::RefCell;
+use std::mem::ManuallyDrop;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Wake, Waker};
 use std::time::{Duration, Instant};
@@ -9,11 +14,14 @@ use rpixi_render::gpu::{GpuError, Screen};
 use rpixi_render::{RendererOptions, wgpu};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
+use winit::error::EventLoopError;
 use winit::event::{StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::window::{Window, WindowId};
 
-use super::{App, AppOptions, Context};
+use super::{App, AppOptions, Context, Services};
+use cursor::WindowCursor;
+pub use input::WindowInput;
 
 /// What a window is opened with.
 pub struct WindowOptions<'a> {
@@ -37,7 +45,7 @@ impl Default for WindowOptions<'_> {
 #[non_exhaustive]
 pub enum RunError {
     #[error(transparent)]
-    EventLoop(#[from] winit::error::EventLoopError),
+    EventLoop(#[from] EventLoopError),
     #[error(transparent)]
     Window(#[from] winit::error::OsError),
     #[error(transparent)]
@@ -48,12 +56,15 @@ pub enum RunError {
 
 /// Opens a window and runs an application in it until it is closed. `start` can fill the stage and add callbacks.
 ///
-/// Has to be called on the main thread, and only once in a program.
+/// Has to be called on the main thread. Afterwards, it can be called again for another application.
 pub fn run(
     options: WindowOptions<'_>,
     start: impl FnOnce(&mut Context<'_>),
 ) -> Result<(), RunError> {
-    let event_loop = EventLoop::new()?;
+    let event_loop = match EVENT_LOOP.take() {
+        Some(event_loop) => event_loop,
+        None => ManuallyDrop::new(EventLoop::new()?),
+    };
     let waker = Waker::from(Arc::new(LoopWaker(Mutex::new(event_loop.create_proxy()))));
     let mut runner = Runner {
         start: Some((options, start)),
@@ -61,8 +72,35 @@ pub fn run(
         waker,
         result: Ok(()),
     };
-    event_loop.run_app(&mut runner)?;
+    run_loop(event_loop, &mut runner)?;
     runner.result
+}
+
+thread_local! {
+    /// Winit has only one for the whole program. Never dropped, because its connection to the system may need
+    /// other thread locals for that, which can be gone already.
+    static EVENT_LOOP: RefCell<Option<ManuallyDrop<EventLoop<()>>>> = const { RefCell::new(None) };
+}
+
+#[cfg(not(target_os = "ios"))]
+fn run_loop(
+    mut event_loop: ManuallyDrop<EventLoop<()>>,
+    runner: &mut impl ApplicationHandler,
+) -> Result<(), EventLoopError> {
+    use winit::platform::run_on_demand::EventLoopExtRunOnDemand;
+
+    let result = event_loop.run_app_on_demand(runner);
+    EVENT_LOOP.set(Some(event_loop));
+    result
+}
+
+/// The system never gives the control back.
+#[cfg(target_os = "ios")]
+fn run_loop(
+    event_loop: ManuallyDrop<EventLoop<()>>,
+    runner: &mut impl ApplicationHandler,
+) -> Result<(), EventLoopError> {
+    ManuallyDrop::into_inner(event_loop).run_app(runner)
 }
 
 /// Ends the sleep of the event loop. Not all of its handles can be shared between threads.
@@ -86,12 +124,29 @@ struct Runner<'a, F> {
 struct Running {
     window: Arc<Window>,
     app: App,
-    is_hidden: bool,
+    input: WindowInput,
+    cursor: WindowCursor,
+    /// Completely behind other windows, or on a display that is off.
+    is_occluded: bool,
+    is_minimized: bool,
+    /// How often in a row there was no image to draw into.
+    missed: u32,
 }
 
-/// How long to wait for the next frame if the window had no image to draw into. Otherwise this would run as fast as it
-/// can, because nothing waits for the display.
+impl Services {
+    /// The window, for example to change its title. `None` for an application without one. The window closes with the
+    /// last reference to it.
+    pub const fn window(&self) -> Option<&Arc<Window>> {
+        self.window.as_ref()
+    }
+}
+
+/// How long to wait for the next frame if the window had no image to draw into, and twice as long after every further
+/// time. Otherwise this would run as fast as it can, because nothing waits for the display.
 const RETRY: Duration = Duration::from_millis(16);
+
+/// How often to look whether a window is still minimized. Not every system tells.
+const MINIMIZED: Duration = Duration::from_millis(100);
 
 impl Running {
     fn open(
@@ -116,23 +171,68 @@ impl Running {
             },
             ..options.app
         }))?;
+        app.services.window = Some(Arc::clone(&window));
         app.with(start);
+        let input = WindowInput::new(window.inner_size(), window.scale_factor());
         Ok(Self {
             window,
             app,
-            is_hidden: false,
+            input,
+            cursor: WindowCursor::default(),
+            is_occluded: false,
+            is_minimized: false,
+            missed: 0,
         })
+    }
+
+    /// Nobody can see the window. Until that changes, there are no frames and the ticker stands still, like in a page that
+    /// is in the background. Tasks go on.
+    const fn is_hidden(&self) -> bool {
+        self.is_occluded || self.is_minimized
     }
 
     /// Calls for the next frame if there should be one.
     fn go_on(&self) {
-        if !self.is_hidden && self.app.services.ticker.is_started() {
+        if !self.is_hidden() && self.app.services.ticker.is_started() {
             self.window.request_redraw();
         }
     }
 
+    /// Whether movements can wait for the next frame.
+    fn is_frame_near(&self) -> bool {
+        let ticker = &self.app.services.ticker;
+        !self.is_hidden() && ticker.is_started() && ticker.wait_ms() <= 0.0
+    }
+
+    /// Takes note of whether the window is minimized, and looks again later if it is.
+    fn look(&mut self, event_loop: &ActiveEventLoop) {
+        self.is_minimized = self.window.is_minimized() == Some(true);
+        if self.is_minimized {
+            event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + MINIMIZED));
+        }
+    }
+
+    fn send_input(&mut self) {
+        let input = &mut self.input;
+        if !input.is_empty() {
+            self.app.with(|cx| input.send(cx));
+        }
+    }
+
+    fn update_cursor(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(style) = self.app.services.events.take_cursor_style() {
+            self.cursor.set(&mut self.app.context(), &style);
+        }
+        self.cursor.update(event_loop, &self.window);
+    }
+
     fn resize(&mut self) -> Result<(), RenderError> {
         let (width, height, resolution) = measure(&self.window);
+        // That is how Windows says that it is minimized.
+        self.is_minimized = width <= 0.0 || height <= 0.0;
+        if self.is_minimized {
+            return Ok(());
+        }
         self.app.with(|cx| {
             cx.resize(width, height, resolution);
             if cx.app.ticker.is_started() {
@@ -144,6 +244,13 @@ impl Running {
     }
 
     fn draw(&mut self, event_loop: &ActiveEventLoop) -> Result<(), RenderError> {
+        // MacOS goes on asking for frames.
+        #[cfg(target_os = "macos")]
+        self.look(event_loop);
+        if self.is_hidden() {
+            return Ok(());
+        }
+        self.send_input();
         let frame = self.app.frame()?;
         for error in &frame.report.errors {
             log::warn!("{error}");
@@ -153,9 +260,12 @@ impl Running {
         if !wait.is_zero() {
             event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + wait));
         } else if frame.is_presented {
+            self.missed = 0;
             self.go_on();
         } else {
-            event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + RETRY));
+            let wait = RETRY * 2_u32.pow(self.missed.min(4));
+            self.missed += 1;
+            event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + wait));
         }
         Ok(())
     }
@@ -179,6 +289,7 @@ impl<F: FnOnce(&mut Context<'_>)> Runner<'_, F> {
             return;
         };
         let result = action(running);
+        running.update_cursor(event_loop);
         if result.is_err() || running.app.has_ended() {
             self.result = result.map_err(RunError::from);
             self.running = None;
@@ -210,7 +321,8 @@ impl<F: FnOnce(&mut Context<'_>)> ApplicationHandler for Runner<'_, F> {
     fn new_events(&mut self, event_loop: &ActiveEventLoop, cause: StartCause) {
         if matches!(cause, StartCause::ResumeTimeReached { .. }) {
             event_loop.set_control_flow(ControlFlow::Wait);
-            if let Some(running) = &self.running {
+            if let Some(running) = &mut self.running {
+                running.look(event_loop);
                 running.go_on();
             }
         }
@@ -224,16 +336,32 @@ impl<F: FnOnce(&mut Context<'_>)> ApplicationHandler for Runner<'_, F> {
         });
     }
 
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        let running = self.running.as_ref();
+        if running.is_some_and(|running| !running.input.is_empty() && !running.is_frame_near()) {
+            self.advance(event_loop, |running| {
+                running.send_input();
+                running.go_on();
+                Ok(())
+            });
+        }
+    }
+
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         self.advance(event_loop, |running| {
+            running.input.handle(&event);
+            if running.input.is_urgent() {
+                running.send_input();
+                running.go_on();
+            }
             match event {
                 WindowEvent::CloseRequested => running.app.with(|cx| cx.app.exit()),
                 WindowEvent::RedrawRequested => running.draw(event_loop)?,
                 WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                     running.resize()?;
                 }
-                WindowEvent::Occluded(is_hidden) => {
-                    running.is_hidden = is_hidden;
+                WindowEvent::Occluded(is_occluded) => {
+                    running.is_occluded = is_occluded;
                     running.go_on();
                 }
                 _ => {}

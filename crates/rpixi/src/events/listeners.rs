@@ -2,8 +2,9 @@ use std::collections::HashMap;
 
 use rpixi_core::interface::{MaintainContext, NodeId, SceneError, SharedResource};
 use rpixi_core::scene::Scene;
+use slotmap::SecondaryMap;
 
-use super::{EventPhase, EventType, FederatedEvent};
+use super::{Cursor, EventPhase, EventType, FederatedEvent};
 use crate::app::Context;
 
 /// Reacts to an event. It can change the scene in any way, including its own node and listeners, and draw at once, see
@@ -11,7 +12,7 @@ use crate::app::Context;
 pub type EventHandler = Box<dyn FnMut(&mut Context<'_>, &mut FederatedEvent)>;
 
 /// Identifies a listener. Never used twice in a scene.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ListenerId(u64);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -30,32 +31,55 @@ struct Listener {
     handler: Option<EventHandler>,
 }
 
-/// The listeners of all nodes. They are a shared resource of the scene, so that handlers can reach them.
+/// The listeners and cursors of all nodes. They are a shared resource of the scene, so that handlers can reach them.
 #[derive(Default)]
 pub struct EventListeners {
-    nodes: HashMap<NodeId, Vec<Listener>>,
+    /// Those of a node are in the order of their ids.
+    nodes: SecondaryMap<NodeId, Vec<Listener>>,
+    /// How many listeners there are for each type.
+    counts: Counts,
+    cursors: HashMap<NodeId, Cursor>,
     last_id: u64,
+}
+
+struct Counts([u32; EventType::COUNT]);
+
+impl Default for Counts {
+    fn default() -> Self {
+        Self([0; EventType::COUNT])
+    }
 }
 
 impl SharedResource for EventListeners {
     fn maintain(&mut self, ctx: &mut MaintainContext<'_>) {
-        self.nodes.retain(|node, _| ctx.node_exists(*node));
+        let counts = &mut self.counts.0;
+        self.nodes.retain(|node, listeners| {
+            let exists = ctx.node_exists(node);
+            if !exists {
+                for listener in listeners {
+                    counts[listener.kind as usize] -= 1;
+                }
+            }
+            exists
+        });
+        self.cursors.retain(|node, _| ctx.node_exists(*node));
     }
 }
 
 impl EventListeners {
     fn find(&mut self, node: NodeId, id: ListenerId) -> Option<&mut Listener> {
-        let listeners = self.nodes.get_mut(&node)?;
+        let listeners = self.nodes.get_mut(node)?;
         listeners.iter_mut().find(|listener| listener.id == id)
     }
 
     fn remove(&mut self, node: NodeId, id: ListenerId) -> Option<Listener> {
-        let listeners = self.nodes.get_mut(&node)?;
+        let listeners = self.nodes.get_mut(node)?;
         let index = listeners.iter().position(|listener| listener.id == id)?;
         let listener = listeners.remove(index);
         if listeners.is_empty() {
-            self.nodes.remove(&node);
+            self.nodes.remove(node);
         }
+        self.counts.0[listener.kind as usize] -= 1;
         Some(listener)
     }
 
@@ -71,9 +95,54 @@ impl EventListeners {
         }
     }
 
+    /// The next listener that is not running, with its handler. `after` and `until` limit its id.
+    fn take_next(
+        &mut self,
+        node: NodeId,
+        kind: EventType,
+        capture: bool,
+        after: ListenerId,
+        until: ListenerId,
+    ) -> Option<(ListenerId, EventHandler)> {
+        let listeners = self.nodes.get(node)?;
+        let listener = listeners.iter().find(|listener| {
+            listener.id > after
+                && listener.id <= until
+                && listener.kind == kind
+                && listener.options.capture == capture
+                && listener.handler.is_some()
+        })?;
+        let id = listener.id;
+        Some((id, self.take(node, id)?))
+    }
+
     pub fn has_listeners(&self, node: NodeId, kind: EventType) -> bool {
-        let listeners = self.nodes.get(&node);
-        listeners.is_some_and(|listeners| listeners.iter().any(|listener| listener.kind == kind))
+        self.hears(node, &[kind])
+    }
+
+    fn hears(&self, node: NodeId, kinds: &[EventType]) -> bool {
+        let listeners = self.nodes.get(node);
+        listeners.is_some_and(|listeners| {
+            let mut listeners = listeners.iter();
+            listeners.any(|listener| kinds.contains(&listener.kind))
+        })
+    }
+
+    pub(super) fn cursor(&self, node: NodeId) -> Option<&Cursor> {
+        self.cursors.get(&node)
+    }
+
+    /// Whether any node has a listener for one of the types.
+    pub(super) fn has_any(&self, kinds: &[EventType]) -> bool {
+        kinds.iter().any(|kind| self.counts.0[*kind as usize] > 0)
+    }
+
+    /// The place of the last node that listens to one of the types.
+    pub(super) fn last_hearing(&self, nodes: &[NodeId], kinds: &[EventType]) -> Option<usize> {
+        if !self.has_any(kinds) {
+            return None;
+        }
+        nodes.iter().rposition(|node| self.hears(*node, kinds))
     }
 }
 
@@ -110,6 +179,30 @@ pub trait SceneEvents {
     /// Removes a listener. It does not run any more, not even for the current event. Returns whether there was
     /// such a listener.
     fn off(&mut self, node: NodeId, id: ListenerId) -> bool;
+
+    /// What the mouse looks like over a node, if the node is interactive. At first it is [`Cursor::Default`], whatever the
+    /// nodes around it have.
+    ///
+    /// ```
+    /// # use rpixi::events::{Cursor, SceneEvents};
+    /// # fn set(scene: &mut rpixi_core::scene::Scene, button: rpixi_core::interface::NodeId) {
+    /// _ = scene.set_cursor(button, Cursor::Pointer);
+    /// // The same, by its name in CSS.
+    /// _ = scene.set_cursor(button, "pointer");
+    /// # }
+    /// ```
+    fn set_cursor(&mut self, node: NodeId, cursor: impl Into<Cursor>) -> Result<(), SceneError>;
+
+    fn cursor(&self, node: NodeId) -> Cursor;
+}
+
+/// The resource, which is created for the first listener.
+fn edit_listeners<R>(scene: &mut Scene, edit: impl FnOnce(&mut EventListeners) -> R) -> Option<R> {
+    if scene.resources.get::<EventListeners>().is_err() {
+        scene.resources.insert(EventListeners::default());
+    }
+    let listeners = scene.resources.get_mut::<EventListeners>();
+    listeners.ok().map(|mut listeners| edit(&mut listeners))
 }
 
 impl SceneEvents for Scene {
@@ -123,21 +216,24 @@ impl SceneEvents for Scene {
         if !self.contains(node) {
             return Err(SceneError::UnknownNode(node));
         }
-        if self.resources.get::<EventListeners>().is_err() {
-            self.resources.insert(EventListeners::default());
-        }
-        let mut id = ListenerId(0);
-        if let Ok(mut listeners) = self.resources.get_mut::<EventListeners>() {
+        let id = edit_listeners(self, |listeners| {
             listeners.last_id += 1;
-            id = ListenerId(listeners.last_id);
-            listeners.nodes.entry(node).or_default().push(Listener {
+            let id = ListenerId(listeners.last_id);
+            let listener = Listener {
                 id,
                 kind,
                 options,
                 handler: Some(Box::new(handler)),
-            });
-        }
-        Ok(id)
+            };
+            if let Some(others) = listeners.nodes.get_mut(node) {
+                others.push(listener);
+            } else {
+                listeners.nodes.insert(node, vec![listener]);
+            }
+            listeners.counts.0[kind as usize] += 1;
+            id
+        });
+        Ok(id.unwrap_or(ListenerId(0)))
     }
 
     fn replace_handler(
@@ -161,6 +257,23 @@ impl SceneEvents for Scene {
         };
         listeners.remove(node, id).is_some()
     }
+
+    fn set_cursor(&mut self, node: NodeId, cursor: impl Into<Cursor>) -> Result<(), SceneError> {
+        if !self.contains(node) {
+            return Err(SceneError::UnknownNode(node));
+        }
+        edit_listeners(self, |listeners| match cursor.into() {
+            Cursor::Default => listeners.cursors.remove(&node),
+            cursor => listeners.cursors.insert(node, cursor),
+        });
+        Ok(())
+    }
+
+    fn cursor(&self, node: NodeId) -> Cursor {
+        let listeners = self.resources.get::<EventListeners>();
+        let cursor = listeners.ok().and_then(|all| all.cursor(node).cloned());
+        cursor.unwrap_or_default()
+    }
 }
 
 /// Runs the listeners of a node for the phase that the event is in, in the order in which they were added.
@@ -170,41 +283,38 @@ impl SceneEvents for Scene {
 /// gone or it was replaced in the meantime. A handler that causes the same event again is therefore not called
 /// recursively.
 pub fn notify_listeners(cx: &mut Context<'_>, node: NodeId, event: &mut FederatedEvent) {
+    notify_as(cx, node, event.kind, event);
+}
+
+/// Runs the listeners for `kind`, which can differ from that of the event.
+pub(super) fn notify_as(
+    cx: &mut Context<'_>,
+    node: NodeId,
+    kind: EventType,
+    event: &mut FederatedEvent,
+) {
     let passes: &[bool] = match event.phase {
-        EventPhase::None => &[],
         EventPhase::Capturing => &[true],
         EventPhase::AtTarget => &[true, false],
-        EventPhase::Bubbling => &[false],
+        EventPhase::None | EventPhase::Bubbling => &[false],
     };
     event.current_target = Some(node);
     for &capture in passes {
-        let waiting: Vec<_> = match cx.scene.resources.get::<EventListeners>() {
-            Ok(listeners) => {
-                let listeners = listeners.nodes.get(&node).into_iter().flatten();
-                listeners
-                    .filter(|listener| {
-                        listener.kind == event.kind && listener.options.capture == capture
-                    })
-                    .map(|listener| listener.id)
-                    .collect()
-            }
+        let mut last = ListenerId(0);
+        let until = match cx.scene.resources.get::<EventListeners>() {
+            Ok(listeners) => ListenerId(listeners.last_id),
             Err(_) => return,
         };
-        for id in waiting {
-            if event.immediate_propagation_stopped() {
-                return;
-            }
-            // The node may have been deleted by the handler before.
-            if !cx.scene.contains(node) {
-                return;
-            }
-            let handler = match cx.scene.resources.get_mut::<EventListeners>() {
-                Ok(mut listeners) => listeners.take(node, id),
+        // The node may have been deleted by the handler before.
+        while !event.immediate_propagation_stopped() && cx.scene.contains(node) {
+            let next = match cx.scene.resources.get_mut::<EventListeners>() {
+                Ok(mut listeners) => listeners.take_next(node, kind, capture, last, until),
                 Err(_) => return,
             };
-            let Some(mut handler) = handler else {
-                continue;
+            let Some((id, mut handler)) = next else {
+                break;
             };
+            last = id;
             handler(cx, event);
             if cx.scene.contains(node)
                 && let Ok(mut listeners) = cx.scene.resources.get_mut::<EventListeners>()
@@ -295,7 +405,7 @@ mod tests {
             click(cx, node, EventPhase::Bubbling);
             assert_eq!(log.take(), ["bubble"]);
             click(cx, node, EventPhase::None);
-            assert_eq!(log.take(), [""; 0]);
+            assert_eq!(log.take(), ["bubble"]);
         });
     }
 
