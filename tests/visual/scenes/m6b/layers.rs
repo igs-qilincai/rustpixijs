@@ -1,12 +1,13 @@
-// Ported from PixiJS v8.24.0 tests/visual/scenes/textures/render-to-{array-layer,cube-face,cube-face-depth}.scene.ts
+// Ported from PixiJS v8.24.0 tests/visual/scenes/textures/{render-to-{array-layer,cube-face,cube-face-depth},
+// cube-texture-rg11b10ufloat}.scene.ts
 // (MIT, see THIRD_PARTY_NOTICES.md).
 
 use rpixi::{
     Geometry, Mesh, Shader, ShaderResource, ShaderSource, State, UniformGroup, UniformValue,
 };
 use rpixi_core::interface::{
-    BlendMode, NodeId, NodeKind, RenderOptions, RenderTarget, TextureDescriptor, TextureId,
-    TextureShape,
+    BlendMode, NodeId, NodeKind, RenderOptions, RenderTarget, TextureDescriptor, TextureFormat,
+    TextureId, TextureShape,
 };
 
 use super::quad::{UV_VERTEX, quad, screen};
@@ -20,6 +21,9 @@ pub const CUBE: Scene = Scene::new("render-to-cube-face", |cx| {
 });
 pub const CUBE_DEPTH: Scene = Scene::new("render-to-cube-face-depth", |cx| {
     Box::pin(async { depth(cx) })
+});
+pub const PACKED: Scene = Scene::new("cube-texture-rg11b10ufloat", |cx| {
+    Box::pin(async { packed(cx) })
 });
 
 const COLORS: [[f32; 4]; 6] = [
@@ -64,6 +68,47 @@ fn show(cx: &mut SceneContext, id: TextureId, kind: &str, body: &str) -> Result<
         .with("uTexture", ShaderResource::Texture(id));
     add(cx, Mesh::with_shader(screen(false), shader))?;
     Ok(())
+}
+
+fn packed(cx: &mut SceneContext) -> Result<(), SceneError> {
+    let descriptor = TextureDescriptor {
+        shape: TextureShape::Cube,
+        format: TextureFormat::Rg11b10Ufloat,
+        mip_level_count: 5,
+        ..TextureDescriptor::new(16, 16)
+    };
+    let mut levels = Vec::new();
+    for level in 0..descriptor.mip_level_count {
+        // Exact powers of two. 4 on the first mip, 2 on the others, with a bias of 15.
+        let exponent: u32 = if level == 0 { 17 } else { 16 };
+        let (r, g, b) = (exponent << 6, exponent << 17, exponent << 27);
+        let edge = 16 >> level;
+        let mut bytes = Vec::new();
+        for face in [r, g, b, r | g, g | b, r | b] {
+            for _ in 0..edge * edge {
+                bytes.extend_from_slice(&face.to_le_bytes());
+            }
+        }
+        levels.push(bytes);
+    }
+    let id = cx
+        .stage
+        .scene()
+        .textures
+        .create_with_mipmaps(descriptor, levels)?;
+    show(cx, id, "cube", "
+        var directions = array<vec3f, 6>(
+            vec3f(1.0, 0.0, 0.0), vec3f(-1.0, 0.0, 0.0),
+            vec3f(0.0, 1.0, 0.0), vec3f(0.0, -1.0, 0.0),
+            vec3f(0.0, 0.0, 1.0), vec3f(0.0, 0.0, -1.0),
+        );
+        let grid = uv * vec2f(3.0, 2.0);
+        let column = min(u32(grid.x), 2u);
+        let row = select(1u, 0u, uv.y >= 0.5);
+        let level = select(0.0, 4.0, fract(grid.x) >= 0.5);
+        let light = textureSampleLevel(uTexture, uTextureSampler, directions[(row * 3u) + column], level).rgb;
+        return vec4f(light * 0.25, 1.0);
+    ")
 }
 
 fn pair(cx: &mut SceneContext, cube: bool) -> Result<(), SceneError> {

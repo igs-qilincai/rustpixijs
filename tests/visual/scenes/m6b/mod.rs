@@ -32,6 +32,7 @@ pub const SCENES: &[Scene] = &[
     groups::LAYOUTS,
     surfaces::SHEET,
     shaders::TRIANGLE,
+    layers::PACKED,
     layers::ARRAY,
     layers::CUBE_DEPTH,
     layers::CUBE,
