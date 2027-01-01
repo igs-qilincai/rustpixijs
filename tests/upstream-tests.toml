@@ -341,7 +341,7 @@ milestone = "M3"
 handling = "partial"
 platform = "native"
 cases = 5
-note = "undefined, null and [] collapse into one empty state, and the frozen array is replaced by a shared borrow. The addEffect and removeEffect spies become 'the instruction set is rebuilt when filters go on or off, but not when a non-empty list is replaced by another'."
+note = "undefined, null and [] collapse into one empty state, and the frozen array is replaced by a shared borrow. The addEffect and removeEffect spies become 'the instruction set is rebuilt when filters go on or off, but not when a non-empty list is replaced by another'. Ported in tests/gpu/filters.rs."
 
 [[test.drop]]
 cases = ["FilterEffect > should copy the filters user input"]
@@ -363,7 +363,7 @@ milestone = "M3"
 handling = "partial"
 platform = "both"
 cases = 17
-note = "'No destroyed while still bound warning' is observed as no wgpu validation error on the next render, and 'input destroyed' as the live texture count in RenderStats going down. The cases with a second renderer rely on upstream's process-wide TexturePool; port them as 'resizing or destroying one renderer leaves the other rendering correctly'. Three itLocalOnly WebGPU variants (lines 159, 167, 360) are missing from the index and are covered by running on all backends."
+note = "'No destroyed while still bound warning' is observed as no wgpu validation error on the next render, and 'input destroyed' as the live texture count in RenderStats going down. The cases with a second renderer rely on upstream's process-wide TexturePool; in rpixi each renderer has its own pool, so nothing of one renderer can be pruned or cleared by another and these cases have no counterpart. With powers of two and the size of the screen, a resize frees what no screen has any more; the tests check the picture and that the live texture count stays the same. Three itLocalOnly WebGPU variants (lines 159, 167, 360) are missing from the index and are covered by running on all backends."
 
 [[test.drop]]
 cases = ["FilterSystem resize > should keep the last pass textures bound until the pool prunes them"]

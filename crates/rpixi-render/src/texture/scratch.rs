@@ -44,7 +44,8 @@ impl ScratchPool {
         self.used.clear();
     }
 
-    /// Lets textures be as large as the screen in pixels, instead of a power of two. Frees those that nobody uses.
+    /// Lets textures be as large as the screen in pixels, instead of a power of two. Frees those with a size that was only
+    /// good for the one before.
     pub fn set_screen(
         &mut self,
         resources: &mut GpuResources,
@@ -52,7 +53,16 @@ impl ScratchPool {
         resolution: f32,
     ) {
         if self.screen.set(0, width, height, resolution) {
-            self.release_idle(resources, 0.0);
+            let screen = &self.screen;
+            self.free.retain(|key, textures| {
+                let is_usual = screen.is_usual(key.width, key.height);
+                if !is_usual {
+                    for texture in textures {
+                        resources.release_texture(texture.handle);
+                    }
+                }
+                is_usual
+            });
         }
     }
 

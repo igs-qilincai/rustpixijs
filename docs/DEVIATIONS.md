@@ -481,6 +481,36 @@ Every deviation is listed here and confirmed in review.
 - **Ported test:** none covers this. `views_are_blended_one_after_the_other` in
   `crates/rpixi-render/tests/gpu/blends.rs` does.
 
+## Filters within filters of another resolution
+
+- **Upstream:** a filter only draws the visible part of its input. Its size is that of the root in pixels, divided by the
+  resolution of the target around the filter, which can be the input of another filter (`_calculateFilterBounds` in
+  `src/filters/FilterSystem.ts`). With another resolution than that of the root, the result is not the visible part.
+- **rpixi:** the visible part is the same for all filters.
+- **Example:** on a screen of 32 × 32 with the resolution 1, a filter is around a container and has the resolution 2. A
+  child with a filter of its own fills the screen. Upstream cuts the child off after 16 × 16.
+- **Ported test:** none covers this. `sharp_filters_do_not_cut_those_inside` in
+  `crates/rpixi-render/tests/gpu/filters.rs` does.
+
+## Noise on WebGL
+
+- **Upstream:** the GLSL version of `NoiseFilter` (`src/filters/defaults/noise/noise.frag`) makes its random numbers out
+  of the pixel, the WGSL version out of the place in the whole frame, from 0 to 1. So the same seed gives another pattern
+  on each backend.
+- **rpixi:** uses the formula of the WGSL version on every backend.
+- **Example:** `new NoiseFilter({ noise: 0.5, seed: 0.25 })` looks alike everywhere. Upstream shows something else on
+  WebGL, where a pixel does not get the same number in a frame of another size.
+- **Ported test:** none covers this. `noise_follows_its_formula` in `crates/rpixi-render/tests/gpu/filters.rs` does.
+
+## Zero in color matrices
+
+- **Upstream:** `colorTone` and `night` of `ColorMatrixFilter` take 0 as if the argument was missing and use their default
+  (`src/filters/defaults/color-matrix/ColorMatrixFilter.ts`).
+- **rpixi:** 0 is 0, and there are no defaults.
+- **Example:** `night(0, false)` makes everything black. Upstream gives the same as `night(0.1, false)`, and black as the
+  dark color of `colorTone` gives a green one.
+- **Ported test:** none covers this.
+
 ## Soft light on WebGPU
 
 - **Upstream:** the WGSL version of `SoftLightBlend` (`src/advanced-blend-modes/SoftLightBlend.ts`) has the first two

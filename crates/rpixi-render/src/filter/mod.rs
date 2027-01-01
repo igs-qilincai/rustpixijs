@@ -9,6 +9,7 @@ mod blend;
 mod blur;
 mod color_matrix;
 mod displacement;
+pub(crate) mod image;
 mod noise;
 mod pass;
 mod run;

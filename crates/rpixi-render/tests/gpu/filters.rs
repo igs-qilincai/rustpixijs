@@ -5,12 +5,14 @@ use std::rc::Rc;
 
 use rpixi_core::graphics::Graphics;
 use rpixi_core::interface::{
-    Filter, FilterProgram, FilterResolution, NodeId, Payload, PipeId, RenderError, Shader,
-    ShaderResource, ShaderSource, TextureDescriptor, UniformGroup, UniformValue,
+    CaptureOptions, Effects, Filter, FilterProgram, FilterResolution, FrameInput, NodeId, Payload,
+    PipeId, RenderError, Shader, ShaderResource, ShaderSource, Texture, TextureDescriptor,
+    TextureFrame, UniformGroup, UniformValue,
 };
 use rpixi_core::math::Point;
 use rpixi_core::scene::Sprite;
 use rpixi_core::shapes::Rectangle;
+use rpixi_render::RendererOptions;
 use rpixi_render::filter::{
     AlphaFilter, BlurFilter, ColorMatrixFilter, DisplacementFilter, FilterUniforms, NoiseFilter,
     fragment_source,
@@ -18,7 +20,7 @@ use rpixi_render::filter::{
 use rpixi_render::registry::{FilterPass, FilterPipe, PipeContext};
 use rpixi_render::wgpu::{Backends, CommandEncoder};
 
-use crate::harness::{GREEN, NEAREST, assert_near, image, on_all_backends, pixel, texture};
+use crate::harness::*;
 use crate::world::World;
 
 /// Draws its input and writes down what its shader got.
@@ -538,7 +540,230 @@ async fn anchors_move_the_map(backend: Backends) {
     assert_eq!(pixel(&picture, 9, 8), [255; 4]);
 }
 
+/// The visible part is as large for them as for everything else.
+async fn sharp_filters_do_not_cut_those_inside(backend: Backends) {
+    for resolution in [0.5, 1.0, 2.0, 4.0] {
+        let mut world = World::new(backend).await;
+        let outer = world.container(world.root, 0.0, 0.0);
+        let inner = world.rect(outer, [-8.0, -8.0, 64.0, 64.0], 0xff0000);
+        world.filter(outer, [at(alpha(1.0), resolution)]);
+        world.filter(inner, [alpha(1.0)]);
+        let shown = world.capture(32, 32).await;
+        assert!(
+            shown.pixels.chunks(4).all(|pixel| pixel == RED),
+            "{resolution}"
+        );
+    }
+}
+
+/// Ported from PixiJS v8.24.0 src/filters/__tests__/FilterEffect.test.ts.
+async fn instructions_are_only_written_again_if_filters_begin_or_end(backend: Backends) {
+    let mut world = World::new(backend).await;
+    let rect = world.rect(world.root, [0.0, 0.0, 1.0, 1.0], 0xffffff);
+    let quarter = alpha(0.25);
+    for (filters, is_rebuilt) in [
+        (Some(vec![]), true),
+        (Some(vec![quarter.clone()]), true),
+        (Some(vec![quarter.clone(), quarter.clone()]), false),
+        (Some(vec![alpha(0.5)]), false),
+        (Some(vec![]), true),
+        (None, false),
+        (Some(vec![quarter]), true),
+    ] {
+        let count = filters.as_ref().map_or(0, Vec::len);
+        let effects = Effects {
+            filters: filters.map(Rc::from),
+            ..Effects::default()
+        };
+        world.scene.set_effects(rect, effects).unwrap();
+        let report = world.scene.update(&FrameInput {
+            root: world.root,
+            resolution: 1.0,
+            delta_ms: 0.0,
+        });
+        // The first frame writes everything.
+        assert_eq!(!report.rebuilt_groups.is_empty(), is_rebuilt, "{count}");
+        // A change inside of the list is enough to see another picture.
+        let shown = pixel(&world.capture(1, 1).await, 0, 0);
+        assert_eq!(shown == [255; 4], count == 0, "{count}");
+    }
+}
+
+/// Ported from PixiJS v8.24.0 src/rendering/renderers/gpu/renderTarget/__tests__/GpuRenderTargetAdaptor.test.ts.
+async fn antialiased_images_survive_a_filter(backend: Backends) {
+    let mut world = World::new(backend).await;
+    world.rect(world.root, [0.0, 0.0, 100.0, 100.0], 0x0000ff);
+    let filtered = world.rect(world.root, [10.0, 10.0, 50.0, 50.0], 0xff0000);
+    world.filter(filtered, [alpha(0.5)]);
+    let options = CaptureOptions {
+        antialias: true,
+        ..image(128, 128)
+    };
+    let shown = world.capture_with(&options).await;
+    assert_eq!(pixel(&shown, 5, 5), BLUE);
+    assert_near(pixel(&shown, 30, 30), [128, 0, 128, 255], 1);
+    assert_eq!(pixel(&shown, 80, 80), BLUE);
+    assert_eq!(pixel(&shown, 110, 110), [0; 4]);
+}
+
+// The next ones are ported from PixiJS v8.24.0 src/filters/__tests__/FilterSystemResize.test.ts.
+
+async fn blurs_survive_a_resize(backend: Backends) {
+    let mut world = World::with(RendererOptions {
+        width: 600.0,
+        height: 400.0,
+        resolution: 1.25,
+        ..options(backend)
+    })
+    .await;
+    let group = world.container(world.root, 200.0, 100.0);
+    world.rect(group, [0.0, 0.0, 200.0, 200.0], 0xff8800);
+    world.filter(group, [at(BlurFilter::new(2.0).filter(), 1.5)]);
+    for (width, height) in [(600.0, 400.0), (620.0, 420.0), (600.0, 400.0)] {
+        world.renderer.resize(width, height, 1.25);
+        let pixels = |length: f32| (length * 1.25) as u32;
+        world.capture(pixels(width), pixels(height)).await;
+    }
+    world.renderer.resize(620.0, 420.0, 1.25);
+    world.resolution = 1.0;
+    let output = world.target(620, 420);
+    world.render_to(output).unwrap();
+    let shown = world.read(output).await;
+    assert_eq!(pixel(&shown, 300, 200), [255, 136, 0, 255]);
+    let [.., above] = pixel(&shown, 300, 99);
+    assert!((1..255).contains(&above), "{above}");
+}
+
+/// Textures in the size of the screen are of no use for a screen of another size.
+async fn inputs_leave_with_the_size_of_the_screen(backend: Backends) {
+    for blend_required in [false, true] {
+        let mut world = World::with(RendererOptions {
+            width: 301.0,
+            height: 201.0,
+            ..options(backend)
+        })
+        .await;
+        world.rect(world.root, [0.0, 0.0, 301.0, 201.0], 0xff0000);
+        let filter = Filter {
+            blend_required,
+            ..alpha(0.5)
+        };
+        world.filter(world.root, [filter]);
+        let mut live = Vec::new();
+        for (width, height, resolution) in [
+            (301.0, 201.0, 1.0),
+            (347.0, 229.0, 1.0),
+            (347.0, 229.0, 2.0),
+            (301.0, 201.0, 1.0),
+            (555.0, 333.0, 1.0),
+        ] {
+            world.renderer.resize(width, height, resolution);
+            let output = world.target(width as u32, height as u32);
+            // What nobody needs any more leaves with the next frame.
+            for _ in 0..2 {
+                world.render_to(output).unwrap();
+            }
+            live.push(world.renderer.stats().live_textures);
+            world.scene.textures.destroy(output);
+        }
+        assert!(live.iter().all(|count| *count == live[0]), "{live:?}");
+        let shown = world.capture(555, 333).await;
+        assert_near(pixel(&shown, 100, 100), [255, 0, 0, 128], 1);
+    }
+}
+
+/// Ported from PixiJS v8.24.0 src/filters/__tests__/FilterSystemStack.test.ts and FilterSystemResize.test.ts.
+async fn textures_can_be_filtered(backend: Backends) {
+    let mut world = World::new(backend).await;
+    world.renderer.resize(256.0, 256.0, 1.0);
+    let apply = |world: &mut World, texture: &Texture, filters: &[Filter]| {
+        let library = &mut world.scene.textures;
+        world.renderer.filter_texture(library, texture, filters)
+    };
+    let size = |world: &World, id| {
+        let descriptor = world.scene.textures.get(id).unwrap().descriptor();
+        (descriptor.width, descriptor.height, descriptor.resolution)
+    };
+
+    let empty = Texture::from(world.target(32, 32));
+    assert_eq!(apply(&mut world, &empty, &[]).unwrap(), None);
+    assert_eq!(
+        apply(&mut world, &empty, &[disabled(alpha(0.5))]).unwrap(),
+        None
+    );
+    let without_area = Texture::new(
+        empty.source(),
+        TextureFrame {
+            frame: Some(Rectangle::new(0.0, 0.0, 0.0, 0.0)),
+            ..TextureFrame::default()
+        },
+    );
+    assert_eq!(
+        apply(&mut world, &without_area, &[alpha(0.5)]).unwrap(),
+        None
+    );
+
+    // After something larger.
+    let rect = world.rect(world.root, [0.0, 0.0, 200.0, 200.0], 0xff0000);
+    world.filter(rect, [alpha(0.5)]);
+    world.capture(256, 256).await;
+    for (width, height) in [(200, 100), (64, 32)] {
+        let input = Texture::from(world.target(width, height));
+        let output = apply(&mut world, &input, &[alpha(0.5)]).unwrap().unwrap();
+        assert_ne!(output, input.source());
+        assert_eq!(size(&world, output), (width, height, 1.0));
+    }
+
+    // A part of a texture, which has twice as many pixels as units.
+    let colors = [RED, GREEN, BLUE, WHITE].map(|color| [color; 2]);
+    let strip = [colors.as_flattened(); 2].concat();
+    let strip = texture(&mut world.scene.textures, 8, &strip);
+    world.scene.textures.set_resolution(strip, 2.0).unwrap();
+    let middle = TextureFrame {
+        frame: Some(Rectangle::new(1.0, 0.0, 2.0, 1.0)),
+        ..TextureFrame::default()
+    };
+    let middle = Texture::new(strip, middle);
+    for (resolution, width) in [
+        (FilterResolution::Fixed(1.0), 2),
+        (FilterResolution::Inherit, 4),
+    ] {
+        // Padding would show the edges fading out.
+        let filters = [alpha(0.5), BlurFilter::new(0.0).filter()].map(|filter| Filter {
+            resolution,
+            padding: 3.0,
+            ..filter
+        });
+        let output = apply(&mut world, &middle, &filters).unwrap().unwrap();
+        let expected = (width, width / 2, width as f32 / 2.0);
+        assert_eq!(size(&world, output), expected);
+        let shown = world.read(output).await;
+        assert_near(pixel(&shown, 0, 0), [0, 255, 0, 128], 1);
+        assert_near(pixel(&shown, width - 1, 0), [0, 0, 255, 128], 1);
+    }
+
+    // The edges stay as they are, because there is nothing around the texture.
+    let pixels = vec![WHITE; 64 * 64];
+    let white = Texture::from(texture(&mut world.scene.textures, 64, &pixels));
+    let blur = BlurFilter::new(8.0);
+    let output = apply(&mut world, &white, &[blur.filter()])
+        .unwrap()
+        .unwrap();
+    assert!(blur.padding() > 0.0);
+    let shown = world.read(output).await;
+    assert!(shown.pixels.iter().all(|channel| *channel >= 254));
+    // The scene keeps its own padding.
+    let shown = world.capture(256, 256).await;
+    assert_near(pixel(&shown, 199, 100), [255, 0, 0, 128], 1);
+}
+
 on_all_backends!(
+    antialiased_images_survive_a_filter,
+    instructions_are_only_written_again_if_filters_begin_or_end,
+    sharp_filters_do_not_cut_those_inside,
+    blurs_survive_a_resize,
+    inputs_leave_with_the_size_of_the_screen,
+    textures_can_be_filtered,
     nested_filters_survive_a_resize,
     nested_filters_know_the_closest_filter_around,
     only_the_last_pass_is_inside_of_the_filter_around,

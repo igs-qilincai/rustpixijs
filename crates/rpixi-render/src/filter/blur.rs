@@ -313,3 +313,36 @@ impl FilterPipe for Blur {
 
     fn reset(&mut self) {}
 }
+
+/// Ported from PixiJS v8.24.0 src/filters/defaults/blur/__tests__/BlurFilter.test.ts.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn strengths(filter: &BlurFilter) -> (Option<f32>, f32, f32) {
+        (filter.strength(), filter.strength_x(), filter.strength_y())
+    }
+
+    #[test]
+    fn strengths_can_differ() {
+        let filter = BlurFilter::default();
+        assert_eq!(strengths(&filter), (Some(8.0), 8.0, 8.0));
+        assert_eq!(filter.quality(), 4);
+        let filter = BlurFilter::new(10.0);
+        assert_eq!(strengths(&filter), (Some(10.0), 10.0, 10.0));
+        filter.set_strength_x(15.0);
+        filter.set_strength_y(20.0);
+        // Upstream throws instead.
+        assert_eq!(strengths(&filter), (None, 15.0, 20.0));
+    }
+
+    #[test]
+    fn repeated_edges_need_no_padding() {
+        let filter = BlurFilter::default();
+        assert!(!filter.repeat_edge_pixels());
+        assert!(filter.padding() > 0.0);
+        filter.set_repeat_edge_pixels(true);
+        assert!(filter.repeat_edge_pixels());
+        assert_eq!(filter.padding(), 0.0);
+    }
+}

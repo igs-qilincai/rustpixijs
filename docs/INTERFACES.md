@@ -295,6 +295,9 @@ Shaders and pipelines:
   view and then blended by a filter. Custom instructions are treated alike. `CustomPipe::bounds` can tell how large they
   are, otherwise the texture is as large as the target. `filter::blend_filter` returns the filter of a mode for a node
   whose children have to be blended as one picture.
+- **Filtered textures:** `WgpuRenderer::filter_texture` applies filters to a texture without a scene, like
+  `generateFilteredTexture` of PixiJS. The result is a new texture of the same size, for the filters in the style of a
+  text or for images that do not change.
 - **Canvases with WebGL2** cannot be read. If a filter or blend mode needs the backdrop, the renderer draws into a texture
   and copies it into the canvas at the end of the call, like `useBackBuffer` of PixiJS but without being asked. With
   `auto_present` off, this goes on for the next images, because a later call may read what an earlier one draws. Only

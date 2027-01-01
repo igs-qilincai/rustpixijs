@@ -8,10 +8,11 @@ use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::Duration;
 
+use rpixi_core::bounds::Bounds;
 use rpixi_core::interface::{
-    CaptureOptions, CapturedImage, LocalFuture, PipeId, RenderError, RenderFrame, RenderGroupId,
-    RenderOptions, RenderTarget, Renderer, RendererInfo, SamplerStyle, TextureDescriptor,
-    TextureId, TextureLibrary, TextureRegion, TextureSource,
+    CaptureOptions, CapturedImage, Counters, Filter, LocalFuture, PipeId, RenderError, RenderFrame,
+    RenderGroupId, RenderOptions, RenderTarget, Renderer, RendererInfo, SamplerStyle, Texture,
+    TextureDescriptor, TextureId, TextureLibrary, TextureRegion, TextureSource,
 };
 use rpixi_core::math::Matrix;
 use rpixi_core::shapes::Rectangle;
@@ -22,7 +23,7 @@ use screen::ScreenSurface;
 use crate::batch::Batcher;
 use crate::buffer::Patches;
 use crate::extract::{Readback, Released, check_format};
-use crate::filter::{self, FilterTools};
+use crate::filter::{self, FilterTools, Surroundings};
 use crate::gpu::{Gpu, GpuError, GpuOptions, Screen};
 use crate::graphics;
 use crate::registry::{Clock, Extensions, GpuResources, SystemClock};
@@ -157,6 +158,8 @@ pub struct WgpuRenderer {
     known_failures: u32,
     /// Pipes that were asked for but do not exist, each of which is only logged once.
     unknown_pipes: HashSet<PipeId>,
+    /// Whether filters get the padding that they ask for.
+    pads_filters: bool,
     /// Whether something had to read a window that cannot be read.
     reads_window: bool,
     /// Whether it was logged that a target cannot be read.
@@ -235,6 +238,7 @@ impl WgpuRenderer {
             last_idle_check_ms: 0.0,
             known_failures: 0,
             unknown_pipes: HashSet::new(),
+            pads_filters: true,
             reads_window: false,
             reported_target: false,
         })
@@ -408,6 +412,58 @@ impl WgpuRenderer {
             frame.textures.destroy(id);
         }
         result.map(|()| id)
+    }
+
+    /// Applies filters to a texture and returns the result in a new one, like `generateFilteredTexture` of PixiJS. It
+    /// belongs to the caller, and `library` can destroy it.
+    ///
+    /// The result is as large as the texture, so nothing is drawn beyond its edges, and padding has no effect. Its
+    /// resolution is the lowest of those of the filters. `None` if there is nothing to do, because no filter is enabled
+    /// or the texture is gone or empty.
+    pub fn filter_texture(
+        &mut self,
+        library: &mut TextureLibrary,
+        texture: &Texture,
+        filters: &[Filter],
+    ) -> Result<Option<TextureId>, RenderError> {
+        let source = library.get(texture.source());
+        let Some((layout, source)) = library.layout(texture).zip(source) else {
+            return Ok(None);
+        };
+        let descriptor = source.descriptor();
+        let area = filter::image::area_of(&layout);
+        let mut bounds = Bounds::default();
+        bounds.add_rect(&area, None);
+        let around = Surroundings {
+            viewport: area,
+            resolution: descriptor.resolution,
+            antialias: descriptor.antialias,
+            max_size: self.gpu.max_texture_size(),
+        };
+        let usable = filter::usable(&self.extensions, filters);
+        let usable = usable.map(|(_, filter, _)| (filter, 0.0));
+        let area = filter::measure(usable, &bounds, &around);
+        let Some((area, (groups, root))) =
+            area.zip(filter::image::groups(texture, &layout, filters))
+        else {
+            return Ok(None);
+        };
+        let mut frame = RenderFrame {
+            root,
+            groups: &groups,
+            textures: library,
+            resolution: area.resolution,
+            counters: Counters::default(),
+        };
+        let options = GenerateTextureOptions {
+            resolution: Some(area.resolution),
+            antialias: Some(area.antialias),
+            ..GenerateTextureOptions::new(area.rect)
+        };
+        self.pads_filters = false;
+        let result = self.generate_texture(&mut frame, &options);
+        self.pads_filters = true;
+        result.map(Some)
     }
 
     /// Reads a texture of the library back. The colors are divided by alpha, unless the texture has

@@ -54,3 +54,17 @@ impl AlphaFilter {
         super::set(&self.0, "uAlpha", alpha);
     }
 }
+
+/// Ported from PixiJS v8.24.0 src/filters/defaults/alpha/__tests__/AlphaFilter.test.ts.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn alpha_can_be_set() {
+        let filter = AlphaFilter::default();
+        assert_eq!(filter.alpha(), 1.0);
+        filter.set_alpha(0.5);
+        assert_eq!(filter.alpha(), 0.5);
+    }
+}

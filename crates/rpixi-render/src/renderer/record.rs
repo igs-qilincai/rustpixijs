@@ -112,6 +112,7 @@ impl WgpuRenderer {
             antialias: self.settings.antialias,
             round_pixels: self.settings.round_pixels,
             depth: self.settings.depth,
+            pads_filters: self.pads_filters,
         };
         let planned = plan.build(&mut ctx, frame, transform, target, clear);
         self.plan = plan;

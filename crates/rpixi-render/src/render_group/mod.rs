@@ -267,6 +267,8 @@ pub(crate) struct PlanContext<'a> {
     pub round_pixels: bool,
     /// Whether every target has depth and stencil.
     pub depth: bool,
+    /// Whether filters get the padding that they ask for.
+    pub pads_filters: bool,
 }
 
 #[derive(Default)]
@@ -887,7 +889,9 @@ impl Plan {
                 let mut bounds = Bounds::default();
                 bounds.add_bounds(&section.bounds, Some(&walk.content_transform()));
                 let usable = filter::usable(ctx.extensions, filters);
-                let usable = usable.map(|(_, filter, padding)| (filter, padding));
+                let usable = usable.map(|(_, filter, padding)| {
+                    (filter, if ctx.pads_filters { padding } else { 0.0 })
+                });
                 // PixiJS leaves out filters without an area, but not their content.
                 let Some(area) = self.measure(ctx.gpu, usable, &bounds) else {
                     return Ok(Closing::Nothing);

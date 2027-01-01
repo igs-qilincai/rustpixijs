@@ -215,3 +215,23 @@ impl FilterPipe for Displacement {
 
     fn reset(&mut self) {}
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Ported from PixiJS v8.24.0 src/filters/defaults/displacement/__tests__/DisplacementFilter.test.ts.
+    #[test]
+    fn filters_follow_a_sprite() {
+        let mut scene = Scene::new();
+        let descriptor = rpixi_core::interface::TextureDescriptor::new(1, 1);
+        let white = scene.textures.create(descriptor, vec![255; 4]).unwrap();
+        let sprite = scene.create(Sprite::new(white));
+        let filter = DisplacementFilter::new(&mut scene, sprite).unwrap();
+        filter.set_scale([8.0, 10.0]);
+        assert_eq!(filter.scale(), Point::new(8.0, 10.0));
+        assert_eq!(filter.map().source(), white);
+        let other = scene.create(rpixi_core::interface::NodeKind::Container);
+        assert!(DisplacementFilter::new(&mut scene, other).is_none());
+    }
+}

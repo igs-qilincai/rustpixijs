@@ -430,3 +430,86 @@ impl ColorMatrixFilter {
 fn packed(matrix: &ColorMatrix) -> UniformValue {
     UniformValue::Vec4Array(matrix.as_chunks().0.to_vec())
 }
+
+/// Ported from PixiJS v8.24.0 src/filters/defaults/color-matrix/__tests__/ColorMatrixFilter.test.ts.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type Operation = fn(&ColorMatrixFilter, bool);
+
+    const OPERATIONS: [Operation; 19] = [
+        |filter, multiply| filter.brightness(0.5, multiply),
+        |filter, multiply| filter.tint([255, 0, 0], multiply),
+        |filter, multiply| filter.greyscale(0.5, multiply),
+        |filter, multiply| filter.black_and_white(multiply),
+        |filter, multiply| filter.hue(120.0, multiply),
+        |filter, multiply| filter.contrast(0.5, multiply),
+        |filter, multiply| filter.saturate(1.0, multiply),
+        |filter, multiply| filter.negative(multiply),
+        |filter, multiply| filter.sepia(multiply),
+        |filter, multiply| filter.technicolor(multiply),
+        |filter, multiply| filter.polaroid(multiply),
+        |filter, multiply| filter.to_bgr(multiply),
+        |filter, multiply| filter.kodachrome(multiply),
+        |filter, multiply| filter.browni(multiply),
+        |filter, multiply| filter.vintage(multiply),
+        |filter, multiply| filter.color_tone(0.2, 0.14, [255; 3], [0; 3], multiply),
+        |filter, multiply| filter.night(1.0, multiply),
+        |filter, multiply| filter.predator(1.0, multiply),
+        |filter, multiply| filter.lsd(multiply),
+    ];
+
+    #[test]
+    fn a_new_filter_changes_nothing() {
+        let filter = ColorMatrixFilter::new();
+        assert_eq!(filter.alpha(), 1.0);
+        filter.set_alpha(0.5);
+        assert_eq!(filter.alpha(), 0.5);
+        assert_eq!(filter.matrix(), IDENTITY);
+    }
+
+    fn applied(matrix: &ColorMatrix, [r, g, b, a]: [f32; 4]) -> [f32; 4] {
+        std::array::from_fn(|row| {
+            let row = &matrix[row * 5..][..5];
+            row[0] * r + row[1] * g + row[2] * b + row[3] * a + row[4]
+        })
+    }
+
+    /// Upstream only counts the calls of `_multiply`.
+    #[test]
+    fn all_operations_can_be_combined() {
+        // No operation leaves it as it is.
+        let mut before = IDENTITY;
+        before[0] = 0.25;
+        before[9] = 0.5;
+        let color = [0.1, 0.4, 0.7, 0.9];
+        for (index, operation) in OPERATIONS.iter().enumerate() {
+            let results = [
+                (IDENTITY, false),
+                (IDENTITY, true),
+                (before, false),
+                (before, true),
+            ];
+            let [alone, first, replaced, combined] = results.map(|(matrix, multiply)| {
+                let filter = ColorMatrixFilter::new();
+                filter.set_matrix(&matrix);
+                operation(&filter, multiply);
+                filter.matrix()
+            });
+            assert_eq!(alone, first, "{index}");
+            assert_eq!(alone, replaced, "{index}");
+            assert_ne!(alone, IDENTITY, "{index}");
+            let expected = applied(&before, applied(&alone, color));
+            for (a, b) in applied(&combined, color).iter().zip(expected) {
+                assert!((a - b).abs() < 1e-4, "{index}: {a} and {b}");
+            }
+        }
+        let filter = ColorMatrixFilter::new();
+        filter.set_matrix(&before);
+        filter.desaturate();
+        assert_ne!(filter.matrix(), before);
+        filter.reset();
+        assert_eq!(filter.matrix(), IDENTITY);
+    }
+}
