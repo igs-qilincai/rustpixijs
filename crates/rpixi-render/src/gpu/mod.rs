@@ -67,7 +67,8 @@ pub struct GpuOptions {
     /// Which GPU to prefer if there are several. Like PixiJS, the default leaves it to the system.
     pub power_preference: wgpu::PowerPreference,
     /// Whether to drop WebGL2 calls that change nothing, of which wgpu makes many. Only turn this off to find out
-    /// whether it makes a difference. It has no effect on [`Screen::Surface`].
+    /// whether it makes a difference, or if the application uses the WebGL2 context of the renderer itself. Its own
+    /// calls can be held back or lost without an error otherwise. It has no effect on [`Screen::Surface`].
     pub filter_webgl_calls: bool,
 }
 

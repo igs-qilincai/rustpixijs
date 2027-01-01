@@ -33,9 +33,9 @@ Largest difference per channel, on a scale of 0 to 255:
 | Chrome and Metal | 1 in 2 of 65,536 pixels (rotated, scaled and blended sprites); other scenes identical |
 | Chrome WebGL2 on SwiftShader and Metal | up to 255 in 78 pixels at sprite edges, otherwise at most 2 |
 
-A few pixels can differ from PixiJS where an edge, or the border between two texels, goes exactly through the center of a
-pixel. The texture coordinates and positions are rounded in another order there. On Metal and WebGPU, that happened in 1 of
-610 random scenes with sprites and meshes, and in none of 740 with groups, many of them cached.
+A few pixels can differ from PixiJS where an edge, or the border between two texels, goes exactly through the center of
+a pixel. The texture coordinates and positions are rounded in another order there. On Metal and WebGPU, that happened in
+1 of 610 random scenes with sprites and meshes, and in none of 740 with groups, many of them cached.
 
 ## Speed
 
@@ -58,8 +58,8 @@ other as fast as possible:
 | 1 % get another of 64 textures | 5.54 / 5.79 | 1.88 / 4.58 | 13.9 / 14.1 | 6,188 | 256,000 |
 | the instructions are written again | 5.27 / 8.91 | 6.53 / 9.48 | 5.79 / 8.85 | 1 | 12,000,000 |
 
-This is the renderer alone, without the scene that writes the instructions. A batch has at most 16 textures and one blend
-mode, which is why some cases need so many draw calls. The browser builds use the profile `wasm-release`.
+This is the renderer alone, without the scene that writes the instructions. A batch has at most 16 textures and one
+blend mode, which is why some cases need so many draw calls. The browser builds use the profile `wasm-release`.
 
 ### Compared with PixiJS
 
@@ -74,36 +74,52 @@ also with its scene graph. Medians of three runs that took turns, 150 frames eac
 | 10,000 sprites, 2 textures per batch | 2.00 | 2.25 | 3.37 | 3.79 |
 | 100,000 sprites in 1,000 render groups | 0.97 | 1.13 | 1.42 | 1.21 |
 | 10,000 sprites get another texture | 0.92 | 0.88 | 0.74 | 0.62 |
-| 10,000 sprites get another part of an atlas | 0.88 | 0.75 | 0.69 | 0.68 |
+| 10,000 sprites get another part of an atlas | 0.88 | 0.75 | 0.69 | 0.66 |
 | 10,000 sprites of fixed size get another texture | 1.23 | 1.00 | 1.05 | 0.70 |
 
 With WebGL2, rpixi keeps the CPU busy for longer: 3.2 instead of 0.9 ms with two blend modes in turn, and 1.6 instead of
-0.4 ms with 2 textures per batch. Nearly all of that is wgpu and its calls into JavaScript. To repeat this, run
-`scripts/fetch-reference.sh` and `node examples/spike/harness/run.mjs compare`.
+0.4 ms with 2 textures per batch. Nearly all of that is wgpu and its calls into JavaScript.
+
+Three runs are too few for the other part of an atlas with WebGL2, because the CPU time of PixiJS varies from 0.47 to
+0.69 ms there. That time is the median of 30 runs. In CPU time, rpixi takes about 1.15 to 1.2 times as long as PixiJS,
+0.67 ms.
+
+Of the time for sprites of fixed size, `Scene::update` takes 0.63 ms, and 0.33 ms if the size follows the texture.
+
+To repeat this, run `scripts/fetch-reference.sh` and `node examples/spike/harness/run.mjs compare`.
 
 ## Profile for the web
 
-Cargo only reads profiles from the workspace at the top, so an application has to copy the one it wants. This is what
-the profile `wasm-release` in the [Cargo.toml](../../Cargo.toml) of this repository does. It optimizes everything for
-size, except what runs for every object or draw call of a frame:
+Cargo only reads profiles from the workspace at the top, so an application has to add one itself. This one optimizes
+everything for size, except what runs for every object or draw call of a frame. It has a name of its own, because
+`[profile.release]` would also optimize desktop builds for size:
 
 ```toml
-[profile.release]
+[profile.web]
+inherits = "release"
 opt-level = "z"
 lto = true
 codegen-units = 1
 panic = "abort"
-strip = true
 
-[profile.release.package]
+[profile.web.package]
 rpixi-core.opt-level = 3
 rpixi-render.opt-level = 3
 wgpu-hal.opt-level = "s"
 ```
 
-Compared to `opt-level = "z"` for everything, this adds 0.1 MB to the download. With WebGL2, a frame in which 100,000
-sprites with 64 textures move takes 13.9 instead of 17.1 ms, and another texture for 10,000 sprites costs 0.7 instead of
-1.0 ms of CPU time.
+Build with `cargo build --profile web --target wasm32-unknown-unknown`, and run `wasm-opt -Oz` on what `wasm-bindgen`
+writes. Compared to `opt-level = "z"` for everything, this adds 0.1 MB to the download. With WebGL2, a frame in which
+100,000 sprites with 64 textures move takes 13.9 instead of 17.1 ms, and another texture for 10,000 sprites costs 0.7
+instead of 1.0 ms of CPU time.
+
+- **Without a profile**, Cargo's own release profile makes the download 0.3 MB larger: 3.63 instead of 2.69 MB, or 1.41
+  instead of 1.09 MB with gzip. The speed is about the same, but 10,000 sprites of fixed size that get another texture
+  take about 9 % longer.
+- **`strip = true`** makes `wasm-bindgen` warn that the section `target_features` is missing, so that it cannot see
+  which features of WebAssembly are enabled. It is not needed: `wasm-opt` removes the names as well, and the results
+  differ by less than 3 KB. Without `wasm-opt`, they add 1.1 MB. The profile `wasm-release` in the
+  [Cargo.toml](../../Cargo.toml) of this repository, with which the speeds here were measured, does set it.
 
 With WebGL2, this crate brings a JavaScript module. `wasm-bindgen` supports these with the targets `web`, `bundler` and
 others, but not with `no-modules`.
@@ -128,8 +144,8 @@ The renderer and `rpixi-core` without text, fonts, image decoding, assets and ev
 | WebGL2 only | 3 | 3,557,387 | 1,310,146 | 957,212 | 18,120 |
 | WebGPU only | 3 | 884,423 | 359,534 | 274,768 | 16,211 |
 
-- This crate itself has 212 KB of code with `wasm-release`, and `rpixi-core` 315 KB. WebGL2 costs so much because wgpu then brings its own validation and shader
-  translation: naga, wgpu-core and the GLES backend.
+- This crate itself has 212 KB of code with `wasm-release`, and `rpixi-core` 315 KB. WebGL2 costs so much because wgpu
+  then brings its own validation and shader translation: naga, wgpu-core and the GLES backend.
 - That is why shaders are only scanned for their bindings here and not parsed with naga. A test compares both.
 - Two separate builds would save WebGPU users 68 % of the download (gzip, with JS), and WebGL2 users 4 %.
 - The files contain paths of the machine that built them, from panic messages of dependencies. Remap them before
@@ -146,8 +162,11 @@ The renderer and `rpixi-core` without text, fonts, image decoding, assets and ev
 - **wgpu sets the whole state of WebGL2 for every draw call.** `gpu/webgl_filter.js` drops the calls that change
   nothing, and uses one program for all pipelines that only differ in their state.
   `GpuOptions::filter_webgl_calls` turns it off. It has no effect on `Screen::Surface`.
-- **Render bundles** hold the draw calls of a group from the second frame on in which its batches stay the same, if there
-  are at least eight. Vertices may change meanwhile.
+- **An application should not use the WebGL2 context of a renderer itself**, or has to turn that filter off. wgpu starts
+  every submission with `useProgram(null)` and ends it with `flush()`, and the filter holds calls back between the two.
+  After an application calls `useProgram(null)`, for example, `WEBGL_multi_draw` draws nothing and reports no error.
+- **Render bundles** hold the draw calls of a group from the second frame on in which its batches stay the same, if
+  there are at least eight. Vertices may change meanwhile.
 - **WebGL2 takes flat values from the last corner of a triangle**, all others from the first. `Gpu::open` changes that
   with `WEBGL_provoking_vertex`, also for a context that was restored. It matters for the speed too: otherwise Chrome
   takes about twice as long for thousands of draw calls. Without the extension, batches still look right, because all
