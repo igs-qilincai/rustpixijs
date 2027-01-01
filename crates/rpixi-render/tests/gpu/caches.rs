@@ -36,15 +36,15 @@ async fn cached_containers_can_move(backend: Backends) {
 }
 
 async fn caches_are_sampled_as_asked(backend: Backends) {
-    for scale_mode in [ScaleMode::Nearest, ScaleMode::Linear] {
-        let mut world = World::new(backend).await;
-        let cached = world.container(world.root, 0.0, 0.0);
-        let halves = [
-            ([0.0, 0.0, 1.0, 1.0], 0xff0000),
-            ([1.0, 0.0, 1.0, 1.0], 0x0000ff),
-        ];
-        world.rects(cached, &halves);
-        world.scene.set_scale(cached, [4.0, 4.0]).unwrap();
+    let mut world = World::new(backend).await;
+    let cached = world.container(world.root, 0.0, 0.0);
+    let halves = [
+        ([0.0, 0.0, 1.0, 1.0], 0xff0000),
+        ([1.0, 0.0, 1.0, 1.0], 0x0000ff),
+    ];
+    world.rects(cached, &halves);
+    world.scene.set_scale(cached, [4.0, 4.0]).unwrap();
+    for scale_mode in [ScaleMode::Nearest, ScaleMode::Linear, ScaleMode::Nearest] {
         let options = CacheOptions {
             scale_mode,
             ..CacheOptions::default()
@@ -56,6 +56,26 @@ async fn caches_are_sampled_as_asked(backend: Backends) {
         } else {
             assert_eq!(rows(&shown)[1], "RR????BB");
         }
+    }
+}
+
+/// The edges of a turned square are smooth if the options say so, whatever the renderer does with everything else.
+async fn caches_have_their_own_antialiasing(backend: Backends) {
+    for antialias in [false, true] {
+        let mut world = World::new(backend).await;
+        let cached = world.container(world.root, 8.0, 0.0);
+        let square = world.rect(cached, [0.0, 0.0, 8.0, 8.0], 0xff0000);
+        world.scene.set_angle(square, 30.0).unwrap();
+        let options = CacheOptions {
+            antialias: Some(antialias),
+            scale_mode: ScaleMode::Nearest,
+            ..CacheOptions::default()
+        };
+        cache(&mut world.scene, cached, options);
+        let shown = world.capture(16, 16).await;
+        let mut alphas = shown.pixels.iter().skip(3).step_by(4);
+        let is_smooth = alphas.any(|alpha| !matches!(alpha, 0 | 255));
+        assert_eq!(is_smooth, antialias);
     }
 }
 
@@ -521,6 +541,7 @@ on_all_backends!(
     roots_can_be_cached,
     cached_containers_can_move,
     caches_are_sampled_as_asked,
+    caches_have_their_own_antialiasing,
     caches_keep_what_they_show,
     caches_follow_the_resolution,
     caches_in_caches_tell_the_outer_one,

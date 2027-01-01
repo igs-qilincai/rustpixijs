@@ -662,6 +662,16 @@ async fn noise_follows_its_formula(backend: Backends) {
     assert_eq!(world.capture(16, 16).await.pixels, picture.pixels);
     filter.set_seed(0.75);
     assert_ne!(world.capture(16, 16).await.pixels, picture.pixels);
+    // The noise fades with the content.
+    world.scene.set_alpha(node, 0.25).unwrap();
+    let picture = world.capture(16, 16).await;
+    for (x, y) in (2..14).flat_map(|y| (2..14).map(move |x| (x, y))) {
+        let [r, _, _, a] = pixel(&picture, x, y);
+        assert!(
+            (60..=196).contains(&r) && (63..=64).contains(&a),
+            "{r}, {a}"
+        );
+    }
 }
 
 /// A map that says the same everywhere moves everything by a known distance, in the direction of the sprite.
@@ -696,10 +706,12 @@ async fn displacements_have_the_right_direction(backend: Backends) {
     assert_eq!(find(&world.capture(40, 40).await), [(20, 20)]);
 }
 
-/// The map lies exactly where the sprite is.
+/// The map lies exactly where the sprite is, in render groups too, and after filters that follow nothing.
 async fn displacement_maps_are_where_their_sprite_is(backend: Backends) {
     let mut world = World::new(backend).await;
-    let content = world.container(world.root, 0.0, 0.0);
+    let group = world.container(world.root, 4.0, 0.0);
+    world.scene.set_render_group(group, true).unwrap();
+    let content = world.container(group, -4.0, 0.0);
     for column in 0..8 {
         let color = 0x200000 * column;
         world.rect(content, [column as f32 * 4.0, 0.0, 4.0, 32.0], color);
@@ -714,13 +726,13 @@ async fn displacement_maps_are_where_their_sprite_is(backend: Backends) {
     let map = textures
         .create(descriptor, pixels.as_flattened().to_vec())
         .unwrap();
-    let parent = world.container(world.root, 2.0, 0.0);
+    let parent = world.container(group, -2.0, 0.0);
     let sprite = world.add(parent, Sprite::new(map));
     world.scene.set_position(sprite, [6.0, 0.0]).unwrap();
     world.scene.set_scale(sprite, [8.0, 32.0]).unwrap();
     let filter = DisplacementFilter::new(&mut world.scene, sprite).unwrap();
     filter.set_scale([8.0, 8.0]);
-    world.filter(content, [filter.filter()]);
+    world.filter(content, [AlphaFilter::new(1.0).filter(), filter.filter()]);
     let picture = world.capture(32, 32).await;
     let red = |x| pixel(&picture, x, 16)[0];
     // From 8 to 16 is the first half of the map, and the other one goes on after its end.

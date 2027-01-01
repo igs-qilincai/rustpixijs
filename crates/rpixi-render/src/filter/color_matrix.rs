@@ -512,4 +512,42 @@ mod tests {
         filter.reset();
         assert_eq!(filter.matrix(), IDENTITY);
     }
+
+    /// What the operations of PixiJS v8.24.0 make out of one color. `color_tone` is not among them, because 0 is a
+    /// missing color there.
+    #[test]
+    fn operations_give_the_same_colors_as_upstream() {
+        const COLORS: [[f32; 3]; 18] = [
+            [0.05, 0.2, 0.35],
+            [0.1, 0.0, 0.0],
+            [0.6, 0.6, 0.6],
+            [0.34, 0.34, 0.34],
+            [0.7, 0.1, 0.4],
+            [-0.1, 0.35, 0.8],
+            [-0.2, 0.4, 1.0],
+            [0.8, 0.5, 0.2],
+            [0.4792, 0.4269, 0.3325],
+            [-0.1684, 0.3254, 1.0915],
+            [0.0756, 0.4536, 1.0301],
+            [0.7, 0.4, 0.1],
+            [0.1761, 0.4755, 1.0198],
+            [0.1946, 0.3011, 0.2795],
+            [0.201, 0.3123, 0.3578],
+            [-0.6, 0.6, 1.8],
+            [-2.4042, -0.0684, 4.0211],
+            [0.39, 0.47, 1.86],
+        ];
+        const COLOR_TONE: usize = 15;
+        let operations = OPERATIONS.iter().enumerate();
+        let operations = operations.filter(|(index, _)| *index != COLOR_TONE);
+        for ((index, operation), [r, g, b]) in operations.zip(COLORS) {
+            let filter = ColorMatrixFilter::new();
+            operation(&filter, false);
+            let shown = applied(&filter.matrix(), [0.1, 0.4, 0.7, 0.9]);
+            for (shown, expected) in shown.into_iter().zip([r, g, b, 0.9]) {
+                let difference = (shown - expected).abs();
+                assert!(difference < 2e-4, "{index}: {shown} and {expected}");
+            }
+        }
+    }
 }

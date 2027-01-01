@@ -556,6 +556,40 @@ async fn backdrops_fit_into_a_texture(backend: Backends) {
     assert_eq!(pixel(&shown, 7499, 24), WHITE);
 }
 
+/// Outside of the picture, there is nothing, and not what the texture had before.
+async fn backdrops_begin_outside_of_the_picture(backend: Backends) {
+    for (shift, expected) in [(0, ["RRGG", "BBWW"]), (4, ["KKKK"; 2])] {
+        let mut world = World::new(backend).await;
+        let cells = [
+            ([0.0, 0.0, 8.0, 8.0], 0xffffff),
+            ([0.0, 0.0, 2.0, 2.0], 0xff0000),
+            ([2.0, 0.0, 2.0, 2.0], 0x00ff00),
+            ([0.0, 2.0, 2.0, 2.0], 0x0000ff),
+        ];
+        world.rects(world.root, &cells);
+        let wgsl = format!(
+            "@group(0) @binding(3) var uBackTexture: texture_2d<f32>;
+            @fragment fn mainFragment(@location(0) uv: vec2f) -> @location(0) vec4f {{
+                let place = uv - vec2f({shift}.0, 0.0) * gfu.uInputSize.zw;
+                return vec4f(textureSample(uBackTexture, uSampler, place).rgb, 1.0);
+            }}"
+        );
+        let source = fragment_source("backdrop", &wgsl);
+        let filter = Filter {
+            blend_required: true,
+            clip_to_viewport: false,
+            ..Filter::new(FilterProgram::Shader(Shader::new(source)))
+        };
+        let node = world.rect(world.root, [0.0, 0.0, 8.0, 8.0], 0xffffff);
+        world.filter(node, [filter]);
+        world.capture(8, 8).await;
+        world.scene.set_position(node, [-4.0, -4.0]).unwrap();
+        let shown = rows(&world.capture(8, 8).await);
+        let shown = [&shown[1], &shown[2]].map(|row| &row[..4]);
+        assert_eq!(shown, expected, "{shift}");
+    }
+}
+
 on_all_backends!(
     all_modes_follow_their_formula,
     blending_sees_the_backdrop,
@@ -564,5 +598,6 @@ on_all_backends!(
     cached_groups_are_blended_as_a_whole,
     sections_and_pipes_are_blended,
     backdrops_line_up_with_the_input,
+    backdrops_begin_outside_of_the_picture,
     backdrops_fit_into_a_texture,
 );
