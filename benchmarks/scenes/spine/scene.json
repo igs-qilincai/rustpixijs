@@ -1,5 +1,13 @@
 {
     "title": "Spine",
     "measures": "Several skeletons at once. The time for poses and for drawing is reported separately.",
-    "missing": "W4 (c)"
+    "files": {
+        "skeleton": "reference/spine-examples/examples/spineboy/export/spineboy-pro.skel",
+        "atlas": "reference/spine-examples/examples/spineboy/export/spineboy.atlas",
+        "image": "reference/spine-examples/examples/spineboy/export/spineboy.png"
+    },
+    "counts": [10, 50, 200],
+    "variants": {
+        "walk": { "params": { "animation": "walk" } }
+    }
 }

@@ -1,11 +1,33 @@
 # Spine
 
-Not written yet. W4 (c) writes `pixi.js` and `rpixi.rs`, completes `scene.json`, and replaces this text.
+**You need a Spine Editor license.** See [rpixi-spine](../../../crates/rpixi-spine/README.md#license).
+Keep the official examples, pictures and data derived from the skeletons local. The benchmark ships without artwork.
 
-- Several skeletons that play the same animation, each a little later. Numbers: 10, 50, 200.
-- PixiJS uses the official `spine-pixi-v8` 4.3. Add it to `reference/npm`, and a line for it to the import map in
-  `page/index.html`. It imports `pixi.js`, which the map already sends to the same file as everything else.
-- `change` only computes the poses, by the number of the frame and not by a clock. Everything after that happens while
-  drawing. The report shows how much of the time of the main thread was spent before drawing, so both can be told apart.
-- The official examples may not be published. Name them under `files` in `scene.json`, with their path in `reference`,
-  and do not commit them.
+## Running the scene
+
+Follow the [setup instructions](../../../crates/rpixi-spine/EVALUATION.md#running-it-again) for the official examples
+in `reference/spine-examples`. The scene uses the straight-alpha atlas, PNG and binary skeleton in
+`examples/spineboy/export` there. The [benchmark toolchain](../../README.md) also needs the PixiJS package.
+Run these commands from the workspace root to check the scene with the pinned official `spine-pixi-v8` 4.3.17 runtime.
+
+```sh
+node crates/rpixi-spine/compare/fetch.mjs
+RPIXI_BENCH_SPINE=1 node benchmarks/run.mjs build
+RPIXI_BENCH_SPINE=1 node benchmarks/run.mjs scenes --scene spine --name spine-check --smoke --headless
+```
+
+This is a smoke test. The flag selects the optional `benchmarks/spine` Cargo feature on the desktop and the web.
+The page loads the official runtime before creating the PixiJS renderer for this scene. The other scenes can run
+without the runtime installed. Use the same flag for a report and rebuild after changing it. Keep the default build
+for download size and startup measurements.
+
+## Work per frame
+
+Both sides load one export and share its skeleton data and atlas across **10, 50 or 200** independent players.
+The grid uses the same aspect ratio as the render target. Each setup pose is centered in a cell at a common scale
+that fits it into 70% of the cell. Player `i` starts the looping walk at `i / 512` seconds.
+
+The driver calls `change` once per frame. That advances every track by `65 / 4096` seconds and applies its pose.
+Both intervals are exactly representable in both number formats. Tickers are disabled. The Rust adapter also
+discards delivered events after each update. Attachment geometry, clipping and submission happen when drawing.
+The report shows the time spent before drawing separately from the time of the whole frame on the main thread.

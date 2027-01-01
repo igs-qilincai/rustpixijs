@@ -360,6 +360,22 @@ test('so does a plugin that the page imports', () => {
     }
 });
 
+test('only the Spine scene reads and fingerprints the optional runtime', () => {
+    const npm = mkdtempSync(join(tmpdir(), 'rpixi-npm-'));
+    try {
+        const runtime = join(npm, '@esotericsoftware/spine-pixi-v8/dist/esm/spine-pixi-v8.min.mjs');
+        const pluginFiles = (scene) => sourcesOf(scene, { npm }).filter((file) => file.startsWith(npm));
+        assert.deepEqual(pluginFiles('sprites'), []);
+        assert.throws(() => pluginFiles('spine'), /spine-pixi-v8/);
+        mkdirSync(join(npm, '@esotericsoftware/spine-pixi-v8/dist/esm'), { recursive: true });
+        writeFileSync(runtime, 'export {}');
+        assert.deepEqual(pluginFiles('spine'), [runtime]);
+        assert.deepEqual(pluginFiles('sprites'), []);
+    } finally {
+        rmSync(npm, { recursive: true });
+    }
+});
+
 test('pauses are found', () => {
     const display = { hz: 60, longestMs: 17 };
     assert.deepEqual(pausesOf({ frameMs: 1, longestMs: 30, display: [display, display] }), []);

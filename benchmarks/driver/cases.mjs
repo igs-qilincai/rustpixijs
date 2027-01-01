@@ -6,11 +6,14 @@ import { join } from 'node:path';
 import { HERE, REFERENCE, ROOT } from './paths.mjs';
 
 const SCENES = join(HERE, 'scenes');
+/** The optional Spine scene requires a separate license, build and local reference files. */
+export const SPINE_ENABLED = process.env.RPIXI_BENCH_SPINE === '1';
 
 /** What scene.json says about each scene, see the README. */
-export function readScenes() {
+export function readScenes({ spine = SPINE_ENABLED } = {}) {
     const names = readdirSync(SCENES, { withFileTypes: true }).filter((entry) => entry.isDirectory());
     return names
+        .filter(({ name }) => spine || name !== 'spine')
         .map(({ name }) => ({ name, ...JSON.parse(readFileSync(join(SCENES, name, 'scene.json'), 'utf8')) }))
         .sort((a, b) => (a.name < b.name ? -1 : 1));
 }

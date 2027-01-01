@@ -4,7 +4,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { DRIVERS, fingerprint, nativeProgram, packageFiles, sizes, webDirectory } from './build.mjs';
-import { casesOf, pathOf, writtenScenes } from './cases.mjs';
+import { SPINE_ENABLED, casesOf, pathOf, writtenScenes } from './cases.mjs';
 import { GROUPS, PICTURE_OF, WITH_GPU_TIMES, isNative } from './groups.mjs';
 import { HERE, NPM, PIXI } from './paths.mjs';
 import { comparePictures, compareTexts } from './pictures.mjs';
@@ -57,7 +57,10 @@ export async function currentFingerprints(scenes) {
  */
 async function fingerprintOf({ scene, files = {}, count, params, antialias, steps, compares, maxShare }, known) {
     const key = JSON.stringify([scene, files]);
-    if (!known.has(key)) known.set(key, filesOf(scene).then((list) => fingerprint([...list, ...Object.values(files).map(pathOf)])));
+    if (!known.has(key)) {
+        const inputs = (list) => fingerprint([...list, ...Object.values(files).map(pathOf)], SPINE_ENABLED ? 'spine' : '');
+        known.set(key, filesOf(scene).then(inputs));
+    }
     return fingerprint([], JSON.stringify([await known.get(key), count, params, antialias, steps, compares, maxShare]));
 }
 
@@ -71,7 +74,9 @@ export function sourcesOf(scene, { html = readFileSync(join(HERE, 'page/index.ht
     return [
         join(PIXI, 'pixi.min.mjs'),
         join(PIXI, 'packages/advanced-blend-modes.min.js'),
-        ...pluginsOf(html).flatMap((name) => packageFiles(name, npm)),
+        ...pluginsOf(html)
+            .filter((name) => name !== '@esotericsoftware/spine-pixi-v8' || scene === 'spine')
+            .flatMap((name) => packageFiles(name, npm)),
         ...DRIVERS,
         ...list(join(HERE, 'page'), /\.(js|html)$/),
         ...list(join(HERE, 'scenes', scene), /\.js$/),

@@ -6,6 +6,8 @@ const BLACK = [0, 0, 0, 1];
 
 export async function open(canvas, { backend, scene, count, params, antialias = false }, files) {
     const PIXI = await import('/pixi/pixi.min.mjs');
+    // The official runtime registers its render pipes when it loads, before renderer creation.
+    if (scene === 'spine') await import('@esotericsoftware/spine-pixi-v8');
     // Nothing runs on a clock of its own between the frames, as with rpixi.
     PIXI.Ticker.system.autoStart = false;
     PIXI.Ticker.system.stop();

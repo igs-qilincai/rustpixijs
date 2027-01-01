@@ -12,12 +12,15 @@ workspace = true
 default = ["webgpu", "webgl"]
 webgpu = ["rpixi/webgpu", "rpixi-render/webgpu"]
 webgl = ["rpixi/webgl", "rpixi-render/webgl"]
+spine = ["dep:rpixi-spine", "dep:image"]
 
 [dependencies]
+image = { workspace = true, optional = true }
 log.workspace = true
 rpixi = { workspace = true, features = ["bitmap-text", "text", "woff"] }
 rpixi-core.workspace = true
 rpixi-render.workspace = true
+rpixi-spine = { workspace = true, optional = true }
 rpixi-text.workspace = true
 serde.workspace = true
 serde_json = "=1.0.158"

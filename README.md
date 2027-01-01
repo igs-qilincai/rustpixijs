@@ -29,12 +29,13 @@ The full [benchmark comparison](benchmarks/README.md) with PixiJS is still to co
 | `crates/rpixi-core` | Renderer-independent foundation: math, colors, shapes, scene graph, hit testing |
 | `crates/rpixi-render` | wgpu renderer |
 | `crates/rpixi-text` | Text layout and fonts |
-| `crates/rpixi-spine` | Optional Spine integration, only used by the unpublished test tool in `tests/visual` |
+| `crates/rpixi-spine` | Optional Spine integration used by `tests/visual`, the [player](examples/spine/README.md) and the [opt-in benchmark](benchmarks/scenes/spine/README.md) |
 | `crates/rpixi` | Main crate: application, assets, events |
 | `tests/visual` | Image comparison against the PixiJS visual tests |
 | `tests/demos` | Image comparison against the demos of the PixiJS website |
 | `benchmarks` | Tools to compare the performance of rpixi and PixiJS |
 | `examples/demos` | Ports of these demos |
+| `examples/spine` | Desktop and web player for your own Spine 4.3 exports |
 | `examples/spike` | Backend experiment |
 
 ## Build and check

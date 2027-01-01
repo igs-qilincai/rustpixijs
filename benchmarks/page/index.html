@@ -12,7 +12,12 @@
 </style>
 <!-- The plugins that some scenes need import PixiJS by its name. They have to get the same one as the page. -->
 <script type="importmap">
-    { "imports": { "pixi.js": "/pixi/pixi.min.mjs" } }
+    {
+        "imports": {
+            "pixi.js": "/pixi/pixi.min.mjs",
+            "@esotericsoftware/spine-pixi-v8": "/npm/@esotericsoftware/spine-pixi-v8/dist/esm/spine-pixi-v8.min.mjs"
+        }
+    }
 </script>
 <body>
     <script

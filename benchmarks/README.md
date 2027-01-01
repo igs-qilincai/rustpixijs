@@ -17,6 +17,9 @@ It needs the tools and the reference directory that `scripts/fetch-reference.sh`
 also those that did not count, `data.json` and `demos.json` those of the present build, and `REPORT.md` and `DEMOS.md`
 what follows from them.
 
+The [Spine scene](scenes/spine/README.md) requires a Spine Editor license and separate reference files.
+It is disabled by default. Set `RPIXI_BENCH_SPINE=1` for both the build and the run to include it.
+
 | Group | What runs |
 | --- | --- |
 | P-GPU, P-GL | PixiJS, the official `pixi.min.mjs`, in Chrome for Testing with WebGPU and WebGL2 |

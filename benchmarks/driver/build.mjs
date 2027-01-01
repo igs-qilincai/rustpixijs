@@ -9,6 +9,7 @@ import { pathToFileURL } from 'node:url';
 import { brotliCompressSync, gzipSync } from 'node:zlib';
 
 import { findWasmBindgen, runOrThrow, targetDirectory } from '../../tests/visual/driver/tools.mjs';
+import { SPINE_ENABLED } from './cases.mjs';
 import { HERE, NPM, OUTPUT, PIXI, ROOT } from './paths.mjs';
 
 const TOOLS = process.env.RPIXI_TOOLS_DIR ?? join(ROOT, '.tools');
@@ -33,6 +34,9 @@ export const DEMOS = join(OUTPUT, 'demos-web');
 export const DEMO_PICTURES = join(OUTPUT, 'demo-pictures');
 const BUILD = join(OUTPUT, 'build.json');
 
+/** Only the benchmarks crate has the optional Spine scene. */
+export const featuresFor = (crate) => crate === 'benchmarks' && SPINE_ENABLED ? ['--features', 'spine'] : [];
+
 /** What decides how something is measured, besides the page. */
 export const DRIVERS = ['chrome', 'conditions', 'measure', 'pictures', 'recorder'].map((name) => join(HERE, `driver/${name}.mjs`));
 
@@ -48,6 +52,7 @@ export async function buildAll(log = console.log) {
         profile: manifest.match(/\[profile\.wasm-size\][\s\S]*?\n\n(?=# Dep|\[workspace|$)/)?.[0].trim(),
         wasmOpt: WASM_OPT.join(' '),
         hasSimd: WASM_OPT.includes('--enable-simd'),
+        spine: SPINE_ENABLED,
     };
     log('Building the scenes for browsers');
     await buildWeb({ directory: webDirectory(false) });
@@ -64,7 +69,15 @@ export async function buildAll(log = console.log) {
 /** What `buildAll` has noted. */
 export async function readBuild() {
     if (![BUILD, DEMO_PICTURES].every((file) => existsSync(file))) throw new Error('there is no complete build; run the command build first');
-    return JSON.parse(await readFile(BUILD, 'utf8'));
+    return checkBuild(JSON.parse(await readFile(BUILD, 'utf8')));
+}
+
+/** Builds from before the optional scene was added have the default feature set. */
+export function checkBuild(build) {
+    if ((build.spine ?? false) !== SPINE_ENABLED) {
+        throw new Error('RPIXI_BENCH_SPINE changed since the last build. Run node benchmarks/run.mjs build again.');
+    }
+    return build;
 }
 
 async function buildDemos() {
@@ -77,7 +90,7 @@ async function buildDemos() {
 
 export async function buildWeb({ crate = 'benchmarks', directory, isDebug = false }) {
     const profile = isDebug ? 'dev' : 'wasm-release';
-    const args = ['build', '--locked', '--quiet', '-p', crate, '--target', WASM, '--profile', profile];
+    const args = ['build', '--locked', '--quiet', '-p', crate, '--target', WASM, '--profile', profile, ...featuresFor(crate)];
     await runOrThrow('cargo', args);
     const built = join(await targetDirectory(), WASM, isDebug ? 'debug' : profile, `${crate}.wasm`);
     // Scripts of crates are stored under names that can change.
@@ -98,7 +111,7 @@ function wasmOpt() {
 }
 
 export async function buildNative({ crate = 'benchmarks', isDebug = false } = {}) {
-    await runOrThrow('cargo', ['build', '--locked', '--quiet', ...(isDebug ? [] : ['--release']), '-p', crate]);
+    await runOrThrow('cargo', ['build', '--locked', '--quiet', ...(isDebug ? [] : ['--release']), '-p', crate, ...featuresFor(crate)]);
     return nativeProgram({ crate, isDebug });
 }
 
