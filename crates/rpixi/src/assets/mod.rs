@@ -918,7 +918,7 @@ impl Shared {
             self.cache.borrow_mut().remove(&asset.src);
         }
         for asset in assets.into_values() {
-            let file = self.clone().unload_file(asset);
+            let file = self.clone().unload_file(asset, None);
             unloading.push(self.tasks.spawn(file));
         }
         all(unloading).await?;

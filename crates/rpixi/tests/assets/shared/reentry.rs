@@ -30,6 +30,7 @@ struct Scenario {
     parent: Cell<Action>,
     child: Cell<Action>,
     assets: Cell<Option<Assets>>,
+    saved: Cell<Option<LoadContext>>,
     unloaded: Cell<usize>,
 }
 
@@ -70,6 +71,7 @@ impl LoaderParser for Synchronous {
                 Action::Fail => return Err(AssetError::Missing(CHILD.to_owned())),
                 Action::FailAfterLoading => {
                     ctx.load_shared(request(CHILD)).await?;
+                    state.saved.set(Some(ctx));
                     return Err(AssetError::Missing(PARENT.to_owned()));
                 }
                 Action::Abandon => {
@@ -100,7 +102,14 @@ impl LoaderParser for Synchronous {
         Box::pin(async move {
             state.unloaded.set(state.unloaded.get() + 1);
             if matches!(state.parent.get(), Action::FailAfterLoading) {
+                // The parent has taken its list of dependencies. Neither its borrowed context nor
+                // the cleanup context may pin another file on its behalf.
+                let expired = state.saved.take().unwrap();
+                let error = expired.load_shared(request("late.sync")).await.unwrap_err();
+                assert!(matches!(error, AssetError::Cancelled));
                 let error = ctx.load(request(PARENT)).await.unwrap_err();
+                assert!(matches!(error.cause(), AssetError::Cycle(_)));
+                let error = ctx.unload(&request(PARENT).src).await.unwrap_err();
                 assert!(matches!(error.cause(), AssetError::Cycle(_)));
             }
             Ok(())
