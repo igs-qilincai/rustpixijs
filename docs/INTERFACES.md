@@ -650,6 +650,8 @@ including for nodes that were outside the viewport. To account for movement of a
 node or its ancestors in this frame, set `CullerOptions.update_transform` to
 `true` or pass `false` for `skip_update_transform`. A local `cull_area` moves with
 the node. Without one, culling measures bounds and ignores filter padding.
+When a mask clips these bounds, the mask subtree uses current transforms
+even if the rest of the measurement uses the previous frame.
 
 Culled nodes still contribute to bounds and hit testing. The culler stops at
 culled or non-renderable parents, masks and nodes with `cullable_children` off.

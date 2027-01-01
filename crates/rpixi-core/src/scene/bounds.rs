@@ -195,12 +195,19 @@ impl<'a> Measure<'a> {
         let is_drawn = matches!(self.frame, Frame::Drawn { .. });
         let user = self.scene.nodes.get(id).filter(|_| is_drawn);
         let is_ignored = user.is_some_and(|user| self.scene.mask_use(user) == MaskUse::Ignored);
+        // PixiJS getGlobalBounds calls effect.addBounds without passing
+        // skipUpdateTransform. The mask and all of its children use current transforms.
+        let frame = self.frame;
+        if matches!(frame, Frame::Previous) {
+            self.frame = Frame::Global;
+        }
         if !mask.inverse
             && !is_ignored
             && let Some(mask) = self.mask_bounds(id, &mask)
         {
             bounds.add_bounds_mask(&mask);
         }
+        self.frame = frame;
     }
 
     /// The bounds of the mask that a node uses.

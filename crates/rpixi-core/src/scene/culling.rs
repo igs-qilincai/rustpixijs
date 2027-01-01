@@ -177,6 +177,29 @@ impl Scene {
             .unwrap_or_default()
     }
 
+    /// Visible nodes usually keep the transform in the active render group.
+    /// Switching to another root retires that group before the next cull.
+    pub(super) fn remember_visible(&mut self, root: NodeId) {
+        if !self.culling.active {
+            return;
+        }
+        let mut stack = std::mem::take(&mut self.stack);
+        let start = stack.len();
+        stack.push(root);
+        while stack.len() > start
+            && let Some(id) = stack.pop()
+        {
+            let Some(node) = self.nodes.get(id) else {
+                continue;
+            };
+            if let Some(matrix) = self.drawn_transform(id) {
+                self.culling.previous.insert(id, (root, matrix));
+            }
+            stack.extend(node.children.entries());
+        }
+        self.stack = stack;
+    }
+
     pub(super) fn remember_hidden(&mut self, root: NodeId) {
         let history = &mut self.culling;
         // Drawing an unrelated offscreen tree must not forget the stage.

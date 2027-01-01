@@ -40,6 +40,9 @@ impl Scene {
             return report;
         }
         let mut report = std::mem::take(&mut self.pending);
+        if let Some(last) = self.root.filter(|last| *last != input.root) {
+            self.remember_visible(last);
+        }
         self.frame = None;
         self.run_callbacks(input);
         if let Some(last) = self.root.filter(|last| *last != input.root)

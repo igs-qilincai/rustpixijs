@@ -195,6 +195,27 @@ mod logic {
     }
 
     #[test]
+    fn previous_transforms_stop_at_the_mask() {
+        for descendant in [false, true] {
+            let (mut scene, root, parent, child) = tree();
+            let target = scene.create(NodeKind::Container);
+            scene.add_child(root, target).unwrap();
+            scene
+                .set_bounds_area(target, Some(Rectangle::new(0.0, 0.0, 120.0, 10.0)))
+                .unwrap();
+            scene.set_cullable(target, true).unwrap();
+            scene.set_mask(target, Some(Mask::new(parent))).unwrap();
+            update(&mut scene, root);
+            let moving = if descendant { child } else { parent };
+            for (x, outside) in [(101.0, true), (99.0, false), (100.0, true)] {
+                scene.set_position(moving, (x, 0.0)).unwrap();
+                scene.cull(root, SCREEN, true).unwrap();
+                assert_eq!(scene.culled(target), outside);
+            }
+        }
+    }
+
+    #[test]
     fn culling_keeps_global_bounds_and_hit_testing() {
         let (mut scene, root, parent, child) = tree();
         scene.set_event_mode(child, EventMode::Static).unwrap();
@@ -213,6 +234,24 @@ mod logic {
             scene.hit_test(root, Point::splat(201.0)).unwrap().target,
             Some(child)
         );
+    }
+
+    #[test]
+    fn drawing_another_tree_preserves_the_visible_stages_last_frame() {
+        for area in [None, Some(AREA)] {
+            let (mut scene, root, parent, child) = tree();
+            scene.set_cullable(child, true).unwrap();
+            scene.set_cull_area(child, area).unwrap();
+            for (x, outside) in [(110.0, false), (110.0, true), (5.0, true), (5.0, false)] {
+                scene.set_position(parent, (x, 0.0)).unwrap();
+                scene.cull(root, SCREEN, true).unwrap();
+                assert_eq!(scene.culled(child), outside);
+                update(&mut scene, root);
+                let unrelated = scene.create(NodeKind::Container);
+                update(&mut scene, unrelated);
+                scene.destroy(unrelated).unwrap();
+            }
+        }
     }
 
     #[test]
