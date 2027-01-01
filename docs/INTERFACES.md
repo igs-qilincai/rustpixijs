@@ -437,6 +437,7 @@ Assets::update      adds what has arrived to the library and to the fonts
 tasks               those that can go on, and their callbacks
 Ticker              callbacks by priority, if it was started and time has passed
   first               looks again what is under a resting pointer, every 10 frames, if there are dynamic nodes
+  HIGH                advance registered sprite animations, before callbacks at this priority
   LOW                 Scene::update of the stage, Renderer::render into the screen
   UTILITY             callbacks after drawing
 present             once, if anything was drawn into the screen
@@ -463,11 +464,19 @@ present             once, if anything was drawn into the screen
   is one step of exactly known length, and nothing happens while the clock stands still.
 - **The ticker** has the rules of PixiJS: callbacks are told of at most 100 ms unless `Ticker::set_min_fps` changes that,
   the time before `Ticker::start` does not count, and new callbacks come after those with the same priority.
-  `Ticker::count` leaves out the drawing of the stage.
+  `Ticker::count` leaves out both built-in steps, animation and drawing.
+- **Animated sprites** use a regular sprite node. `AnimationFrames::new` takes the textures of a spritesheet
+  animation and `AnimationFrames::timed` takes textures with their durations in milliseconds. Both can be shared.
+  `Context::animated_sprite` creates a node and registers its playback state in `Services::animations`. Attach the
+  node to its parent as usual. A playing animation follows the application ticker while `auto_update` is enabled.
+  The ticker drops the registration when it sees the node has been destroyed. To release it immediately, remove
+  the animation and call `AnimatedSprite::destroy`. To step it yourself, use `AnimatedSprite::new` and `update`.
+  The callbacks receive the sprite and scene. A loop callback runs before the texture changes, a frame change
+  callback runs after the new texture and anchor are installed, and completion follows the last frame.
 - **Clearing:** `Services::clear_before_render` is `clearBeforeRender`, and says what `Services::screen_options` does.
   Without it, a frame starts out transparent and keeps what callbacks drew into the screen before the stage.
-- **Another ticker** can replace `Services::ticker`. It draws the stage, and nothing else of the old one goes on. There
-  is always one: `Ticker::stop` stands for `app.ticker = null`.
+- **Another ticker** can replace `Services::ticker`. It advances animations and draws the stage. User callbacks
+  stay with the old ticker. There is always one: `Ticker::stop` stands for `app.ticker = null`.
 - **The screen:** `Context::resize` changes it and tells the texture pool. Then the stage has to be drawn, which the
   next frame does if the ticker runs, and `Context::render_stage` at once. `Services::on_resize` is the event `resize`.
 - **What the size follows:** `AppOptions::resize_to` is `resizeTo`. `Context::fit` measures at once, like

@@ -59,6 +59,9 @@ pub enum SpritesheetScale {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Frame {
+    /// How long to show this frame, in milliseconds. Aseprite includes it in its JSON export.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration: Option<f64>,
     /// Where the image is. The size is that before it was rotated.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame: Option<FrameRect>,

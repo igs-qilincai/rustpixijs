@@ -42,6 +42,7 @@ enum Action {
     Call(TickerCallback),
     /// Of [`Action::Call`], while it runs.
     Running,
+    Animate,
     Draw,
 }
 
@@ -56,6 +57,7 @@ struct Listener {
 pub(super) enum Step {
     /// The callback has to be returned with [`Ticker::put_back`].
     Call(TickerId, TickerCallback),
+    Animate,
     Draw,
 }
 
@@ -99,13 +101,21 @@ impl Ticker {
         let frame = 1.0 / Self::TARGET_FPMS;
         Self {
             clock,
-            listeners: vec![Listener {
-                id: TickerId(0),
-                priority: UpdatePriority::LOW,
-                once: false,
-                action: Action::Draw,
-            }],
-            last_id: 0,
+            listeners: vec![
+                Listener {
+                    id: TickerId(1),
+                    priority: UpdatePriority::HIGH,
+                    once: false,
+                    action: Action::Animate,
+                },
+                Listener {
+                    id: TickerId(0),
+                    priority: UpdatePriority::LOW,
+                    once: false,
+                    action: Action::Draw,
+                },
+            ],
+            last_id: 1,
             is_updating: false,
             next: 0,
             running: None,
@@ -175,9 +185,9 @@ impl Ticker {
 
     /// The callback does not run any more, not even in the present update. Returns whether it was there.
     pub fn remove(&mut self, id: TickerId) -> bool {
-        // The first one draws and has an id that nobody else gets.
+        // Drawing and animation use reserved IDs.
         let index = self.listeners.iter().position(|other| other.id == id);
-        let Some(index) = index.filter(|_| id != TickerId(0)) else {
+        let Some(index) = index.filter(|_| id.0 > 1) else {
             return false;
         };
         self.listeners.remove(index);
@@ -188,7 +198,7 @@ impl Ticker {
 
     /// How many callbacks there are.
     pub fn count(&self) -> usize {
-        self.listeners.len() - 1
+        self.listeners.len() - 2
     }
 
     /// Goes on. The time until now does not count, so the first update comes with the next frame.
@@ -314,6 +324,10 @@ impl Ticker {
             self.next += 1;
             self.is_orphaned = false;
             match std::mem::replace(&mut listener.action, Action::Running) {
+                Action::Animate => {
+                    listener.action = Action::Animate;
+                    return Some(Step::Animate);
+                }
                 Action::Draw => {
                     listener.action = Action::Draw;
                     return Some(Step::Draw);

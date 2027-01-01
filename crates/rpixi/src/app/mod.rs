@@ -4,6 +4,7 @@
 //! [`Context`]. On its own it does nothing: something has to call [`App::frame`]. `run` does that in a window,
 //! `WebApp` on a canvas, and tests do it by hand.
 
+mod animation;
 mod context;
 #[cfg(not(target_arch = "wasm32"))]
 mod desktop;
@@ -35,6 +36,9 @@ use rpixi_render::registry::Clock;
 use rpixi_render::texture::TexturePool;
 use rpixi_render::{RendererOptions, WgpuRenderer};
 
+pub use animation::{
+    AnimatedSprite, AnimatedSpriteOptions, AnimationError, AnimationFrames, Animations, FrameObject,
+};
 pub use context::{Context, Services};
 #[cfg(not(target_arch = "wasm32"))]
 pub use desktop::{RunError, WindowInput, WindowOptions, run};
@@ -207,6 +211,7 @@ impl App {
             scene,
             services: Services {
                 ticker: Ticker::new(Rc::clone(&clock)),
+                animations: Animations::default(),
                 assets,
                 pool: TexturePool::default(),
                 background: default_background(),
@@ -312,6 +317,7 @@ impl App {
                         callback(&mut cx, &tick);
                         cx.app.ticker.put_back(id, callback);
                     }
+                    Step::Animate => cx.app.animations.update(cx.scene, tick.delta_time),
                     Step::Draw => drawn = Some(cx.draw_stage(tick.delta_ms as f32)),
                 }
             }

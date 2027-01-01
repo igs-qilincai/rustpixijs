@@ -2893,7 +2893,7 @@ milestone = "M5"
 handling = "port"
 platform = "native"
 cases = 28
-note = "Cases that wait for the shared ticker in real time are driven by fixed time steps from an injected clock, and private _autoUpdate and _playing are read through public getters."
+note = "Ported in rpixi-core/src/objects/animated_sprite/tests.rs and rpixi/tests/app/animation.rs. Related cases use the same test with several inputs. A manual clock drives the ticker. The public auto_update field and playing() replace private getters. Texture handles are shared, so destroy(true) checks that each texture source has left the library."
 
 [[test]]
 path = "src/scene/sprite-nine-slice/__tests__/CanvasNineSliceSpritePipe.test.ts"

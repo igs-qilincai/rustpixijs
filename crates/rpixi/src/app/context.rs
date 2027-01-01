@@ -29,7 +29,7 @@ use rpixi_text::font::FontLibrary;
 use super::device::Device;
 use super::resize::ResizeListeners;
 use super::tasks::{Finish, Tasks};
-use super::{AppRenderer, ResizeTo, TaskId, Ticker};
+use super::{Animations, AppRenderer, ResizeTo, TaskId, Ticker};
 use crate::assets::{AssetStores, Assets};
 use crate::events::EventSystem;
 
@@ -48,6 +48,7 @@ pub struct Context<'a> {
 /// Everything of an application but its scene.
 pub struct Services {
     pub ticker: Ticker,
+    pub animations: Animations,
     pub assets: Assets,
     /// Textures for a short time. It knows the size of the screen.
     pub pool: TexturePool,
