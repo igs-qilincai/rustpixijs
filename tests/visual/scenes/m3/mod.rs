@@ -7,6 +7,7 @@ use rpixi_core::interface::{Effects, Filter, NodeId};
 use crate::engine::SceneError;
 use crate::scene::Scene;
 
+mod alpha_masks;
 mod blend_modes;
 mod containers;
 mod custom_filters;
@@ -15,8 +16,14 @@ mod filters;
 mod masked;
 mod reopened_targets;
 mod sprite;
+mod stencil_masks;
 
 pub const SCENES: &[Scene] = &[
+    alpha_masks::CHANNEL,
+    alpha_masks::INVERSE,
+    alpha_masks::OUT_OF_VIEWPORT,
+    alpha_masks::TRIMMED,
+    alpha_masks::WHITE,
     blend_modes::RENDER_TEXTURE,
     blend_modes::SKIPPED_PARENT_FILTER,
     blend_modes::GROUPS,
@@ -44,6 +51,13 @@ pub const SCENES: &[Scene] = &[
     reopened_targets::FILTER,
     reopened_targets::STENCIL_FILTER,
     sprite::SCENE,
+    stencil_masks::CIRCLE,
+    stencil_masks::INVERSE,
+    stencil_masks::LAYERS,
+    stencil_masks::NESTED,
+    stencil_masks::SEVERAL,
+    stencil_masks::STAR,
+    stencil_masks::STROKE,
 ];
 
 /// Like `container.filters = filters`.
