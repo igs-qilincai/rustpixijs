@@ -158,9 +158,9 @@ pub struct DynamicBitmapFont {
     page_pixels: u32,
     page_count: usize,
     /// Where the next glyph goes, in units of the page.
-    x: f32,
-    y: f32,
-    row_height: f32,
+    x: f64,
+    y: f64,
+    row_height: f64,
 }
 
 impl DynamicBitmapFont {
@@ -306,14 +306,11 @@ impl DynamicBitmapFont {
         let lettering = self.lettering();
         let x_advance = advance(fonts, chain, lettering, character, BASE_SIZE, 0.0) as f32;
         let measured = layout_text(fonts, character, &self.style)?;
-        // Italics need more room, so that they do not overlap.
-        let room = if self.style.font_style == FontStyle::Italic {
-            2.0
-        } else {
-            1.0
-        };
-        let width = ceil(room * measured.width * scale) + padding * 2.0;
-        let height = measured.height * scale + padding * 2.0;
+        let (width, height) = self.cell_size(fonts, character, measured.lines.len())?;
+        let (width, height) = (
+            width + f64::from(padding) * 2.0,
+            height + f64::from(padding) * 2.0,
+        );
 
         let is_blank = BLANK.contains(&character);
         if self.page_count == 0 {
@@ -322,7 +319,7 @@ impl DynamicBitmapFont {
         if !is_blank {
             self.row_height = self.row_height.max(height).ceil();
         }
-        let page_size = self.page_pixels as f32 / self.options.resolution;
+        let page_size = f64::from(self.page_pixels) / f64::from(self.options.resolution);
         if self.x + width > page_size {
             self.y += self.row_height;
             self.row_height = height;
@@ -336,7 +333,7 @@ impl DynamicBitmapFont {
 
         let page = self.page_count - 1;
         let offset = finite(-padding / scale);
-        let unit = |value: f32| finite(value / scale);
+        let unit = |value: f64| finite((value / f64::from(scale)) as f32);
         let frame = Rectangle::new(unit(self.x), unit(self.y), unit(width), unit(height));
         let glyph = self.face.insert(BitmapGlyph {
             text: character.into(),
@@ -358,14 +355,15 @@ impl DynamicBitmapFont {
         if let Some(line) = layout.lines.first() {
             let descent = measured.font_metrics.descent * scale;
             let stroke = stroke * scale / 2.0;
-            let x = self.x + padding + stroke - line.x;
-            let y = self.y + padding - stroke + measured.height * scale - descent;
+            let x = self.x as f32 + padding + stroke - line.x;
+            let y = self.y as f32 + padding - stroke + measured.height * scale - descent;
             let y = y - line.baseline;
             layout.move_by(x, y);
         }
-        let pixels = |value: f32| (value * self.options.resolution) as u32;
-        let (x, y) = (pixels(self.x), pixels(self.y));
-        let end = |value: f32| (value * self.options.resolution).ceil() as u32;
+        let resolution = f64::from(self.options.resolution);
+        let start = |value: f64| (value * resolution) as u32;
+        let (x, y) = (start(self.x), start(self.y));
+        let end = |value: f64| (value * resolution).ceil() as u32;
         cells.push(GlyphCell {
             glyph,
             page,
@@ -378,6 +376,53 @@ impl DynamicBitmapFont {
         });
         self.x += width.ceil();
         Ok(())
+    }
+
+    /// Width and height that PixiJS gives a character, without padding. They have the rounding errors of Chrome, because
+    /// these can make a cell a pixel larger and so move all later ones.
+    fn cell_size(
+        &self,
+        fonts: &mut FontLibrary,
+        character: &str,
+        lines: usize,
+    ) -> Result<(f64, f64), TextError> {
+        let style = &self.style;
+        let scale = f64::from(self.face.metrics().rendered_size) / f64::from(BASE_SIZE);
+        let stroke = f64::from(style.stroke_width());
+        let shadow = style.drop_shadow.as_ref();
+        let shadow = shadow.map_or(0.0, |shadow| f64::from(finite(shadow.distance)));
+
+        let chain = fonts.chain(style)?;
+        let lettering = Lettering::new(style);
+        let text_width = if lines == 1 {
+            // Chrome rounds advances, but not the extent of what is drawn.
+            let width = advance(fonts, chain, lettering, character, BASE_SIZE, 0.0);
+            let width = (width * 65536.0).round() / 65536.0;
+            let ink = fonts.word(chain, lettering, character).ink;
+            ink.map_or(width, |(left, right)| {
+                width.max(f64::from(right * BASE_SIZE) - f64::from(left * BASE_SIZE))
+            })
+        } else {
+            0.0
+        };
+        // Italics need more room, so that they do not overlap.
+        let room = if style.font_style == FontStyle::Italic {
+            2.0
+        } else {
+            1.0
+        };
+        let width = (room * ((text_width + stroke + shadow) * scale)).ceil();
+
+        let metrics = fonts.metrics(chain, BASE_SIZE);
+        let font_height = f64::from(metrics.ascent) + f64::from(metrics.descent);
+        let line_height = match finite(style.line_height) {
+            0.0 => font_height,
+            height => f64::from(height),
+        };
+        let other_lines =
+            lines.saturating_sub(1) as f64 * (line_height + f64::from(finite(style.leading)));
+        let height = line_height.max(font_height + stroke) + other_lines + shadow;
+        Ok((width, height * scale))
     }
 
     /// Advances are measured at the size of the drawing, which matters for small capitals.
@@ -408,11 +453,6 @@ impl DynamicBitmapFont {
         }
         Ok(())
     }
-}
-
-/// Whole numbers stay as they are, even if they are off by a rounding error.
-fn ceil(value: f32) -> f32 {
-    ((value * 1024.0).round() / 1024.0).ceil()
 }
 
 /// Whether the letters can be white and take their color later.

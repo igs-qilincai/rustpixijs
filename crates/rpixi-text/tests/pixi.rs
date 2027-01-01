@@ -585,6 +585,20 @@ fn splitting() {
     comparison.finish("split");
 }
 
+/// "V" is 60 wide, but a rounding error makes that 61, and "n" does not fit into the first row any more.
+#[test]
+fn cells_are_rounded_as_in_chrome() {
+    let mut fonts = library();
+    let style = style(&json!({ "fontFamily": ["Rpixi Test Sans"] }));
+    let options = DynamicFontOptions::default();
+    let mut font = DynamicBitmapFont::for_all_sizes(&mut fonts, &style, options).unwrap();
+    font.ensure_characters(&mut fonts, "mAVATARend").unwrap();
+    let face = font.face();
+    let number = face.find("n").unwrap();
+    let (_, frame) = face.glyphs()[number as usize].image.unwrap();
+    assert_eq!((frame.x, frame.y), (0.0, 127.0));
+}
+
 #[test]
 fn bitmap_fonts() {
     let mut fonts = library();
@@ -612,7 +626,6 @@ fn bitmap_fonts() {
         }
 
         let face = font.face();
-        let scale = face.metrics().rendered_size / 100.0;
         let metrics = [
             face.metrics().font_height,
             face.metrics().line_height,
@@ -640,21 +653,7 @@ fn bitmap_fonts() {
             } else {
                 numbers(&char[2])
             };
-            // PixiJS rounds sizes up that are whole but for a tiny error, and the next glyphs are moved by that.
-            let (frame, expected) = (frame.as_slice(), expected.as_slice());
-            let (place, size) = (frame.len().min(3), expected.len().min(3));
-            comparison.near(
-                &format!("place of {name}"),
-                5.0 / scale,
-                &frame[..place],
-                &expected[..size],
-            );
-            comparison.near(
-                &format!("size of {name}"),
-                1.01 / scale,
-                &frame[place..],
-                &expected[size..],
-            );
+            comparison.near(&format!("cell of {name}"), 0.002, &frame, &expected);
             for (other, glyph) in face.glyphs().iter().enumerate() {
                 if ["-", "–"]
                     .iter()
@@ -702,7 +701,7 @@ fn bitmap_fonts() {
                 comparison.near("width", 0.05, &[line.width], &[number(&expected[0])]);
                 let glyphs = layout.glyphs[line.glyphs.clone()].iter();
                 let positions: Vec<f32> = glyphs.map(|glyph| glyph.x).collect();
-                comparison.near("positions", 0.15, &positions, &numbers(&expected[2]));
+                comparison.near("positions", 0.02, &positions, &numbers(&expected[2]));
             }
             comparison.end(errors, case);
         }
