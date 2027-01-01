@@ -289,6 +289,21 @@ async fn texts_fade_evenly(backend: Backends) {
     }
 }
 
+/// In the middle between two pixels, all letters go to the same side. PixiJS only has one rectangle for all of them.
+async fn letters_are_rounded_together(backend: Backends) {
+    let mut play = Play::new(backend).await;
+    add_fonts(&mut play);
+    let node = play.add(Text::new("Hamburg", style(18.0)));
+    play.scene.set_round_pixels(node, true).unwrap();
+    for step in 0..24 {
+        let [x, y] = [step as f32, step as f32 * 3.0];
+        play.scene.set_position(node, [x, y]).unwrap();
+        let expected = play.capture().await;
+        play.scene.set_position(node, [x - 0.5, y - 0.5]).unwrap();
+        assert_eq!(different(&play.capture().await, &expected), 0, "{step}");
+    }
+}
+
 /// Stroke, shadow and fill cover each other, and so do the letters.
 async fn overlapping_texts_fade_evenly(backend: Backends) {
     for letter_spacing in [0.0, -4.0] {
@@ -537,6 +552,7 @@ on_all_backends!(
     distance_fields_become_edges,
     distance_fields_follow_their_node_and_group,
     fading_texts_only_upload_their_alpha,
+    letters_are_rounded_together,
     overlapping_texts_fade_evenly,
     shadows_only_change_what_they_cover,
     texts_with_distance_fields_keep_their_resources,

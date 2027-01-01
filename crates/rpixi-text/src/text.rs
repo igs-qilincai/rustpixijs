@@ -26,6 +26,10 @@ use crate::style::{StyleChange, TextStyle, finite};
 const MAX_SIDE: f32 = 8192.0;
 const MAX_PIXELS: f32 = 4096.0 * 4096.0;
 
+/// Moves texts by less than a GPU can show, but by more than the rounding errors of the shaders. In the middle between two
+/// pixels, letters that are drawn with `round_pixels` would go in different directions otherwise.
+const NUDGE: f32 = 1.0 / 1024.0;
+
 /// Draws text with the fonts of the [`FontLibrary`], and lays it out as PixiJS does.
 ///
 /// Glyphs come from the [`GlyphAtlas`], so that texts are drawn together with each other and with sprites. Only where that
@@ -190,10 +194,14 @@ impl Text {
 
     /// Where the upper left corner of the layout is, in the coordinates of the node.
     fn origin(&self, resolution: f32, ink: Option<Rectangle>) -> Point {
+        // Nothing can go apart in a text that always is a picture, and some are drawn without smoothing.
+        let is_picture = self.compositing == Compositing::Always
+            || self.picture_style != PictureStyle::default();
+        let nudge = if is_picture { 0.0 } else { NUDGE };
         if let Some(ink) = ink {
             return Point::new(
-                -self.anchor.x * ink.width - ink.x,
-                -self.anchor.y * ink.height - ink.y,
+                nudge - self.anchor.x * ink.width - ink.x,
+                nudge - self.anchor.y * ink.height - ink.y,
             );
         }
         // That of a canvas, which consists of whole pixels.
@@ -203,8 +211,8 @@ impl Text {
             (units * resolution).ceil() / resolution - padding
         };
         Point::new(
-            -self.anchor.x * size(self.layout.width),
-            -self.anchor.y * size(self.layout.height),
+            nudge - self.anchor.x * size(self.layout.width),
+            nudge - self.anchor.y * size(self.layout.height),
         )
     }
 
