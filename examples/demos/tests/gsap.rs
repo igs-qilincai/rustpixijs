@@ -361,3 +361,14 @@ fn callbacks_at_and_between_turns() {
         last = time;
     }
 }
+
+#[test]
+fn a_first_reference_creates_a_label_at_the_current_end() {
+    // GSAP 3.14.2 timeline.labels and duration() after adding at "mark+=0.2".
+    let mut track = Timeline::<f64>::default();
+    track.add(At::End, Tween::to(|v| v, 1.).duration(2.));
+    track.add(At::Label("mark", 0.2), Tween::to(|v| v, 2.).duration(1.));
+    assert_eq!(track.duration(), 3.2);
+    track.add(At::Label("mark", 0.), Tween::to(|v| v, 3.).duration(1.5));
+    assert_eq!(track.duration(), 3.5);
+}

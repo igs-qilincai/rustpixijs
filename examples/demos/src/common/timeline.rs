@@ -169,13 +169,17 @@ impl<T> Timeline<T> {
         self
     }
 
-    fn resolve(&self, at: At<'_>) -> f64 {
+    fn resolve(&mut self, at: At<'_>) -> f64 {
         round_time(match at {
             At::End => self.duration(),
             At::Seconds(t) => t,
             At::After(offset) => self.duration() + offset,
             At::Together => self.recent,
-            At::Label(name, offset) => self.labels[name] + offset,
+            At::Label(name, offset) => {
+                // A first reference creates the label at the current end.
+                let end = self.duration();
+                *self.labels.entry(name.to_owned()).or_insert(end) + offset
+            }
         })
     }
 
