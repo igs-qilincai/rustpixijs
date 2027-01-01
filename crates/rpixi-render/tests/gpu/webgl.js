@@ -244,9 +244,12 @@ export function check(gl) {
     }
 }
 
+/** What wgpu calls to ask whether the GPU is done. How often depends on how fast that is. */
+const QUESTIONS = new Set(['getSyncParameter', 'isContextLost']);
+
 /**
- * Counts the calls that reach the browser, by name and `all` together. Only those that a filter lets through if it is
- * installed later.
+ * Counts the calls that reach the browser, by name and `all` together except for {@link QUESTIONS}. Only those that a
+ * filter lets through if it is installed later.
  */
 export function count(gl) {
     const counts = { all: 0 };
@@ -255,7 +258,7 @@ export function count(gl) {
         if (typeof gl[name] !== 'function') continue;
         counts[name] = 0;
         counted[name] = function (...values) {
-            counts.all++;
+            if (!QUESTIONS.has(name)) counts.all++;
             counts[name]++;
             return GL.prototype[name].apply(this, values);
         };
