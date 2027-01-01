@@ -11,10 +11,16 @@ use swash::zeno::{Vector, Verb};
 use crate::bitmap_font::{DistanceField, DistanceFieldKind};
 use crate::dynamic_font::GlyphCell;
 use crate::font::FontLibrary;
-use crate::raster::glyph_outline;
+use crate::raster::{MAX_GLYPH_SIZE, glyph_outline};
 
 /// More lines than any real glyph has. The time grows with their square.
 const MAX_LINES: usize = 8192;
+
+/// More crossings of lines than any real glyph has. What lies between two of them is compared with all lines.
+const MAX_CUTS: usize = 4096;
+
+/// Pixels of an image, as many as the largest glyph takes.
+const MAX_PIXELS: usize = (MAX_GLYPH_SIZE * MAX_GLYPH_SIZE) as usize;
 
 /// Points further from the image belong to damaged outlines.
 const MAX_DISTANCE: f64 = 1e5;
@@ -239,8 +245,9 @@ struct Border {
     is_last: bool,
 }
 
-/// The outline of the union of all contours. What is inside is on the left, with y pointing down.
-fn merge(contours: &[Vec<Line>]) -> Vec<Vec<Line>> {
+/// The outline of the union of all contours. What is inside is on the left, with y pointing down. `None` if the lines
+/// cross too often.
+fn merge(contours: &[Vec<Line>]) -> Option<Vec<Vec<Line>>> {
     let lines: Vec<Line> = contours.iter().flatten().copied().collect();
     let mut next_of: Vec<usize> = (1..=lines.len()).collect();
     let mut start = 0;
@@ -252,6 +259,7 @@ fn merge(contours: &[Vec<Line>]) -> Vec<Vec<Line>> {
         start = end;
     }
     let mut cuts: Vec<Vec<f64>> = vec![Vec::new(); lines.len()];
+    let mut cut_count = 0;
     let mut order: Vec<usize> = (0..lines.len()).collect();
     let low = |line: &Line| line.from.y.min(line.to.y);
     let high = |line: &Line| line.from.y.max(line.to.y);
@@ -266,8 +274,12 @@ fn merge(contours: &[Vec<Line>]) -> Vec<Vec<Line>> {
                 // Another contour can also begin or end to cover this one where two of its lines meet.
                 if t > 1e-9 && t < 1.0 - 1e-9 || !is_joint && (-1e-9..=1.0 + 1e-9).contains(&t) {
                     cuts[if on_first { a } else { b }].push(t.clamp(0.0, 1.0));
+                    cut_count += 1;
                 }
             });
+            if cut_count > MAX_CUTS {
+                return None;
+            }
         }
     }
 
@@ -354,7 +366,7 @@ fn merge(contours: &[Vec<Line>]) -> Vec<Vec<Line>> {
             }
         }
     }
-    connect(kept)
+    Some(connect(kept))
 }
 
 /// Lines of the merged outline that follow each other.
@@ -634,7 +646,10 @@ fn draw(shape: &Shape, width: usize, height: usize, field: DistanceField) -> Opt
     if lines.is_empty() || lines.len() > MAX_LINES || !lines.iter().all(is_near) {
         return None;
     }
-    let (borders, channels) = divide(merge(&shape.contours));
+    if width.saturating_mul(height) > MAX_PIXELS {
+        return None;
+    }
+    let (borders, channels) = divide(merge(&shape.contours)?);
     let groups = Group::of(&borders);
     let range = f64::from(field.range).max(1e-3);
     let to_value = |distance: f64| (0.5 + distance / range).clamp(0.0, 1.0) as f32;

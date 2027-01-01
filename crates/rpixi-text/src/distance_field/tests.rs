@@ -74,7 +74,7 @@ fn overlapping_contours_become_one() {
         rectangle(&mut parts, (8.0, 5.0), (17.0, 15.0), clockwise);
         // Completely inside, which changes nothing either.
         rectangle(&mut parts, (6.0, 7.0), (12.0, 12.0), clockwise);
-        assert_eq!(merge(&parts.contours).len(), 1);
+        assert_eq!(merge(&parts.contours).unwrap().len(), 1);
         for kind in BOTH {
             let (parts, whole) = (image(&parts, kind), image(&whole, kind));
             let same =
@@ -89,7 +89,7 @@ fn crossing_contours_get_corners_where_they_meet() {
     let mut plus = Shape::default();
     rectangle(&mut plus, (8.0, 2.0), (12.0, 18.0), true);
     rectangle(&mut plus, (2.0, 8.0), (18.0, 12.0), true);
-    let merged = merge(&plus.contours);
+    let merged = merge(&plus.contours).unwrap();
     assert_eq!(merged.len(), 1);
     assert_eq!(merged[0].iter().filter(|line| line.is_corner).count(), 12);
     let image = image(&plus, DistanceFieldKind::Msdf);
@@ -103,7 +103,7 @@ fn holes_stay_open() {
     let mut ring = Shape::default();
     rectangle(&mut ring, (2.0, 2.0), (18.0, 18.0), true);
     rectangle(&mut ring, (7.0, 7.0), (13.0, 13.0), false);
-    assert_eq!(merge(&ring.contours).len(), 2);
+    assert_eq!(merge(&ring.contours).unwrap().len(), 2);
     for kind in BOTH {
         let image = image(&ring, kind);
         assert_eq!((value(&image, 10, 10), value(&image, 4, 10)), (0, 255));
@@ -205,4 +205,30 @@ fn damaged_outlines_are_harmless() {
         )
         .is_none()
     );
+}
+
+#[test]
+fn damaged_outlines_are_refused_before_they_take_long() {
+    // Nearly every line crosses every other one.
+    let count = 4000;
+    let mut state = 12345_u32;
+    let mut next = || {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (state >> 16) as f32 / 655.36
+    };
+    let points: Vec<Vector> = (0..count).map(|_| Vector::new(next(), next())).collect();
+    let mut verbs = vec![Verb::LineTo; count];
+    verbs[0] = Verb::MoveTo;
+    let mut shape = Shape::default();
+    shape.add(&points, &verbs, 0.0, 100.0);
+    let field = DistanceField {
+        kind: DistanceFieldKind::Msdf,
+        range: 4.0,
+    };
+    assert!(draw(&shape, 100, 100, field).is_none());
+
+    let mut shape = Shape::default();
+    rectangle(&mut shape, (1.0, 1.0), (9.0, 9.0), true);
+    assert!(draw(&shape, 2000, 2000, field).is_some());
+    assert!(draw(&shape, 2000, 8000, field).is_none());
 }

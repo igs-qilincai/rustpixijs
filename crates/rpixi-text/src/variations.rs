@@ -299,3 +299,61 @@ fn pair<'a>(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The coordinates follow from the widths that Chrome 159 measures in a font with these axes. Rounding every step
+    /// gives others for all of these weights but the first, the default and the last.
+    #[test]
+    fn weights_on_both_sides_of_the_default_have_the_coordinates_of_chrome() {
+        let mut axis = b"wght".to_vec();
+        for value in [100, 400, 900] {
+            axis.extend(Fixed::from_i32(value).to_be_bytes());
+        }
+        axis.extend([0; 4]);
+        let axis: &VariationAxisRecord = FontData::new(&axis).read_ref_at(0).unwrap();
+
+        let points: [[i16; 2]; 11] = [
+            [-16384, -16384],
+            [-14084, -12713],
+            [-13344, -4379],
+            [-9525, -2131],
+            [-2401, -1233],
+            [0, 0],
+            [7564, 3639],
+            [7937, 6419],
+            [8317, 10875],
+            [12667, 13122],
+            [16384, 16384],
+        ];
+        let mut map = (points.len() as u16).to_be_bytes().to_vec();
+        map.extend(points.as_flattened().iter().flat_map(|n| n.to_be_bytes()));
+        let map = SegmentMaps::read(FontData::new(&map)).unwrap();
+
+        for (weight, expected) in [
+            (100, -16384),
+            (106, -15861),
+            (133, -13507),
+            (154, -5401),
+            (202, -2889),
+            (370, -841),
+            (391, -252),
+            (400, 0),
+            (415, 236),
+            (508, 1702),
+            (634, 4410),
+            (646, 7870),
+            (799, 13479),
+            (877, 15723),
+            (900, 16384),
+        ] {
+            let found = exact_coord(axis, Some(&map), weight).to_bits();
+            assert_eq!(found, expected, "{weight}");
+        }
+        // Weights that the font does not have are the nearest one.
+        assert_eq!(exact_coord(axis, None, 1).to_bits(), -0x4000);
+        assert_eq!(exact_coord(axis, None, 1000).to_bits(), 0x4000);
+    }
+}

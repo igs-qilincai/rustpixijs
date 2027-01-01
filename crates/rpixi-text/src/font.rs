@@ -12,6 +12,7 @@ use read_fonts::TableProvider;
 use read_fonts::types::Tag;
 use rpixi_core::interface::SharedResource;
 use swash::scale::ScaleContext;
+use swash::text::Codepoint;
 use swash::zeno::{Bounds, Vector, Verb};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -38,6 +39,9 @@ const CACHED_SCALES: usize = 8;
 
 /// Words that are kept for each font, twice: those used since the last clean-up, and those from before it.
 const CACHED_WORDS: usize = 2048;
+
+/// The same for their glyphs, because text without spaces is a single word.
+const CACHED_GLYPHS: usize = 32_768;
 
 /// How many combinations of families, weight and style may be added until all words are dropped.
 const CACHED_CHAINS: usize = 128;
@@ -124,6 +128,8 @@ pub(crate) struct Word {
 struct WordCache {
     recent: HashMap<Box<str>, Word>,
     old: HashMap<Box<str>, Word>,
+    /// Number of glyphs in `recent`.
+    glyphs: usize,
 }
 
 /// How the letters of a word are treated.
@@ -327,6 +333,11 @@ impl FontLibrary {
             };
 
             let swash = font.as_swash();
+            // What OpenType allows. Browsers refuse other fonts as well, and sizes would not be finite numbers.
+            if !(16..=16384).contains(&swash.metrics(&[]).units_per_em) {
+                self.system.db_mut().remove_face(db_id);
+                continue;
+            }
             // cosmic-text panics when a character maps to a glyph id above 16 bits.
             if swash.table(CHARACTER_MAP).is_some_and(maps_beyond_u16) {
                 self.system.db_mut().remove_face(db_id);
@@ -549,10 +560,12 @@ impl FontLibrary {
                 }
             };
             let words = self.chains[chain.0].words.cache(lettering);
-            if words.recent.len() >= CACHED_WORDS {
+            if words.recent.len() >= CACHED_WORDS || words.glyphs >= CACHED_GLYPHS {
                 std::mem::swap(&mut words.recent, &mut words.old);
                 words.recent.clear();
+                words.glyphs = 0;
             }
+            words.glyphs += word.1.glyphs.len();
             words.recent.insert(word.0, word.1);
         }
         let words = self.chains[chain.0].words.cache(lettering);
@@ -1151,13 +1164,31 @@ fn wants_color(cluster: &str) -> bool {
             || cluster.starts_with(|c| matches!(c, '\u{1F000}'..='\u{1FAFF}')))
 }
 
-/// Assigns every grapheme cluster to the first face that has all of its characters.
+/// Spaces that shaping makes from the ordinary one if the font lacks them.
+fn is_other_space(c: char) -> bool {
+    matches!(
+        c,
+        '\u{A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}' | '\u{3000}'
+    )
+}
+
+/// The single character that stands for a letter with its marks.
+fn composed(cluster: &str) -> Option<char> {
+    let mut chars = cluster.chars();
+    let first = chars.next()?;
+    let whole = chars.try_fold(first, char::compose)?;
+    (whole != first).then_some(whole)
+}
+
+/// Assigns every grapheme cluster to the first face that has all of its characters, or what shaping replaces them by.
 fn itemize(text: &str, chain: &[ResolvedFace]) -> Vec<(Range<usize>, usize)> {
     let charmaps: Vec<_> = chain.iter().map(|f| f.font.as_swash().charmap()).collect();
     let covers = |index: usize, cluster: &str| {
-        cluster
+        let has = |c: char| charmaps[index].map(c) != 0;
+        let all = cluster
             .chars()
-            .all(|c| is_ignorable(c) || charmaps[index].map(c) != 0)
+            .all(|c| is_ignorable(c) || has(c) || is_other_space(c) && has(' '));
+        all || composed(cluster).is_some_and(has)
     };
 
     let mut items: Vec<(Range<usize>, usize)> = Vec::new();
