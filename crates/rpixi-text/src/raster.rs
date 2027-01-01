@@ -114,7 +114,13 @@ pub fn rasterize(fonts: &mut FontLibrary, key: &GlyphKey) -> Option<GlyphImage> 
         .build();
     let offset = Vector::new(f32::from(key.subpixel) / f32::from(SUBPIXEL_STEPS), 0.0);
 
-    if let Some(layers) = color_layers::scale(font.data(), face_index, key.glyph_id, &mut scaler) {
+    if let Some(layers) = color_layers::scale(
+        font.data(),
+        face_index,
+        key.glyph_id,
+        key.synthetic_italic,
+        &mut scaler,
+    ) {
         let points = layers.iter().flat_map(|layer| layer.outline.points());
         let covered: f32 = layers
             .iter()
@@ -135,7 +141,7 @@ pub fn rasterize(fonts: &mut FontLibrary, key: &GlyphKey) -> Option<GlyphImage> 
         // The outline of such a glyph is a placeholder at best, so it is no substitute.
         return match key.stroke {
             Some(_) => None,
-            None => color_bitmap::draw(&bitmap, size),
+            None => color_bitmap::draw(&bitmap, size, key.synthetic_italic),
         };
     }
 
@@ -218,7 +224,7 @@ pub(crate) fn glyph_outline(fonts: &mut FontLibrary, key: &GlyphKey) -> Option<O
         .hint(false)
         .normalized_coords(weight_coords(&font, key.weight))
         .build();
-    let is_color = color_layers::scale(font.data(), face_index, key.glyph_id, &mut scaler)
+    let is_color = color_layers::scale(font.data(), face_index, key.glyph_id, false, &mut scaler)
         .is_some()
         || (scaler.has_color_bitmaps()
             && color_bitmap::find(font.data(), face_index, key.glyph_id, size).is_some());

@@ -27,7 +27,7 @@ const MEASURED = [
     [SANS, 'The quick brown fox jumps over the lazy dog.'],
     [SANS, 'AVATAR Toyota Wave P. LT, To Yo. V. A'],
     [SANS, 'fj'],
-    // cosmic-text shapes both sides of a hyphen on their own, so the kerning between them is lost.
+    // cosmic-text shapes both sides of a hyphen on their own.
     [SANS, 'Pre-Tokyo A-V Y-Y'],
     [SANS, 'well-known/unknown (a) "b" 50%'],
     [SANS, '|ÉqÅM'],

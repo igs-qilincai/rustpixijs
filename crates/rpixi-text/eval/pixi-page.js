@@ -32,11 +32,12 @@ const times = (number, make) => Array.from({ length: number }, (_, index) => mak
 
 const WORDS = ['AVATAR', 'To', 'Wave', 'Ty,', 'yo', 'fjord', 'office', 'quick', 'brown', 'The', 'lazy', 'dog.', '100',
     'Lv.99', 'x', 'état', 'Ångström', 'mm', '(a)', 'supercalifragilistic', 'mm-nn', 'state-of-the-art', 'nn–mm',
+    'T-shirt', 'x/A', '–Ty', '+/V',
     '繁體中文', '金幣', '測試，開始', '獲得100枚',
-    ...(has('emoji') ? ['😀', '👍🏽', '👨‍👩‍👧', '🇹🇼', 'a😀b', '❤️'] : []),
-    ...(has('marks') ? ['e\u{301}tat', 'A\u{30A}', 'n\u{303}n\u{303}', 'o\u{302}\u{301}'] : []),
-    ...(has('hebrew') ? ['שלום', 'עולם,', '(אב)', 'ab שלום cd'] : []),
-    ...(has('space') ? ['\u{A0}x', 'a\u{2003}b', '\u{3000}', 'a\u{200B}b', 'so\u{AD}ft', 'x\u{2009}y'] : [])];
+    '😀', '👍🏽', '👨‍👩‍👧', '🇹🇼', 'a😀b', '❤️',
+    'e\u{301}tat', 'A\u{30A}', 'n\u{303}n\u{303}', 'o\u{302}\u{301}',
+    'שלום', 'עולם,', '(אב)', 'ab שלום cd',
+    '\u{A0}x', 'a\u{2003}b', '\u{3000}', 'a\u{200B}b', 'so\u{AD}ft', 'x\u{2009}y'];
 const SPACES = [' ', ' ', ' ', ' ', ' ', '  ', '   ', '\n', '\n', '\n\n', '\t', '\r\n', ' \n ', ''];
 
 function randomText(words, spaces = SPACES) {
@@ -101,7 +102,7 @@ function randomStyle(tagged) {
 
     set(0.4, 'letterSpacing', () => pick(has('spacing') ? [1, 5, -1, 2.5, -4, 0.1, 40] : [1, 5, -1, 2.5]));
     if (has('baseline')) set(0.3, 'textBaseline', () => pick(['top', 'hanging', 'middle', 'ideographic', 'bottom']));
-    if (has('space') && chance(0.3)) style.whiteSpace = pick(['normal', 'pre-line']);
+    if (chance(0.1)) style.whiteSpace = pick(['normal', 'pre-line']);
     set(0.3, 'lineHeight', () => pick([10, 30, 52]));
     set(0.3, 'leading', () => pick([5, -3]));
     set(0.3, 'stroke', randomStroke);
@@ -231,6 +232,20 @@ function trim(text, style) {
     return { text, style, frame: [frame.x, frame.y, frame.width, frame.height] };
 }
 
+/** Whether PixiJS takes the characters of each line from the right place. It does not if spaces were left out within one. */
+function findsLines(text, lines) {
+    let rest = text.replaceAll(/[\r\n]/g, '');
+
+    return lines.every((line) => {
+        if (!/^\s/.test(line)) rest = rest.trimStart();
+        const found = rest.startsWith(line);
+
+        rest = rest.slice(line.length);
+
+        return found;
+    });
+}
+
 /** `null` if PixiJS loses characters or puts them on wrong lines, which happens when spaces were left out. */
 function split(text, style) {
     let node;
@@ -240,10 +255,11 @@ function split(text, style) {
     } catch {
         return null;
     }
-    const { lines } = CanvasTextMetrics.measureText(text, makeStyle(style));
+    const { lines, runsByLine } = CanvasTextMetrics.measureText(text, makeStyle(style));
     const textOf = (line) => line.children.map((word) => word.children.map((char) => char.text).join('')).join(' ');
     const words = (line) => line.split(' ').filter(Boolean).join(' ');
 
+    if (lines.length !== node.lines.length || (!runsByLine?.length && !findsLines(text, lines))) return null;
     if (lines.map(words).join('\n') !== node.lines.map(textOf).join('\n')) return null;
 
     return {

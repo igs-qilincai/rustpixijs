@@ -72,9 +72,7 @@ loaded font has becomes glyph 0.
 Same font bytes in Chrome, 16 strings at three sizes for widths:
 
 - Advance width, line width, ascent and descent agree to two decimals, including kerning, for Latin,
-  Chinese, mixed text and emoji. The exceptions are full-width punctuation, described below, and kerning
-  across hyphens: "Pre-Tokyo A-V Y-Y" is 1.04 px wider at 26 px, because `cosmic-text` shapes both sides on
-  their own.
+  Chinese, mixed text and emoji. The exception is full-width punctuation, described below.
 - Ascent and descent come from the first font of the list. At 26 px they are 24.54 and 6.27 with the Latin
   font first, 25.56 and 7.25 with the Chinese font first. Every full-width glyph of the test font fits into
   the latter.
@@ -122,15 +120,21 @@ seeds 11 to 20, outside of the tests:
 
 | Compared | Cases | Different |
 | --- | --- | --- |
-| Lines, widths, heights and font metrics of plain text in all white space modes | 18,000 | 0 |
-| The same for tagged text, with its runs | 12,000 | 0 |
-| Order, position, color and gradient of everything drawn to the canvas | 6,000 | 0 |
-| Position and size of trimmed text | 2,746 | 0 |
-| Position of every line, word and character of split text | 4,926 | 0 |
-| Bitmap fonts made from vector fonts: glyphs, kerning, pages, and texts set in them | 10,687 | 0 |
+| Lines, widths, heights and font metrics of plain text in all white space modes | 17,527 | 0 |
+| The same for tagged text, with its runs | 11,692 | 0 |
+| Order, position, color and gradient of everything drawn to the canvas | 5,910 | 0 |
+| Position and size of trimmed text | 2,345 | 0 |
+| Position of every line, word and character of split text | 4,182 | 0 |
+| Bitmap fonts made from vector fonts: glyphs, kerning, pages, and texts set in them | 10,766 | 0 |
 
-- Numbers may differ by 0.005, and by 2 px for trimmed text, whose edges depend on the rasterizer. The recording has
-  three decimals.
+- The texts mix Latin and Chinese words, numbers, combining marks, Hebrew, emoji, all kinds of spaces, soft hyphens and
+  newlines, in regular, variable and color fonts.
+- Of 73,317 cases for the seeds 71 to 84, one differs: a word of bitmap text that fills its line exactly. Rounding errors
+  decide whether it does, and they are not the same.
+- Rarer things can be asked for, such as sizes of 0.5 and 400 px. There, widths can be off by 1/10,000, PixiJS loses
+  kerning in bitmap fonts, and trimmed texts with another `textBaseline` are cut off by its canvas.
+- Numbers may differ by 0.005, and by 2 px for the edges of trimmed text, which depend on the rasterizer. The recording
+  has three decimals.
 - The libraries below are less exact than Chrome. What makes up for it was found with single cases, which are tests now:
   - `harfrust` rounds the advances and the kerning of variable fonts to whole units of the font. `src/variations.rs`
     adds what is missing. Without it, 1 of 15,000 texts breaks at another place (seeds 2 to 6), and widths differ by up
@@ -145,8 +149,8 @@ seeds 11 to 20, outside of the tests:
   - Chrome rounds advances to 1/65536 pixel, but not the extent of what is drawn. A "V" that is exactly 60 px wide
     gets a cell of 61 px in a bitmap font, and the glyphs after it move. `DynamicBitmapFont` computes sizes alike.
 - The texts have no full-width punctuation side by side. Where rpixi deviates on purpose, cases are left out: splits in
-  which PixiJS loses or moves characters, and bitmap text with `\r\n`, see `docs/DEVIATIONS.md`. So are shadows that
-  PixiJS cuts off.
+  which PixiJS loses or moves characters, bitmap text with `\r\n`, the places of Hebrew letters with letter spacing, and
+  emoji that fill a line exactly, see `docs/DEVIATIONS.md`. So are shadows that PixiJS cuts off.
 
 ## Mapping PixiJS text to cosmic-text
 
@@ -186,7 +190,10 @@ Not possible with these libraries:
   between text of different direction, and on fonts that map characters to glyph ids above 65,535.
   `FontLibrary` prevents all three.
 - It asks for a font by family name, so every face is registered under a unique name.
-- It splits a line at every line break opportunity before shaping, which loses the kerning across hyphens.
+- It splits a line at every line break opportunity before shaping, which loses the kerning across hyphens, slashes and
+  no-break spaces. `src/variations.rs` reads it from the font and adds it.
+- Parts of a word from different fonts are set side by side from left to right, also in right-to-left text: the comma in
+  "עולם, 100" stood on the far right. `FontLibrary` puts them in order.
 - `swash` allocates whatever size an embedded color image claims to have, up to hundreds of gigabytes, and
   panics when it scales such an image very far. `color_bitmap.rs` reads these images with `read-fonts` and the
   `png` crate instead, and refuses them when their stored or their scaled size exceeds the glyph limit.

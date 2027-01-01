@@ -129,80 +129,152 @@ fn exact_map(map: &SegmentMaps, at: i64) -> i64 {
 
 /// A number of font units as shaping has it, and what has to be added to it.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
-struct Rounded {
+pub(crate) struct Rounded {
     units: i32,
-    rest: f32,
+    pub rest: f32,
 }
 
-/// Advances and kerning of a variable font away from its default.
+/// The advance of a space that shaping makes from the ordinary one, because the font lacks it. Chrome rounds none of them.
+pub(crate) fn made_space(
+    font: &Font,
+    variations: Option<&Variations>,
+    space: char,
+) -> Option<Rounded> {
+    let characters = font.as_swash().charmap();
+    if characters.map(space) != 0 {
+        return None;
+    }
+    let advance_of = |c| {
+        variations?
+            .advance(characters.map(c))
+            .filter(|_| characters.map(c) != 0)
+    };
+    let per_em = match space {
+        '\u{2001}' | '\u{2003}' | '\u{3000}' => 1.0,
+        '\u{2000}' | '\u{2002}' => 2.0,
+        '\u{2004}' => 3.0,
+        '\u{2005}' => 4.0,
+        '\u{205F}' => 4.5,
+        '\u{2009}' => 5.0,
+        '\u{2006}' => 6.0,
+        '\u{200A}' => 16.0,
+        '\u{2007}' => return ('0'..='9').find_map(advance_of),
+        '\u{2008}' => return advance_of('.').or_else(|| advance_of(',')),
+        '\u{202F}' => {
+            let space = advance_of(' ')?;
+            let units = space.units / 2;
+            let exact = (space.units as f32 + space.rest) / 2.0;
+            return Some(Rounded {
+                units,
+                rest: exact - units as f32,
+            });
+        }
+        _ => return None,
+    };
+    let exact = f32::from(font.metrics().units_per_em) / per_em;
+    let units = if space == '\u{205F}' {
+        exact.floor()
+    } else {
+        (exact + 0.5).floor()
+    };
+    Some(Rounded {
+        units: units as i32,
+        rest: exact - units,
+    })
+}
+
+/// Advances and kerning as the font has them.
 pub(crate) struct Variations<'a> {
     coords: Vec<F2Dot14>,
     shaped_coords: Vec<F2Dot14>,
     advances: Hmtx<'a>,
-    changes: Hvar<'a>,
+    /// `None` if the font is at its default.
+    changes: Option<Hvar<'a>>,
     /// Lookups of the feature `kern`.
     kerning: Vec<PositionSubtables<'a>>,
     kerning_changes: Option<ItemVariationStore<'a>>,
 }
 
 impl<'a> Variations<'a> {
-    /// `None` if there is nothing to add.
-    pub fn new(font: &'a Font, index: u32, weight: u16) -> Option<Self> {
+    /// `None` if shaping rounds nothing and `has_borders` is not set, which is for words that shaping divides.
+    pub fn new(font: &'a Font, index: u32, weight: u16, has_borders: bool) -> Option<Self> {
         let coords = weight_coords(font, weight);
-        if coords.iter().all(|coord| *coord == 0) {
+        let varies = coords.iter().any(|coord| *coord != 0);
+        if !varies && !has_borders {
             return None;
         }
         let font = FontRef::from_index(font.data(), index).ok()?;
-        let kerning_changes = font
+        let store = font
             .gdef()
             .ok()
             .and_then(|gdef| gdef.item_var_store()?.ok());
+        let (shaped_coords, changes) = if varies {
+            let coords = shaped_coords(&font.fvar().ok()?, font.avar().ok().as_ref(), weight);
+            (coords, Some(font.hvar().ok()?))
+        } else {
+            (Vec::new(), None)
+        };
         Some(Self {
             coords: coords.into_iter().map(F2Dot14::from_bits).collect(),
-            shaped_coords: shaped_coords(&font.fvar().ok()?, font.avar().ok().as_ref(), weight),
+            shaped_coords,
             advances: font.hmtx().ok()?,
-            changes: font.hvar().ok()?,
-            kerning: if kerning_changes.is_some() {
+            changes,
+            kerning: if store.is_some() || has_borders {
                 kerning_lookups(&font).unwrap_or_default()
             } else {
                 Vec::new()
             },
-            kerning_changes,
+            kerning_changes: store.filter(|_| varies),
         })
     }
 
-    /// What to add to the advance of a glyph. `units` is the one from shaping, with the kerning before `next`.
-    pub fn rest(&self, glyph: u16, next: Option<u16>, units: i32) -> f32 {
-        let advance = self.advance(glyph).unwrap_or_default();
+    /// What to add to the advance of a glyph. `units` is the one from shaping, with the kerning before `next` unless they
+    /// were shaped apart (`is_border`). `space` is from [`made_space`].
+    pub fn rest(
+        &self,
+        glyph: u16,
+        space: Option<Rounded>,
+        next: Option<u16>,
+        is_border: bool,
+        units: i32,
+    ) -> f32 {
+        let advance = space.or_else(|| self.advance(glyph)).unwrap_or_default();
         if units == 0 && advance.units != 0 {
             // Shaping took the room away from marks and invisible characters.
             return 0.0;
         }
         let kerning = next
             .and_then(|next| self.kerning(glyph, next))
-            .filter(|kerning| advance.units.saturating_add(kerning.units) == units)
             .unwrap_or_default();
-        advance.rest + kerning.rest
+        if advance.units.saturating_add(kerning.units) == units {
+            advance.rest + kerning.rest
+        } else if is_border && advance.units == units {
+            advance.rest + kerning.units as f32 + kerning.rest
+        } else {
+            advance.rest
+        }
     }
 
     fn advance(&self, glyph: u16) -> Option<Rounded> {
-        let index = match self.changes.advance_width_mapping() {
+        let units = i32::from(self.advances.advance(GlyphId::from(glyph))?);
+        let Some(changes) = &self.changes else {
+            return Some(Rounded { units, rest: 0.0 });
+        };
+        let index = match changes.advance_width_mapping() {
             Some(Ok(mapping)) => mapping.get(glyph.into()).ok()?,
             _ => DeltaSetIndex {
                 outer: 0,
                 inner: glyph,
             },
         };
-        let change = self.change(&self.changes.item_variation_store().ok()?, index)?;
+        let change = self.change(&changes.item_variation_store().ok()?, index)?;
         Some(Rounded {
-            units: i32::from(self.advances.advance(GlyphId::from(glyph))?)
-                .saturating_add(change.units),
+            units: units.saturating_add(change.units),
             ..change
         })
     }
 
     fn kerning(&self, first: u16, second: u16) -> Option<Rounded> {
-        let store = self.kerning_changes.as_ref()?;
         let mut sum = Rounded::default();
         for lookup in &self.kerning {
             let PositionSubtables::Pair(tables) = lookup else {
@@ -218,14 +290,16 @@ impl<'a> Variations<'a> {
             sum.units = sum
                 .units
                 .saturating_add(value.x_advance().unwrap_or_default().into());
-            if let Some(Ok(DeviceOrVariationIndex::VariationIndex(index))) =
-                value.x_advance_device(data)
+            if let Some(store) = &self.kerning_changes
+                && let Some(Ok(DeviceOrVariationIndex::VariationIndex(index))) =
+                    value.x_advance_device(data)
             {
                 let index = DeltaSetIndex {
                     outer: index.delta_set_outer_index(),
                     inner: index.delta_set_inner_index(),
                 };
-                let change = self.change(store, index)?;
+                // Pairs that are the same everywhere can refer to a change that does not exist.
+                let change = self.change(store, index).unwrap_or_default();
                 sum.units = sum.units.saturating_add(change.units);
                 sum.rest += change.rest;
             }

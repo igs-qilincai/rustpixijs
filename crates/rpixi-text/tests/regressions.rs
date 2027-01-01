@@ -76,6 +76,11 @@ fn lines_with_right_to_left_letters_run_from_left_to_right() {
         ("12 \u{5D0}\u{5D1}", &["1", "2", " ", "\u{5D1}", "\u{5D0}"]),
         ("\u{5D0}\u{5D1}!", &["\u{5D1}", "\u{5D0}", "!"]),
         ("\u{5D0} a", &["\u{5D0}", " ", "a"]),
+        // The comma is from another font, but part of the same run.
+        (
+            "\u{5D0}\u{5D1}, 10",
+            &["1", "0", " ", ",", "\u{5D1}", "\u{5D0}"],
+        ),
     ] {
         let layout = layout_text(&mut fonts, text, &style()).unwrap();
         assert_eq!(drawn(&layout), expected, "{text:?}");

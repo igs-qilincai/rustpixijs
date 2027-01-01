@@ -383,9 +383,9 @@ impl DynamicBitmapFont {
             // Chrome rounds advances, but not the extent of what is drawn.
             let width = advance(fonts, chain, lettering, character, BASE_SIZE, 0.0);
             let width = (width * 65536.0).round() / 65536.0;
-            let ink = fonts.word(chain, lettering, character).ink;
+            let ink = fonts.word(chain, lettering, character).ink(BASE_SIZE);
             ink.map_or(width, |(left, right)| {
-                width.max(f64::from(right * BASE_SIZE) - f64::from(left * BASE_SIZE))
+                width.max(f64::from(right) - f64::from(left))
             })
         } else {
             0.0

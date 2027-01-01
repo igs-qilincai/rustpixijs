@@ -495,12 +495,36 @@ Every deviation is listed here and confirmed in review.
   and so on, falls back to the loaded ones in the order in which they were added. Without any font, a text is an error.
   In loaded fonts, lines and widths are those of Chrome, except that
   - full-width punctuation marks keep their width, while Chrome sets them closer to each other,
-  - there is no kerning across hyphens and dashes, as in "–T",
+  - fonts that only have the old table `kern` are not kerned across hyphens, dashes, slashes and no-break spaces,
+  - color glyphs are as wide as the font says. In Chrome, rounding can make them 0.0001 px wider, so that an emoji wraps
+    that fills its line exactly,
+  - the edges of bitmap emoji do not count for the width. Chrome measures up to 2 px more, and a quarter of an em more in
+    italics,
+  - tabs are spaces when the words of right-to-left text are put in order. In Chrome, those on both sides of a tab stay
+    there,
   - variable fonts only follow the weight. Chrome also sets the axis `opsz`, if a font has it, to the font size.
 - **Examples:** at 26 px, 繁體中文，測試「標點」。 is 312 px wide. Upstream measures 299 px. "The quick brown fox jumps" in
   the variable Inter, which has `opsz`, is as wide as upstream at 14 px, but 409 px instead of 375 px at 32 px.
 - **Ported test:** none expects exact widths. `crates/rpixi-text/tests/pixi.rs` compares rpixi with a recording of PixiJS in
   Chrome, and `crates/rpixi-text/EVALUATION.md` has the results.
+
+## Right-to-left text with letter spacing or justified
+
+- **Upstream:** `CanvasTextGenerator.ts` draws such texts letter by letter, or word by word, each to the right of the last.
+  Hebrew and Arabic words read backwards with letter spacing, and Arabic letters do not join. In justified lines, the
+  words are in the wrong order.
+- **rpixi:** shapes and orders them as without letter spacing, and then adds the space.
+- **Example:** "שלום" with `letterSpacing: 2` begins with "ש" on the left upstream, and on the right in rpixi.
+- **Ported test:** none covers this. `crates/rpixi-text/tests/pixi.rs` compares the widths of such texts, which are the
+  same, but not where their letters are.
+
+## Parts of a text outside of its canvas
+
+- **Upstream:** `Text` is drawn into a canvas of the measured size and `padding`. What reaches out of it is cut off, such
+  as large shadows, or the lower half of a text with `textBaseline: 'top'`.
+- **rpixi:** draws the glyphs one by one and cuts nothing off. `trim` counts everything that is drawn.
+- **Example:** "Hg" with `textBaseline: 'top'` only shows its upper part upstream.
+- **Ported test:** none covers this.
 
 ## Splitting texts with collapsed spaces
 
@@ -520,6 +544,15 @@ Every deviation is listed here and confirmed in review.
 - **Example:** "a\r\nb" has one line upstream.
 - **Ported test:** none covers this. `newlines_of_two_characters_end_lines` in `crates/rpixi-text/tests/bitmap_layout.rs`
   does.
+
+## Kerning of large bitmap fonts
+
+- **Upstream:** `DynamicBitmapFont` stores the kerning of a pair for both orders, if the widths are not exactly equal
+  (`src/scene/text-bitmap/DynamicBitmapFont.ts`). At some sizes, the sum of two widths is off by a rounding error, which
+  replaces the kerning of the pair in the other order.
+- **rpixi:** ignores differences below 1/100,000 em.
+- **Example:** in a font of 400 px that was made from a variable one, "gÅ" is 2.3 % of an em wider upstream than in rpixi.
+- **Ported test:** none covers this.
 
 ## Bitmap fonts made of ideographs
 

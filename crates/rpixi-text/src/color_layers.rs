@@ -8,6 +8,8 @@ use read_fonts::{FontRef, TableProvider};
 use swash::scale::Scaler;
 use swash::scale::outline::Outline;
 
+use crate::raster::imitate_styles;
+
 /// Points of all layers of one glyph together. Real glyphs have a few thousand.
 const MAX_POINTS: usize = 1 << 18;
 
@@ -17,12 +19,13 @@ pub(crate) struct ColorLayer {
     pub color: Option<u16>,
 }
 
-/// The layers of a glyph, the lowest first. `None` if the glyph is not made of layers, and an empty list
-/// if they have too many points.
+/// The layers of a glyph, the lowest first, and slanted if `is_italic`. `None` if the glyph is not made of layers, and
+/// an empty list if they have too many points.
 pub(crate) fn scale(
     data: &[u8],
     index: u32,
     glyph_id: u16,
+    is_italic: bool,
     scaler: &mut Scaler,
 ) -> Option<Vec<ColorLayer>> {
     if !scaler.has_color_outlines() {
@@ -34,7 +37,8 @@ pub(crate) fn scale(
     let mut points = 0;
     for index in range {
         let (glyph, color) = table.v0_layer(index).ok()?;
-        let outline = scaler.scale_outline(glyph.to_u16())?;
+        let mut outline = scaler.scale_outline(glyph.to_u16())?;
+        imitate_styles(&mut outline, false, is_italic, 0.0);
         points += outline.points().len();
         if points > MAX_POINTS {
             return Some(Vec::new());

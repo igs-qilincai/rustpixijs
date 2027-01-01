@@ -2,7 +2,7 @@
 //
 //   node crates/rpixi-text/eval/pixi.mjs [file] [number of cases] [seed] [kinds]
 //
-// Kinds are separated by commas and add rarer things: emoji, marks, hebrew, sizes, spacing, narrow, baseline, tags, space.
+// Kinds are separated by commas and add rarer things: sizes, spacing, narrow, baseline, tags.
 //
 // The default file is the one in the repository. To compare with others:
 //

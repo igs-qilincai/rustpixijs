@@ -530,9 +530,9 @@ impl Placement {
                     cluster: start + glyph.start..start + glyph.end,
                 });
             }
-            if let Some((left, right)) = word.ink {
-                ink_left = ink_left.min(pen + left * self.size);
-                ink_right = ink_right.max(pen + right * self.size);
+            if let Some((left, right)) = word.ink(self.size) {
+                ink_left = ink_left.min(pen + left);
+                ink_right = ink_right.max(pen + right);
             }
             pen += word.advance * self.size;
             clusters += word.clusters;

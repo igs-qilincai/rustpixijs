@@ -1,5 +1,6 @@
 //! Fonts loaded from bytes, font matching and shaping. System fonts are never consulted.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::sync::Arc;
@@ -16,6 +17,7 @@ use swash::text::Codepoint;
 use swash::zeno::{Bounds, Vector, Verb};
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::chars::is_break_after;
 use crate::color_layers;
 use crate::error::TextError;
 use crate::layout::{PositionedGlyph, may_reorder};
@@ -23,7 +25,7 @@ use crate::raster::imitate_styles;
 use crate::style::{
     FontStyle, FontVariant, TextBaseline, TextStyle, finite, non_negative, unquote,
 };
-use crate::variations::{Variations, unit_scaler};
+use crate::variations::{Variations, made_space, unit_scaler};
 
 /// Makes cosmic-text set a line from left to right, whatever its first letter is.
 const LEFT_TO_RIGHT_MARK: &str = "\u{200E}";
@@ -119,8 +121,25 @@ pub(crate) struct Word {
     pub glyphs: Vec<ShapedGlyph>,
     pub advance: f32,
     pub clusters: usize,
-    /// Left and right edge of what is drawn.
-    pub ink: Option<(f32, f32)>,
+    /// Left and right edge of the outlines.
+    outlines: Option<(f32, f32)>,
+    /// Position of each color glyph, and its left and right edge relative to that.
+    color_glyphs: Vec<[f32; 3]>,
+}
+
+impl Word {
+    /// Left and right edge of what is drawn at `size`. Chrome extends each color glyph to whole pixels.
+    pub fn ink(&self, size: f32) -> Option<(f32, f32)> {
+        let outlines = self
+            .outlines
+            .map(|(left, right)| (left * size, right * size));
+        let color_glyphs = self.color_glyphs.iter().map(|[x, left, right]| {
+            let x = x * size;
+            (x + (left * size).floor(), x + (right * size).ceil())
+        });
+        let edges = outlines.into_iter().chain(color_glyphs);
+        edges.reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+    }
 }
 
 /// Words by their text. Forgets those that were not used for a while, so that a counter cannot fill the memory.
@@ -230,6 +249,7 @@ pub(crate) struct InkBounds {
     pub min_y: f32,
     pub max_x: f32,
     pub max_y: f32,
+    pub is_color: bool,
 }
 
 /// What an outline depends on, apart from its size.
@@ -437,8 +457,7 @@ impl FontLibrary {
                 weight: load_weight,
                 synthetic_bold: style.font_weight >= 600 && weight < 600 && !face.is_color,
                 synthetic_italic: style.font_style != FontStyle::Normal
-                    && face.style == FontStyle::Normal
-                    && !face.is_color,
+                    && face.style == FontStyle::Normal,
                 font,
                 index,
                 alias: face.alias.clone(),
@@ -542,7 +561,8 @@ impl FontLibrary {
             glyphs: Vec::new(),
             advance: 0.0,
             clusters: 0,
-            ink: None,
+            outlines: None,
+            color_glyphs: Vec::new(),
         };
         let Some(known) = self.chains.get_mut(chain.0) else {
             return &NOTHING;
@@ -573,7 +593,7 @@ impl FontLibrary {
     }
 
     /// By how many ems each pair of `texts` is narrower or wider than its parts, unless it is the same. The first one is
-    /// from `known` on, the second one any. Nothing connects to spaces.
+    /// from `known` on, the second one any. Chrome shapes what is between ordinary spaces on its own.
     #[cfg(feature = "bitmap-text")]
     pub(crate) fn pair_kerning(
         &mut self,
@@ -585,7 +605,7 @@ impl FontLibrary {
         let widths: Vec<Option<f32>> = texts
             .iter()
             .map(|text| {
-                let connects = !text.contains(char::is_whitespace);
+                let connects = !sanitize(text).contains(' ');
                 connects.then(|| self.word(chain, lettering, text).advance)
             })
             .collect();
@@ -647,11 +667,16 @@ impl FontLibrary {
         word.clusters = starts.len();
 
         for glyph in &word.glyphs {
-            if let Some(ink) = self.ink_bounds(glyph) {
-                let (left, right) = word.ink.unwrap_or((f32::INFINITY, f32::NEG_INFINITY));
-                let edge = |x: f32| glyph.x + x * glyph.scale;
-                word.ink = Some((left.min(edge(ink.min_x)), right.max(edge(ink.max_x))));
+            let Some(ink) = self.ink_bounds(glyph) else {
+                continue;
+            };
+            let (left, right) = (ink.min_x * glyph.scale, ink.max_x * glyph.scale);
+            if ink.is_color {
+                word.color_glyphs.push([glyph.x, left, right]);
+                continue;
             }
+            let (min, max) = word.outlines.unwrap_or((f32::INFINITY, f32::NEG_INFINITY));
+            word.outlines = Some((min.min(glyph.x + left), max.max(glyph.x + right)));
         }
         word
     }
@@ -730,10 +755,11 @@ impl FontLibrary {
                 .metadata(index)
         };
 
+        let items = itemize(&text, chain);
         let mut spans = AttrsList::new(&attrs(0));
-        for (range, index) in itemize(&text, chain) {
-            if index != 0 {
-                spans.add_span(range, &attrs(index));
+        for (range, index) in &items {
+            if *index != 0 {
+                spans.add_span(range.clone(), &attrs(*index));
             }
         }
 
@@ -759,6 +785,20 @@ impl FontLibrary {
             None,
             Hinting::Disabled,
         );
+
+        // Within a word, cosmic-text puts parts from different faces side by side from left to right.
+        for line in &mut self.laid_out {
+            for run in line.glyphs.chunk_by_mut(|a, b| a.level == b.level) {
+                if run[0].level.is_rtl() && !run.is_sorted_by_key(|glyph| Reverse(glyph.start)) {
+                    let mut x = run[0].x;
+                    run.sort_by_key(|glyph| Reverse(glyph.start));
+                    for glyph in run {
+                        glyph.x = x;
+                        x += glyph.w;
+                    }
+                }
+            }
+        }
 
         let glyphs = self.laid_out.iter().flat_map(|line| &line.glyphs);
         for glyph in glyphs.filter(|glyph| glyph.end > mark.len()) {
@@ -786,13 +826,67 @@ impl FontLibrary {
             });
         }
         if scale > 0.0 {
-            self.add_fractions(&mut word, scale);
+            self.add_fractions(&mut word, &text[mark.len()..], scale);
+        }
+        let mut kept = Vec::new();
+        for pair in items.windows(2) {
+            let (before, after) = (&text[pair[0].0.clone()], &text[pair[1].0.clone()]);
+            let kerning = self.kept_kerning(before, after, &chain[pair[0].1], spaced) * scale;
+            if kerning != 0.0 {
+                kept.push((pair[1].0.start - mark.len(), kerning));
+            }
+        }
+        if !kept.is_empty() {
+            let mut moved = 0.0;
+            for at in 0..word.glyphs.len() {
+                let next = word.glyphs.get(at + 1).map(|next| next.start);
+                let glyph = &mut word.glyphs[at];
+                glyph.x += moved;
+                let border = next.filter(|next| *next > glyph.start);
+                let found =
+                    border.and_then(|at| kept.binary_search_by_key(&at, |kept| kept.0).ok());
+                if let Some(found) = found {
+                    glyph.advance += kept[found].1;
+                    moved += kept[found].1;
+                }
+            }
+            word.advance += moved;
         }
         word
     }
 
-    /// Adds what shaping rounds off in variable fonts. Needs the glyphs from left to right.
-    fn add_fractions(&mut self, word: &mut Word, scale: f32) {
+    /// Chrome shapes a text in one face and then replaces what this lacks. So the glyph in front of a letter keeps its
+    /// kerning with it, even if the marks of the letter take it to another face.
+    fn kept_kerning(
+        &mut self,
+        before: &str,
+        after: &str,
+        face: &ResolvedFace,
+        spaced: bool,
+    ) -> f32 {
+        let last = before.graphemes(true).next_back().unwrap_or_default();
+        let next = after.graphemes(true).next().unwrap_or_default();
+        let mut chars = next.chars();
+        let Some(letter) = chars.next() else {
+            return 0.0;
+        };
+        let has_marks = chars.any(|c| !is_ignorable(c)) && !wants_color(next);
+        if !has_marks || face.font.as_swash().charmap().map(letter) == 0 {
+            return 0.0;
+        }
+        let pair = format!("{last}{letter}");
+        let mut width = |text: &str| {
+            let word = self.shape(text, std::slice::from_ref(face), spaced, 1.0);
+            word.advance
+        };
+        width(&pair) - width(last) - width(&pair[last.len()..])
+    }
+
+    /// Adds what shaping rounds off in variable fonts and in spaces that it makes itself. Needs the glyphs from left to
+    /// right.
+    fn add_fractions(&mut self, word: &mut Word, text: &str, scale: f32) {
+        let has_other_spaces = text.contains(is_other_space);
+        let borders = borders(text);
         let mut moved = 0.0;
         for run in word
             .glyphs
@@ -801,24 +895,35 @@ impl FontLibrary {
             let (face, weight) = (run[0].face, run[0].weight);
             let index = self.face_index(face).unwrap_or_default();
             let font = self.font(face, weight);
-            let variations = font.as_ref().and_then(|font| {
-                let upem = f32::from(font.metrics().units_per_em);
-                Some((Variations::new(font, index, weight)?, upem))
-            });
+            let upem = font
+                .as_ref()
+                .map_or(1.0, |font| f32::from(font.metrics().units_per_em));
+            let variations = font
+                .as_ref()
+                .and_then(|font| Variations::new(font, index, weight, !borders.is_empty()));
             for at in 0..run.len() {
                 run[at].x += moved;
-                let Some((variations, upem)) = &variations else {
-                    continue;
-                };
                 let glyph = &run[at];
-                // To the left if the text runs from right to left.
-                let next = [at.wrapping_sub(1), at + 1]
-                    .into_iter()
-                    .filter_map(|other| run.get(other))
-                    .filter(|other| other.start > glyph.start)
-                    .min_by_key(|other| other.start);
-                let units = (glyph.advance / scale * upem).round() as i32;
-                let rest = variations.rest(glyph.glyph_id, next.map(|next| next.glyph_id), units);
+                let space = text
+                    .get(glyph.start..)
+                    .filter(|_| has_other_spaces)
+                    .and_then(|text| text.chars().next())
+                    .and_then(|c| made_space(font.as_ref()?, variations.as_ref(), c));
+                let rest = if let Some(variations) = &variations {
+                    // To the left if the text runs from right to left.
+                    let next = [at.wrapping_sub(1), at + 1]
+                        .into_iter()
+                        .filter_map(|other| run.get(other))
+                        .filter(|other| other.start > glyph.start)
+                        .min_by_key(|other| other.start);
+                    let is_border =
+                        next.is_some_and(|next| borders.binary_search(&next.start).is_ok());
+                    let next = next.map(|next| next.glyph_id);
+                    let units = (glyph.advance / scale * upem).round() as i32;
+                    variations.rest(glyph.glyph_id, space, next, is_border, units)
+                } else {
+                    space.map_or(0.0, |space| space.rest)
+                };
                 let rest = rest / upem * scale;
                 run[at].advance += rest;
                 moved += rest;
@@ -857,27 +962,33 @@ impl FontLibrary {
         let bounds = self.font(id, weight).and_then(|font| {
             let upem = f32::from(font.metrics().units_per_em);
             let mut scaler = unit_scaler(&mut self.scale_context, &font, glyph_id, weight);
-            let outline = scaler.scale_outline(glyph_id);
-            let bounds = match outline.filter(|outline| !outline.points().is_empty()) {
-                Some(mut outline) => {
-                    imitate_styles(&mut outline, key.is_bold, key.is_italic, upem);
-                    outline.bounds()
-                }
-                None => {
-                    let layers =
-                        color_layers::scale(font.data(), face_index?, glyph_id, &mut scaler)
-                            .filter(|layers| !layers.is_empty())?;
-                    Bounds::from_points(layers.iter().flat_map(|layer| layer.outline.points()))
-                }
+            let layers = color_layers::scale(
+                font.data(),
+                face_index?,
+                glyph_id,
+                key.is_italic,
+                &mut scaler,
+            );
+            let is_color = layers.is_some();
+            // No layers are left if they were too many.
+            let bounds = if let Some(layers) = &layers {
+                let mut points = layers
+                    .iter()
+                    .flat_map(|layer| layer.outline.points())
+                    .peekable();
+                points.peek()?;
+                Bounds::from_points(points)
+            } else {
+                let mut outline = scaler.scale_outline(glyph_id)?;
+                imitate_styles(&mut outline, key.is_bold, key.is_italic, upem);
+                (!outline.points().is_empty()).then(|| outline.bounds())?
             };
-            if upem == 0.0 {
-                return None;
-            }
             Some(InkBounds {
                 min_x: bounds.min.x / upem,
                 min_y: bounds.min.y / upem,
                 max_x: bounds.max.x / upem,
                 max_y: bounds.max.y / upem,
+                is_color,
             })
         });
         self.ink_bounds.insert(key, bounds);
@@ -911,16 +1022,14 @@ impl FontLibrary {
             bottom: ink.min_y,
             bands: [(f32::INFINITY, f32::NEG_INFINITY); BANDS],
         };
+        if ink.is_color {
+            profile.bands = [(ink.min_x, ink.max_x); BANDS];
+            return Some(profile);
+        }
         let font = self.font(id, weight)?;
         let upem = f32::from(font.metrics().units_per_em);
         let mut scaler = unit_scaler(&mut self.scale_context, &font, glyph_id, weight);
-        let Some(mut outline) = scaler
-            .scale_outline(glyph_id)
-            .filter(|o| !o.points().is_empty())
-        else {
-            profile.bands = [(ink.min_x, ink.max_x); BANDS];
-            return Some(profile);
-        };
+        let mut outline = scaler.scale_outline(glyph_id)?;
         imitate_styles(&mut outline, key.is_bold, key.is_italic, upem);
 
         let band_of = |y: f32| ((y + 0.5) * 16.0).clamp(0.0, BANDS as f32 - 1.0) as usize;
@@ -1162,6 +1271,37 @@ fn wants_color(cluster: &str) -> bool {
     !cluster.contains('\u{FE0E}')
         && (cluster.contains('\u{FE0F}')
             || cluster.starts_with(|c| matches!(c, '\u{1F000}'..='\u{1FAFF}')))
+}
+
+/// Where cosmic-text divides a word for shaping, because a line can end there, and Chrome does not. Sorted.
+fn borders(text: &str) -> Vec<usize> {
+    if text.chars().all(char::is_alphanumeric) {
+        return Vec::new();
+    }
+    // Chrome also shapes ideographs and what belongs to them on their own.
+    let connects = |c: char| {
+        c != ' '
+            && !matches!(c, '\u{2E80}'..='\u{D7FF}' | '\u{F900}'..='\u{FAFF}' | '\u{FE30}'..='\u{FFEF}' | '\u{1F000}'..)
+    };
+    let spaces = text.match_indices(is_other_space).map(|(start, _)| start);
+    let breaks = unicode_linebreak::linebreaks(text).map(|(end, _)| end);
+    // A line cannot end there, but cosmic-text only looks at what runs in the same direction.
+    let mut was_hebrew = false;
+    let after_hebrew = text.char_indices().filter_map(|(at, c)| {
+        let is_hebrew = matches!(c, '\u{590}'..='\u{5FF}' | '\u{FB1D}'..='\u{FB4F}');
+        let follows = std::mem::replace(&mut was_hebrew, is_hebrew);
+        (follows && is_break_after(c)).then(|| at + c.len_utf8())
+    });
+    let mut borders: Vec<usize> = spaces
+        .chain(breaks)
+        .chain(after_hebrew)
+        .filter(|at| {
+            let (before, after) = text.split_at(*at);
+            before.ends_with(connects) && after.starts_with(connects)
+        })
+        .collect();
+    borders.sort_unstable();
+    borders
 }
 
 /// Spaces that shaping makes from the ordinary one if the font lacks them.

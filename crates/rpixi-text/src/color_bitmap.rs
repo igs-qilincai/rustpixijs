@@ -91,7 +91,7 @@ fn from_cbdt<'a>(
 
 /// Draws an image at `size` pixels per em. `None` if it is damaged, or if its stored or its scaled
 /// size exceeds `MAX_GLYPH_SIZE`.
-pub(crate) fn draw(bitmap: &ColorBitmap, size: f32) -> Option<GlyphImage> {
+pub(crate) fn draw(bitmap: &ColorBitmap, size: f32, is_italic: bool) -> Option<GlyphImage> {
     let scale = size / f32::from(bitmap.pixels_per_em);
     let scaled = |length: u32| {
         let length = (length as f32 * scale).round().max(1.0);
@@ -137,14 +137,45 @@ pub(crate) fn draw(bitmap: &ColorBitmap, size: f32) -> Option<GlyphImage> {
     } else {
         0.0
     };
-    Some(GlyphImage {
+    let mut image = GlyphImage {
         content: GlyphContent::Color,
         left: (bitmap.left * scale).round() as i32,
         top: -((bitmap.edge + above) * scale).round() as i32,
         width,
         height,
-        data: pixels.into_flattened(),
-    })
+        data: Vec::new(),
+    };
+    if is_italic {
+        pixels = slant(&pixels, &mut image);
+    }
+    image.data = pixels.into_flattened();
+    (image.width <= MAX_GLYPH_SIZE).then_some(image)
+}
+
+/// Moves every row to the right by a quarter of its height above the baseline, as italics are imitated.
+fn slant(pixels: &[Pixel], image: &mut GlyphImage) -> Vec<Pixel> {
+    let (from, rows) = (image.width as usize, image.height as usize);
+    let lowest = -(image.top as f32 + rows as f32 - 0.5) / 4.0;
+    image.left = image.left.saturating_add(lowest.floor() as i32);
+    // Distance of a row from the new left edge.
+    let offset = |row: usize| lowest - lowest.floor() + (rows - 1 - row) as f32 / 4.0;
+    let to = from + offset(0) as usize + 1;
+    image.width = to as u32;
+
+    let mut out = vec![[0; 4]; to * rows];
+    for (row, pixels) in pixels.chunks_exact(from).enumerate() {
+        let (whole, part) = (offset(row) as usize, offset(row).fract());
+        let pixel = |x: Option<usize>| x.and_then(|x| pixels.get(x)).copied().unwrap_or_default();
+        let out = &mut out[row * to..][..to];
+        for (x, out) in out.iter_mut().enumerate().skip(whole) {
+            let (left, right) = (pixel((x - whole).checked_sub(1)), pixel(Some(x - whole)));
+            for (channel, out) in out.iter_mut().enumerate() {
+                let (left, right) = (f32::from(left[channel]), f32::from(right[channel]));
+                *out = (left * part + right * (1.0 - part)).round() as u8;
+            }
+        }
+    }
+    out
 }
 
 fn premultiply([r, g, b, a]: Pixel) -> Pixel {
@@ -199,7 +230,7 @@ mod tests {
                 edge: 0.0,
                 from_bottom: true,
             };
-            draw(&bitmap, 32.0).map(|image| (image.width, image.height))
+            draw(&bitmap, 32.0, false).map(|image| (image.width, image.height))
         };
         assert_eq!(draw_stored(MAX_GLYPH_SIZE, 64), Some((32, 1)));
         assert_eq!(draw_stored(64, MAX_GLYPH_SIZE), Some((1, 32)));

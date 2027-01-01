@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use rpixi_text::TextError;
 use rpixi_text::font::{FontDescriptor, FontLibrary};
-use rpixi_text::layout::{TextLayout, layout_text};
+use rpixi_text::layout::{TextLayout, layout_text, measure_advance};
 use rpixi_text::raster::{GlyphContent, GlyphImage, MAX_GLYPH_SIZE, rasterize};
 use rpixi_text::style::{
     FontStyle, LineBreak, LineJoin, StrokeStyle, TagStyle, TextAlign, TextStyle,
@@ -229,6 +229,51 @@ fn weights_have_the_coordinates_of_chrome() {
         };
         let width = layout_text(&mut fonts, "W", &style).unwrap().width;
         assert!((width - expected).abs() < 0.002, "{font_weight}: {width}");
+    }
+}
+
+/// Measured in Chrome 159. Shaping rounds the spaces, which it makes from the ordinary one, and cosmic-text does not kern
+/// where a line could end or where the font changes.
+#[test]
+fn words_have_the_widths_of_chrome() {
+    let mut fonts = library(&["Variable", "Sans", "Hebrew"]);
+    let mut width = |families: &[&str], font_weight, text| {
+        let style = TextStyle {
+            font_size: 100.0,
+            font_weight,
+            ..style(families)
+        };
+        measure_advance(&mut fonts, text, &style).unwrap()
+    };
+    for (text, expected) in [
+        ("\u{2003}", 100.0),
+        ("\u{2004}", 33.3333),
+        ("\u{2009}", 20.0),
+        ("\u{205F}", 22.2222),
+        ("\u{202F}", 11.8477),
+        ("\u{2007}", 67.41),
+        ("\u{2008}", 33.3963),
+        ("T-", 108.3418),
+        ("-T", 105.8895),
+        ("/A", 111.0514),
+        ("7/", 96.9773),
+        ("T-shirt", 333.0355),
+        ("V.\u{A0}A", 193.7395),
+        // The second font has the tilde.
+        ("Tn\u{303}", 122.9015),
+    ] {
+        let width = width(&["Variable", "Sans"], 700, text);
+        assert!(near(width, expected), "{text:?}: {width}");
+    }
+    for (families, text, expected) in [
+        (&["Hebrew"][..], "\u{2004}", 33.3333),
+        (&["Sans"], "T-", 83.8),
+        (&["Sans"], "T\u{2013}", 101.6),
+        (&["Sans"], "\u{2013}Ty", 150.6),
+        (&["Sans", "Hebrew"], "\u{5D0}\u{2013}Ty", 211.2),
+    ] {
+        let width = width(families, 400, text);
+        assert!(near(width, expected), "{text:?}: {width}");
     }
 }
 
@@ -599,6 +644,66 @@ fn color_glyphs_are_premultiplied_images_without_stroke() {
 
         style.stroke = Some(stroke(2.0, LineJoin::Round));
         assert_eq!(images(&mut fonts, "😀", &style), [None]);
+    }
+}
+
+/// First and last column of an image that are not transparent, relative to the glyph origin.
+fn columns(image: &GlyphImage, row: i32) -> (i32, i32) {
+    let length = image.width as usize * 4;
+    let start = usize::try_from(row - image.top).unwrap() * length;
+    let pixels = image.data[start..start + length].as_chunks::<4>().0;
+    let is_drawn = |pixel: &[u8; 4]| pixel[3] > 127;
+    let first = pixels.iter().position(is_drawn).unwrap();
+    let last = pixels.iter().rposition(is_drawn).unwrap();
+    (image.left + first as i32, image.left + last as i32)
+}
+
+/// Every row moves by a quarter of its height above the baseline.
+#[test]
+fn color_glyphs_are_slanted_in_italics() {
+    let draw = |file: &str, name, font_style| {
+        let style = TextStyle {
+            font_size: 100.0,
+            font_style,
+            ..style(&[name])
+        };
+        images(&mut library(&[file]), "😀", &style)
+            .remove(0)
+            .unwrap()
+    };
+    // The same columns as in Chrome 159.
+    let (upright, italic) = [FontStyle::Normal, FontStyle::Italic]
+        .map(|font_style| draw("Emoji", "Emoji", font_style))
+        .into();
+    for (row, expected, slanted) in [(-62, (11, 88), (26, 104)), (-20, (7, 92), (12, 97))] {
+        assert_eq!(columns(&upright, row), expected, "{row}");
+        assert_eq!(columns(&italic, row), slanted, "{row}");
+    }
+
+    let (upright, italic) = [FontStyle::Normal, FontStyle::Italic]
+        .map(|font_style| draw("EmojiBitmap", "Emoji Bitmap", font_style))
+        .into();
+    for row in [-60, -40, -20, 10] {
+        let (before, after) = (columns(&upright, row), columns(&italic, row));
+        for (before, after) in [(before.0, after.0), (before.1, after.1)] {
+            let moved = (after - before) as f32;
+            assert!((moved + row as f32 / 4.0).abs() <= 1.0, "{row}: {moved}");
+        }
+    }
+}
+
+/// Chrome measures whole pixels for them.
+#[test]
+fn italic_color_glyphs_are_as_wide_as_in_chrome() {
+    let mut fonts = library(&["Emoji"]);
+    for (font_size, expected) in [(16.0, 17.0), (26.0, 27.0), (48.0, 49.0)] {
+        let style = TextStyle {
+            font_size,
+            font_style: FontStyle::Italic,
+            ..style(&["Emoji"])
+        };
+        let layout = layout_text(&mut fonts, "😀", &style).unwrap();
+        assert!(near(layout.width, expected), "{}", layout.width);
     }
 }
 

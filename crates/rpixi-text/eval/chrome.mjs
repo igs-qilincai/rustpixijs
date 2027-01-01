@@ -91,13 +91,15 @@ export async function runInChrome(url) {
         const { sessionId } = await client.send('Target.attachToTarget', { targetId, flatten: true });
         let result;
 
-        // The script may not have run yet when the target is attached.
+        // The script may not have run yet when the target is attached, or there is not even a page.
         do {
             result = await client.send('Runtime.evaluate', {
                 expression: 'globalThis.evaluation ?? new Promise((r) => setTimeout(r, 100))',
                 awaitPromise: true, returnByValue: true,
-            }, sessionId);
-        } while (!result.exceptionDetails && result.result.value === undefined);
+            }, sessionId).catch((error) => {
+                if (!error.message.includes('execution context')) throw error;
+            });
+        } while (!result || (!result.exceptionDetails && result.result.value === undefined));
 
         if (result.exceptionDetails) {
             throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
