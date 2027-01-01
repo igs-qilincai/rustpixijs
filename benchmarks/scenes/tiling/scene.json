@@ -1,5 +1,9 @@
 {
     "title": "TilingSprite",
-    "measures": "The pipeline for special sprites.",
-    "missing": "W4 (a)"
+    "measures": "Alternate whole textures with atlas frames, scrolling both patterns through fixed rectangles.",
+    "counts": [10, 100, 1000],
+    "variants": {
+        "static": { "params": { "scrolling": false } },
+        "scrolling": { "params": { "scrolling": true } }
+    }
 }
