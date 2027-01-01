@@ -1,6 +1,8 @@
 // Lets PixiJS lay out random texts in Chrome for Testing and writes what it finds, for tests/pixi.rs to compare with.
 //
-//   node crates/rpixi-text/eval/pixi.mjs [file] [number of cases] [seed]
+//   node crates/rpixi-text/eval/pixi.mjs [file] [number of cases] [seed] [kinds]
+//
+// Kinds are separated by commas and add rarer things: emoji, marks, hebrew, sizes, spacing, narrow, baseline, tags, space.
 //
 // The default file is the one in the repository. To compare with others:
 //
@@ -24,7 +26,7 @@ const server = await serve((name) => {
 let result;
 
 try {
-    result = await runInChrome(`http://127.0.0.1:${server.address().port}/pixi.html?count=${count}&seed=${seed}`);
+    result = await runInChrome(`http://127.0.0.1:${server.address().port}/pixi.html?count=${count}&seed=${seed}&kinds=${process.argv[5] ?? ''}`);
 } finally {
     server.close();
 }

@@ -5,10 +5,14 @@ const { CanvasTextGenerator, CanvasTextMetrics, TextStyle } = PIXI;
 const SANS = 'Rpixi Test Sans';
 const TC = 'Rpixi Test TC';
 const VARIABLE = 'Rpixi Test Variable';
-const FILES = { [SANS]: 'RpixiTestSans.ttf', [TC]: 'RpixiTestTC.otf', [VARIABLE]: 'RpixiTestVariable.ttf' };
+const HEBREW = 'Rpixi Test Hebrew';
+const EMOJI = 'Rpixi Test Emoji';
+const FILES = { [SANS]: 'RpixiTestSans.ttf', [TC]: 'RpixiTestTC.otf', [VARIABLE]: 'RpixiTestVariable.ttf', [HEBREW]: 'RpixiTestHebrew.ttf', [EMOJI]: 'RpixiTestEmoji.ttf' };
 
 const parameters = new URLSearchParams(location.search);
 const count = Number(parameters.get('count'));
+const kinds = (parameters.get('kinds') ?? '').split(',');
+const has = (kind) => kinds.includes(kind);
 let state = Number(parameters.get('seed'));
 
 /** Mulberry32. */
@@ -28,7 +32,11 @@ const times = (number, make) => Array.from({ length: number }, (_, index) => mak
 
 const WORDS = ['AVATAR', 'To', 'Wave', 'Ty,', 'yo', 'fjord', 'office', 'quick', 'brown', 'The', 'lazy', 'dog.', '100',
     'Lv.99', 'x', 'état', 'Ångström', 'mm', '(a)', 'supercalifragilistic', 'mm-nn', 'state-of-the-art', 'nn–mm',
-    '繁體中文', '金幣', '測試，開始', '獲得100枚'];
+    '繁體中文', '金幣', '測試，開始', '獲得100枚',
+    ...(has('emoji') ? ['😀', '👍🏽', '👨‍👩‍👧', '🇹🇼', 'a😀b', '❤️'] : []),
+    ...(has('marks') ? ['e\u{301}tat', 'A\u{30A}', 'n\u{303}n\u{303}', 'o\u{302}\u{301}'] : []),
+    ...(has('hebrew') ? ['שלום', 'עולם,', '(אב)', 'ab שלום cd'] : []),
+    ...(has('space') ? ['\u{A0}x', 'a\u{2003}b', '\u{3000}', 'a\u{200B}b', 'so\u{AD}ft', 'x\u{2009}y'] : [])];
 const SPACES = [' ', ' ', ' ', ' ', ' ', '  ', '   ', '\n', '\n', '\n\n', '\t', '\r\n', ' \n ', ''];
 
 function randomText(words, spaces = SPACES) {
@@ -43,12 +51,13 @@ function randomTags(words, tags) {
     for (let i = 0; i < words; i++) {
         if (chance(0.4)) {
             open.push(pick(tags));
-            text += `<${open.at(-1)}>`;
+            text += has('tags') && chance(0.2) ? `< ${open.at(-1)} >` : `<${open.at(-1)}>`;
         }
         text += pick(WORDS) + (chance(0.8) ? pick(SPACES) : '');
         if (open.length && chance(0.5)) text += `</${open.pop()}>`;
+        if (has('tags') && chance(0.15)) text += pick(['<c>', '</c>', '</a>', '</b>', '<', '>', '<>', '</', '<a', '</ a >', '<a><b>', '<A>', '<a/>']);
     }
-    while (open.length) text += `</${open.pop()}>`;
+    while (open.length && !(has('tags') && chance(0.3))) text += `</${open.pop()}>`;
 
     return text;
 }
@@ -56,8 +65,8 @@ function randomTags(words, tags) {
 /** Together, the fonts have every character. Chrome would take others from the system. */
 function randomFont() {
     const style = {
-        fontFamily: chance(0.7) ? [SANS, TC] : [VARIABLE, TC, SANS],
-        fontSize: pick([12, 16, 20, 26, 33.5, 48]),
+        fontFamily: [...(chance(0.7) ? [SANS, TC] : [VARIABLE, TC, SANS]), HEBREW, EMOJI],
+        fontSize: has('sizes') && chance(0.2) ? pick([1, 3, 7.3, 150, 400, 0.5]) : pick([12, 16, 20, 26, 33.5, 48]),
     };
 
     if (style.fontFamily[0] === VARIABLE || chance(0.2)) style.fontWeight = pick(['400', '700', '900']);
@@ -90,7 +99,9 @@ function randomStyle(tagged) {
         if (chance(probability)) style[name] = value();
     };
 
-    set(0.4, 'letterSpacing', () => pick([1, 5, -1, 2.5]));
+    set(0.4, 'letterSpacing', () => pick(has('spacing') ? [1, 5, -1, 2.5, -4, 0.1, 40] : [1, 5, -1, 2.5]));
+    if (has('baseline')) set(0.3, 'textBaseline', () => pick(['top', 'hanging', 'middle', 'ideographic', 'bottom']));
+    if (has('space') && chance(0.3)) style.whiteSpace = pick(['normal', 'pre-line']);
     set(0.3, 'lineHeight', () => pick([10, 30, 52]));
     set(0.3, 'leading', () => pick([5, -3]));
     set(0.3, 'stroke', randomStroke);
@@ -99,7 +110,7 @@ function randomStyle(tagged) {
     set(0.8, 'align', () => pick(['center', 'right', 'justify']));
     if (chance(0.65)) {
         style.wordWrap = true;
-        style.wordWrapWidth = 30 + Math.floor(random() * 400);
+        style.wordWrapWidth = has('narrow') && chance(0.25) ? pick([0, 1, 5, 12]) : 30 + Math.floor(random() * 400);
         style.breakWords = chance(0.4);
         style.whiteSpace = pick(['pre', 'pre', 'normal', 'pre-line']);
     }
@@ -110,7 +121,14 @@ function randomStyle(tagged) {
             if (chance(0.3)) tag.letterSpacing = pick([0, 4]);
             if (chance(0.3)) tag.stroke = { width: pick([1, 9]), color: 'green' };
             if (chance(0.2)) tag.lineHeight = pick([20, 80]);
-            if (chance(0.2)) tag.fontFamily = [VARIABLE, TC, SANS];
+            if (chance(0.2)) tag.fontFamily = [VARIABLE, TC, SANS, HEBREW, EMOJI];
+            if (has('tags')) {
+                if (chance(0.2)) tag.fontWeight = pick(['400', '700']);
+                if (chance(0.15)) tag.fontStyle = 'italic';
+                if (chance(0.15)) tag.fontVariant = 'small-caps';
+                if (has('baseline') && chance(0.2)) tag.textBaseline = pick(['top', 'middle', 'alphabetic', 'bottom']);
+                if (chance(0.2)) tag.dropShadow = { distance: pick([0, 4, 10]), angle: pick([0, 0.5, 2]), blur: 0, alpha: 1, color: 'blue' };
+            }
 
             return [name, tag];
         }));

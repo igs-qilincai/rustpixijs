@@ -25,6 +25,8 @@ fn library() -> FontLibrary {
         "RpixiTestSans.ttf",
         "RpixiTestTC.otf",
         "RpixiTestVariable.ttf",
+        "RpixiTestHebrew.ttf",
+        "RpixiTestEmoji.ttf",
     ] {
         let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fonts");
         let data = std::fs::read(directory.join(name)).unwrap();
@@ -160,6 +162,7 @@ fn style(value: &Value) -> TextStyle {
                     _ => WhiteSpace::Pre,
                 }
             }
+            "textBaseline" => style.text_baseline = baseline_named(text(value)),
             "tagStyles" => {
                 let tags = value.as_object().unwrap().iter();
                 style.tag_styles = Some(
@@ -173,15 +176,40 @@ fn style(value: &Value) -> TextStyle {
     style
 }
 
+fn baseline_named(name: &str) -> TextBaseline {
+    match name {
+        "top" => TextBaseline::Top,
+        "hanging" => TextBaseline::Hanging,
+        "middle" => TextBaseline::Middle,
+        "ideographic" => TextBaseline::Ideographic,
+        "bottom" => TextBaseline::Bottom,
+        _ => TextBaseline::Alphabetic,
+    }
+}
+
 fn tag_style(value: &Value) -> TagStyle {
     TagStyle {
+        font_weight: value
+            .get("fontWeight")
+            .map(|value| text(value).parse().unwrap()),
+        font_style: value.get("fontStyle").map(|_| FontStyle::Italic),
+        font_variant: value.get("fontVariant").map(|_| FontVariant::SmallCaps),
+        text_baseline: value
+            .get("textBaseline")
+            .map(|value| baseline_named(text(value))),
+        drop_shadow: value.get("dropShadow").map(|value| {
+            Some(DropShadow {
+                distance: number(&value["distance"]),
+                angle: number(&value["angle"]),
+                ..DropShadow::default()
+            })
+        }),
         font_size: value.get("fontSize").map(number),
         letter_spacing: value.get("letterSpacing").map(number),
         line_height: value.get("lineHeight").map(number),
         font_family: value.get("fontFamily").map(families),
         stroke: value.get("stroke").map(|value| Some(stroke(value))),
         fill: value.get("fill").map(fill),
-        ..TagStyle::default()
     }
 }
 
