@@ -511,16 +511,11 @@ impl Plan {
         cached: bool,
     ) -> Result<(), RenderError> {
         let group = frame.groups.get(id).ok_or_else(|| missing(id))?;
-        // Where the whole frame is does not matter, so moving it changes no vertices.
-        let mut inverse = Matrix::IDENTITY;
-        if !cached && transform != base {
-            inverse = group.transform;
-            inverse.invert();
-        }
-        let (tint, alpha) = if cached {
-            ([255; 3], 1.0)
+        let around = if cached {
+            Around::CACHED
         } else {
-            (group.tint, group.alpha)
+            // Where the whole frame is does not matter, so moving it changes no vertices.
+            Around::new(group, transform != base)
         };
         let mut batches = BatchContext {
             gpu: ctx.gpu,
@@ -537,11 +532,7 @@ impl Plan {
                 resolution: frame.resolution,
                 antialias: ctx.antialias,
             },
-            around: Around {
-                inverse,
-                tint,
-                alpha,
-            },
+            around,
         };
         ctx.batcher
             .synchronize(&mut batches, id, &group.instructions)?;

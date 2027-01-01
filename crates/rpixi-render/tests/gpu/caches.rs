@@ -369,6 +369,37 @@ async fn caches_move_with_the_group_around(backend: Backends) {
     }
 }
 
+/// Without an extent, a group has no inverse transform.
+async fn caches_survive_a_group_without_extent(backend: Backends) {
+    let mut world = World::new(backend).await;
+    world.rect(world.root, [0.0, 0.0, 4.0, 1.0], 0xffffff);
+    let around = world.container(world.root, 1.0, 0.0);
+    world.scene.set_render_group(around, true).unwrap();
+    let nodes = [
+        (0.0, 0xff0000, BlendMode::Normal),
+        (1.0, 0xffffff, BlendMode::Difference),
+    ]
+    .map(|(x, color, blend)| {
+        let cached = world.container(around, x, 0.0);
+        world.rect(cached, [0.0, 0.0, 1.0, 1.0], color);
+        cache(&mut world.scene, cached, CacheOptions::default());
+        world.scene.set_blend(cached, blend).unwrap();
+        cached
+    });
+    for (scale, expected) in [
+        ([1.0, 1.0], "WRKW"),
+        ([0.0, 0.0], "WWWW"),
+        ([0.0, 1.0], "WWWW"),
+        ([1.0, 1.0], "WRKW"),
+    ] {
+        world.scene.set_scale(around, scale).unwrap();
+        // It also gets its content while it is not visible.
+        world.scene.update_cache(nodes[0]).unwrap();
+        assert_eq!(rows(&world.capture(4, 1).await), [expected], "{scale:?}");
+    }
+    assert_eq!(world.renderer.gpu().take_errors(), [""; 0]);
+}
+
 /// The batches around a cached group never show a texture that is gone, or one of something else.
 async fn batches_follow_the_textures_of_caches(backend: Backends) {
     let mut world = World::new(backend).await;
@@ -458,6 +489,7 @@ async fn roots_can_be_cached(backend: Backends) {
 on_all_backends!(
     caches_share_batches_with_sprites,
     caches_move_with_the_group_around,
+    caches_survive_a_group_without_extent,
     batches_follow_the_textures_of_caches,
     caches_are_between_pixels,
     roots_can_be_cached,

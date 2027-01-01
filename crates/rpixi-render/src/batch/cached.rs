@@ -23,6 +23,32 @@ pub(crate) struct Around {
 }
 
 impl Around {
+    /// For the content of a cached group, which has nothing around it.
+    pub const CACHED: Self = Self {
+        inverse: Matrix::IDENTITY,
+        tint: [255; 3],
+        alpha: 1.0,
+    };
+
+    /// For the content of a group that is not cached.
+    pub fn new(group: &RenderGroup, is_transformed: bool) -> Self {
+        let mut inverse = group.transform;
+        inverse.invert();
+        // Without an extent, there is none, but then nothing is visible wherever it is.
+        let is_finite = inverse
+            .to_array(false)
+            .iter()
+            .all(|value| value.is_finite());
+        if !is_transformed || !is_finite {
+            inverse = Matrix::IDENTITY;
+        }
+        Self {
+            inverse,
+            tint: group.tint,
+            alpha: group.alpha,
+        }
+    }
+
     /// The color that becomes `color` once that of the group is applied.
     fn color(&self, color: ([u8; 3], f32)) -> ([u8; 3], f32) {
         let (tint, alpha) = color;
@@ -112,6 +138,25 @@ impl CachedQuad {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn groups_without_extent_lead_nowhere() {
+        for (scale, expected) in [
+            ([2.0, 0.5], [0.5, 2.0]),
+            ([0.0, 0.0], [1.0, 1.0]),
+            ([0.0, 3.0], [1.0, 1.0]),
+            ([1e-30, 1e-30], [1e30, 1e30]),
+            ([f32::NAN, 1.0], [1.0, 1.0]),
+        ] {
+            let group = RenderGroup {
+                transform: Matrix::new(scale[0], 0.0, 0.0, scale[1], 0.0, 0.0),
+                ..RenderGroup::default()
+            };
+            let Matrix { a, d, .. } = Around::new(&group, true).inverse;
+            assert_eq!([a, d], expected);
+            assert_eq!(Around::new(&group, false).inverse, Matrix::IDENTITY);
+        }
+    }
 
     /// With the colors of all steps multiplied like in scenes, every byte comes back.
     #[test]
