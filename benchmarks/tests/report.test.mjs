@@ -94,20 +94,48 @@ test('what the processes use is listed for the page and the GPU, and where rpixi
     assert.doesNotMatch(renderReport(exportData(RUNS), SCENES), /processes of Chrome/);
 });
 
-test('if nothing is known about the processes of a group, the report says why, and the times still count', () => {
+test('missing process data excludes only the affected main thread comparison', () => {
     const problem = 'the calibration has failed: a delay, 1.50 instead of 2';
     const without = (run) => ({ ...run, result: { ...run.result, usedProblem: problem } });
-    const runs = [...RUNS.slice(0, 5), ...RUNS.slice(5, 10).map((run, i) => (i < 2 ? without(run) : run)), ...RUNS.slice(10)];
+    const runs = RUNS.map((run) => {
+        const affected = run.group === 'R-GPU' && run.id === IDS[0];
+        if (affected && run.repetition <= 2) return without(run);
+        // The remaining three repetitions alone would suggest waiting.
+        return { ...run, result: { ...run.result, used: { page: affected ? 1 : 13, gpu: 1 } } };
+    });
     const checks = [...CALIBRATION.checks, { ...CALIBRATION.checks[0], metric: 'processes', group: 'R-GPU', isRight: false }];
     const textOf = (list) => renderReport(exportData(runs, { calibration: { ...CALIBRATION, checks: list } }), SCENES);
     const text = textOf(checks);
-    assert.match(text, /\n- What the processes of Chrome use is missing for R-GPU, in 2 of 10 runs: the calibration has failed: a delay, 1\.50 instead of 2\. So nothing marks there whether the main thread waits/);
-    assert.match(text, /\nNot known for R-GPU, or not everywhere: what the processes of Chrome use, and whether the main thread waits\./);
+    assert.match(text, /\n- What the processes of Chrome use is missing for R-GPU, in 2 of 10 runs: the calibration has failed: a delay, 1\.50 instead of 2\. The report omits the main thread comparison/);
+    assert.match(text, /\nSome runs of R-GPU lack the process CPU data needed to detect waiting\. The counts exclude the affected main thread comparisons\./);
     assert.match(text, /\| 1000 \| 10\.0 \(10\.0–10\.0\) \| 5\.00 \(5\.00–5\.00\) \| \*\*2\.00× faster\*\* \|/);
-    assert.doesNotMatch(text, /Only a trial/);
+    assert.match(text, /\| 1000 \| 5\.00 \(5\.00–5\.00\) \| 2\.50 \(2\.50–2\.50\) \| not compared \(waiting unknown\) \|/);
+    assert.match(text, /Of 5 comparisons, rpixi is faster in 3, slower in 2, and 0 show no significant difference/);
+    assert.doesNotMatch(text, /Only a trial|estimated minimum share spent waiting/);
+    // A successful calibration after resuming does not restore the missing data of these runs.
+    assert.match(textOf(checks.map((check) => ({ ...check, isRight: true }))), /not compared \(waiting unknown\)/);
     // Anything else that is wrong still makes it one.
     assert.match(textOf([...checks, { ...checks[1], metric: 'gpu' }]), /Only a trial/);
-    assert.doesNotMatch(renderReport(exportData(RUNS), SCENES), /is missing for|Not known for/);
+    assert.doesNotMatch(renderReport(exportData(RUNS), SCENES), /is missing for|lack the process CPU data/);
+});
+
+test('unknown waiting excludes either side and a confirmed wait on the other side takes precedence', () => {
+    for (const group of ['P-GL', 'R-GL']) {
+        const report = (page) => renderReport(exportData(RUNS.map((run) => {
+            if (!run.group.endsWith('-GL')) return run;
+            const data = run.group === group ? { usedProblem: 'calibration failed' } : { used: { page, gpu: 1 } };
+            return { ...run, result: { ...run.result, ...data } };
+        })), SCENES);
+        const text = report(13);
+        assert.match(text, /\| 2\.00 \(2\.00–2\.00\) \| 4\.00 \(4\.00–4\.00\) \| not compared \(waiting unknown\) \|/);
+        assert.match(text, /Of 5 comparisons, rpixi is faster in 4, slower in 1/);
+        assert.doesNotMatch(text, /R-GL, main thread:|one side has no complete result/);
+        assert.match(text, /R-GL, time per frame: 2\.00×/);
+        assert.match(text, /R-GL, changing the scene: 2\.00×/);
+        const waiting = report(1);
+        assert.match(waiting, /\| 2\.00 \(2\.00–2\.00\) \| 4\.00 \(4\.00–4\.00\) \| not compared \(waiting\) \|/);
+        assert.doesNotMatch(waiting, /not compared \(waiting unknown\)/);
+    }
 });
 
 test('waiting on either side precludes even a verdict of no significant difference', () => {

@@ -374,6 +374,8 @@ test('the overview only counts enlarged demos, and leaves times without a ratio 
     assert.match(text, /\| Time of the main thread, R-GPU and P-GPU \| 4 ms or more \| 2 \| 2 \| 0 \| 0 \| 0 \| 4\.00× as fast, without 1 that is too short for a ratio \|/);
     assert.match(text, /\| Time per frame, R-GL and P-GL \| 4 ms or more \| 0 \| 0 \| 0 \| 0 \| 0 \| – \|/);
     assert.match(text, /Where rpixi is slower: nowhere\./);
+    // Demos have no separate measurement of process CPU time.
+    assert.doesNotMatch(text, /not compared \(waiting/);
     // None is left out, whatever the reason is.
     assert.match(rowOf(text, 'Enlarged: time per frame', 'c'), /P-GPU: PixiJS does not support it/);
     assert.match(text, /## Not measured\n\n- d: not measured yet\n/);

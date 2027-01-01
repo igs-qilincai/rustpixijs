@@ -253,6 +253,24 @@ test('if the calibration is wrong about what the processes use, only that is not
     }
 });
 
+test('resuming after calibration keeps the reason why an earlier run lacks process data', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'rpixi-session-'));
+    try {
+        const file = join(directory, 'runs.jsonl');
+        const groups = ['P-GL'];
+        const problemOf = (metric) => (metric === 'processes' ? 'calibration failed' : undefined);
+        await measure(new FakeBench(), { file, groups, problemOf });
+        const next = new FakeBench();
+        const { session, store } = await measure(next, { file, groups });
+        assert.deepEqual(session.failures, []);
+        assert.deepEqual(next.times(), []);
+        const times = store.runs.filter((run) => run.metric === 'time');
+        assert.deepEqual(times.map(({ result }) => result.usedProblem), ['calibration failed']);
+    } finally {
+        rmSync(directory, { recursive: true });
+    }
+});
+
 test('what the processes used is the difference, and the page is the renderer that used most', () => {
     const processes = (renderer, other, gpu) => [
         { type: 'browser', id: 1, cpuTime: 9 + renderer },

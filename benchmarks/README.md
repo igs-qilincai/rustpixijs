@@ -56,9 +56,10 @@ desktop. So none disturbs another.
     estimates a minimum share spent waiting when the main thread averages at least 0.05 ms per frame and the page
     process uses at least 20 % less CPU time. Smaller differences count as zero. Other threads in that process and
     changes in processor speed can hide some waiting.
-  - If either side has a positive median waiting share across the repetitions with process data, the report shows both
-    times and the reason for omitting the main thread comparison. This pair contributes no verdict to the overview.
-    Throughput, scene changes and the other backend keep their own comparisons.
+  - If either side has a positive median waiting share, the report shows both times and omits the main thread
+    comparison. If calibration left any repetition without process data, the waiting share for that side is unknown.
+    The report still marks waiting if the other side shows it. In both cases the pair contributes no main thread
+    verdict to the overview. Throughput, scene changes and the other backend keep their own comparisons.
 - **What the processes use** (`time`, only in browsers): how much of the processor the process of the page and the one
   for the GPU have used, as Chrome says itself, per frame. All their threads count, also those that collect garbage
   and compile. So it is not the time of the main thread with that of the process for the GPU added. At least 200 other
@@ -100,9 +101,9 @@ with one frame at a time.
   version of Chrome, and `--group` does it again for some groups. What something disturbed is missing, and what an
   earlier calibration found still counts for it, which the report marks as kept. One that was only tried out does not
   count. It also measures frames with a single sprite.
-- What the processes use is only told. So if the calibration is wrong about it, everything else is measured all the
-  same, and the report says why it is missing, and that nothing marks there whether the main thread waits. Runs that are
-  done without it are not repeated for it. Another `--name` measures everything again.
+- If calibration fails for process CPU time, the other measurements continue. The report gives the reason for the
+  missing data. Resuming after a successful calibration keeps the earlier runs without process data. Another
+  `--name` measures everything again.
 - Warming up takes at least 5 s, until the medians of two sequences of 60 frames differ by at most 5 %, or 30 s. Then at
   least 600 frames are measured, and at least 2 s. Another 200 and at least 0.5 s are for the time of the main thread,
   and then the frames for the processes follow.

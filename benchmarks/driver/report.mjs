@@ -87,14 +87,15 @@ export function formatSummary(summary) {
  * @param rule.clockMs - see `compare`
  * @param rule.floor - of the calibration, for the time per frame. If both take less than twice as long, the verdict is
  *     `near`. If only one of them does, it is certain which is faster, but not how many times, so there is no ratio
- * @param rule.waits - summaries of the share of waiting for this scene, only for the main thread
- * @returns only the reason `waiting` if either time includes waiting. Otherwise what `compare` returns, and
- *     `isLonger` to indicate whether ours takes longer
+ * @param rule.waits - waiting shares for this scene, or `isUnknown` if calibration failed. Only for the main thread
+ * @returns only the reason if either side waited or waiting cannot be determined. Otherwise what `compare` returns,
+ *     and `isLonger` to indicate whether ours takes longer
  */
 export function compareAll(byGroup, pair, repetitions, { clockMs, floor, waits } = {}) {
     const [ours, theirs] = pair.map((group) => byGroup[group]);
     if (![ours, theirs].every((summary) => summary?.count >= repetitions)) return undefined;
     if (pair.some((group) => waits?.[group]?.median > 0)) return { verdict: 'waiting' };
+    if (pair.some((group) => waits?.[group]?.isUnknown)) return { verdict: 'unknown' };
     const result = { ...compare(ours, theirs, { clockMs }), isLonger: ours.median > theirs.median };
     // One limit for both. With a limit of its own, rpixi could hide what every frame costs it, whatever is drawn.
     const floors = pair.flatMap((group) => floor?.[group]?.frame ?? []);
@@ -106,6 +107,7 @@ export function compareAll(byGroup, pair, repetitions, { clockMs, floor, waits }
 export function formatVerdict(result) {
     if (!result) return '–';
     if (result.verdict === 'waiting') return 'not compared (waiting)';
+    if (result.verdict === 'unknown') return 'not compared (waiting unknown)';
     if (result.verdict === 'near') {
         return `near the limit of measuring, ${result.difference.toFixed(3)} ms ${result.isLonger ? 'longer' : 'shorter'}`;
     }
@@ -173,9 +175,17 @@ export function renderReport(data, scenes) {
     ];
 
     const summaries = (metric, name = metric) => (id) => {
-        const groups = Object.entries(cases.get(id)?.[metric] ?? {});
-        const entries = groups.map(([group, results]) => [group, results.map(VALUES[name]).filter(isNumber)]);
-        return Object.fromEntries(entries.filter(([, values]) => values.length > 0).map(([g, v]) => [g, summarize(v)]));
+        const byGroup = {};
+        for (const [group, results] of Object.entries(cases.get(id)?.[metric] ?? {})) {
+            // A later calibration cannot supply the missing process times of an earlier repetition.
+            if (name === 'waiting' && results.some((result) => result.usedProblem)) {
+                byGroup[group] = { isUnknown: true };
+                continue;
+            }
+            const values = results.map(VALUES[name]).filter(isNumber);
+            if (values.length > 0) byGroup[group] = summarize(values);
+        }
+        return byGroup;
     };
     const [time, cpu, gpu] = [summaries('time'), summaries('time', 'cpu'), summaries('gpu')];
     const change = summaries('time', 'change');
@@ -224,7 +234,7 @@ export function renderReport(data, scenes) {
                 for (const [what, of, list] of compared) {
                     for (const pair of PAIRS) {
                         const verdict = compareAll(of(id), pair, repetitions, ruleOf(of, id));
-                        if (verdict?.verdict === 'waiting') continue;
+                        if (verdict?.verdict === 'waiting' || verdict?.verdict === 'unknown') continue;
                         if (verdict) list.push({ id, what, ours: pair[0], ...verdict });
                         else if (of === time && pair.some((group) => time(id)[group])) missing.push(`${id} with ${pair.join(' and ')}`);
                     }
@@ -289,7 +299,7 @@ function describeUnknownUse(runs) {
         if (without.length === 0) return [];
         const problems = [...new Set(without.map(({ result }) => result.usedProblem))].join('; ');
         const missing = `What the processes of Chrome use is missing for ${group}, in ${without.length} of ${timed.length} runs: ${problems}`;
-        return [`- ${missing}. So nothing marks there whether the main thread waits for its own frame. The other numbers do not depend on it`];
+        return [`- ${missing}. The report omits the main thread comparison for each affected pair. The time per frame still counts`];
     });
 }
 
@@ -372,7 +382,7 @@ function usedRows(ids, page, gpuProcess) {
 const WAITING =
     'The page used less CPU time than the elapsed time on its main thread. Chrome may have waited for commands from the same frame to finish. The following groups show the estimated minimum share spent waiting.';
 
-/** @param byGroup - summaries of the share of waiting, which is 0 if there is nothing to tell */
+/** @param byGroup - only a measured positive median identifies waiting */
 function describeWaiting(id, byGroup) {
     const groups = Object.entries(byGroup).filter(([, { median }]) => median > 0);
     return groups.map(([group, { median }]) => `${id}, ${group}, ${(100 * median).toFixed(0)} %`);
@@ -459,7 +469,10 @@ function overview({ verdicts, apart, missing, waiting, usesMore, unknownUse }) {
     if (verdicts.length + apart.length === 0) return [];
     const count = (verdict) => verdicts.filter((one) => one.verdict === verdict).length;
     const near = count('near');
-    const unknown = unknownUse.length > 0 ? `Not known for ${unknownUse.join(', ')}, or not everywhere: what the processes of Chrome use, and whether the main thread waits. The reason is at the beginning.` : undefined;
+    const unknown = unknownUse.length > 0
+        ? `Some runs of ${unknownUse.join(', ')} lack the process CPU data needed to detect waiting. ` +
+          'The counts exclude the affected main thread comparisons. The reason is at the beginning.'
+        : undefined;
     return [
         '## Overview',
         '',
