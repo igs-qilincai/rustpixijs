@@ -161,3 +161,203 @@ fn a_repeat_starts_just_after_the_boundary() {
     assert!(set.complete);
     assert_eq!(set.progress, 1.0);
 }
+
+use demos::common::{At, Timeline, Tween};
+
+#[test]
+fn timeline_positions_defaults_labels_and_callbacks() {
+    struct Object {
+        x: f64,
+        y: f64,
+        rotation: f64,
+        width: f64,
+        opacity: f64,
+        events: Vec<f64>,
+    }
+    type Move = Tween<Object>;
+    let mut object = Object {
+        x: 6.,
+        y: 2.,
+        rotation: 0.,
+        width: 11.,
+        opacity: 1.,
+        events: Vec::new(),
+    };
+    let mut track = Timeline::<Object>::default();
+    track
+        .defaults(0.6, Ease::SineInOut)
+        .on_complete(|o| o.events.push(5.));
+    track.add(
+        At::End,
+        Move::to(|o| &mut o.x, 24.)
+            .delay(0.1)
+            .on_complete(|o| o.events.push(1.)),
+    );
+    track.label("turn", At::After(0.2));
+    track.add(
+        At::Label("turn", 0.),
+        Move::to(|o| &mut o.x, 48.).ease(Ease::BackOut(2.)),
+    );
+    track.add(
+        At::Together,
+        Move::to(|o| &mut o.rotation, 90.)
+            .duration(0.35)
+            .ease(Ease::Power3Out),
+    );
+    track.add(
+        At::Label("turn", 0.15),
+        Move::from_to(None, |o| &mut o.width, -2., 10.).duration(0.5),
+    );
+    track.call(At::Label("turn", 0.25), |o| o.events.push(2.));
+    track.add(At::After(0.15), Move::set(|o| &mut o.opacity, 0.75));
+    track.add(
+        At::End,
+        Move::to_with(|o| &mut o.y, |o| o.x)
+            .duration(0.2)
+            .repeat(Repeat::Times(3), true, 0.)
+            .ease(Ease::Power1InOut),
+    );
+    let mut child = Timeline::<Object>::default();
+    child.add(
+        At::End,
+        Move::to(|o| &mut o.x, 1.)
+            .duration(0.8)
+            .ease(Ease::ExpoOut)
+            .on_complete(|o| o.events.push(3.)),
+    );
+    child.add(
+        At::End,
+        Move::to(|o| &mut o.rotation, -30.)
+            .duration(0.45)
+            .ease(Ease::ElasticOut),
+    );
+    track.nested(At::After(0.2), child);
+    track.call(At::End, |o| o.events.push(4.));
+    compare("sequence", 300, |i, values| {
+        track.advance(&mut object, 1. / 60.);
+        let mut actual = vec![
+            track.duration(),
+            object.x,
+            object.y,
+            object.rotation,
+            object.width,
+            object.opacity,
+        ];
+        actual.extend_from_slice(&object.events);
+        check_frame(i + 1, &actual, values);
+    });
+}
+
+#[test]
+fn deferred_properties_and_overlapping_values_rewind_in_reverse_order() {
+    type Move = Tween<[f64; 4]>;
+    let mut object = [2., 9., 0., 0.];
+    let mut looping = Timeline::<[f64; 4]>::default();
+    looping.repeat(Repeat::Times(3), false, 0.15);
+    looping.add(
+        At::Seconds(0.15),
+        Move::from_to(None, |o| &mut o[0], -3., 20.)
+            .ease(Ease::None)
+            .duration(0.4),
+    );
+    looping.add(
+        At::End,
+        Move::to(|o| &mut o[1], 2.)
+            .duration(0.25)
+            .ease(Ease::Power2InOut),
+    );
+    let mut yoyo = Timeline::<[f64; 4]>::default();
+    yoyo.repeat(Repeat::Forever, true, 0.2);
+    yoyo.add(
+        At::End,
+        Move::to(|o| &mut o[2], 45.).ease(Ease::None).duration(0.4),
+    );
+    yoyo.add(
+        At::End,
+        Move::to(|o| &mut o[2], 90.)
+            .ease(Ease::Power2Out)
+            .duration(0.3),
+    );
+    yoyo.add(
+        At::Together,
+        Move::to(|o| &mut o[3], 5.)
+            .ease(Ease::Power2Out)
+            .duration(0.3),
+    );
+    compare("repeating", 300, |i, values| {
+        looping.advance(&mut object, 1. / 60.);
+        yoyo.advance(&mut object, 1. / 60.);
+        check_frame(i + 1, &object, values);
+    });
+}
+
+#[test]
+fn controls_and_immediate_render() {
+    type Move = Tween<[f64; 2]>;
+    let mut state = [18., 0.];
+    let mut pan = Timeline::default();
+    pan.delay(0.4);
+    pan.defaults(0.6, Ease::None);
+    pan.add(At::End, Move::from(&mut state, |v| &mut v[0], 0.));
+    pan.on_update(|v| v[1] += 1.);
+    assert_eq!(state, [0., 0.]);
+    pan.pause();
+    pan.advance(&mut state, 1.);
+    assert_eq!(state, [0., 0.]);
+    pan.play();
+    pan.set_time_scale(1.2);
+    pan.advance(&mut state, 0.25);
+    assert_eq!(state, [0., 0.]);
+    pan.advance(&mut state, 0.25);
+    assert_eq!(state, [6., 1.]);
+    pan.advance(&mut state, 0.5);
+    assert_eq!(state, [18., 2.]);
+    pan.restart(&mut state);
+    assert_eq!(state, [0., 2.]);
+    pan.advance(&mut state, 0.25);
+    assert_eq!(state, [9., 3.]);
+    pan.kill();
+    pan.advance(&mut state, 1.);
+    assert_eq!(state, [9., 3.]);
+}
+
+#[test]
+fn callbacks_at_and_between_turns() {
+    // Public totalTime(t, false) on a quarter-second GSAP yoyo with an
+    // interior call, a call on the end and completion on the first tween.
+    type Move = Tween<(f64, String)>;
+    let mut state = (2., String::new());
+    let mut t = Timeline::default();
+    t.repeat(Repeat::Times(2), true, 0.);
+    t.add(
+        At::End,
+        Move::to(|v| &mut v.0, 10.)
+            .duration(0.25)
+            .ease(Ease::None)
+            .on_complete(|v| v.1.push('C')),
+    );
+    t.call(At::Seconds(0.1), |v| v.1.push('A'));
+    t.call(At::End, |v| v.1.push('Z'));
+    t.on_update(|v| v.1.push('U'));
+    t.on_complete(|v| v.1.push('F'));
+    let mut last = 0.;
+    for (time, events) in [
+        (0.09, "U"),
+        (0.10, "AU"),
+        (0.21, "U"),
+        (0.27, "CZUU"),
+        (0.39, "U"),
+        (0.40, "AU"),
+        (0.41, "U"),
+        (0.49, "U"),
+        (0.51, "UU"),
+        (0.60, "AU"),
+        (0.80, "CZUF"),
+        (0.81, ""),
+    ] {
+        t.advance(&mut state, time - last);
+        assert_eq!(state.1, events, "at {time}");
+        state.1.clear();
+        last = time;
+    }
+}

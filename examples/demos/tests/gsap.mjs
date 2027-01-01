@@ -54,7 +54,48 @@ function choices() {
     } finally { Math.random = original; }
 }
 
+function sequence() {
+    const object = { x:6, width:11, rotation:0, y:2, opacity:1 };
+    const events = [];
+    const track = gsap.timeline({ paused:true, defaults:{duration:0.6,ease:'sine.inOut'},
+        onComplete(){ events.push(5); } });
+    track.to(object,{x:24,delay:0.1,onComplete(){events.push(1);} });
+    track.addLabel('turn','+=0.2');
+    track.to(object,{x:48,ease:'back.out(2)'},'turn');
+    track.to(object,{rotation:90,duration:0.35,ease:'power3'},'<');
+    track.fromTo(object,{width:-2},{width:10,duration:0.5,immediateRender:false},'turn+=0.15');
+    track.call(()=>events.push(2),[], 'turn+=0.25');
+    track.set(object,{opacity:0.75}, '+=0.15');
+    track.to(object,{y:()=>object.x,duration:0.2,repeat:3,yoyo:true,ease:'power1.inOut'});
+    const child = gsap.timeline();
+    child.to(object,{x:1,duration:0.8,ease:'expo.out',onComplete(){ events.push(3); }});
+    child.to(object,{rotation:-30,duration:0.45,ease:'elastic'});
+    track.add(child,'+=0.2');
+    track.call(()=>events.push(4));
+    return Array.from({length:300}, (_,i)=>{
+        track.totalTime((i+1)/60, false);
+        return [track.duration(),object.x,object.y,object.rotation,object.width,object.opacity,...events];
+    });
+}
+
+function repeating() {
+    const object = {x:2,y:9};
+    const loop = gsap.timeline({paused:true, repeat:3, repeatDelay:0.15});
+    loop.fromTo(object,{x:-3},{x:20,ease:'none',duration:0.4,immediateRender:false},0.15);
+    loop.to(object,{y:2,duration:0.25,ease:'power2.inOut'});
+    const spin = {angle:0,z:0};
+    const yoyo = gsap.timeline({paused:true,repeat:-1,yoyo:true, repeatDelay:0.2});
+    yoyo.to(spin,{angle:45,ease:'none',duration:0.4});
+    yoyo.to(spin,{angle:90, z:5,ease:'power2.out',duration:0.3});
+    return Array.from({length:300}, (_,i)=>{
+        const seconds=(i+1)/60;
+        loop.totalTime(seconds,false);
+        yoyo.totalTime(seconds,false);
+        return [object.x,object.y,spin.angle,spin.z];
+    });
+}
+
 try {
-    const trace = { curves, clips, choices }[process.argv[3]]();
+    const trace = { curves, clips, choices, sequence, repeating }[process.argv[3]]();
     process.stdout.write(JSON.stringify(trace));
 } finally { gsap.ticker.sleep(); }
