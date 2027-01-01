@@ -3,7 +3,7 @@
 
 use rpixi_core::graphics::Graphics;
 use rpixi_core::interface::{
-    Effects, Mask, NodeId, NodeKind, RenderOptions, RenderTarget, TextureDescriptor,
+    Mask, NodeId, NodeKind, RenderOptions, RenderTarget, TextureDescriptor,
 };
 use rpixi_core::scene::Sprite;
 use rpixi_render::filter::{AlphaFilter, BlurFilter};
@@ -83,10 +83,6 @@ async fn stencil_filter(cx: &mut SceneContext) -> Result<(), SceneError> {
     let mask = add(stage, root, |graphics| {
         graphics.star(64.0, 64.0, 5, 60.0, 30.0, 0.0).fill("white");
     })?;
-    let effects = Effects {
-        mask: Some(Mask::new(mask)),
-        ..Effects::default()
-    };
-    stage.scene().set_effects(masked, effects)?;
+    stage.scene().set_mask(masked, Some(Mask::new(mask)))?;
     show(stage, root)
 }

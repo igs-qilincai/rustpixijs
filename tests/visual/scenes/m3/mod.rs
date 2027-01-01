@@ -12,6 +12,7 @@ mod containers;
 mod custom_filters;
 mod displacement;
 mod filters;
+mod masked;
 mod reopened_targets;
 mod sprite;
 
@@ -38,6 +39,8 @@ pub const SCENES: &[Scene] = &[
     filters::NESTED_2,
     filters::RENDER_TEXTURE,
     filters::SCREEN_EDGE,
+    masked::CACHED,
+    masked::RENDER_GROUP,
     reopened_targets::FILTER,
     reopened_targets::STENCIL_FILTER,
     sprite::SCENE,

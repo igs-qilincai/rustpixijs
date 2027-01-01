@@ -3,7 +3,7 @@
 
 use rpixi_core::graphics::Graphics;
 use rpixi_core::interface::{
-    CacheOptions, Effects, Filter, Mask, NodeId, NodeKind, ScaleMode, Texture, TextureDescriptor,
+    CacheOptions, Filter, Mask, NodeId, NodeKind, ScaleMode, Texture, TextureDescriptor,
 };
 use rpixi_core::scene::{RenderLayer, Sprite};
 use rpixi_render::filter::{AlphaFilter, ColorMatrixFilter, NoiseFilter};
@@ -113,14 +113,7 @@ fn nested(stage: &mut RpixiStage) -> Result<(), SceneError> {
     let circle = scene.create(circle);
     scene.set_tint(masked, [0, 255, 0])?;
     scene.set_position(masked, [0.0, 16.0])?;
-    let set_mask = |scene: &mut rpixi_core::scene::Scene, node, mask| {
-        let effects = Effects {
-            mask: Some(Mask::new(mask)),
-            ..Effects::default()
-        };
-        scene.set_effects(node, effects)
-    };
-    set_mask(scene, masked, circle)?;
+    scene.set_mask(masked, Some(Mask::new(circle)))?;
 
     let [masked, ..] = add_squares(stage, &red)?;
     let scene = stage.scene();
@@ -129,7 +122,7 @@ fn nested(stage: &mut RpixiStage) -> Result<(), SceneError> {
     scene.set_position(sprite, [32.0, 32.0])?;
     scene.set_width(sprite, 32.0)?;
     scene.set_height(sprite, 32.0)?;
-    set_mask(scene, masked, sprite)?;
+    scene.set_mask(masked, Some(Mask::new(sprite)))?;
 
     let [turned, ..] = add_squares(stage, &red)?;
     let scene = stage.scene();
