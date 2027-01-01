@@ -265,7 +265,7 @@ Shaders and pipelines:
 
 ## The application
 
-`App` in `rpixi::app` owns a scene, a renderer and `Services`: ticker, assets, a texture pool, the background
+`App` in `rpixi::app` owns a scene, a renderer and `Services`: ticker, assets, events, a texture pool, the background
 color and tasks. It lends them as a `Context` to everything that runs between two updates of the scene:
 
 | | Signature |
@@ -273,6 +273,7 @@ color and tasks. It lends them as a `Context` to everything that runs between tw
 | Event handlers | `FnMut(&mut Context<'_>, &mut FederatedEvent)` |
 | Callbacks of the ticker | `FnMut(&mut Context<'_>, &Tick)` |
 | Ends of tasks | `FnOnce(&mut Context<'_>, T)` |
+| Listeners for new sizes | `FnMut(&mut Context<'_>)` |
 
 These are final. `Context`, `Tick` and `Frame` can get more fields, and `Context` and `Services` more methods.
 `Context::scene` and `Context::app` are separate, so both can be borrowed at once. `onRender` gets no `Context`, because
@@ -281,9 +282,11 @@ nothing can be drawn there.
 A call of `App::frame` does this:
 
 ```text
+Context::fit        if Services::queue_resize was called
 Assets::update      adds what has arrived to the library and to the fonts
 tasks               those that can go on, and their callbacks
 Ticker              callbacks by priority, if it was started and time has passed
+  first               looks again what is under a resting pointer, every 10 frames, if there are dynamic nodes
   LOW                 Scene::update of the stage, Renderer::render into the screen
   UTILITY             callbacks after drawing
 present             once, if anything was drawn into the screen
@@ -294,9 +297,12 @@ present             once, if anything was drawn into the screen
   below it, as in PixiJS. Errors, counters and `needs_frame` of the update are in the report of the next frame.
   A frame always updates the stage again before it is drawn. `generate_texture` and `capture` work alike. Whoever draws
   without frames gets the report from `Services::take_report`.
-- **Hidden nodes:** `Context::render` does nothing then, as in PixiJS. `generate_texture` and `capture` return
-  `RenderError::Hidden` for now, because there is no result. W3 (d) settles that together with `extract`: an empty
-  picture is planned, as in PixiJS.
+- **Hidden nodes:** `Context::render` does nothing then, as in PixiJS. `generate_texture`, `capture` and `extract`
+  return a picture of the right size that is transparent, whatever the clear color is. PixiJS creates a texture then,
+  too, and neither draws nor clears it. `RenderError::Hidden` is only left for nodes that were deleted.
+- **Pictures of nodes:** `Context::extract` is `extract.pixels` of PixiJS. It takes a node, whose local bounds decide
+  what is in the picture, or a texture. `Context::extract_texture` is `extract.texture`. `image`, `base64`, `canvas` and
+  `download` need images in PNG files, which W4 (d) adds.
 - **Work that takes longer:** `Context::spawn` takes a future, such as a capture or assets, and calls a function with the
   result and a new context. The future has no access to the scene, and frames go on in the meantime.
   `Services::cancel` ends the wait.
@@ -308,16 +314,110 @@ present             once, if anything was drawn into the screen
 - **The ticker** has the rules of PixiJS: callbacks are told of at most 100 ms unless `Ticker::set_min_fps` changes that,
   the time before `Ticker::start` does not count, and new callbacks come after those with the same priority.
   `Ticker::count` leaves out the drawing of the stage.
-- **The screen:** `Context::resize` changes it and tells the texture pool. Then the stage has to be drawn, which the next
-  frame does if the ticker runs, and `Context::render_stage` at once.
+- **Another ticker** can replace `Services::ticker`. It draws the stage, and nothing else of the old one goes on. There
+  is always one: `Ticker::stop` stands for `app.ticker = null`.
+- **The screen:** `Context::resize` changes it and tells the texture pool. Then the stage has to be drawn, which the
+  next frame does if the ticker runs, and `Context::render_stage` at once. `Services::on_resize` is the event `resize`.
+- **What the size follows:** `AppOptions::resize_to` is `resizeTo`. `Context::fit` measures at once, like
+  `app.resize()`, and `Services::queue_resize` and `cancel_resize` do the same as in PixiJS. On the web, the event
+  `resize` of the window queues. A window of the desktop always decides about its size and resolution, and its changes
+  count at once. The canvas gets its new number of pixels with the next picture, so that it is never empty in between.
+- **The end:** `Services::exit` ends the loop after the callback. `App::destroy` and `WebApp::destroy` free the GPU, the
+  listeners and waiting sizes, and `destroy_with_canvas` is `destroy({ removeView: true })`. After that, another
+  application can use the same canvas. `App::destroy` returns the scene, in which the children of the stage are left
+  unless `DestroyOptions::children` is set. On the desktop, `run` can be called again when it has returned.
+- **Hidden windows:** there are no frames while a window is minimized or cannot be seen at all, and the ticker stands
+  still. Tasks and assets go on. The first tick after that has the whole time in `elapsed_ms`, and `delta_ms` stays
+  within its limit. This is what PixiJS does in a page that is in the background, because browsers stop animation frames
+  there.
 - **Fonts** are a resource of the scene, `rpixi_text::font::FontLibrary`, because text needs them in `View::prepare`.
   `Context::with_fonts` lends them. Their version changes with every face that is added or removed.
 - **Assets** with a platform or parsers of one's own come with `AppOptions::assets`.
 - **Tests and tools** that drive an application step by step can use `App::context` instead of `App::with`.
 - **Without a GPU:** `App::with_renderer` takes `testing::TestRenderer`, which records what is drawn.
 
-W3 (d) adds input, `resizeTo`, recovery from lost devices and the rest of `Application`. So far, `run` and `WebApp` end
-if drawing fails.
+So far, `run` and `WebApp` end if drawing fails. [Lost devices](#lost-devices) says what is planned instead.
+
+## Events
+
+`rpixi::events` has the events of PixiJS with the names of its types, such as `EventType::PointerDown`. This is the way
+of an input:
+
+```text
+DOM event of the canvas        WindowEvent of winit
+  app/web/input.rs               WindowInput::handle, WindowInput::send
+                  \             /
+               Context::send_event(&FederatedEvent)        features, position, cursor of the mouse
+                         |
+               EventBoundary::map_event                    hit test, over and out, clicks, global movements
+                         |
+               listeners of the nodes                      capture, target, bubble
+```
+
+- **Listeners:** the trait `SceneEvents` adds `on`, `on_with`, `off` and `replace_handler` to the scene, and
+  `set_cursor` to its nodes. `eventMode`, `hitArea` and `interactiveChildren` are properties of the scene itself.
+  Listeners go away together with their node.
+- **Changes while an event is on its way** are all allowed: adding and removing listeners, also the one that runs,
+  moving and deleting nodes, drawing, and sending other events. The path of an event is fixed when it starts, as in the
+  DOM, and nodes that are deleted in the meantime are left out. Listeners that are added at the node where the event is
+  now do not get it any more, and those that are removed neither. A handler is never called again while it runs.
+- **One event, several types:** as in PixiJS, `mousedown` and `pointerdown` are the same `FederatedEvent`, whose `kind`
+  stays `PointerDown`. Click, tap and `pointertap` share a `Click`.
+- **Positions** in `global` and `screen` are units of the screen, `client` and `page` those of the window. CSS sizes,
+  scrolling and the resolution are taken into account. `Scene::to_local` is `getLocalPosition`.
+- **Who gets the events:** the node that was last drawn into the screen with everything below it, like
+  `lastObjectRendered`. Before the first frame, that is nobody.
+- **Movements** in a page arrive as the browser sends them, which is at most once per frame. In a window, they wait for
+  the next frame and become one, unless a button, key or finger comes in between. Wheels are not combined.
+- **The mouse:** `events.cursor_styles` is `cursorStyles`, with values of `cursor` in CSS, CSS properties or callbacks.
+  Windows load images in `url(…)` with the assets of the application.
+- **Another element:** `Services::set_target_element` is `setTargetElement`. Its listeners are on that element then, and
+  `None` removes them.
+- **Input of one's own**, for example in tests, goes to `Context::send_event`. Scenes that the application does not draw
+  itself, such as one shown in a texture, take an `EventBoundary` of their own.
+- **`App` without a loop:** whoever runs one in a winit window of their own passes its events to `WindowInput`.
+
+The cost of a movement depends on the number of interactive nodes, because the search looks at them one after the other.
+It ends at the target unless somebody listens to global movements. `node crates/rpixi/tests/measure-events.mjs` compares
+this with PixiJS. `node crates/rpixi/tests/record-events.mjs --check` lets PixiJS confirm the events that the tests
+expect.
+
+## Lost devices
+
+This is a plan for W3 (d), not yet written. The renderer already tells that its device is lost, fails from then on, ends
+all captures with an error and can be opened again with `WgpuRenderer::reopen`.
+
+- **PixiJS** keeps its ticker running. With WebGL, it draws nothing until the browser has restored the context, and then
+  uploads everything again. It asks the browser for the context only if its own code has given it up. With WebGPU, it
+  opens a new device once and only logs a warning if that fails.
+- **The application** goes on in the same way, on all backends. `App::frame` reports the loss once in the log and starts
+  to open a new device. Until it is there, callbacks of the ticker, tasks, events and sizes go on, and the scene is
+  updated, but nothing is drawn. `capture`, `extract` and `generate_texture` return `RenderError::Lost` at once.
+- **Opening** takes a while and must not borrow the renderer, which a frame may need. So `reopen` is divided: the first
+  half returns a future of the `Gpu` and its surface, and the second puts them in place. The future runs like a task of
+  the application. If it fails, the next try comes after 0.1 s, and then after twice the time up to 5 s. With WebGL2,
+  the event `webglcontextrestored` starts a try at once. There is no last try: a page in the background can be without a
+  GPU for hours.
+- **The surface** comes from the window or canvas again, which `Runner` and `Page` keep for that. A canvas that had a
+  WebGL2 context cannot get a WebGPU one, so only the backend that was used before is tried for a canvas.
+- **Without frames** nobody would notice a loss. The `Condition` in `gpu/mod.rs` therefore wakes the loop, and `WebApp`
+  and `run` draw the stage once after the new device is there, even if the ticker stands still.
+- **Content that only existed on the GPU** is gone: render textures, and textures of other code. `Services::on_restored`
+  tells the application that it has to draw them again. Cached groups do that by themselves.
+
+The tests, each on Metal, WebGPU and WebGL2 unless it says otherwise:
+
+1. The same picture before the loss and after the recovery, with sprites, a cached group and text, also if nodes change
+   in between.
+2. The device gets lost in each of these moments: between two frames, in a callback of the ticker, in an event, while an
+   image loads, during a capture, which ends with an error within a second, and during the recovery itself.
+3. A canvas that changes its size, and a window that is minimized, while there is no device.
+4. `destroy` during the recovery: nothing of the old or the new device stays, and the canvas can be used again.
+5. Twenty losses in a row: as many live textures and buffers afterwards as before, and only one device.
+6. A stopped ticker: the picture is there again without anybody calling for a frame.
+7. In Chrome, losses that the page does not cause: `Browser.crashGpuProcess` of the DevTools protocol, and
+   `WEBGL_lose_context` without `restoreContext` for a while.
+8. Without a GPU: `TestRenderer` loses its device, opening fails twice, and the clock shows that the waits get longer.
 
 ## Work lines of W2
 

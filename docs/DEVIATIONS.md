@@ -133,12 +133,83 @@ Every deviation is listed here and confirmed in review.
   the first.
 - **Ported test:** none covers this. The tests in `crates/rpixi/src/events` do.
 
+## Stopping events that every node gets by itself
+
+- **Upstream:** `pointerenter`, `pointerleave`, `pointerupoutside` and global movements go to one node after the other
+  without `propagate`, and all share one event. If a listener calls `stopImmediatePropagation`, the nodes after it still
+  get the event if they have one listener, but not if they have several (`_notifyListeners` in
+  `src/events/EventBoundary.ts`).
+- **rpixi:** stopping such an event ends it for the node of the listener, and has no effect on the others.
+- **Example:** two nodes with two listeners each for `globalpointermove`. If the first listener stops the event,
+  upstream runs one of the four, and rpixi three.
+- **Ported test:** none covers this.
+
+## Releasing outside after the release was stopped
+
+- **Upstream:** a listener that stops `pointerup` on its way down leaves the event in that phase. The nodes where the
+  button was pressed then get `pointerupoutside` only if they listen with `capture` (`mapPointerUp` in
+  `src/events/EventBoundary.ts`).
+- **rpixi:** their ordinary listeners get it as well, as in all other cases.
+- **Example:** the stage captures `pointerup` and stops it. A button that changed its texture at `pointerdown` and waits
+  for `pointerupoutside` stays pressed upstream, but not in rpixi.
+- **Ported test:** none covers this. `stopping_the_release_does_not_hide_it_from_where_it_was_pressed` in
+  `crates/rpixi/tests/app/events/boundary.rs` does.
+
+## Browsers without pointer events
+
+- **Upstream:** uses the events of the mouse and of touches instead, and `autoPreventDefault` only matters then
+  (`src/events/EventSystem.ts`).
+- **rpixi:** needs pointer events. All browsers with WebGL2 have them.
+- **Example:** a page that deletes `window.PointerEvent` gets no events.
+- **Ported test:** "should dispatch contextmenu when pointer events are not supported" in
+  `src/events/__tests__/EventSystem.test.ts` is left out.
+
+## Repeated movements of a resting pointer
+
+- **Upstream:** `EventsTicker` repeats the last movement every 10 frames if there are dynamic nodes, in case one of them
+  has moved below the pointer. It runs on `Ticker.system`, whatever the ticker of the application does.
+- **rpixi:** it runs at the beginning of every update of the ticker of the application, and stops with it.
+- **Example:** the ticker stands still, and an event moves a dynamic node below the pointer. Upstream sends
+  `pointerover` within 10 frames, rpixi with the next movement.
+- **Ported test:** none covers this. The tests in `crates/rpixi/tests/app/events/system.rs` do.
+
+## Events without a page
+
+- **Upstream:** a `FederatedEvent` has `nativeEvent`, `isTrusted`, `layer` and `offset`, and `EventBoundary` has the
+  emitter `dispatch` and `addEventMapping`.
+- **rpixi:** events are the same on the desktop, where the first two do not exist. `layer` and `offset` say nothing that
+  `global` does not. Instead of `dispatch`, the root can listen with `capture`, and instead of `addEventMapping`, any
+  event can be sent with `EventBoundary::dispatch_event`.
+- **Example:** reading the files of a drop from `event.nativeEvent` needs a listener on the canvas of
+  `Services::canvas`.
+- **Ported test:** none covers this.
+
+## Input from an element that is no canvas
+
+- **Upstream:** `mapPositionToPoint` divides the `width` of the target element by its size on the page. After
+  `setTargetElement` with an element without that property, such as a `div`, all positions are `NaN`
+  (`src/events/EventSystem.ts`).
+- **rpixi:** the element covers the whole screen, whatever it is.
+- **Example:** a transparent `div` above the canvas takes the input. Upstream hits nothing.
+- **Ported test:** none covers this. `another_element_can_take_the_input` in `crates/rpixi/tests/app/events/web.rs`
+  does.
+
+## Drawing after a new size
+
+- **Upstream:** `resize` of the application draws the stage at once, and the ticker draws it again in the same frame. A
+  size that was queued waits for an animation frame of its own (`src/app/ResizePlugin.ts`).
+- **rpixi:** only draws at once if the ticker does not run. A queued size counts at the beginning of the next frame.
+- **Example:** `onRender` runs once per frame while somebody drags the border of the window, not twice.
+- **Ported test:** none covers this. Those for `resizeTo` in `src/app/__tests__/Application.test.ts` count the sizes,
+  which are the same.
+
 ## One ticker for each application
 
 - **Upstream:** `Ticker.shared` and `Ticker.system` exist beside the ticker of an application, and `new Ticker()` makes
   more of them (`src/ticker/Ticker.ts`). Drawing the stage is one of the callbacks that `count` counts.
 - **rpixi:** only an application has a ticker, because its callbacks get the `Context` of that application.
-  `Ticker::count` leaves out the drawing. A second speed or a pause of its own takes a factor in the callback.
+  `Ticker::count` leaves out the drawing. A second speed or a pause of its own takes a factor in the callback. Another
+  ticker can take its place, which ends the update that is going on. Upstream completes it.
 - **Example:** animated sprites that upstream adds to `Ticker.shared` stop with the application in rpixi.
 - **Ported test:** in `src/ticker/__tests__/Ticker.test.ts`, "should be available" is left out, and the cases that destroy
   a ticker end the application instead.

@@ -33,6 +33,10 @@ required-features = ["svg"]
 name = "assets"
 required-features = ["png", "jpeg", "webp", "svg"]
 
+[[test]]
+name = "window"
+harness = false
+
 [[example]]
 name = "window"
 required-features = ["svg"]

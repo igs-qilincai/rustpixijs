@@ -534,6 +534,34 @@ mod page {
     }
 
     #[wasm_bindgen_test]
+    async fn frames_only_come_after_the_start() {
+        let count = Rc::new(Cell::new(0));
+        let frames = Rc::clone(&count);
+        let mut options = options(Backends::GL);
+        options.auto_start = false;
+        let app = WebApp::open(new_canvas(), options, move |cx| {
+            cx.app.ticker.add(move |_, _| frames.set(frames.get() + 1));
+        });
+        let app = app.await.unwrap();
+        for _ in 0..3 {
+            next_frame().await;
+        }
+        assert_eq!(count.get(), 0);
+        app.with(|cx| cx.app.ticker.start());
+        for _ in 0..3 {
+            next_frame().await;
+        }
+        assert!(count.get() > 0);
+        app.with(|cx| cx.app.ticker.stop());
+        let before = count.get();
+        for _ in 0..3 {
+            next_frame().await;
+        }
+        assert_eq!(count.get(), before);
+        app.destroy();
+    }
+
+    #[wasm_bindgen_test]
     async fn the_canvas_stays_unless_told_otherwise() {
         for removes_canvas in [false, true] {
             let canvas = new_canvas();

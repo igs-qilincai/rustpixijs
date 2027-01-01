@@ -15,8 +15,8 @@ use rpixi_core::shapes::Rectangle;
 use wasm_bindgen_test::wasm_bindgen_test as test;
 
 use super::desk::Desk;
-use super::{CAPTURE, Count, ONCE, rect, set_modes};
-use crate::support::Log;
+use super::{CAPTURE, Count, ONCE, input, rect, set_modes};
+use crate::support::{Log, Stand};
 
 /// Logs the name of the listener with what the event says.
 fn listen<T: Clone + 'static>(
@@ -500,4 +500,61 @@ fn a_menu_is_no_movement_of_the_pointer() {
         assert_eq!(*cx.app.events.pointer(), before);
     });
     assert_eq!(count.get(), 1);
+}
+
+/// Moves a node below a pointer that rests, and returns how often the node hears of it within `frames`.
+fn slide_below(mode: EventMode, kind: PointerKind, frames: u32, is_running: bool) -> u32 {
+    let mut stand = Stand::new();
+    let over = Count::default();
+    let node = stand.app.with(|cx| {
+        let stage = cx.app.stage();
+        let node = rect(cx, stage, [100.0, 0.0, 50.0, 50.0]);
+        set_modes(cx, mode, [node]);
+        over.on(cx, node, EventType::PointerOver);
+        cx.render_stage().unwrap();
+        let mut event = input(EventType::PointerMove, 25.0, 25.0);
+        event.pointer.kind = kind;
+        cx.send_event(&event);
+        node
+    });
+    // The movement itself is fresh enough for the first time.
+    for _ in 0..11 {
+        stand.step(1000.0 / 60.0);
+    }
+    stand.app.with(|cx| {
+        cx.scene
+            .set_position(node, Point::new(-100.0, 0.0))
+            .unwrap();
+        if !is_running {
+            cx.app.ticker.stop();
+        }
+    });
+    assert_eq!(over.get(), 0);
+    for _ in 0..frames {
+        stand.step(1000.0 / 60.0);
+    }
+    over.get()
+}
+
+#[test]
+fn a_dynamic_node_can_move_below_the_pointer() {
+    let slide = |frames| slide_below(EventMode::Dynamic, PointerKind::Mouse, frames, true);
+    assert_eq!(slide(1), 0);
+    assert_eq!(slide(11), 1);
+    // It is entered only once.
+    assert_eq!(slide(40), 1);
+    assert_eq!(
+        slide_below(EventMode::Static, PointerKind::Mouse, 40, true),
+        0
+    );
+    // A finger that does not touch anything is nowhere.
+    assert_eq!(
+        slide_below(EventMode::Dynamic, PointerKind::Touch, 40, true),
+        0
+    );
+    // Nothing is repeated without the ticker of the application.
+    assert_eq!(
+        slide_below(EventMode::Dynamic, PointerKind::Mouse, 40, false),
+        0
+    );
 }
