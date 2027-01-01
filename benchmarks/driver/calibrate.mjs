@@ -40,7 +40,7 @@ export async function calibrateTwice(groups, calibrateNow) {
 /** Keeps what every calibration of this build has found, so that nobody can repeat one without the report saying so. */
 export function withHistory(calibration, last, groups, failures) {
     const isSame = last?.fingerprint === calibration.fingerprint && last.isTrial === calibration.isTrial;
-    const problems = failures.map(({ group, problem }) => ({ group, problem: problem.split('\n')[0] }));
+    const problems = failures.map(({ group, metric, problem }) => ({ group, metric, problem: problem.split('\n')[0] }));
     return { ...calibration, history: [...((isSame && last.history) || []), { time: calibration.time, groups, problems }] };
 }
 
@@ -68,23 +68,30 @@ export function problemOf(calibration, fingerprint, metric, group, now = Date.no
 }
 
 /**
- * Adds what an earlier calibration says about other groups, if it is about the same build and was made in the same way.
- * Not if it is too old, or the result would be as old and never valid.
+ * Adds what an earlier calibration says about the metrics of groups that this one did not measure, because it was not
+ * asked to or because something disturbed it. Only if it is about the same build and was made in the same way, and not
+ * if it is too old, or the result would be as old and never valid. What this one has found counts, also if it is wrong.
  */
-export function withOthers(calibration, last, groups, now = Date.now()) {
+export function withOthers(calibration, last, now = Date.now()) {
     if (last?.fingerprint !== calibration.fingerprint || last.isTrial !== calibration.isTrial) return calibration;
     if (isOutdated(last, now)) return calibration;
-    const others = (values) => Object.fromEntries(Object.entries(values).filter(([group]) => !groups.includes(group)));
-    const checks = last.checks.filter(({ group }) => !groups.includes(group));
+    const isNew = ({ metric, group }) => calibration.checks.some((one) => one.metric === metric && one.group === group);
+    const checks = last.checks.filter((check) => !isNew(check));
     if (checks.length === 0) return calibration;
+    const medians = { ...last.medians };
+    for (const [group, jobs] of Object.entries(calibration.medians)) {
+        medians[group] = { ...medians[group] };
+        // The same job can be measured for several metrics.
+        for (const [job, values] of Object.entries(jobs)) medians[group][job] = { ...medians[group][job], ...values };
+    }
     return {
         ...calibration,
         // All of it is as old as the oldest part.
         time: last.time,
         checks: [...checks, ...calibration.checks],
-        floor: { ...others(last.floor), ...calibration.floor },
-        idle: { ...calibration.idle, factors: { ...others(last.idle.factors), ...calibration.idle.factors } },
-        medians: { ...others(last.medians), ...calibration.medians },
+        floor: { ...last.floor, ...calibration.floor },
+        idle: { ...calibration.idle, factors: { ...last.idle.factors, ...calibration.idle.factors } },
+        medians,
     };
 }
 

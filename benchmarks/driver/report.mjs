@@ -265,10 +265,14 @@ function describeCalibration(calibration) {
 /** All calibrations of this build. One that was only right the second time says something about the machine. */
 export function describeHistory({ history = [] } = {}) {
     const list = history.map(({ time, groups, problems }) => {
-        const wrong = problems.map(({ group, problem }) => `**${group}**, ${problem}`);
+        const wrong = problems.map(({ group, metric, problem }) => `**${group}**, ${metric}, ${problem}`);
         return `- ${time.slice(0, 16).replace('T', ' ')} UTC, ${groups.join(', ')}: ${wrong.join('; ') || 'everything was right'}`;
     });
-    return list.length > 0 ? ['Every calibration of this build. What was wrong was not measured until another one was right:', '', ...list, ''] : [];
+    if (list.length === 0) return [];
+    const head =
+        'Every calibration of this build. What was wrong was not measured until another one was right. If something disturbed ' +
+        'one, what the one before had found still counted:';
+    return [head, '', ...list, ''];
 }
 
 /** Why times of the GPU are not compared. */

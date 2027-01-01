@@ -133,7 +133,7 @@ async function measure(use) {
             const describe = ({ name, value, expected }) => `${name}: ${value.toFixed(2)} instead of ${expected}`;
             const wrong = found.checks.filter((check) => !check.isRight);
             const problems = [...recorder.failures, ...wrong.map((check) => ({ ...check, id: 'calibration', problem: describe(check) }))];
-            calibration = withOthers(withHistory(found, calibration, chosen, problems), calibration, chosen);
+            calibration = withOthers(withHistory(found, calibration, chosen, problems), calibration);
             await saveJson('calibration.json', calibration);
             return problems;
         };

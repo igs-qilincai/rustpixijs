@@ -46,10 +46,10 @@ test('groups with which something was wrong are calibrated once more, and not mo
 });
 
 test('what an earlier calibration of this build has found is not forgotten', () => {
-    const first = withHistory(CALIBRATION, undefined, ['P-GL', 'P-GPU'], [{ group: 'P-GL', problem: '2.60 instead of 2\nat line 1' }]);
+    const first = withHistory(CALIBRATION, undefined, ['P-GL', 'P-GPU'], [{ group: 'P-GL', metric: 'time', problem: '2.60 instead of 2\nat line 1' }]);
     const second = withHistory({ ...CALIBRATION, time: 'later' }, first, ['P-GL'], []);
     assert.deepEqual(second.history, [
-        { time: TIME, groups: ['P-GL', 'P-GPU'], problems: [{ group: 'P-GL', problem: '2.60 instead of 2' }] },
+        { time: TIME, groups: ['P-GL', 'P-GPU'], problems: [{ group: 'P-GL', metric: 'time', problem: '2.60 instead of 2' }] },
         { time: 'later', groups: ['P-GL'], problems: [] },
     ]);
     for (const other of [{ ...first, fingerprint: 'old' }, { ...first, isTrial: true }, { ...first, history: undefined }]) {
@@ -67,16 +67,43 @@ test('some groups can be calibrated again, and the others are as old as before',
         idle: { ms: 8, factors: { [group]: value } },
         medians: { [group]: {} },
     });
-    const both = withOthers(of('P-GPU', 2.1, TIME), of('P-GL', 2, TIME), ['P-GPU'], LATER);
-    const again = withOthers(of('P-GPU', 1.9, 'later'), both, ['P-GPU'], LATER);
+    const both = withOthers(of('P-GPU', 2.1, TIME), of('P-GL', 2, TIME), LATER);
+    const again = withOthers(of('P-GPU', 1.9, 'later'), both, LATER);
     assert.deepEqual(again.checks.map(({ group, value }) => [group, value]), [['P-GL', 2], ['P-GPU', 1.9]]);
     assert.deepEqual(again.floor, { 'P-GL': { frame: 2 }, 'P-GPU': { frame: 1.9 } });
     assert.deepEqual(again.idle.factors, { 'P-GL': 2, 'P-GPU': 1.9 });
     assert.equal(again.time, TIME);
     for (const other of [{ ...both, fingerprint: 'old' }, { ...both, isTrial: true }, undefined]) {
-        assert.equal(withOthers(of('P-GPU', 1.9, 'later'), other, ['P-GPU'], LATER).checks.length, 1);
+        assert.equal(withOthers(of('P-GPU', 1.9, 'later'), other, LATER).checks.length, 1);
     }
     // Otherwise the new part would be too old at once, and repeated before every demo.
-    const nextDay = withOthers(of('P-GPU', 1.9, 'next day'), both, ['P-GPU'], Date.parse('2026-01-02T09:00:00Z'));
+    const nextDay = withOthers(of('P-GPU', 1.9, 'next day'), both, Date.parse('2026-01-02T09:00:00Z'));
     assert.deepEqual([nextDay.time, nextDay.checks.length], ['next day', 1]);
+});
+
+test('a calibration that something disturbed does not replace what was found before', () => {
+    const of = (time, metrics) => ({
+        fingerprint: 'new',
+        isTrial: false,
+        time,
+        checks: Object.entries(metrics).map(([metric, value]) => ({ ...check(metric, 'P-GPU', value !== 2.6), value })),
+        floor: metrics.time ? { 'P-GPU': { frame: metrics.time } } : {},
+        idle: { ms: 8, factors: metrics.gpu ? { 'P-GPU': metrics.gpu } : {} },
+        medians: { 'P-GPU': { sprites: { ...metrics } } },
+    });
+    const first = of(TIME, { gpu: 2, memory: 64 });
+    const valuesOf = ({ checks }) => Object.fromEntries(checks.map(({ metric, value }) => [metric, value]));
+    // The times of the GPU are missing.
+    const second = withOthers(of('later', { time: 2.1, memory: 65 }), first, LATER);
+    assert.deepEqual(valuesOf(second), { gpu: 2, time: 2.1, memory: 65 });
+    assert.deepEqual([second.floor, second.idle.factors], [{ 'P-GPU': { frame: 2.1 } }, { 'P-GPU': 2 }]);
+    assert.deepEqual(second.medians, { 'P-GPU': { sprites: { gpu: 2, time: 2.1, memory: 65 } } });
+    assert.equal(second.time, TIME);
+    for (const metric of ['time', 'gpu', 'memory']) assert.equal(problemOf(second, 'new', metric, 'P-GPU', LATER), undefined, metric);
+    // What was measured counts, also if it is worse than before.
+    const third = withOthers(of('later', { gpu: 2.6 }), second, LATER);
+    assert.match(problemOf(third, 'new', 'gpu', 'P-GPU', LATER), /failed/);
+    assert.equal(third.checks.filter(({ metric }) => metric === 'gpu').length, 1);
+    // All of it is new if nothing is left of what was before.
+    assert.equal(withOthers(of('later', { time: 2, gpu: 2, memory: 64 }), second, LATER).time, 'later');
 });

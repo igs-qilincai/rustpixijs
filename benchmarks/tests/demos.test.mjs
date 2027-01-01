@@ -409,7 +409,7 @@ test('a group that was left out after a calibration is named, with the demo it b
     const all = Object.fromEntries(['a', 'd'].flatMap((id) => [1, 16].map((copies) => [`${id} ${copies} R-GL`, three(5, 2)])));
     const history = [
         { time: '2026-01-01T20:00:00.000Z', groups: ['P-GL', 'R-GL'], problems: [] },
-        { time: '2026-01-02T08:00:00.000Z', groups: ['P-GL', 'R-GL'], problems: [{ group: 'R-GL', problem: 'twice as many pixels, 2.51 instead of 2' }] },
+        { time: '2026-01-02T08:00:00.000Z', groups: ['P-GL', 'R-GL'], problems: [{ group: 'R-GL', metric: 'time', problem: 'twice as many pixels, 2.51 instead of 2' }] },
     ];
     // It was measured with d on another day.
     const more = [noted('b', '2026-01-02T08:10:00Z'), noted('c', '2026-01-02T08:20:00Z'), noted('d', '2026-01-02T08:30:00Z')];
@@ -417,7 +417,7 @@ test('a group that was left out after a calibration is named, with the demo it b
     assert.match(text, /## Overview\n\n.*\n\n\*\*R-GL was left out\*\*, of 2 demos from b on: twice as many pixels, 2\.51 instead of 2\.\n/);
     assert.match(rowOf(text, 'Enlarged: time per frame', 'b'), /R-GL: not measured, twice as many pixels/);
     assert.doesNotMatch(rowOf(text, 'Enlarged: time per frame', 'd'), /R-GL: not measured/);
-    assert.match(text, /\n- 2026-01-01 20:00 UTC, P-GL, R-GL: everything was right\n- 2026-01-02 08:00 UTC, P-GL, R-GL: \*\*R-GL\*\*, twice as many pixels, 2\.51 instead of 2\n/);
+    assert.match(text, /\n- 2026-01-01 20:00 UTC, P-GL, R-GL: everything was right\n- 2026-01-02 08:00 UTC, P-GL, R-GL: \*\*R-GL\*\*, time, twice as many pixels, 2\.51 instead of 2\n/);
 });
 
 test('of several reasons, the last one counts', () => {

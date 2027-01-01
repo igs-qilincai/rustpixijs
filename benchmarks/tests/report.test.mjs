@@ -188,11 +188,11 @@ test('the overview tells what is not compared, and which scenes there are beside
 
 test('the report has every calibration of the build', () => {
     const history = [
-        { time: '2026-01-01T20:00:00.000Z', groups: ['P-GL'], problems: [{ group: 'P-GL', problem: '2.60 instead of 2' }] },
+        { time: '2026-01-01T20:00:00.000Z', groups: ['P-GL'], problems: [{ group: 'P-GL', metric: 'time', problem: '2.60 instead of 2' }] },
         { time: '2026-01-01T20:30:00.000Z', groups: ['P-GL'], problems: [] },
     ];
     const text = renderReport(exportData(RUNS, { calibration: { ...CALIBRATION, history } }), SCENES);
-    assert.match(text, /\n- 2026-01-01 20:00 UTC, P-GL: \*\*P-GL\*\*, 2\.60 instead of 2\n- 2026-01-01 20:30 UTC, P-GL: everything was right\n/);
+    assert.match(text, /\n- 2026-01-01 20:00 UTC, P-GL: \*\*P-GL\*\*, time, 2\.60 instead of 2\n- 2026-01-01 20:30 UTC, P-GL: everything was right\n/);
 });
 
 test('the report says how many textures are in a batch', () => {
