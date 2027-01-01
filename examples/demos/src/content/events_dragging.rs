@@ -83,7 +83,10 @@ fn add_bunny(
             cx.scene.set_position(bunny, place)?;
             Ok(())
         })?;
-        dragged.set(Some((bunny, movements)));
+        // A second finger takes over.
+        if let Some((_, before)) = dragged.replace(Some((bunny, movements))) {
+            cx.scene.off(stage, before);
+        }
         Ok(())
     })?;
     Ok(())
