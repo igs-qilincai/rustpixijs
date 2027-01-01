@@ -27,7 +27,7 @@ use smooth::SmoothMaterial;
 use upload::{Drawing, Scratch};
 
 /// Cuts off the fraction, like PixiJS.
-fn color_bytes(color: [f32; 4], tint: [u8; 3], alpha: f32) -> [u8; 4] {
+pub(crate) fn color_bytes(color: [f32; 4], tint: [u8; 3], alpha: f32) -> [u8; 4] {
     let [red, green, blue, own_alpha] = color;
     [
         (red * f32::from(tint[0])) as u8,

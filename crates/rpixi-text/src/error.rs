@@ -13,6 +13,9 @@ pub enum TextError {
     /// A bitmap font file is malformed.
     #[error("invalid bitmap font: {0}")]
     InvalidBitmapFont(String),
+    /// Neither an installed bitmap font has this name, nor can one be made from a vector font.
+    #[error("there is no bitmap font with the name {0:?}")]
+    UnknownBitmapFont(String),
     /// The list of characters for a new bitmap font is empty or has a wrong range.
     #[error("invalid characters for a bitmap font: {0}")]
     InvalidCharacters(String),

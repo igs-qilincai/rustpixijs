@@ -11,6 +11,9 @@ impl MaterialId {
     /// Two-color tinting: dark texels take a second color. The extra data is one straight RGBA color with
     /// 8 bits per channel for each vertex.
     pub const TWO_COLOR: Self = Self("two-color");
+    /// Glyphs whose texture has distances to their outline in place of colors, in one channel or in three. The extra
+    /// data is the distance range in pixels of the texture at the size of the element, as one `f32` for each vertex.
+    pub const DISTANCE_FIELD: Self = Self("distance-field");
 }
 
 impl Default for MaterialId {

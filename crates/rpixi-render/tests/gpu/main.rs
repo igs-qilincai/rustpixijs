@@ -28,6 +28,7 @@ mod random_graphics;
 mod scenes;
 mod shaders;
 mod targets;
+mod text;
 mod textures;
 #[cfg(target_arch = "wasm32")]
 mod webgl;

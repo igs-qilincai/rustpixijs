@@ -208,6 +208,7 @@ impl WgpuRenderer {
         let mut extensions = Extensions::default();
         graphics::register(&mut extensions, options.round_pixels);
         filter::register(&mut extensions);
+        crate::text::register(&mut extensions);
         Ok(Self {
             info: gpu.info(),
             gpu,

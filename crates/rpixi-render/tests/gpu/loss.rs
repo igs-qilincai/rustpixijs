@@ -32,32 +32,32 @@ use crate::random::Drawing;
 use crate::world::World;
 
 /// What the renderer needs to be opened, and a way to take the device from it.
-struct Device {
+pub struct Device {
     #[cfg(target_arch = "wasm32")]
     canvas: web_sys::OffscreenCanvas,
 }
 
 impl Device {
     #[cfg(target_arch = "wasm32")]
-    fn new() -> Self {
+    pub fn new() -> Self {
         let canvas = web_sys::OffscreenCanvas::new(4, 4).unwrap();
         Self { canvas }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    const fn new() -> Self {
+    pub const fn new() -> Self {
         Self {}
     }
 
     #[cfg(target_arch = "wasm32")]
     #[expect(clippy::unnecessary_wraps, reason = "there is none on desktop")]
-    fn screen(&self) -> Option<Screen<'static>> {
+    pub fn screen(&self) -> Option<Screen<'static>> {
         Some(Screen::OffscreenCanvas(self.canvas.clone()))
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     #[expect(clippy::unused_self, reason = "browsers need it")]
-    const fn screen(&self) -> Option<Screen<'static>> {
+    pub const fn screen(&self) -> Option<Screen<'static>> {
         None
     }
 
@@ -73,7 +73,7 @@ impl Device {
 
     /// Loses the device in the way that is closest to what really happens. Returns what makes it usable again.
     #[cfg(target_arch = "wasm32")]
-    async fn lose(&self, renderer: &WgpuRenderer) -> Option<web_sys::WebglLoseContext> {
+    pub async fn lose(&self, renderer: &WgpuRenderer) -> Option<web_sys::WebglLoseContext> {
         if renderer.info().backend == rpixi_core::interface::Backend::WebGl2 {
             let extension = crate::browser::lose_context_extension(&self.canvas);
             extension.lose_context();
@@ -88,7 +88,7 @@ impl Device {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[expect(clippy::unused_self, reason = "browsers need it")]
-    fn lose(&self, renderer: &WgpuRenderer) {
+    pub fn lose(&self, renderer: &WgpuRenderer) {
         renderer.gpu().device().destroy();
         // wgpu only tells about it once the GPU has nothing left to do.
         let wait = rpixi_render::wgpu::PollType::wait_indefinitely();
@@ -99,7 +99,7 @@ impl Device {
 
 /// Lets the browser give a context back.
 #[cfg(target_arch = "wasm32")]
-async fn restore(extension: Option<web_sys::WebglLoseContext>) {
+pub async fn restore(extension: Option<web_sys::WebglLoseContext>) {
     if let Some(extension) = extension {
         crate::browser::sleep(20).await;
         extension.restore_context();

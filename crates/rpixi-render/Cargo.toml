@@ -27,6 +27,7 @@ wgpu = { version = "=31.0.1", default-features = false, features = ["dx12", "met
 
 [dev-dependencies]
 naga = { version = "=31.0.1", features = ["wgsl-in"] }
+rpixi-text = { workspace = true, features = ["bitmap-text", "text"] }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 objc2 = "=0.6.5"

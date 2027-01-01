@@ -2624,6 +2624,7 @@ dependencies = [
  "objc2-quartz-core 0.3.2",
  "png",
  "rpixi-core",
+ "rpixi-text",
  "thiserror 2.0.28",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -2646,6 +2647,7 @@ dependencies = [
 name = "rpixi-text"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "cosmic-text",
  "harfrust 0.5.2",
  "js-sys",

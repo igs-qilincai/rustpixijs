@@ -26,6 +26,7 @@ bitmap-text = ["dep:roxmltree", "dep:unicode-segmentation"]
 distance-fields = ["bitmap-text", "text"]
 
 [dependencies]
+bytemuck.workspace = true
 cosmic-text = { version = "=0.19.0", default-features = false, features = ["std", "swash"], optional = true }
 # Same version cosmic-text resolves to. Used directly for fonts that differ by size.
 harfrust = { version = "=0.5.2", default-features = false, features = ["std"], optional = true }
@@ -60,6 +61,10 @@ required-features = ["text"]
 [[test]]
 name = "bitmap_layout"
 required-features = ["bitmap-text"]
+
+[[test]]
+name = "bitmap_text"
+required-features = ["bitmap-text", "text"]
 
 [[test]]
 name = "dynamic_font"

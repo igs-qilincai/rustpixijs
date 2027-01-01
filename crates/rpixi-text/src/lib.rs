@@ -16,6 +16,12 @@
 pub mod bitmap_font;
 #[cfg(feature = "bitmap-text")]
 pub mod bitmap_layout;
+#[cfg(feature = "bitmap-text")]
+pub mod bitmap_library;
+#[cfg(feature = "bitmap-text")]
+pub mod bitmap_text;
+#[cfg(all(feature = "bitmap-text", feature = "text"))]
+mod blur;
 #[cfg(any(feature = "bitmap-text", feature = "text"))]
 mod chars;
 #[cfg(all(feature = "bitmap-text", feature = "text"))]
@@ -24,10 +30,14 @@ pub mod dynamic_font;
 pub mod font;
 #[cfg(feature = "text")]
 pub mod layout;
+#[cfg(feature = "bitmap-text")]
+mod mesh;
 #[cfg(feature = "text")]
 mod optical;
 #[cfg(feature = "text")]
 pub mod paint;
+#[cfg(all(feature = "bitmap-text", feature = "text"))]
+mod picture;
 #[cfg(feature = "text")]
 pub mod raster;
 #[cfg(any(feature = "bitmap-text", feature = "text"))]

@@ -1,7 +1,15 @@
-//! Unit tests of PixiJS v8.24.0 for text styles, tagged text and measuring, with the same names where possible. Widths
+//! Unit tests of PixiJS v8.24.0 for texts, bitmap fonts, text styles, tagged text and measuring, with the same names where possible. Widths
 //! come from the fonts in `tests/fonts` instead of system fonts.
 
+#[cfg(feature = "bitmap-text")]
+mod bitmap_font;
+#[cfg(feature = "bitmap-text")]
+mod bitmap_font_manager;
+#[cfg(feature = "bitmap-text")]
+mod bitmap_text;
 mod canvas_text_metrics;
+#[path = "../common/mod.rs"]
+mod common;
 mod parse_tagged_text;
 mod tagged;
 mod text_metrics;
