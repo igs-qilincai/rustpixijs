@@ -107,9 +107,7 @@ if $is_macos; then
     step node tests/visual/run.mjs scenes --milestone M2
     step node tests/visual/run.mjs scenes --milestone M3
     step node tests/visual/run.mjs scenes --milestone M4
-    # The part of M5 that is written.
-    step node tests/visual/run.mjs scenes --milestone M5 --scene astc-resolution --scene astc --scene dds \
-        --scene ktx-uncompressed-mipmap --scene ktx --scene restore-context
+    step node tests/visual/run.mjs scenes --milestone M5
     step node --test 'tests/demos/tests/*.test.mjs'
     # Only that a port can be built and drawn at all. Each is compared with PixiJS by whoever works on it.
     step node tests/demos/run.mjs build
