@@ -470,6 +470,10 @@ macro_rules! mesh_view {
         impl View for $name {
             fn prepare(&mut self, ctx: &mut PrepareContext<'_>) {
                 if let Err(error) = self.before_prepare(ctx) {
+                    if matches!(error, MeshError::Buffer(BufferError::InUse)) {
+                        // A later update or bounds query collects this after the reader can return.
+                        ctx.notifier().notify();
+                    }
                     ctx.report(error);
                 }
                 self.mesh.prepare(ctx);

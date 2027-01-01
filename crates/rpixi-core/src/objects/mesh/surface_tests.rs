@@ -332,3 +332,72 @@ fn a_singular_projection_leaves_all_buffer_revisions_untouched() {
     assert_ne!(next[0], original[0]);
     assert_eq!(next[1..], original[1..]);
 }
+
+#[test]
+fn the_next_frame_retries_a_rope_update_blocked_by_a_reader() {
+    for held in 0..3 {
+        let mut scene = Scene::new();
+        let image = texture(&mut scene);
+        let rope = MeshRope::new(
+            image,
+            &scene.textures,
+            vec![Point::ZERO, Point::new(8., 0.)],
+        )
+        .unwrap();
+        let geometry = rope.mesh.geometry.clone();
+        let original = buffers(&geometry).map(Buffer::revision);
+        let root = scene.create_view(rope);
+        update(&mut scene, root);
+        let step = crate::interface::FrameInput {
+            root,
+            resolution: 1.,
+            delta_ms: 0.,
+        };
+        scene
+            .view_mut::<MeshRope>(root)
+            .unwrap()
+            .points
+            .push(Point::new(16., 0.));
+        let blocked = buffers(&geometry)[held].pending(None, |_, _| scene.update(&step));
+        assert_eq!(blocked.errors.len(), 1);
+        assert!(blocked.needs_frame);
+        assert_eq!(buffers(&geometry).map(Buffer::revision), original);
+        let next = update(&mut scene, root);
+        assert!(!next.needs_frame);
+        assert_eq!(
+            scene.local_bounds(root).unwrap(),
+            Bounds::new(0., -4., 16., 4.)
+        );
+        assert_eq!(order(&geometry).len(), 12);
+        let settled = update(&mut scene, root);
+        assert!(settled.rebuilt_groups.is_empty() && settled.updated_views.is_empty());
+    }
+}
+
+#[test]
+fn a_plane_resize_retries_when_its_vertices_are_available() {
+    let mut scene = Scene::new();
+    let image = texture(&mut scene);
+    let plane = MeshPlane::new(image.clone(), &scene.textures).unwrap();
+    let positions = plane.mesh.geometry.attributes[0].buffer.clone();
+    let original = positions.revision();
+    let root = scene.create_view(plane);
+    update(&mut scene, root);
+    let step = crate::interface::FrameInput {
+        root,
+        resolution: 1.,
+        delta_ms: 0.,
+    };
+    scene.textures.set_resolution(image.source(), 2.).unwrap();
+    let blocked = positions.read(|_| scene.update(&step));
+    assert_eq!(blocked.errors.len(), 1);
+    assert!(blocked.needs_frame);
+    assert_eq!(positions.revision(), original);
+    assert!(!update(&mut scene, root).needs_frame);
+    assert_ne!(positions.revision(), original);
+    assert_eq!(
+        scene.local_bounds(root).unwrap(),
+        Bounds::new(0., 0., 8., 4.)
+    );
+    assert!(!update(&mut scene, root).needs_frame);
+}
