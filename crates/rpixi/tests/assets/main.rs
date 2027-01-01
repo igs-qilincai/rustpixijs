@@ -18,6 +18,7 @@ mod path;
 mod platform;
 mod resolver;
 mod shapes;
+mod shared;
 mod speed;
 mod spritesheets;
 mod support;

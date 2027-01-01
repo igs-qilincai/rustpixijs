@@ -33,11 +33,25 @@ pub enum Asset {
     Bytes(Bytes),
     /// Whatever a parser of the application returns.
     Custom(Rc<dyn Any>),
+    /// A custom asset whose cached value is invalidated when any of its textures disappears.
+    CustomWithTextures {
+        value: Rc<dyn Any>,
+        textures: Rc<[TextureId]>,
+    },
 }
 
 impl Asset {
     pub fn custom<T: Any>(value: T) -> Self {
         Self::Custom(Rc::new(value))
+    }
+
+    /// Like [`Self::custom`], but records which textures must remain live for the asset to be reusable.
+    /// This does not transfer ownership. Parsers can share a file with [`super::LoadContext::load_shared`].
+    pub fn custom_with_textures<T: Any>(value: T, textures: impl Into<Rc<[TextureId]>>) -> Self {
+        Self::CustomWithTextures {
+            value: Rc::new(value),
+            textures: textures.into(),
+        }
     }
 
     const fn kind(&self) -> &'static str {
@@ -53,7 +67,7 @@ impl Asset {
             Self::Json(_) => "JSON file",
             Self::Text(_) => "text file",
             Self::Bytes(_) => "binary file",
-            Self::Custom(_) => "custom asset",
+            Self::Custom(_) | Self::CustomWithTextures { .. } => "custom asset",
         }
     }
 
@@ -72,6 +86,10 @@ impl Asset {
             (Self::Text(a), Self::Text(b)) => Rc::ptr_eq(a, b),
             (Self::Bytes(a), Self::Bytes(b)) => std::ptr::eq(&raw const **a, &raw const **b),
             (Self::Custom(a), Self::Custom(b)) => Rc::ptr_eq(a, b),
+            (
+                Self::CustomWithTextures { value: a, .. },
+                Self::CustomWithTextures { value: b, .. },
+            ) => Rc::ptr_eq(a, b),
             _ => false,
         }
     }
@@ -83,6 +101,7 @@ impl Asset {
         match self {
             Self::Texture(texture) => test(texture.source()),
             Self::Textures(textures) => textures.iter().any(|texture| test(texture.source())),
+            Self::CustomWithTextures { textures, .. } => textures.iter().copied().any(test),
             Self::Spritesheet(sheet) => test(sheet.source().source()),
             #[cfg(feature = "bitmap-text")]
             Self::BitmapFont(font) => font.pages.iter().any(|page| test(page.source())),
@@ -207,7 +226,9 @@ impl<T: Any> FromAsset for Custom<T> {
 
     fn from_asset(asset: &Asset) -> Option<Self> {
         match asset {
-            Asset::Custom(value) => value.clone().downcast().ok().map(Self),
+            Asset::Custom(value) | Asset::CustomWithTextures { value, .. } => {
+                value.clone().downcast().ok().map(Self)
+            }
             _ => None,
         }
     }

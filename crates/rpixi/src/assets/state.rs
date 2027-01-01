@@ -170,7 +170,7 @@ impl Shared {
     }
 
     /// Forgets textures that are not in the library any more, so that they can be loaded again.
-    pub fn forget_destroyed(&self, stores: &mut AssetStores<'_>) {
+    pub fn forget_destroyed(self: &Rc<Self>, stores: &mut AssetStores<'_>) {
         let textures = &mut *stores.textures;
         let releases = textures.release_revision();
         let mut lost = self.lost.borrow_mut();
@@ -182,32 +182,49 @@ impl Shared {
                 }
                 exists
             });
+            // A custom parser can also refer to textures supplied by the application, without a loader URL.
+            for entry in self.entries.borrow().values() {
+                if let Some(Ok(Some(Asset::CustomWithTextures { textures: ids, .. }))) =
+                    entry.promise.result()
+                {
+                    lost.extend(ids.iter().filter(|id| !textures.contains(**id)));
+                }
+            }
         }
         if lost.is_empty() {
             return;
         }
         let is_destroyed = |asset: &Asset| asset.uses_texture(|id| lost.contains(&id));
-        self.entries.borrow_mut().retain(|url, entry| {
-            let dead = match entry.promise.result() {
-                Some(Ok(Some(asset))) if is_destroyed(&asset) => asset,
-                _ => return true,
-            };
+        let dead: Vec<_> = self
+            .entries
+            .borrow()
+            .iter()
+            .filter_map(|(url, entry)| {
+                let asset = entry.promise.result()?.ok()??;
+                is_destroyed(&asset).then(|| (url.clone(), entry.clone(), asset))
+            })
+            .collect();
+        for (url, _, _) in &dead {
+            self.entries.borrow_mut().remove(url);
+        }
+        self.cache.borrow_mut().remove_if(is_destroyed);
+        if self.tasks.is_empty() {
+            lost.clear();
+        }
+        drop(lost);
+        for (url, entry, asset) in dead {
             log::warn!(
                 "[Assets] a texture of {} was destroyed, use Assets::unload instead",
-                shorten(url)
+                shorten(&url)
             );
             #[cfg(feature = "bitmap-text")]
-            if let (Asset::BitmapFont(font), Some(library)) = (&dead, &mut stores.bitmap_fonts)
+            if let (Asset::BitmapFont(font), Some(library)) = (&asset, &mut stores.bitmap_fonts)
                 && let Some(id) = font.id
             {
                 library.remove(id, textures);
             }
-            drop(dead);
-            false
-        });
-        self.cache.borrow_mut().remove_if(is_destroyed);
-        if self.tasks.is_empty() {
-            lost.clear();
+            drop(asset);
+            self.release_dependencies(&entry);
         }
     }
 }

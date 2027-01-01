@@ -660,6 +660,7 @@ impl Assets {
         LoadContext {
             shared: self.shared().clone(),
             parent: None,
+            owner: None,
         }
     }
 }
@@ -827,6 +828,7 @@ impl Shared {
         self.set_background_active(true);
         let files = files?;
         let mut loaded = IndexMap::with_capacity(unique.len());
+        let page = self.platform.base_url();
         for resolved in unique {
             let asset = files.get(&resolved.src).cloned().flatten();
             let mut keys = Vec::with_capacity(resolved.alias.len() + 1);
@@ -836,7 +838,9 @@ impl Shared {
                     keys.push(alias.clone());
                 }
             }
-            if let Some(asset) = &asset {
+            if let Some(asset) = &asset
+                && self.should_cache(&page, &resolved.src, asset)
+            {
                 self.cache.borrow_mut().set(&keys, asset);
             }
             for key in keys {
@@ -917,7 +921,7 @@ impl Shared {
         Ok(())
     }
 
-    fn update(&self, stores: &mut AssetStores<'_>) {
+    fn update(self: &Rc<Self>, stores: &mut AssetStores<'_>) {
         // A bound, in case that an application loads something new whenever something is loaded.
         for _ in 0..32 {
             if !self.has_work() {

@@ -151,9 +151,37 @@ pub(super) struct Entry {
     parser: RefCell<Option<Rc<dyn LoaderParser>>>,
     /// The resolver choices that requested this URL. Loading it directly is a separate request.
     choices: RefCell<Vec<Weak<ResolvedAsset>>>,
+    /// Ordinary loads of a URL still share one explicit unload.
+    independent: Cell<bool>,
+    /// Count parent entries, including those still parsing.
+    users: Cell<usize>,
+    dependencies: RefCell<Vec<Dependency>>,
+}
+
+/// A URL can be reloaded before the last user releases the previous version.
+struct Dependency {
+    url: Rc<str>,
+    asset: Rc<ResolvedAsset>,
+    entry: Weak<Entry>,
 }
 
 impl Entry {
+    fn retain(&self, url: &Rc<str>, asset: &Rc<ResolvedAsset>, entry: &Rc<Entry>) {
+        let mut dependencies = self.dependencies.borrow_mut();
+        if dependencies
+            .iter()
+            .any(|dependency| dependency.entry.as_ptr() == Rc::as_ptr(entry))
+        {
+            return;
+        }
+        entry.users.set(entry.users.get() + 1);
+        dependencies.push(Dependency {
+            url: url.clone(),
+            asset: asset.clone(),
+            entry: Rc::downgrade(entry),
+        });
+    }
+
     fn requested_by(&self, asset: &Rc<ResolvedAsset>) -> bool {
         self.choices
             .borrow()
@@ -199,7 +227,7 @@ impl Shared {
             let on_progress = options.on_progress.clone();
             let file = self
                 .clone()
-                .load_file(parent.cloned(), url, asset, options.clone());
+                .load_file(parent.cloned(), None, url, asset, options.clone());
             promises.push(self.tasks.spawn(async move {
                 let asset = file.await?;
                 done.set(done.get() + weight);
@@ -218,6 +246,7 @@ impl Shared {
     async fn load_file(
         self: Rc<Self>,
         parent: Option<Rc<str>>,
+        owner: Option<Rc<Entry>>,
         url: Rc<str>,
         asset: Rc<ResolvedAsset>,
         options: LoadOptions,
@@ -228,9 +257,29 @@ impl Shared {
             _ => 0,
         };
         let delay = options.retry_delay.unwrap_or(Duration::from_millis(250));
-        let mut has_waited = options.on_progress.is_none() && options.on_error.is_none();
+        // A shared dependency must enter the wait graph in the same turn in which it is reserved.
+        let mut has_waited =
+            owner.is_some() || (options.on_progress.is_none() && options.on_error.is_none());
         loop {
+            if let (Some(owner), Some(parent)) = (&owner, &parent)
+                && (owner.promise.is_finished() || !self.is_current(parent, owner))
+            {
+                return Err(AssetError::Cancelled);
+            }
             let entry = self.entry(&url, &asset);
+            if let Some(owner) = &owner {
+                // Never hold a dependency that can only finish after its parent has finished.
+                if let Some(parent) = &parent
+                    && !entry.promise.is_finished()
+                    && self.waits.borrow().leads_to(&url, parent)
+                {
+                    return Err(AssetError::Cycle(shorten(&url).into_owned()));
+                }
+                // Reserve the file before anything can yield or call the application.
+                owner.retain(&url, &asset, &entry);
+            } else {
+                entry.independent.set(true);
+            }
             if self.resolver.borrow().choices(&asset).is_some() {
                 entry.remember(&asset);
             }
@@ -288,6 +337,9 @@ impl Shared {
             promise,
             parser: RefCell::new(None),
             choices: RefCell::default(),
+            independent: Cell::new(false),
+            users: Cell::new(0),
+            dependencies: RefCell::default(),
         });
         // The entry has to be there before anything runs, so that files which refer to each other meet.
         self.entries
@@ -309,6 +361,7 @@ impl Shared {
             let ctx = LoadContext {
                 shared,
                 parent: Some(url.clone()),
+                owner: Some(Rc::downgrade(&entry)),
             };
             let Some(parser) = ctx.shared.find_parser(&url, &asset) else {
                 log::warn!(
@@ -324,16 +377,32 @@ impl Shared {
                     None => Ok(None),
                 };
             };
-            let mut result = parser.load(&url, &asset, &ctx).await?;
-            *entry.parser.borrow_mut() = Some(parser);
-            let parsers = ctx.shared.parsers.borrow().clone();
-            for parser in parsers {
-                if parser.test_parse(&result, &asset) {
-                    result = parser.parse(result, &asset, &ctx).await?;
-                    *entry.parser.borrow_mut() = Some(parser);
+            let parsed = async {
+                let mut result = parser.load(&url, &asset, &ctx).await?;
+                *entry.parser.borrow_mut() = Some(parser);
+                let parsers = ctx.shared.parsers.borrow().clone();
+                for parser in parsers {
+                    if parser.test_parse(&result, &asset) {
+                        result = parser.parse(result, &asset, &ctx).await?;
+                        *entry.parser.borrow_mut() = Some(parser);
+                    }
                 }
+                if let Asset::CustomWithTextures { textures, .. } = &result && !textures.is_empty() {
+                    let textures = textures.clone();
+                    let valid = ctx.commit(move |stores| {
+                        Ok(textures.iter().all(|id| stores.textures.contains(*id)))
+                    }).await?;
+                    if !valid {
+                        return Err(AssetError::Missing(shorten(&url).into_owned()));
+                    }
+                }
+                Ok(Some(result))
+            }.await;
+            if parsed.is_err() {
+                // Report the original parser error, even if releasing another file fails.
+                let _ = all(ctx.shared.release_dependencies(&entry)).await;
             }
-            Ok(Some(result))
+            parsed
         });
     }
 
@@ -359,6 +428,16 @@ impl Shared {
         entries
             .get(url)
             .is_some_and(|known| Rc::ptr_eq(known, entry))
+    }
+
+    /// The load may have finished after its explicit unload. A shared dependency can keep that version
+    /// alive, but the old request must not put its aliases back into the cache.
+    pub(super) fn should_cache(&self, page: &str, src: &str, loaded: &Asset) -> bool {
+        let url = path::to_absolute(src, None, None, page);
+        self.entries.borrow().get(&url).is_some_and(|entry| {
+            entry.independent.get()
+                && matches!(entry.promise.result(), Some(Ok(Some(known))) if known.same_as(loaded))
+        })
     }
 
     /// Forgets a file, unless it was replaced by another attempt.
@@ -413,6 +492,7 @@ impl Shared {
             let ctx = LoadContext {
                 shared: self.clone(),
                 parent: None,
+                owner: None,
             };
             let asset = Rc::new(ResolvedAsset::new(url, super::AssetData::default()));
             self.tasks
@@ -466,17 +546,53 @@ impl Shared {
         let Some(entry) = self.entries.borrow().get(&url).cloned() else {
             return Ok(());
         };
+        entry.independent.set(false);
+        self.unload_entry(url.into(), asset, entry).await
+    }
+
+    pub(super) fn release_dependencies(self: &Rc<Self>, owner: &Entry) -> Vec<Promise<()>> {
+        let mut unloading = Vec::new();
+        for dependency in owner.dependencies.take() {
+            let Some(entry) = dependency.entry.upgrade() else {
+                continue;
+            };
+            entry.users.set(entry.users.get() - 1);
+            if entry.users.get() == 0
+                && !entry.independent.get()
+                && self.is_current(&dependency.url, &entry)
+            {
+                let file = self
+                    .clone()
+                    .unload_entry(dependency.url, dependency.asset, entry);
+                unloading.push(self.tasks.spawn(file));
+            }
+        }
+        unloading
+    }
+
+    async fn unload_entry(
+        self: Rc<Self>,
+        url: Rc<str>,
+        asset: Rc<ResolvedAsset>,
+        entry: Rc<Entry>,
+    ) -> Result<(), AssetError> {
         let loaded = entry.promise.clone().await?;
+        if entry.independent.get() || entry.users.get() > 0 || !self.is_current(&url, &entry) {
+            return Ok(());
+        }
         self.forget(&url, &entry);
         let parser = entry.parser.borrow().clone();
-        if let (Some(loaded), Some(parser)) = (loaded, parser) {
+        let result = if let (Some(loaded), Some(parser)) = (loaded, parser) {
             let ctx = LoadContext {
-                shared: self,
+                shared: self.clone(),
                 parent: None,
+                owner: None,
             };
-            parser.unload(loaded, &asset, &ctx).await?;
-        }
-        Ok(())
+            parser.unload(loaded, &asset, &ctx).await
+        } else {
+            Ok(())
+        };
+        result.and(all(self.release_dependencies(&entry)).await.map(drop))
     }
 }
 
@@ -535,6 +651,7 @@ pub struct LoadContext {
     pub(super) shared: Rc<Shared>,
     /// The file that is being loaded.
     pub(super) parent: Option<Rc<str>>,
+    pub(super) owner: Option<Weak<Entry>>,
 }
 
 impl LoadContext {
@@ -654,6 +771,31 @@ impl LoadContext {
         let src = asset.src.clone();
         let mut loaded = self.load_all(vec![asset], LoadOptions::default()).await?;
         Ok(loaded.swap_remove(&src).flatten())
+    }
+
+    /// Loads a dependency shared by any number of parsers and ordinary requests. Only available while loading
+    /// or parsing a parent. Multiple requests by one parent count once.
+    ///
+    /// Dependencies are released automatically on parent unload or failure. Do not call [`Self::unload`] for
+    /// them. A separate [`super::Assets::load`] keeps the file until its own explicit unload.
+    pub async fn load_shared(&self, asset: ResolvedAsset) -> Result<Option<Asset>, AssetError> {
+        let owner = self
+            .owner
+            .as_ref()
+            .and_then(Weak::upgrade)
+            .ok_or(AssetError::Cancelled)?;
+        let url = self.shared.absolute(&asset.src).into();
+        let options = self.shared.load_options.borrow().clone();
+        self.shared
+            .clone()
+            .load_file(
+                self.parent.clone(),
+                Some(owner),
+                url,
+                Rc::new(asset),
+                options,
+            )
+            .await
     }
 
     /// Loads other files at the same time. The result is by `src`.
