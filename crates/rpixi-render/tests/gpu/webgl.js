@@ -495,6 +495,31 @@ class Subject {
     }
 }
 
+/** Both uninstall and a new installation must leave the requested program in use, even after a flush. */
+export function checkProgramAfterFilter(install, change) {
+    for (const flush of [false, true]) {
+        const subject = new Subject();
+        const { gl } = subject;
+        install(gl);
+        // Two identical programs whose 'first' uniforms are both set to 1.
+        subject.link(5);
+        subject.link(5);
+        const [twin, requested] = subject.programs;
+        const location = subject.firsts[1];
+        gl.useProgram(null);
+        gl.useProgram(twin);
+        gl.useProgram(requested);
+        if (GL.prototype.getParameter.call(gl, gl.CURRENT_PROGRAM) !== twin) throw new Error('no substitution');
+        if (flush) gl.flush();
+        change(gl);
+        if (gl.getParameter(gl.CURRENT_PROGRAM) !== requested) throw new Error('the twin is still in use');
+        gl.uniform1i(location, 2);
+        if (gl.getUniform(requested, location) !== 2 || gl.getError() !== gl.NO_ERROR) {
+            throw new Error('could not change the uniform of the requested program');
+        }
+    }
+}
+
 /**
  * Makes the same random calls with an ordinary context and one with the filter, and compares their states whenever that
  * can make a difference. Returns how often a texture was bound and how many of these calls reached the browser with the

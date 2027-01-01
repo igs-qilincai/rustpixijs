@@ -17,6 +17,7 @@ const BUILD = Symbol('build');
 const UNIFORM = Symbol('uniform');
 const POINTS = Symbol('points');
 const SUBMITTING = Symbol.for('rpixi.webgl.submitting');
+const RELEASE = Symbol.for('rpixi.webgl.release');
 
 const TEXTURE0 = 0x84c0;
 const TEXTURE_2D = 0x0de1;
@@ -474,6 +475,15 @@ export function install(gl) {
         };
     }
     filter[FILTERED] = base;
+    filter[RELEASE] = () => {
+        // After uninstall, a uniform location of the requested program must still work. Somebody
+        // else may already have switched programs or deleted it after a flush.
+        if (replaced !== undefined && !base.isContextLost.call(gl) && base.isProgram.call(gl, replaced)) {
+            const current = base.getParameter.call(gl, gl.CURRENT_PROGRAM);
+            if (current === buildOf(replaced)?.twins?.[0]) base.useProgram.call(gl, replaced);
+        }
+        filter.flush();
+    };
     filter[SUBMITTING] = (value) => {
         // Somebody else may have begun a record.
         if (isRecording) clearRecord();
@@ -486,8 +496,8 @@ export function install(gl) {
 export function uninstall(gl) {
     const base = gl[FILTERED];
     if (base === undefined) return;
-    // Nothing may stay delayed.
-    gl.flush();
+    // An older installation can only flush what was delayed.
+    (gl[RELEASE] ?? gl.flush).call(gl);
     Object.setPrototypeOf(gl, base);
 }
 

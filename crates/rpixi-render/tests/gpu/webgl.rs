@@ -39,6 +39,8 @@ extern "C" {
     fn check_all();
     fn check(context: &WebGl2RenderingContext);
     fn count(context: &WebGl2RenderingContext) -> Object;
+    #[wasm_bindgen(catch, js_name = checkProgramAfterFilter)]
+    fn check_program_after_filter(install: &Function, change: &Function) -> Result<(), JsValue>;
     #[wasm_bindgen(catch, js_name = compareRandomCalls)]
     fn compare_random_calls(
         filter: &Object,
@@ -83,6 +85,20 @@ fn on(canvas: &OffscreenCanvas, filter: bool) -> RendererOptions<'static> {
     };
     options.gpu.filter_webgl_calls = filter;
     options
+}
+
+#[wasm_bindgen_test]
+fn uninstalling_restores_the_requested_program() {
+    INSTALL
+        .with(|install| UNINSTALL.with(|uninstall| check_program_after_filter(install, uninstall)))
+        .unwrap();
+}
+
+#[wasm_bindgen_test]
+fn reinstalling_restores_the_requested_program() {
+    INSTALL
+        .with(|install| check_program_after_filter(install, install))
+        .unwrap();
 }
 
 #[wasm_bindgen_test]
