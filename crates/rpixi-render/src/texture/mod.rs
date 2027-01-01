@@ -58,6 +58,7 @@ pub(crate) struct TextureState {
 struct Allocation {
     size: wgpu::Extent3d,
     dimension: wgpu::TextureDimension,
+    binding_dimension: Option<wgpu::TextureViewDimension>,
     format: wgpu::TextureFormat,
     mip_level_count: u32,
     usage: wgpu::TextureUsages,
@@ -454,6 +455,14 @@ impl TextureStore {
         };
         let allocation = match allocation.and_then(|allocation| {
             let format = allocation.format;
+            if let Some(actual) = allocation.binding_dimension
+                && actual != view_dimension(descriptor.shape)
+            {
+                return Err(format!(
+                    "an external texture bound as {actual:?} cannot be used as {:?}",
+                    descriptor.shape
+                ));
+            }
             if generates_mipmaps(descriptor) && integer_format(format) {
                 return Err(format!("integer mipmaps must be supplied for {format:?}"));
             }
@@ -682,6 +691,7 @@ fn allocation_of(texture: &wgpu::Texture) -> Allocation {
     Allocation {
         size: texture.size(),
         dimension: texture.dimension(),
+        binding_dimension: texture.texture_binding_view_dimension(),
         format: texture.format(),
         mip_level_count: texture.mip_level_count(),
         usage: texture.usage(),
@@ -698,7 +708,7 @@ impl Allocation {
             mip_level_count: self.mip_level_count,
             sample_count: 1,
             dimension: self.dimension,
-            texture_binding_view_dimension: None,
+            texture_binding_view_dimension: self.binding_dimension,
             format: self.format,
             usage: self.usage,
             view_formats: &[],
@@ -768,6 +778,9 @@ fn allocation(
             depth_or_array_layers: layers,
         },
         dimension,
+        // WebGL2 needs the sampling target up front. Six layers alone could mean
+        // either a cube or an array, and a single layer can still be an array.
+        binding_dimension: Some(view_dimension(descriptor.shape)),
         format,
         mip_level_count: descriptor.mip_level_count,
         usage,

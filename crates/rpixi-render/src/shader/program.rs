@@ -235,6 +235,9 @@ impl Slot {
             let enough_layers = *view_dimension != wgpu::TextureViewDimension::Cube
                 || texture.depth_or_array_layers() >= 6;
             if texture.dimension() != view_dimension.compatible_texture_dimension()
+                || texture
+                    .texture_binding_view_dimension()
+                    .is_some_and(|fixed| fixed != *view_dimension)
                 || !enough_layers
             {
                 return Err(format!("`{name}` needs a {view_dimension:?} view"));

@@ -38,6 +38,7 @@ mod scenes;
 mod shaders;
 mod targets;
 mod text;
+mod texture_views;
 mod textures;
 mod tiling;
 #[cfg(not(target_arch = "wasm32"))]
