@@ -11,6 +11,7 @@ mod desktop;
 mod device;
 mod extract;
 mod listeners;
+mod prepare;
 mod renderer;
 mod resize;
 mod tasks;
@@ -44,8 +45,10 @@ pub use context::{Context, Services};
 pub use desktop::{RunError, WindowInput, WindowOptions, run};
 pub use device::{DeviceEvent, DeviceListenerId, Opened, ScreenSource};
 pub use extract::{ExtractError, ExtractOptions, ExtractTarget, ExtractedCanvas, ExtractedImage};
+pub use prepare::{Prepare, PrepareSource};
 pub use renderer::AppRenderer;
 pub use resize::ResizeListenerId;
+pub use rpixi_render::prepare::{PrepareError, PrepareItem};
 pub use tasks::TaskId;
 pub use ticker::{Tick, Ticker, TickerCallback, TickerId, UpdatePriority};
 #[cfg(target_arch = "wasm32")]
@@ -224,6 +227,7 @@ impl App {
             services: Services {
                 ticker: Ticker::new(Rc::clone(&clock)),
                 animations: Animations::default(),
+                prepare: prepare::Queue::default(),
                 assets,
                 pool: TexturePool::default(),
                 background: default_background(),
@@ -307,6 +311,7 @@ impl App {
     /// Like [`App::frame`] at a time that is known more exactly than by looking at the clock.
     pub fn frame_at(&mut self, now_ms: f64) -> Result<Frame, RenderError> {
         if self.has_ended() {
+            self.services.prepare.finish(Err(PrepareError::Cancelled));
             return Ok(Frame::default());
         }
         if self.services.is_resize_queued {
@@ -321,6 +326,7 @@ impl App {
         if ticker.is_started()
             && let Some(tick) = ticker.begin(now_ms)
         {
+            cx.prepare_next();
             cx.repeat_move(&tick);
             while !cx.app.has_ended
                 && let Some(step) = cx.app.ticker.next_step()
@@ -337,6 +343,9 @@ impl App {
             cx.app.ticker.end(now_ms);
         } else if cx.app.device.end_redraw() {
             drawn = Some(cx.draw_stage(0.0));
+        }
+        if cx.app.has_ended {
+            cx.app.prepare.finish(Err(PrepareError::Cancelled));
         }
         let is_presented = self.services.present();
         if matches!(drawn, Some(Err(_))) {

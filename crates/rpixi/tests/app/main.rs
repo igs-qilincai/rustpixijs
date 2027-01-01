@@ -14,6 +14,7 @@ mod drawing;
 mod events;
 mod extract;
 mod frames;
+mod prepare;
 mod reuse;
 mod support;
 mod tasks;

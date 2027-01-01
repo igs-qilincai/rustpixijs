@@ -13,6 +13,7 @@ mod hash;
 pub mod mask;
 mod owner;
 mod particles;
+pub mod prepare;
 pub mod registry;
 mod render_group;
 mod renderer;

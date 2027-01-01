@@ -86,6 +86,18 @@ Renderer::render    reads InstructionSet::pending, uploads what is new, divides 
   is hidden or has no parent. It neither maintains resources nor touches the instructions of the scene, and a
   structure that `validate` reports is still new in the next frame. The result contains temporary instructions, from
   which `Renderer::upload` finds the textures and buffers.
+  `Scene::preload_view(node, resolution)` prepares just one view for a draw at the given resolution, without
+  including its children or masks. It leaves the current frame and its resolution alone.
+- **Batched uploads (M6a)** use `cx.prepare().add(root).add(texture).upload()`. The returned future holds no
+  borrow of the context. Hand it to `cx.spawn` and keep ticking the application, with this content hidden until
+  the future completes. `App::settled` pauses the ticker and cannot advance uploads.
+  Each tick processes up to four distinct queue items by default. A drawing or text counts as one even when
+  several textures belong to it. `queue()` shows the pending items and `dedupe()` keeps each first occurrence.
+  Calling `upload()` deduplicates automatically. New additions join the current batch and all waiters finish
+  together. A failed upload stops that batch. Cancelling it or destroying the application wakes the waiters.
+  Sprites registered with `Services::animations` contribute every frame, including frames that have never been
+  shown. Use `add_animation` for a manually managed animation. This corrects the unreachable AnimatedSprite
+  branch after the Sprite check in PixiJS 8.24.0 `src/prepare/PrepareQueue.ts`.
 
 ## Instructions
 

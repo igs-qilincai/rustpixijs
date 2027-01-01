@@ -49,6 +49,7 @@ pub struct Context<'a> {
 pub struct Services {
     pub ticker: Ticker,
     pub animations: Animations,
+    pub(super) prepare: super::prepare::Queue,
     pub assets: Assets,
     /// Textures for a short time. It knows the size of the screen.
     pub pool: TexturePool,
