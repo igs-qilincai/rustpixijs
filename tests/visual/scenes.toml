@@ -2227,8 +2227,10 @@ needs = "BitmapFont.install, dynamic BitmapText, FillGradient, stroke, tinted fi
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+unnoticed = { shapes = 1, largest = 8 }
 reason = "Glyphs are rasterized by the browser from the web font outfit.woff2 into installed bitmap fonts."
-note = "The gradient font must ignore the BitmapText fill; the white font must be tintable (blue)."
+note = "The gradient font must ignore the BitmapText fill; the white font must be tintable (blue). Unnoticed: an 8 px speck below the text, the edge of a neighbor in the glyph page, which PixiJS shows as well. Every glyph is noticed."
 
 [[scene]]
 id = "bitmap-install-layout-text"
@@ -2238,6 +2240,7 @@ needs = "BitmapFont.install, dynamic BitmapText, stroke, letterSpacing, multi-li
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
 reason = "Glyphs are rasterized by the browser from the web font outfit.woff2 into an installed bitmap font."
 
 [[scene]]
@@ -2248,6 +2251,7 @@ needs = "BitmapFont.install at three sizes, dynamic BitmapText, stroke, letterSp
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
 reason = "Glyphs are rasterized by the browser from the web font outfit.woff2 into installed bitmap fonts."
 
 [[scene]]
@@ -2258,6 +2262,7 @@ needs = "Graphics stroke, dynamic BitmapText, wordWrap, align left/center/right/
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
 reason = "Glyphs are rasterized by the browser from the web font outfit.woff2."
 note = "Renderer size 800x128."
 
@@ -2269,8 +2274,10 @@ needs = "dynamic BitmapText, stroke, blurred dropShadow, letterSpacing, lineHeig
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+unnoticed = { blocks = 1, largest = 12 }
 reason = "Text uses the default system font Arial plus the system colour emoji font."
-note = "Needs a fixed colour emoji font for the fire emoji."
+note = "Needs a fixed colour emoji font for the fire emoji. Unnoticed: 12 px of shadow between two red letters, at most 15 levels from the shadow around them. The shadow itself is noticed."
 
 [[scene]]
 id = "bitmap-text-bounds"
@@ -2280,8 +2287,10 @@ needs = "Graphics stroke, dynamic BitmapText, getBounds, letterSpacing, italic, 
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+unnoticed = { shapes = 2, largest = 8 }
 reason = "Glyphs are rasterized by the browser from PinyonScript-Regular.ttf, and the second text uses the default system font Arial (italic)."
-note = "Loads the .ttf, not the prebuilt Pinyon .fnt next to it. Renderer size 128x64; upstream pixelMatch 258."
+note = "Loads the .ttf, not the prebuilt Pinyon .fnt next to it. Renderer size 128x64; upstream pixelMatch 258. Unnoticed: two specks of 8 and 5 px beside the script, edges of neighbors in the glyph page, which PixiJS shows as well. Every glyph is noticed."
 
 [[scene]]
 id = "bitmap-text-break-all"
@@ -2291,7 +2300,10 @@ needs = "dynamic BitmapText, wordWrap, breakWords"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+unnoticed = { blocks = 1, largest = 12 }
 reason = "Glyphs are rasterized by the browser from the web font outfit.woff2."
+note = "Unnoticed: 12 antialiased px inside of one b, at most 14 levels off. The letter is noticed."
 
 [[scene]]
 id = "bitmap-text-break-word-at-start"
@@ -2301,8 +2313,10 @@ needs = "dynamic BitmapText, wordWrap, breakWords, italic, weight 900, letterSpa
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+unnoticed = { shapes = 1, blocks = 4, largest = 12 }
 reason = "Text uses the system font Arial (weight 900, italic)."
-note = "Renderer size 250x300."
+note = "Renderer size 250x300. Unnoticed: the top 2 rows of one letter that the lower edge of the picture cuts off, where the letters next to it are noticed, and 4 parts inside of letters, at most 15 levels off."
 
 [[scene]]
 id = "bitmap-text-break-word"
@@ -2312,6 +2326,7 @@ needs = "dynamic BitmapText, wordWrap without breakWords, break after hyphen"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
 reason = "Glyphs are rasterized by the browser from the web font outfit.woff2."
 
 [[scene]]
@@ -2322,8 +2337,10 @@ needs = "dynamic BitmapText, dropShadow with and without blur, wordWrap"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+unnoticed = { blocks = 4, largest = 17 }
 reason = "Glyphs are rasterized by the browser from the web font outfit.woff2."
-note = "Renderer size 300x400."
+note = "Renderer size 300x400. Unnoticed: 4 bands of 11 to 17 px within blurred shadows, at most 23 levels from the shadow around them. The shadows are noticed."
 
 [[scene]]
 id = "bitmap-text-drop-shadow"
@@ -2333,6 +2350,7 @@ needs = "dynamic BitmapText, dropShadow, nested style mutation"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
 reason = "Text uses the system font Arial (bold)."
 note = "Two-pass update: rendered once, then dropShadow.color changes. Angle is 45 radians, not degrees."
 
@@ -2344,8 +2362,10 @@ needs = "dynamic BitmapText, destroying text and recreating it with the same sty
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+unnoticed = { blocks = 1, largest = 14 }
 reason = "Text uses the system font Arial (bold)."
-note = "Two-pass update: rendered once, container destroyed with children, new texts added."
+note = "Two-pass update: rendered once, container destroyed with children, new texts added. Unnoticed: 14 antialiased px at the top of one o, at most 16 levels off. The letter is noticed."
 
 [[scene]]
 id = "bitmap-text-dynamic-scaling"
@@ -2366,6 +2386,7 @@ needs = "dynamic BitmapText, shared TextStyle, text change after render"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
 reason = "Text uses the system font Arial (bold)."
 note = "Two-pass update: rendered once, then text2.text changes. Picture differs from the plain background by only about 220 px."
 
@@ -2377,6 +2398,7 @@ needs = "dynamic BitmapText, shared style, leading whitespace"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
 reason = "Text uses the system font Arial."
 note = "The scene loads outfit.woff2 but never uses it."
 
@@ -2388,6 +2410,7 @@ needs = "BitmapFont.install, dynamic BitmapText, colour emoji, grapheme clusters
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
 reason = "Emoji glyphs come from the system colour emoji font."
 note = "Needs a fixed colour emoji font that has the ZWJ handshake, health worker and Taiwan flag sequences."
 
@@ -2399,6 +2422,7 @@ needs = "dynamic BitmapText, fill 0x0, null, undefined and red"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
 reason = "Glyphs are rasterized by the browser from the web font outfit.woff2, and the null-fill text uses the default system font Arial."
 
 [[scene]]
@@ -2409,6 +2433,7 @@ needs = "dynamic BitmapText, fontStyle italic/oblique, fontVariant small-caps"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
 reason = "Glyphs are rasterized by the browser from the web font outfit.woff2, with italic and small-caps synthesized by the browser."
 note = "Renderer size 440x200. The self baseline needs synthesized slant and small-caps."
 
@@ -2420,8 +2445,10 @@ needs = "dynamic BitmapText, fontWeight 100 to 900"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+unnoticed = { blocks = 3, largest = 12 }
 reason = "Text uses the system monospace font."
-note = "Renderer size 200x256. Needs a fixed monospace font with several weights or a variable axis."
+note = "Renderer size 200x256. Needs a fixed monospace font with several weights or a variable axis. Unnoticed: 3 parts of 11 or 12 px within the strokes of a W, a 0 and a 5, at most 43 levels off. The letters and their weight are noticed."
 
 [[scene]]
 id = "bitmap-text-glyphless-wordbreak"
@@ -2441,6 +2468,7 @@ needs = "BitmapFont.install with chars NUMERIC and nearest textureStyle, dynamic
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
 reason = "The installed font has no fontFamily, so glyphs come from the default system font Arial."
 note = "The scene loads outfit.woff2 but never uses it."
 
@@ -2452,6 +2480,7 @@ needs = "dynamic BitmapText, bold italic"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
 reason = "Text uses the default system font Arial (bold italic)."
 note = "Renderer size 256x128."
 
@@ -2463,7 +2492,10 @@ needs = "dynamic BitmapText, italic"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+unnoticed = { blocks = 1, largest = 14 }
 reason = "Text uses the default system font Arial (italic)."
+note = "Unnoticed: 14 px along the edge of one l, at most 23 levels off. The letter and its slant are noticed."
 
 [[scene]]
 id = "bitmap-text-letter-spacing"
@@ -2473,6 +2505,7 @@ needs = "dynamic BitmapText, letterSpacing including negative"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
 reason = "Glyphs are rasterized by the browser from the web font outfit.woff2."
 note = "Renderer size 450x50."
 
@@ -2484,6 +2517,7 @@ needs = "dynamic BitmapText, lineHeight"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
 reason = "Glyphs are rasterized by the browser from the web font outfit.woff2."
 note = "Renderer size 350x100."
 
@@ -2505,6 +2539,7 @@ needs = "TTF loading, dynamic BitmapText, fontWeight, italic"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
 reason = "Glyphs are rasterized by the browser from Herborn.ttf, with bold and italic synthesized."
 note = "Single-weight TTF: the self baseline needs synthesized bold and slant."
 
@@ -2547,6 +2582,7 @@ needs = "dynamic BitmapText, stroke, fill with alpha"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
 reason = "Text uses the default system font Arial."
 
 [[scene]]
@@ -2557,6 +2593,7 @@ needs = "dynamic BitmapText, stroke, anchor, wordWrap, breakWords"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
 reason = "Text uses the system font Arial (bold)."
 
 [[scene]]
@@ -2567,6 +2604,7 @@ needs = "dynamic BitmapText, stroke join miter/round/bevel"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
 reason = "Glyphs are rasterized by the browser from the web font outfit.woff2."
 note = "Renderer size 200x300."
 
@@ -2578,6 +2616,7 @@ needs = "dynamic BitmapText, stroke, dropShadow"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
 reason = "Text uses the system font Arial (bold)."
 note = "Rendered once before the final capture, with no change in between. Angle is 45 radians."
 
@@ -2599,8 +2638,10 @@ needs = "dynamic BitmapText, whiteSpace normal/pre/pre-line, wordWrap, breakWord
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+unnoticed = { shapes = 92, blocks = 12, largest = 12 }
 reason = "Glyphs are rasterized by the browser from the web font outfit.woff2."
-note = "Renderer size 700x850. Uses U+2003, U+2000, U+3000 and U+2665: check that the fixed font covers them or define the fallback."
+note = "Renderer size 700x850. Uses U+2003, U+2000, U+3000 and U+2665: check that the fixed font covers them or define the fallback. Unnoticed: 92 specks of at most 8 px and 11 levels from the background, mostly edges of neighbors in the glyph pages, which PixiJS shows as well, and 12 parts of at most 12 px within letters, at most 16 levels off. Every letter is noticed."
 
 [[scene]]
 id = "bitmap-text-word-wrap-long"
@@ -2610,8 +2651,10 @@ needs = "Graphics, dynamic BitmapText, bold, wordWrap with overlong words, align
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+unnoticed = { blocks = 1, largest = 11 }
 reason = "Glyphs are rasterized by the browser from the web font outfit.woff2."
-note = "Renderer size 200x420."
+note = "Renderer size 200x420. Unnoticed: 11 antialiased px at the top of one c, at most 10 levels off. The letter is noticed."
 
 [[scene]]
 id = "bitmap-text-word-wrap"
@@ -2621,6 +2664,7 @@ needs = "dynamic BitmapText, wordWrap, breakWords on and off"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
 reason = "Glyphs are rasterized by the browser from the web font outfit.woff2."
 note = "Renderer size 300x350."
 
@@ -2632,8 +2676,10 @@ needs = "dynamic BitmapText, wordWrap, breakWords on and off, height"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+unnoticed = { shapes = 1, largest = 4 }
 reason = "Glyphs are rasterized by the browser from the web font outfit.woff2."
-note = "The second text is placed from the first one's measured height."
+note = "The second text is placed from the first one's measured height. Unnoticed: 4 px at the right edge that are a single level from the background, as in PixiJS."
 
 [[scene]]
 id = "bitmap-text"
@@ -2654,7 +2700,10 @@ needs = "dynamic BitmapText, fill, stroke"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+unnoticed = { blocks = 1, largest = 11 }
 reason = "Glyphs are rasterized by the browser from the web font outfit.woff2."
+note = "Unnoticed: 11 px where the strokes of two letters meet, at most 12 levels off. The letters are noticed."
 
 [[scene]]
 id = "msdf-text"
