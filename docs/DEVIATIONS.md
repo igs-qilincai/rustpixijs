@@ -138,22 +138,32 @@ Every deviation is listed here and confirmed in review.
 - **Upstream:** `pointerenter`, `pointerleave`, `pointerupoutside` and global movements go to one node after the other
   without `propagate`, and all share one event. If a listener calls `stopImmediatePropagation`, the nodes after it still
   get the event if they have one listener, but not if they have several (`_notifyListeners` in
-  `src/events/EventBoundary.ts`).
+  `src/events/EventBoundary.ts`). In the same way, a listener with `capture` at the target of any event cannot keep it
+  from the other listeners there if there is only one.
 - **rpixi:** stopping such an event ends it for the node of the listener, and has no effect on the others.
 - **Example:** two nodes with two listeners each for `globalpointermove`. If the first listener stops the event,
   upstream runs one of the four, and rpixi three.
 - **Ported test:** none covers this.
 
+## Leaving nodes above the root
+
+- **Upstream:** if the node that is drawn has parents, those get `pointerleave` and `mouseleave` when the pointer goes
+  from there to where nothing is, although they never got `pointerenter` (`mapPointerMove` in
+  `src/events/EventBoundary.ts`).
+- **rpixi:** only the root and what is below it get events.
+- **Example:** an application draws only a page of a book. Upstream tells the book that the pointer has left it.
+- **Ported test:** none covers this.
+
 ## Releasing outside after the release was stopped
 
 - **Upstream:** a listener that stops `pointerup` on its way down leaves the event in that phase. The nodes where the
-  button was pressed then get `pointerupoutside` only if they listen with `capture` (`mapPointerUp` in
-  `src/events/EventBoundary.ts`).
+  button was pressed then get `pointerupoutside` only if they listen with `capture` or have the property
+  `onpointerupoutside` (`mapPointerUp` in `src/events/EventBoundary.ts`).
 - **rpixi:** their ordinary listeners get it as well, as in all other cases.
 - **Example:** the stage captures `pointerup` and stops it. A button that changed its texture at `pointerdown` and waits
   for `pointerupoutside` stays pressed upstream, but not in rpixi.
-- **Ported test:** none covers this. `stopping_the_release_does_not_hide_it_from_where_it_was_pressed` in
-  `crates/rpixi/tests/app/events/boundary.rs` does.
+- **Ported test:** "should call a pointerupoutside property handler after a capture listener stops the pointerup" in
+  `src/events/__tests__/EventBoundary.test.ts` is about the property, and passes.
 
 ## Browsers without pointer events
 
@@ -209,9 +219,13 @@ Every deviation is listed here and confirmed in review.
 ## Drawing after a new size
 
 - **Upstream:** `resize` of the application draws the stage at once, and the ticker draws it again in the same frame. A
-  size that was queued waits for an animation frame of its own (`src/app/ResizePlugin.ts`).
-- **rpixi:** only draws at once if the ticker does not run. A queued size counts at the beginning of the next frame.
-- **Example:** `onRender` runs once per frame while somebody drags the border of the window, not twice.
+  size that was queued waits for an animation frame of its own (`src/app/ResizePlugin.ts`). The canvas has its new
+  number of pixels at once, and is empty until something is drawn.
+- **rpixi:** only draws at once if the ticker does not run. A queued size counts at the beginning of the next frame. The
+  canvas keeps its pixels until the next picture, as after `Context::resize`.
+- **Example:** `onRender` runs once per frame while somebody drags the border of the window, not twice. Whoever calls
+  `Context::resize` while the ticker stands still has to draw: until then, a canvas without a size in CSS is as large as
+  before, and input counts at the wrong places.
 - **Ported test:** none covers this. Those for `resizeTo` in `src/app/__tests__/Application.test.ts` count the sizes,
   which are the same.
 

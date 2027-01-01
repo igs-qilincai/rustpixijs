@@ -362,6 +362,8 @@ impl<F: FnOnce(&mut Context<'_>)> ApplicationHandler for Runner<'_, F> {
                 WindowEvent::RedrawRequested => running.draw(event_loop)?,
                 WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                     running.resize();
+                    // The chain of frames ends while the window is minimized.
+                    running.go_on();
                 }
                 WindowEvent::Occluded(is_occluded) => {
                     running.is_occluded = is_occluded;

@@ -371,6 +371,9 @@ impl EventBoundary {
                 self.dispatch(cx, &mut out_event, EventType::MouseOut);
             }
             is_prevented |= self.release(out_event);
+            // The handlers may have moved the target. PixiJS looks for its path only now.
+            event.path.clear();
+            self.complete_path(cx.scene, &mut event);
             if !event.path.contains(&out) {
                 let mut leave = self.event_at(cx, from, EventType::PointerLeave, Some(out));
                 self.climb(cx, &mut leave, leave_kinds(is_mouse), |node| {
@@ -381,6 +384,7 @@ impl EventBoundary {
         }
         if out != target {
             let mut over = self.event_at(cx, from, EventType::PointerOver, target);
+            over.path.clone_from(&event.path);
             self.dispatch(cx, &mut over, EventType::PointerOver);
             if is_mouse {
                 self.dispatch(cx, &mut over, EventType::MouseOver);
@@ -393,6 +397,7 @@ impl EventBoundary {
             }
             if around.is_none() {
                 let mut enter = self.event_at(cx, from, EventType::PointerEnter, target);
+                enter.path.clone_from(&event.path);
                 self.climb(cx, &mut enter, enter_kinds(is_mouse), |node| {
                     Some(node) != out
                 });

@@ -238,7 +238,6 @@ impl<'a> Search<'a> {
             }
 
             // The same for most of the others, in one go.
-            self.hit.has_dynamic |= is_dynamic([mode, candidate.event_mode()]);
             let is_interactive = candidate.event_mode().is_interactive();
             if self.extent == Extent::All && is_interactive {
                 self.hit.interactive.push(child);
@@ -253,6 +252,9 @@ impl<'a> Search<'a> {
                     .view()
                     .is_some_and(|view| view.contains_point(point)),
             };
+            let is_pruned =
+                self.extent == Extent::First && !is_hit && candidate.hit_area().is_some();
+            self.hit.has_dynamic |= !is_pruned && is_dynamic([mode, candidate.event_mode()]);
             if is_hit {
                 return Some(if is_interactive {
                     Found::Target(child)
@@ -277,7 +279,9 @@ impl<'a> Search<'a> {
         if !candidate.can_be_hit(mode) {
             return None;
         }
-        self.hit.has_dynamic |= is_dynamic([mode, candidate.event_mode()]);
+        let is_dynamic = is_dynamic([mode, candidate.event_mode()]);
+        // Only while a pointer moves, PixiJS also looks at nodes whose hit area or mask excludes it.
+        self.hit.has_dynamic |= is_dynamic && self.extent != Extent::First;
         if candidate.needs_prepare() {
             self.scene.prepare_in_query(node, Some(self.root));
         }
@@ -286,6 +290,7 @@ impl<'a> Search<'a> {
         if is_pruned && self.extent == Extent::First {
             return None;
         }
+        self.hit.has_dynamic |= is_dynamic;
         let has_children = self.scene.interactive_children(node);
         let level = Level {
             node,

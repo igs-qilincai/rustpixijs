@@ -311,7 +311,7 @@ milestone = "M5"
 handling = "port"
 platform = "both"
 cases = 22
-note = "Handler properties (onclick, onglobalmousemove) and handleEvent objects become ordinary registered handlers with the same order and count; that a property runs after the listeners of the same node has no counterpart. Private state is observed through delivered events: the notifyTarget case records eventPhase inside capture, target and bubble handlers, and the prune case checks that nothing is hit while each interactive node still gets exactly one globalpointermove, the stage first (upstream collects them in the order c, b, a, stage and delivers them backwards). The prune call count is not checked; tests/measure-events.mjs shows the cost of a movement."
+note = "Handler properties (onclick, onglobalmousemove) and handleEvent objects become ordinary registered handlers with the same order and count; that a property runs before the listeners of the same node has no counterpart. Private state is observed through delivered events: the notifyTarget case records eventPhase inside capture, target and bubble handlers, and the prune case checks that nothing is hit while each interactive node still gets exactly one globalpointermove, the stage first (upstream collects them in the order c, b, a, stage and delivers them backwards). The prune call count is not checked; tests/measure-events.mjs shows the cost of a movement."
 
 [[test]]
 path = "src/events/__tests__/EventSystem.test.ts"
