@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { problemOf } from '../driver/calibrate.mjs';
+import { problemOf, withOthers } from '../driver/calibrate.mjs';
 
 const TIME = '2026-01-01T20:00:00Z';
 const LATER = Date.parse('2026-01-01T22:00:00Z');
 const check = (metric, group, isRight) => ({ metric, group, isRight, name: 'twice as many', value: isRight ? 2 : 2.6, expected: 2 });
 const CALIBRATION = {
     fingerprint: 'new',
+    isTrial: false,
     time: TIME,
     checks: [check('time', 'P-GL', true), check('time', 'P-GL', false), check('time', 'P-GPU', true), check('gpu', 'P-GPU', false)],
 };
@@ -23,4 +24,29 @@ test('only what was right in a calibration of this build is measured', () => {
 
 test('a calibration does not last until the next day', () => {
     assert.match(problemOf(CALIBRATION, 'new', 'time', 'P-GPU', Date.parse('2026-01-02T09:00:00Z')), /too old/);
+});
+
+test('what was only tried out does not count', () => {
+    assert.match(problemOf({ ...CALIBRATION, isTrial: true }, 'new', 'time', 'P-GPU', LATER), /only tried out/);
+});
+
+test('some groups can be calibrated again, and the others are as old as before', () => {
+    const of = (group, value, time) => ({
+        fingerprint: 'new',
+        isTrial: false,
+        time,
+        checks: [{ ...check('time', group, true), value }],
+        floor: { [group]: { frame: value } },
+        idle: { ms: 8, factors: { [group]: value } },
+        medians: { [group]: {} },
+    });
+    const both = withOthers(of('P-GPU', 2.1, TIME), of('P-GL', 2, TIME), ['P-GPU']);
+    const again = withOthers(of('P-GPU', 1.9, 'later'), both, ['P-GPU']);
+    assert.deepEqual(again.checks.map(({ group, value }) => [group, value]), [['P-GL', 2], ['P-GPU', 1.9]]);
+    assert.deepEqual(again.floor, { 'P-GL': { frame: 2 }, 'P-GPU': { frame: 1.9 } });
+    assert.deepEqual(again.idle.factors, { 'P-GL': 2, 'P-GPU': 1.9 });
+    assert.equal(again.time, TIME);
+    for (const other of [{ ...both, fingerprint: 'old' }, { ...both, isTrial: true }, undefined]) {
+        assert.equal(withOthers(of('P-GPU', 1.9, 'later'), other, ['P-GPU']).checks.length, 1);
+    }
 });

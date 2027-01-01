@@ -72,8 +72,9 @@ and take several times as long for the same work.
 ## When a result counts
 
 - Before, `calibrate` has to find known differences: twice as many pixels, 2 ms more in every frame, and 64 MB more
-  memory. What it does not find with a group is not measured with it. It is valid for 12 hours and for this build. It
-  also measures frames with a single sprite, which is the limit of measuring.
+  memory. What it does not find with a group is not measured with it. It is valid for 12 hours and for this build, and
+  `--group` does it again for some groups. One that was only tried out does not count. It also measures frames with a
+  single sprite, which is the limit of measuring.
 - Warming up takes at least 5 s, until the medians of two sequences of 60 frames differ by at most 5 %, or 30 s. Then at
   least 600 frames are measured, and at least 2 s.
 - There are 5 repetitions. Each goes through all scenes and groups, in another order each time.

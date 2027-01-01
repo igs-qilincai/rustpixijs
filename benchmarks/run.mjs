@@ -8,7 +8,7 @@ import { parseArgs } from 'node:util';
 import { recordCopies } from '../tests/demos/driver/copies.mjs';
 import { COPIES, MANIFEST, readManifest } from '../tests/demos/driver/inventory.mjs';
 import { DEMOS, buildAll, nativeProgram, readBuild, webDirectory } from './driver/build.mjs';
-import { calibrate, calibrationFingerprint, problemOf } from './driver/calibrate.mjs';
+import { calibrate, calibrationFingerprint, problemOf, withOthers } from './driver/calibrate.mjs';
 import { casesOf, readScenes, writtenScenes } from './driver/cases.mjs';
 import { Watcher, stayAwake } from './driver/conditions.mjs';
 import { renderDemos } from './driver/demo-report.mjs';
@@ -172,16 +172,14 @@ const commands = {
         measure(async ({ bench, versions, shared }) => {
             const options = { ...(flags.smoke ? SMOKE : FULL), ...versions };
             const recorder = new Recorder({ store: openStore('runs.jsonl'), options, ...shared });
-            const calibration = await calibrate({ recorder, bench, groups, options });
-            await saveJson('calibration.json', calibration);
-            return calibration.checks
-                .filter((check) => !check.isRight)
-                .map(({ name, group, metric, value, expected }) => ({
-                    id: 'calibration',
-                    group,
-                    metric,
-                    problem: `${name}: ${value.toFixed(2)} instead of ${expected}`,
-                }));
+            const calibration = { ...(await calibrate({ recorder, bench, groups, options })), isTrial: !isFormal };
+            await saveJson('calibration.json', withOthers(calibration, await readJson('calibration.json'), groups));
+            const wrong = calibration.checks.filter((check) => !check.isRight);
+            const describe = ({ name, value, expected }) => `${name}: ${value.toFixed(2)} instead of ${expected}`;
+            return [
+                ...recorder.failures,
+                ...wrong.map((check) => ({ ...check, id: 'calibration', problem: describe(check) })),
+            ];
         }),
     scenes: () =>
         measureScenes((session) =>

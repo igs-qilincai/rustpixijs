@@ -37,6 +37,7 @@ export async function calibrationFingerprint() {
  */
 export function problemOf(calibration, fingerprint, metric, group, now = Date.now()) {
     if (calibration?.fingerprint !== fingerprint) return 'this build is not calibrated; run the command calibrate first';
+    if (calibration.isTrial) return 'the calibration was only tried out; run the command calibrate again';
     if (now - Date.parse(calibration.time) > VALID_MS) return 'the calibration is too old; run the command calibrate again';
     const checks = calibration.checks.filter((one) => one.group === group && one.metric === metric);
     const wrong = checks.find((one) => !one.isRight);
@@ -45,10 +46,27 @@ export function problemOf(calibration, fingerprint, metric, group, now = Date.no
     return checks.length > 0 || metric === 'memory' ? undefined : 'this group is not calibrated';
 }
 
+/** Adds what an earlier calibration says about other groups, if it is about the same build and was made in the same way. */
+export function withOthers(calibration, last, groups) {
+    if (last?.fingerprint !== calibration.fingerprint || last.isTrial !== calibration.isTrial) return calibration;
+    const others = (values) => Object.fromEntries(Object.entries(values).filter(([group]) => !groups.includes(group)));
+    const checks = last.checks.filter(({ group }) => !groups.includes(group));
+    if (checks.length === 0) return calibration;
+    return {
+        ...calibration,
+        // All of it is as old as the oldest part.
+        time: last.time,
+        checks: [...checks, ...calibration.checks],
+        floor: { ...others(last.floor), ...calibration.floor },
+        idle: { ...calibration.idle, factors: { ...others(last.idle.factors), ...calibration.idle.factors } },
+        medians: { ...others(last.medians), ...calibration.medians },
+    };
+}
+
 /**
  * @param recorder - see recorder.mjs. What is measured counts by the same rules as everything else
  * @returns `checks`, each with `isRight`, `floor`: what a frame with one sprite takes in each group, `idle`: how much longer
- *     the GPU takes for the same when it has to wait, and `medians` of all jobs
+ *     the GPU takes for the same when it has to wait, and `medians` of all jobs. What could not be measured is missing
  */
 export async function calibrate({ recorder, bench, groups, options, log = console.log }) {
     const { frames, minMs, warmUp } = options;
@@ -61,7 +79,7 @@ export async function calibrate({ recorder, bench, groups, options, log = consol
         checks.push({ metric, name, group, value, expected, tolerance, isRight });
         log(`  ${isRight ? 'right' : 'WRONG'}: ${name}, ${group}: ${value.toFixed(2)} instead of ${expected}`);
     };
-    /** The medians of some passes, in turn for the jobs, so that all see the same conditions. */
+    /** The medians of some passes, in turn for the jobs, so that all see the same conditions. Nothing if one of them fails. */
     const measure = async (group, metric, jobs) => {
         const results = Object.fromEntries(Object.keys(jobs).map((name) => [name, []]));
         for (let pass = 1; pass <= PASSES; pass++) {
@@ -69,7 +87,7 @@ export async function calibrate({ recorder, bench, groups, options, log = consol
                 const start = () => bench.run(group, { frames, minMs, warmUp, steps: STEPS, ...job, metric });
                 const run = { id: `calibration/${name}`, group, metric, repetition: pass, fingerprint: `${own} ${time}` };
                 const done = await recorder.measure(run, start, { isTimed: metric !== 'memory' });
-                if (!done) throw new Error(`${name} cannot be measured with ${group}`);
+                if (!done) return [];
                 results[name].push(done.result);
             }
         }
@@ -93,6 +111,7 @@ export async function calibrate({ recorder, bench, groups, options, log = consol
             sprites,
             'sprites, later': { ...sprites, delayMs: DELAY_MS },
         });
+        if (!least) continue;
         floor[group] = least;
         log(`  ${group}: one sprite takes ${least.frame.toFixed(3)} ms per frame, and ${least.cpu.toFixed(3)} ms of the processor`);
         check('time', 'twice as many pixels take x times as long', group, twice.frame / once.frame, 2, 0.1);
@@ -107,6 +126,7 @@ export async function calibrate({ recorder, bench, groups, options, log = consol
             'fill/400': fill(400),
             'fill/200, later': { ...fill(200), delayMs: IDLE_MS },
         });
+        if (!once) continue;
         check('gpu', 'twice as many pixels take the GPU x times as long', group, twice.gpu / once.gpu, 2, 0.1);
         idle.factors[group] = later.gpu / once.gpu;
         log(`  ${group}: with ${IDLE_MS} ms more between frames, the GPU takes ${idle.factors[group].toFixed(2)} times as long`);
@@ -114,7 +134,7 @@ export async function calibrate({ recorder, bench, groups, options, log = consol
     for (const group of groups.filter((group) => !isNative(group))) {
         const extra = ['extraArrayMb', 'extraWasmMb'].map((kind) => [kind, { ...sprites, [kind]: EXTRA_MB }]);
         const [without, ...including] = await measure(group, 'memory', { sprites, ...Object.fromEntries(extra) });
-        for (const [i, [kind]] of extra.entries()) {
+        for (const [i, [kind]] of without ? extra.entries() : []) {
             const name = `${EXTRA_MB} MB more are x MB more, ${kind}`;
             check('memory', name, group, including[i].memory - without.memory, EXTRA_MB, 0.15);
         }
