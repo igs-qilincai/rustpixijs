@@ -661,6 +661,25 @@ async fn blurs_survive_a_resize(backend: Backends) {
     assert!((1..255).contains(&above), "{above}");
 }
 
+/// Like the case `should destroy both blur passes on destroy` of PixiJS v8.24.0
+/// src/filters/defaults/blur/__tests__/BlurFilter.test.ts.
+async fn blurs_leave_nothing_behind(backend: Backends) {
+    let mut world = World::new(backend).await;
+    let content = world.rect(world.root, [4.0, 4.0, 8.0, 8.0], 0xff0000);
+    let mut live = Vec::new();
+    for _ in 0..4 {
+        world.filter(content, [BlurFilter::new(4.0).filter()]);
+        let blurred = world.capture(16, 16).await;
+        assert!((1..255).contains(&pixel(&blurred, 3, 8)[3]));
+        world.filter(content, []);
+        let sharp = world.capture(16, 16).await;
+        assert_eq!(pixel(&sharp, 3, 8)[3], 0);
+        let stats = world.renderer.stats();
+        live.push((stats.live_buffers, stats.live_textures));
+    }
+    assert!(live.iter().all(|counts| *counts == live[0]), "{live:?}");
+}
+
 /// Textures in the size of the screen are of no use for a screen of another size.
 async fn inputs_leave_with_the_size_of_the_screen(backend: Backends) {
     for blend_required in [false, true] {
@@ -817,6 +836,7 @@ on_all_backends!(
     instructions_are_only_written_again_if_filters_begin_or_end,
     sharp_filters_do_not_cut_those_inside,
     blurs_survive_a_resize,
+    blurs_leave_nothing_behind,
     inputs_leave_with_the_size_of_the_screen,
     textures_can_be_filtered,
     nested_filters_survive_a_resize,
