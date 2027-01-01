@@ -39,8 +39,10 @@ pub struct DrawPass<'a> {
     stencil_reference: u32,
     /// The only part that may change: left, top, width and height in pixels.
     scissor: Option<[u32; 4]>,
-    /// The GL backend of wgpu only resolves samples within the scissor, and pipes may have set one as well.
-    resolves_in_scissor: bool,
+    /// With GL, wgpu 31.0.1 only resolves samples and only fills canvases within the last scissor. Can be removed after an
+    /// upgrade to a version with <https://github.com/gfx-rs/wgpu/pull/11205> and
+    /// <https://github.com/gfx-rs/wgpu/pull/11551>.
+    ends_without_scissor: bool,
     /// Whether the current instruction said that it clears.
     pub(crate) may_clear: bool,
 }
@@ -61,7 +63,7 @@ impl<'a> DrawPass<'a> {
             options,
             stencil_reference,
             scissor,
-            resolves_in_scissor: ctx.gpu.is_gl(),
+            ends_without_scissor: ctx.gpu.is_gl(),
             may_clear: false,
         };
         pass.start(ctx);
@@ -89,9 +91,8 @@ impl<'a> DrawPass<'a> {
 
     fn end(&mut self) {
         if let Some(mut pass) = self.pass.take()
-            && self.resolves_in_scissor
-            && self.options.resolve
-            && self.target.multisampled.is_some()
+            && self.ends_without_scissor
+            && self.scissor.is_some()
         {
             pass.set_scissor_rect(0, 0, self.target.width, self.target.height);
         }

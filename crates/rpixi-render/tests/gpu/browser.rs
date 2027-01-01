@@ -5,10 +5,11 @@ use std::task::{Context, Waker};
 use js_sys::{Function, Object, Promise, Reflect};
 use rpixi_core::interface::testing::FrameBuilder;
 use rpixi_core::interface::{
-    Backend, BlendMode, CapturedImage, ElementDesc, RenderError, RenderOptions, Renderer,
-    TextureDescriptor,
+    Backend, BlendMode, CapturedImage, ElementDesc, Filter, FilterProgram, Mask, Payload, PipeId,
+    RenderError, RenderOptions, Renderer, TextureDescriptor,
 };
 use rpixi_core::math::Matrix;
+use rpixi_render::filter::AlphaFilter;
 use rpixi_render::gpu::Screen;
 use rpixi_render::wgpu::{self, Backends};
 use rpixi_render::{RendererOptions, WgpuRenderer};
@@ -22,6 +23,9 @@ use web_sys::{
 
 use crate::harness::*;
 use crate::meshes;
+use crate::random::Drawing;
+use crate::shaders::Show;
+use crate::world::World;
 
 pub async fn sleep(ms: i32) {
     let global = js_sys::global();
@@ -226,6 +230,54 @@ async fn other_calls_do_not_crop_the_canvas(backend: Backends) {
     }
 }
 
+/// The scissor of the last mask only limits what is drawn with it. Filters may begin the last pass themselves.
+async fn masks_do_not_crop_the_canvas(backend: Backends) {
+    const OWN_PASS: PipeId = PipeId("own pass");
+    let own_pass = FilterProgram::Pipe {
+        pipe: OWN_PASS,
+        parameters: Payload::new(0.0_f32),
+    };
+    let filters = [
+        None,
+        Some(AlphaFilter::new(1.0).filter()),
+        Some(Filter::new(own_pass)),
+    ];
+    for antialias in [false, true] {
+        for (filter, auto_present) in filters.iter().flat_map(|f| [(f, false), (f, true)]) {
+            let canvas = new_canvas();
+            let mut world = World::with(RendererOptions {
+                screen: Some(Screen::Canvas(canvas.clone())),
+                width: 4.0,
+                height: 2.0,
+                antialias,
+                auto_present,
+                ..options(backend)
+            })
+            .await;
+            let extensions = world.renderer.extensions();
+            extensions.add_filter(OWN_PASS, Show::new("texel"));
+            let root = world.root;
+            world.rect(root, [0.0, 0.0, 4.0, 2.0], 0x0000ff);
+            let square = world.rect(root, [0.0, 0.0, 4.0, 2.0], 0xff0000);
+            world.filter(square, filter.clone());
+            let shape = world.rect(root, [1.0, 0.0, 1.0, 1.0], 0xffffff);
+            world
+                .scene
+                .set_mask(square, Some(Mask::new(shape)))
+                .unwrap();
+            for _ in 0..2 {
+                let (renderer, mut frame) = world.parts();
+                renderer
+                    .render(&mut frame, &RenderOptions::default())
+                    .unwrap();
+                renderer.present();
+                let message = format!("{filter:?}, {antialias}, {auto_present}");
+                assert_eq!(rows(&shown(&canvas)), ["BRBB", "BBBB"], "{message}");
+            }
+        }
+    }
+}
+
 /// An application can change the canvas before the renderer does, which empties it. The batches are recorded by then.
 async fn the_size_of_a_canvas_can_change_outside(backend: Backends) {
     for antialias in [false, true] {
@@ -355,6 +407,7 @@ on_all_backends!(
     several_calls_can_share_an_image,
     blend_modes_see_the_canvas,
     other_calls_do_not_crop_the_canvas,
+    masks_do_not_crop_the_canvas,
     the_size_of_a_canvas_can_change_outside,
     a_canvas_can_be_used_again,
 );
