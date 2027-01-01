@@ -95,7 +95,7 @@ in both position (within 0.05 units) and texture coordinates (within 0.0001). Me
 but each can start at any of its three corners. Rectangular regions can use either diagonal if the interpolated position
 and texture coordinates at the center agree. When clipping subdivides a slot differently, the comparison checks coverage
 and the interpolated texture coordinates at each triangle intersection. With one of the atlases, both sides also have
-nodes in some slots, except for skeletons with clipping.
+nodes in some slots, including the first active slot after each clipping outline.
 
 ```sh
 scripts/fetch-reference.sh pixijs npm

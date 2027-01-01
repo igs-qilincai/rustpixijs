@@ -492,12 +492,7 @@ fn clipping_reaches_the_nodes_in_its_slots() {
     ];
     assert_eq!(stage.order(), expected);
     // The outline moves without anything being emitted again.
-    let skeleton = SKELETON.replace(
-        r#""swap": {"#,
-        r#""swap": { "attachments": { "default": { "clip": { "clip": { "deform": [
-            {}, { "time": 1, "vertices": [ 1, 0, 1, 0, 1, 0, 1, 0 ] } ] } } } },"#,
-    );
-    let mut stage = Stage::with(&skeleton.replace(r#""drawOrder""#, r#""unknown""#));
+    let mut stage = Stage::with(&common::moving_clip());
     let object = stage.object();
     stage.add(CLIPPED, object, SlotObjectOptions::default());
     stage

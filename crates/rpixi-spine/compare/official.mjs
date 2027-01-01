@@ -51,30 +51,37 @@ function addObjects(spine, { objects }) {
 /** What there is to play, without drawing it. */
 globalThis.describe = async (files) => {
     const { skeleton } = (await load(files))();
-    const attachments = skeleton.data.skins.flatMap((skin) => skin.getAttachments());
     return {
         slots: skeleton.slots.length,
-        hasClipping: attachments.some(({ attachment }) => attachment instanceof ClippingAttachment),
         animations: skeleton.data.animations.map(({ name, duration }) => ({ name, duration })),
         skins: skeleton.data.skins.map(({ name }) => name),
     };
 };
 
-/** The box around everything that is visible in the shots of each run, as `[left, top, right, bottom]`. */
+/** The box around the shots of each run, plus slots where a node would be clipped. */
 globalThis.measure = async ({ step, runs, ...files }) => {
     const create = await load(files);
     const clipping = new SkeletonClipping();
     return runs.map((run) => {
         const box = [Infinity, Infinity, -Infinity, -Infinity];
+        const clipped = new Set();
         const spine = play(create, run);
         advance(spine, run, step, () => {
+            // The first active slot after each outline is enough. It can change with the draw order.
+            let outline;
+            for (const slot of spine.skeleton.drawOrder.appliedPose) {
+                if (outline && slot.bone.active) clipped.add(slot.data.index);
+                if (outline && (slot.bone.active || outline.endSlot === slot.data)) outline = undefined;
+                const attachment = slot.appliedPose.attachment;
+                if (slot.bone.active && attachment instanceof ClippingAttachment) outline = attachment;
+            }
             const { x, y, width, height } = spine.skeleton.getBoundsRect(clipping);
             if (!Number.isFinite(width)) return;
             box.splice(0, 2, Math.min(box[0], x), Math.min(box[1], y));
             box.splice(2, 2, Math.max(box[2], x + width), Math.max(box[3], y + height));
         });
         spine.destroy();
-        return Number.isFinite(box[0]) ? box : [0, 0, 1, 1];
+        return { box: Number.isFinite(box[0]) ? box : [0, 0, 1, 1], clipped: [...clipped] };
     });
 };
 

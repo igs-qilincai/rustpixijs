@@ -81,9 +81,8 @@ async function findSkeletons(wanted) {
 }
 
 /** Every animation once. Skeletons with skins wear another one in each. */
-function runsOf({ animations, skins, slots, hasClipping }, hasObjects) {
-    // Nodes in slots are not clipped yet, since the renderer has no masks.
-    const occupied = hasObjects && !hasClipping ? [0.2, 0.5, 0.8].map((share) => Math.floor(slots * share)) : [];
+function runsOf({ animations, skins, slots }, hasObjects) {
+    const occupied = hasObjects && slots > 0 ? [0.2, 0.5, 0.8].map((share) => Math.floor(slots * share)) : [];
     const wearable = skins.filter((name) => name !== 'default');
     return animations.map(({ name, duration }, index) => {
         const steps = Math.ceil(duration / STEP);
@@ -100,8 +99,9 @@ function runsOf({ animations, skins, slots, hasClipping }, hasObjects) {
 }
 
 /** Squares in some of the slots. */
-function objectsOf({ slots }, [scale]) {
-    return slots.map((slot, i) => ({
+function objectsOf({ slots }, [scale], clipped) {
+    if (slots.length === 0) return [];
+    return [...new Set([...clipped, ...slots])].map((slot, i) => ({
         slot, size: 40 / scale, color: [255, 64, 160], follow: i % 2 === 1, tint: i % 2 === 0,
     }));
 }
@@ -212,8 +212,9 @@ class Worker {
         const runs = runsOf(await call('describe', files), !files.atlas.endsWith('-pma.atlas'));
         const boxes = await call('measure', { ...files, step: STEP, runs });
         const placed = runs.map((run, i) => {
-            const transform = fit(boxes[i]);
-            return { ...run, transform, objects: objectsOf(run, transform) };
+            const { box, clipped } = boxes[i];
+            const transform = fit(box);
+            return { ...run, transform, objects: objectsOf(run, transform, clipped) };
         });
         return { ...files, size: SIZE, background: BACKGROUND, step: STEP, runs: placed };
     }

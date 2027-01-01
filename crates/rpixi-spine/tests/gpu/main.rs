@@ -5,6 +5,7 @@ wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
 
 #[path = "../common/mod.rs"]
 mod common;
+mod slots;
 mod two_color;
 
 use std::time::Duration;

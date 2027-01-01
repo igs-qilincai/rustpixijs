@@ -60,3 +60,14 @@ pub const SKELETON: &str = r#"{
 pub fn atlas() -> SpineAtlas {
     SpineAtlas::parse(ATLAS).expect("valid atlas")
 }
+
+/// Over one second the clipping outline moves one unit to the right. The draw order stays the same.
+pub fn moving_clip() -> String {
+    SKELETON
+        .replace(
+            r#""swap": {"#,
+            r#""swap": { "attachments": { "default": { "clip": { "clip": { "deform": [
+            {}, { "time": 1, "vertices": [ 1, 0, 1, 0, 1, 0, 1, 0 ] } ] } } } },"#,
+        )
+        .replace(r#""drawOrder""#, r#""unknown""#)
+}
