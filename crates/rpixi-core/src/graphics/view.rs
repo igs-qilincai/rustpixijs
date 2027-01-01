@@ -4,13 +4,12 @@
 use std::ops::Deref;
 use std::rc::Rc;
 
-use super::build::{GraphicsGeometry, Run, Source};
-use super::{GradientTextures, GraphicsContext};
+use super::build::{GraphicsGeometry, Source};
+use super::{BatchMode, DashLineShader, GradientTextures, GraphicsContext, GraphicsDrawing};
 use crate::bounds::Bounds;
 use crate::interface::{
-    ChangeNotifier, ElementColor, ElementDesc, ElementKey, EmitContext, GeometryRef, MaterialId,
-    PrepareContext, RemoveContext, Structure, Texture, TextureId, UpdateContext, ValidateContext,
-    View,
+    BlendMode, ChangeNotifier, ElementKey, EmitContext, MaterialId, PrepareContext, RemoveContext,
+    Structure, Texture, TextureId, UpdateContext, ValidateContext, View,
 };
 use crate::math::Point;
 
@@ -50,6 +49,9 @@ pub struct Graphics(Drawing);
 #[derive(Debug)]
 pub struct SmoothGraphics(Drawing);
 
+/// Drawings with fewer coordinates are batched, as in PixiJS.
+const LARGE: usize = 400;
+
 #[derive(Debug, Default)]
 struct Drawing {
     context: GraphicsContext,
@@ -57,10 +59,12 @@ struct Drawing {
     /// The context that reports changes to this view.
     observed: Option<(GraphicsContext, ChangeNotifier)>,
     observed_textures: Vec<Texture>,
-    shown: Option<Rc<GraphicsGeometry>>,
-    /// One for each run.
-    textures: Vec<Option<TextureId>>,
+    shown: Option<Rc<GraphicsDrawing>>,
+    /// Whether the batcher draws it and not its own pipe.
+    is_batched: bool,
     material: Option<MaterialId>,
+    /// Kept to not allocate it every time.
+    textures: Vec<Option<TextureId>>,
 }
 
 impl Drawing {
@@ -102,28 +106,77 @@ impl Drawing {
             .geometry(self.is_smooth, services.textures(), &mut counters);
         *services.counters() = counters;
 
-        if !self
-            .shown
-            .as_ref()
-            .is_some_and(|shown| Rc::ptr_eq(shown, &geometry))
-        {
+        let shown = self.shown.as_ref();
+        let is_old = shown.is_some_and(|shown| Rc::ptr_eq(&shown.geometry, &geometry));
+        if !is_old {
             self.observe_textures(&geometry);
         }
         self.find_textures(&geometry, ctx);
 
         let material = self.context.material();
-        let is_same = self.material == material
-            && self
-                .shown
-                .as_ref()
-                .is_some_and(|shown| shown.structure == geometry.structure);
+        let dash_line = self.context.dash_line().filter(|_| self.is_smooth);
+        let is_batched = self.is_batched(&geometry, material, dash_line.as_ref());
+        let is_same = self.shown.as_ref().is_some_and(|shown| {
+            self.is_batched == is_batched
+                && (!is_batched
+                    || self.material == material && shown.geometry.structure == geometry.structure)
+        });
+        self.is_batched = is_batched;
         self.material = material;
-        self.shown = Some(geometry);
+        self.show(geometry, dash_line);
         if is_same {
             Structure::Unchanged
         } else {
             Structure::Changed
         }
+    }
+
+    fn is_batched(
+        &self,
+        geometry: &GraphicsGeometry,
+        material: Option<MaterialId>,
+        dash_line: Option<&DashLineShader>,
+    ) -> bool {
+        if geometry.runs().is_empty() || material.is_some() {
+            return true;
+        }
+        let size = geometry.vertex_count() * if self.is_smooth { 1 } else { 2 };
+        match self.context.batch_mode() {
+            _ if dash_line.is_some() => false,
+            BatchMode::Auto => size < LARGE,
+            BatchMode::Batch => true,
+            BatchMode::NoBatch => false,
+        }
+    }
+
+    /// Takes `textures`. What the pipe has got already stays as it is.
+    fn show(&mut self, geometry: Rc<GraphicsGeometry>, dash_line: Option<DashLineShader>) {
+        if let Some(shown) = &mut self.shown {
+            let is_same_line = match (&shown.dash_line, &dash_line) {
+                (Some(old), Some(new)) => old.same_as(new),
+                (None, None) => true,
+                _ => false,
+            };
+            if Rc::ptr_eq(&shown.geometry, &geometry)
+                && shown.textures == self.textures
+                && is_same_line
+            {
+                return;
+            }
+            if let Some(shown) = Rc::get_mut(shown) {
+                shown.geometry = geometry;
+                shown.dash_line = dash_line;
+                std::mem::swap(&mut shown.textures, &mut self.textures);
+                return;
+            }
+        }
+        self.shown = Some(Rc::new(GraphicsDrawing {
+            context: self.context.downgrade(),
+            is_smooth: self.is_smooth,
+            geometry,
+            textures: self.textures.clone(),
+            dash_line,
+        }));
     }
 
     fn observe_textures(&mut self, geometry: &GraphicsGeometry) {
@@ -179,36 +232,31 @@ impl Drawing {
         }
     }
 
-    fn material(&self, run: &Run) -> MaterialId {
-        self.material
-            .unwrap_or(match (self.is_smooth, &run.source) {
-                (false, _) => MaterialId::DEFAULT,
-                (true, Source::Solid) => SmoothGraphics::MATERIAL,
-                (true, _) => SmoothGraphics::TEXTURED_MATERIAL,
-            })
+    fn emit(&self, ctx: &mut EmitContext<'_>) {
+        match &self.shown {
+            Some(shown) if self.is_batched => {
+                shown.elements_with(self.material, |element| ctx.element(element));
+            }
+            Some(shown) => {
+                let payload = Rc::clone(shown).into();
+                ctx.custom(
+                    ElementKey(0),
+                    GraphicsDrawing::PIPE,
+                    BlendMode::Inherit,
+                    payload,
+                );
+            }
+            None => {}
+        }
     }
 
-    fn elements(&self, mut add: impl FnMut(&ElementDesc<'_>)) {
-        let Some(geometry) = &self.shown else {
-            return;
-        };
-        for (index, (run, texture)) in geometry.runs().iter().zip(&self.textures).enumerate() {
-            let mesh = GeometryRef::Mesh {
-                positions: geometry.positions(&run.vertices),
-                uvs: geometry.uvs(&run.vertices),
-                indices: geometry.indices(&run.indices),
-            };
-            add(&ElementDesc {
-                texture: *texture,
-                color: match geometry.colors(run) {
-                    Ok(color) => ElementColor::Uniform(color),
-                    Err(colors) => ElementColor::PerVertex(colors),
-                },
-                material: self.material(run),
-                extras: bytemuck::cast_slice(geometry.extras(run)),
-                topology: run.topology,
-                ..ElementDesc::new(ElementKey(index as u64), mesh)
-            });
+    fn update(&self, ctx: &mut UpdateContext<'_>) {
+        match &self.shown {
+            Some(shown) if self.is_batched => {
+                shown.elements_with(self.material, |element| ctx.element(element));
+            }
+            Some(shown) => ctx.custom(ElementKey(0), Rc::clone(shown).into()),
+            None => {}
         }
     }
 }
@@ -266,11 +314,11 @@ macro_rules! impl_view {
             }
 
             fn emit(&self, ctx: &mut EmitContext<'_>) {
-                self.0.elements(|element| ctx.element(element));
+                self.0.emit(ctx);
             }
 
             fn update(&self, ctx: &mut UpdateContext<'_>) {
-                self.0.elements(|element| ctx.element(element));
+                self.0.update(ctx);
             }
 
             fn removed(&mut self, _ctx: &mut RemoveContext<'_>) {

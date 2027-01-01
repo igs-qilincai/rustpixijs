@@ -17,14 +17,14 @@ use crate::shapes::Rectangle;
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
 
-struct Stage {
-    scene: Scene,
-    root: NodeId,
+pub struct Stage {
+    pub scene: Scene,
+    pub root: NodeId,
     renderer: RecordingRenderer,
 }
 
 impl Stage {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let mut scene = Scene::new();
         scene.resources.insert(GradientTextures::new());
         Self {
@@ -34,14 +34,14 @@ impl Stage {
         }
     }
 
-    fn add(&mut self, view: impl View) -> NodeId {
+    pub fn add(&mut self, view: impl View) -> NodeId {
         let node = self.scene.create_view(view);
         self.scene.add_child(self.root, node).unwrap();
         node
     }
 
     /// Draws a frame. The renderer fails if a change was not listed.
-    fn frame(&mut self) -> FrameReport {
+    pub fn frame(&mut self) -> FrameReport {
         let report = self.scene.update(&FrameInput {
             root: self.root,
             resolution: 1.0,
@@ -54,16 +54,16 @@ impl Stage {
         report
     }
 
-    fn recording(&self) -> &Recording {
+    pub fn recording(&self) -> &Recording {
         self.renderer.recording()
     }
 
-    fn elements(&self) -> Vec<&DrawnElement> {
+    pub fn elements(&self) -> Vec<&DrawnElement> {
         self.recording().elements().collect()
     }
 }
 
-fn gradient() -> Rc<Gradient> {
+pub fn gradient() -> Rc<Gradient> {
     let kind = GradientKind::Linear {
         start: Point::ZERO,
         end: Point::new(1.0, 0.0),

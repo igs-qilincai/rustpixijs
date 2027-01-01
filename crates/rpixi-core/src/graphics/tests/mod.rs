@@ -3,6 +3,7 @@
 mod bounds;
 mod drawing;
 mod large;
+mod modes;
 mod robustness;
 mod styles;
 mod triangles;

@@ -107,6 +107,8 @@ pub(crate) struct GraphicsGeometry {
     textures: Vec<(Texture, Option<TextureLayout>)>,
     /// Changes if the number of elements or their indices do.
     pub structure: u64,
+    /// Changes whenever this is computed again.
+    pub revision: u64,
 }
 
 fn slice<'a, T>(list: &'a [T], range: &Range<u32>) -> &'a [T] {
@@ -126,6 +128,14 @@ impl GraphicsGeometry {
     #[cfg(test)]
     pub fn run_batches(&self, run: &Run) -> &[Batch] {
         slice(&self.batches, &run.batches)
+    }
+
+    pub fn vertex_count(&self) -> usize {
+        self.triangles.positions.len()
+    }
+
+    pub fn index_count(&self) -> usize {
+        self.triangles.indices.len()
     }
 
     pub fn positions(&self, range: &Range<u32>) -> &[[f32; 2]] {

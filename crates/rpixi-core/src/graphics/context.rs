@@ -3,9 +3,10 @@
 //! What graphics draw.
 
 use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use super::build::GraphicsGeometry;
+use super::dash::DashLineShader;
 use super::path::{GraphicsPath, PathInstruction, RoundedPoint};
 use super::style::{FillInput, StrokeInput, default_fill_style, default_stroke_style, rounded};
 use super::svg::{self, SvgError};
@@ -78,6 +79,19 @@ impl TextureInstruction {
     }
 }
 
+/// Who copies the vertices of graphics when their node moves, turns or changes its color.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum BatchMode {
+    /// Batches drawings with fewer than 200 vertices, or 400 if they are smooth.
+    #[default]
+    Auto,
+    /// Always draws them together with what is before and after. Takes the fewest draw calls, but all vertices are
+    /// uploaded again for every node that changes.
+    Batch,
+    /// Keeps the vertices on the GPU, which moves them. Takes at least one draw call for every node.
+    NoBatch,
+}
+
 /// Something that is computed from the instructions when it is needed.
 ///
 /// Views hold on to what they draw. The one from before the last change is free after all of them asked for the new
@@ -94,7 +108,7 @@ impl Cached {
         &mut self,
         library: &mut TextureLibrary,
         rebuild: impl FnOnce(&mut GraphicsGeometry, &mut TextureLibrary),
-        structures: &mut u64,
+        last_number: &mut u64,
     ) -> Rc<GraphicsGeometry> {
         if let Some(current) = &self.current
             && !self.is_outdated
@@ -108,12 +122,11 @@ impl Cached {
         }
         if let Some(next) = Rc::get_mut(&mut next) {
             rebuild(next, library);
+            *last_number += 1;
+            next.revision = *last_number;
             next.structure = match &self.current {
                 Some(current) if current.has_same_structure(next) => current.structure,
-                _ => {
-                    *structures += 1;
-                    *structures
-                }
+                _ => next.revision,
             };
         }
         self.is_outdated = false;
@@ -148,10 +161,13 @@ struct State {
     styles: Styles,
     saved: Vec<Styles>,
     material: Option<MaterialId>,
+    dash_line: Option<DashLineShader>,
+    batch_mode: BatchMode,
     bounds: Option<Bounds>,
     geometry: Cached,
     smooth: Cached,
-    structures: u64,
+    /// Of structures and revisions.
+    last_number: u64,
     /// Paths of instructions that were removed, whose memory is used again.
     unused: Vec<Rc<GraphicsPath>>,
 }
@@ -269,6 +285,21 @@ struct Inner {
 #[derive(Clone, Debug, Default)]
 pub struct GraphicsContext(Rc<Inner>);
 
+/// Tells whether a [`GraphicsContext`] still exists, without keeping it.
+#[derive(Clone, Debug)]
+pub struct WeakGraphicsContext(Weak<Inner>);
+
+impl WeakGraphicsContext {
+    pub fn is_alive(&self) -> bool {
+        self.0.strong_count() > 0
+    }
+
+    /// Differs from that of all other contexts for as long as someone has this.
+    pub fn id(&self) -> usize {
+        self.0.as_ptr().addr()
+    }
+}
+
 impl GraphicsContext {
     pub fn new() -> Self {
         Self::default()
@@ -284,6 +315,8 @@ impl GraphicsContext {
             styles: state.styles.clone(),
             saved: state.saved.clone(),
             material: state.material,
+            dash_line: state.dash_line.clone(),
+            batch_mode: state.batch_mode,
             ..State::default()
         };
         Self(Rc::new(Inner {
@@ -295,6 +328,10 @@ impl GraphicsContext {
     /// Whether both are the same context.
     pub fn same_as(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.0, &other.0)
+    }
+
+    pub(super) fn downgrade(&self) -> WeakGraphicsContext {
+        WeakGraphicsContext(Rc::downgrade(&self.0))
     }
 
     pub(super) fn observers(&self) -> &Observers {
@@ -803,7 +840,8 @@ impl GraphicsContext {
         })
     }
 
-    /// Draws with another material than the default one of the view. This replaces `customShader`.
+    /// Draws with another material than the default one of the view. This replaces `customShader`, except for
+    /// [`DashLineShader`], see [`set_dash_line`](Self::set_dash_line). Drawings with a material are always batched.
     pub fn set_material(&self, material: Option<MaterialId>) -> &Self {
         self.0.state.borrow_mut().material = material;
         self.0.observers.notify();
@@ -812,6 +850,29 @@ impl GraphicsContext {
 
     pub fn material(&self) -> Option<MaterialId> {
         self.0.state.borrow().material
+    }
+
+    /// Draws the strokes of [`SmoothGraphics`](super::SmoothGraphics) as dashed lines. Like in PixiJS, they are never
+    /// batched then. [`Graphics`](super::Graphics) ignores it.
+    pub fn set_dash_line(&self, shader: Option<&DashLineShader>) -> &Self {
+        self.0.state.borrow_mut().dash_line = shader.cloned();
+        self.0.observers.notify();
+        self
+    }
+
+    pub fn dash_line(&self) -> Option<DashLineShader> {
+        self.0.state.borrow().dash_line.clone()
+    }
+
+    /// Unlike in PixiJS, this takes effect at once and not with the next change of the drawing.
+    pub fn set_batch_mode(&self, mode: BatchMode) -> &Self {
+        self.0.state.borrow_mut().batch_mode = mode;
+        self.0.observers.notify();
+        self
+    }
+
+    pub fn batch_mode(&self) -> BatchMode {
+        self.0.state.borrow().batch_mode
     }
 
     /// The bounds of everything that is drawn, all zero if that is nothing.
@@ -872,6 +933,6 @@ impl GraphicsContext {
             }
             counters.triangulations += geometry.batches().len() as u32;
         };
-        cached.get(library, rebuild, &mut state.structures)
+        cached.get(library, rebuild, &mut state.last_number)
     }
 }
