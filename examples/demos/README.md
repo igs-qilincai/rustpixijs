@@ -128,8 +128,7 @@ Priorities are in `rpixi::app`, events in `rpixi::events`, `EventMode` and `HitA
 
 ### Masks and filters
 
-In `rpixi_core::interface`, and the filters in `rpixi_render::filter`. The scene keeps masks, but the renderer does not
-draw them yet.
+In `rpixi_core::interface`, and the filters in `rpixi_render::filter`.
 
 | PixiJS | rpixi |
 |---|---|
