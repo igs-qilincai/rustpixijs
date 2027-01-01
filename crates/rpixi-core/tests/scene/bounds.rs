@@ -158,6 +158,22 @@ fn a_masked_node_does_not_limit_its_siblings() {
     assert_global(&mut world, masked, [100.0, 100.0, 200.0, 200.0]);
 }
 
+/// PixiJS lets them enlarge what is around them, see DEVIATIONS.md.
+#[test]
+fn nothing_is_left_of_what_a_mask_hides() {
+    let mut world = World::new();
+    let (root, content) = (world.container(), world.square());
+    let hidden = world.block(-19.0, -28.0, 24.0, 24.0);
+    let mask = world.block(200.0, -40.0, 30.0, 200.0);
+    world.add(root, [content, hidden, mask]);
+    world.set_mask(hidden, Some(Mask::new(mask))).unwrap();
+    assert_global(&mut world, root, SQUARE);
+    assert_local(&mut world, root, SQUARE);
+    world.frame(root);
+    let bounds = world.fast_global_bounds(root, false).unwrap();
+    assert_bounds(&bounds, SQUARE);
+}
+
 /// Global: "should get global bounds correctly with a render group"
 #[test]
 fn nested_render_groups_count_once() {

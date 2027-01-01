@@ -355,6 +355,16 @@ Every deviation is listed here and confirmed in review.
 - **Example:** a container without children.
 - **Ported test:** all cases that expect such bounds check both.
 
+## Bounds of what its mask hides completely
+
+- **Upstream:** if bounds and those of a mask have nothing in common, the result ends before it begins in one direction
+  (`addBoundsMask` in `src/scene/container/bounds/Bounds.ts`). Others that are added to it get larger in the other one.
+- **rpixi:** such bounds are empty and change nothing.
+- **Example:** a cached group has a square that spans 0 to 24 on both axes, and another one from (-19, -28) to (5, -4)
+  that is hidden by a mask on the right of it. Upstream makes the texture begin at y = -28, so that the upper edge of the
+  first square is smoothed if the group is between two pixels. In rpixi, the texture ends there.
+- **Ported test:** none covers this. The tests in `crates/rpixi-core/tests/scene/bounds.rs` do.
+
 ## Render layers as masks or in other layers
 
 - **Upstream:** a layer that is used as a mask or is attached to another layer also draws its nodes at its own place.

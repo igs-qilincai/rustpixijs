@@ -504,6 +504,9 @@ impl Scene {
             if let Some(mask) = measure.mask_bounds(id, &mask) {
                 own.add_bounds_mask(&mask);
             }
+            if own.is_empty() {
+                return;
+            }
             let mut inverse = world;
             inverse.invert();
             own.apply_matrix(&inverse);
