@@ -173,6 +173,9 @@ impl Player {
 
     fn new(mut app: App, clock: Rc<StepClock>, input: Vec<InputEvent>) -> Self {
         let cx = app.context();
+        if let Some(renderer) = cx.app.wgpu() {
+            crate::common::DropShadowFilter::register(renderer.extensions());
+        }
         let root = cx.app.stage();
         let outside = cx.scene.create(NodeKind::Container);
         cx.app.set_stage(outside);
