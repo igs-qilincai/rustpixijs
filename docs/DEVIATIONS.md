@@ -484,13 +484,47 @@ Every deviation is listed here and confirmed in review.
 ## Filters within filters of another resolution
 
 - **Upstream:** a filter only draws the visible part of its input. Its size is that of the root in pixels, divided by the
-  resolution of the target around the filter, which can be the input of another filter (`_calculateFilterBounds` in
-  `src/filters/FilterSystem.ts`). With another resolution than that of the root, the result is not the visible part.
-- **rpixi:** the visible part is the same for all filters.
+  resolution of the target around the filter, which can be the input of another filter or the texture of a cached group
+  (`_calculateFilterBounds` in `src/filters/FilterSystem.ts`). With another resolution than that of the root, the result
+  is not the visible part. In a cached group, it begins at the corner of the texture. Blend modes that read the backdrop
+  are filters, too.
+- **rpixi:** the visible part is the same for all filters, and all of the texture in a cached group.
 - **Example:** on a screen of 32 × 32 with the resolution 1, a filter is around a container and has the resolution 2. A
-  child with a filter of its own fills the screen. Upstream cuts the child off after 16 × 16.
+  child with a filter of its own fills the screen. Upstream cuts the child off after 16 × 16, and it does the same in a
+  container with `cacheAsTexture` and the resolution 2.
 - **Ported test:** none covers this. `sharp_filters_do_not_cut_those_inside` in
   `crates/rpixi-render/tests/gpu/filters.rs` does.
+
+## Filters in and around cached groups
+
+- **Upstream:** `src/filters/FilterSystem.ts` leads what it measured in the coordinates of the world back into those of a
+  cached group. If that is rotated, the area of a filter in it gets larger than the content. `DisplacementFilter` turns
+  its directions with the whole transform of the sprite, and the texture of the group is turned again when it is drawn. If
+  a cached group has a blend mode that reads the backdrop itself, the area begins at the origin of the group and not
+  where its content begins.
+- **rpixi:** everything in a cached group looks as if the group had no transform, and the group is blended where it is.
+- **Example:** a cached group has a child from x = 20 to 52 and the mode `difference`. Upstream only shows the child up to
+  x = 32. A `BlurFilter` with `repeatEdgePixels` in a cached group does not fade out at the edges. Upstream lets it fade
+  out if the group is rotated.
+- **Ported test:** none covers this. `cached_groups_are_blended_as_a_whole` in
+  `crates/rpixi-render/tests/gpu/blends.rs` covers the blend mode.
+
+## Filters around empty render groups
+
+- **Upstream:** the empty bounds of a render group without content are infinite, and its transform makes them invalid
+  (`src/scene/container/container-mixins/getFastGlobalBoundsMixin.ts`). A filter around a rotated one is left out. An
+  empty one with `cacheAsTexture` lets the content of the filter fill the screen.
+- **rpixi:** groups without content do not count.
+- **Example:** a container has a `ColorMatrixFilter`, something to show, and an empty container with `cacheAsTexture`.
+- **Ported test:** none covers this.
+
+## Resolution of cached groups
+
+- **Upstream:** a group with `cacheAsTexture` keeps its texture if the renderer gets another resolution, until
+  `updateCacheTexture` is called (`_updateCachedRenderGroups` in `src/scene/container/RenderGroupSystem.ts`).
+- **rpixi:** draws it again, unless the options have a resolution of their own.
+- **Example:** a cached text stays sharp if the window moves to a screen with more pixels.
+- **Ported test:** none covers this. `caches_follow_the_resolution` in `crates/rpixi-render/tests/gpu/caches.rs` does.
 
 ## Noise on WebGL
 
