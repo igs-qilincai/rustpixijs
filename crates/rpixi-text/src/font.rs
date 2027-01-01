@@ -113,6 +113,7 @@ pub(crate) struct ShapedGlyph {
     /// Bytes of the word.
     pub start: usize,
     pub end: usize,
+    pub runs_to_the_left: bool,
     /// How many clusters are to the left of it, for letter spacing.
     pub cluster: usize,
 }
@@ -849,6 +850,7 @@ impl FontLibrary {
                 scale,
                 start: glyph.start.saturating_sub(mark.len()),
                 end: glyph.end - mark.len(),
+                runs_to_the_left: glyph.level.is_rtl(),
                 cluster: 0,
             });
         }
@@ -869,7 +871,7 @@ impl FontLibrary {
                 let next = word.glyphs.get(at + 1).map(|next| next.start);
                 let glyph = &mut word.glyphs[at];
                 glyph.x += moved;
-                let border = next.filter(|next| *next > glyph.start);
+                let border = next.filter(|next| *next == glyph.end);
                 let found =
                     border.and_then(|at| kept.binary_search_by_key(&at, |kept| kept.0).ok());
                 if let Some(found) = found {
@@ -937,14 +939,18 @@ impl FontLibrary {
                     .and_then(|text| text.chars().next())
                     .and_then(|c| made_space(font.as_ref()?, variations.as_ref(), c));
                 let rest = if let Some(variations) = &variations {
-                    // To the left if the text runs from right to left.
-                    let next = [at.wrapping_sub(1), at + 1]
-                        .into_iter()
-                        .filter_map(|other| run.get(other))
-                        .filter(|other| other.start > glyph.start)
-                        .min_by_key(|other| other.start);
-                    let is_border =
-                        next.is_some_and(|next| borders.binary_search(&next.start).is_ok());
+                    // To the left if the text runs from right to left. Numbers in such text do not connect to it.
+                    let next = if glyph.runs_to_the_left {
+                        at.wrapping_sub(1)
+                    } else {
+                        at + 1
+                    };
+                    let next = run.get(next).filter(|next| {
+                        next.start == glyph.end && next.runs_to_the_left == glyph.runs_to_the_left
+                    });
+                    // Chrome does not kern these either if they run from right to left.
+                    let is_border = !glyph.runs_to_the_left
+                        && next.is_some_and(|next| borders.binary_search(&next.start).is_ok());
                     let next = next.map(|next| next.glyph_id);
                     let units = (glyph.advance / scale * upem).round() as i32;
                     variations.rest(glyph.glyph_id, space, next, is_border, units)

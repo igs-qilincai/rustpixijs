@@ -265,6 +265,18 @@ fn words_have_the_widths_of_chrome() {
         let width = width(&["Variable", "Sans"], 700, text);
         assert!(near(width, expected), "{text:?}: {width}");
     }
+    // What is next to each other may belong to different places, or run in different directions.
+    for (text, expected) in [
+        ("\u{5D1}-7", 159.1345),
+        ("\u{5D0} 7-\u{5D1}", 243.4299),
+        ("x 10,\u{5D0} \u{5D1}-10", 518.5552),
+        ("\u{5D0}.a\u{5D1}-10", 363.5699),
+        ("\u{5D0}+\\\u{5D1}", 221.5058),
+        ("\u{5D0} 7o\u{303}", 202.9429),
+    ] {
+        let width = width(&["Variable", "Sans", "Hebrew"], 700, text);
+        assert!(near(width, expected), "{text:?}: {width}");
+    }
     for (families, text, expected) in [
         (&["Hebrew"][..], "\u{2004}", 33.3333),
         (&["Sans"], "T-", 83.8),
@@ -275,6 +287,19 @@ fn words_have_the_widths_of_chrome() {
         let width = width(families, 400, text);
         assert!(near(width, expected), "{text:?}: {width}");
     }
+}
+
+/// Long words are shaped in pieces.
+#[test]
+fn long_words_are_kerned_everywhere() {
+    let mut fonts = library(&["Sans"]);
+    let layout = layout_text(&mut fonts, &"AV".repeat(5000), &style(&["Sans"])).unwrap();
+    let pairs = layout
+        .glyphs
+        .chunks(2)
+        .map(|pair| [pair[0].advance, pair[1].advance]);
+    let pairs: Vec<[f32; 2]> = pairs.take(4999).collect();
+    assert!(pairs.iter().all(|pair| *pair == pairs[0]));
 }
 
 #[test]
