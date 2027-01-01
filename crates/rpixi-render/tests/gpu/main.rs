@@ -15,6 +15,7 @@ mod clears;
 mod compressed;
 mod filters;
 mod frames;
+mod gc;
 mod graphics;
 mod groups;
 mod harness;
