@@ -12,6 +12,7 @@
 // verdict.
 
 import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
@@ -26,6 +27,7 @@ import {
 } from '../../../tests/visual/driver/tools.mjs';
 import { compareGeometry } from './geometry.mjs';
 import { unpackShots } from './shots.mjs';
+import { runWorkers, workerCount } from './workers.mjs';
 
 const HERE = import.meta.dirname;
 const EXAMPLES = process.env.SPINE_EXAMPLES_DIR ?? join(UPSTREAM, '../spine-examples/examples');
@@ -128,10 +130,12 @@ async function buildDesktop() {
 class Desktop {
     #child;
     #output;
-    #failure;
+    #exited;
 
     constructor(program) {
         this.#child = spawn(program, [EXAMPLES], { stdio: ['pipe', 'pipe', 'inherit'] });
+        this.started = once(this.#child, 'spawn');
+        this.#exited = new Promise((resolve) => this.#child.once('close', resolve));
         this.#output = this.#child.stdout[Symbol.asyncIterator]();
         this.#child.stdin.on('error', () => {}); // The end of the output tells.
     }
@@ -162,8 +166,13 @@ class Desktop {
         return all.subarray(0, length);
     }
 
-    close() {
+    async close() {
         this.#child.stdin.end();
+        // The browser can fail while the desktop is still writing pictures.
+        this.#child.stdout.resume();
+        const timer = setTimeout(() => this.#child.kill('SIGKILL'), 5000);
+        await this.#exited;
+        clearTimeout(timer);
     }
 }
 
@@ -172,19 +181,25 @@ class Worker {
     #uploads = new Map();
     #pages = {};
 
-    static async open(cells, program) {
-        const worker = new Worker();
+    constructor(cells, program) {
+        this.cells = cells;
+        this.program = program;
+    }
+
+    async open() {
         const mounts = { '/compare/': HERE, '/npm/': NPM, '/web/': WEB, '/examples/': EXAMPLES };
-        worker.server = await serve(mounts, '/hidden/', (path, body) => worker.#uploads.set(path, body));
-        worker.chrome = await Chrome.launch();
-        for (const cell of ['p_gl', 'p_gpu', ...cells].filter((cell) => PAGES[cell])) {
-            const page = await worker.chrome.newPage();
-            await page.open(`${worker.server.url}/compare/${PAGES[cell]}`);
+        this.server = await serve(mounts, '/hidden/', (path, body) => this.#uploads.set(path, body));
+        this.chrome = await Chrome.launch();
+        for (const cell of ['p_gl', 'p_gpu', ...this.cells].filter((cell) => PAGES[cell])) {
+            const page = await this.chrome.newPage();
+            await page.open(`${this.server.url}/compare/${PAGES[cell]}`);
             await page.evaluate(`(${waitUntilReady})()`);
-            worker.#pages[cell] = page;
+            this.#pages[cell] = page;
         }
-        if (cells.includes('r_n')) worker.desktop = new Desktop(program);
-        return worker;
+        if (this.cells.includes('r_n')) {
+            this.desktop = new Desktop(this.program);
+            await this.desktop.started;
+        }
     }
 
     /** Lets PixiJS say what there is to draw, and where. */
@@ -219,9 +234,7 @@ class Worker {
     }
 
     async close() {
-        this.desktop?.close();
-        await this.chrome?.close();
-        await this.server?.close();
+        await Promise.all([this.desktop?.close(), this.chrome?.close(), this.server?.close()]);
     }
 }
 
@@ -301,6 +314,7 @@ async function main() {
         },
     });
     const cells = values.cells.split(',');
+    const count = workerCount(values.workers);
     if (cells.some((cell) => !['r_n', 'r_gpu', 'r_gl'].includes(cell))) throw new Error('unknown cell');
     for (const path of [EXAMPLES, join(NPM, 'pixi.js'), join(NPM, '@esotericsoftware/spine-pixi-v8')]) {
         if (!existsSync(path)) throw new Error(`${path} is missing, see the comments in run.mjs`);
@@ -312,33 +326,23 @@ async function main() {
     if (cells.some((cell) => PAGES[cell])) await buildWeb();
 
     const start = performance.now();
-    const all = [];
-    const work = async () => {
-        const worker = await Worker.open(cells, program);
-        try {
-            for (let next = queue.shift(); next; next = queue.shift()) {
-                const job = await worker.plan(next.files);
-                const results = await worker.draw(job);
-                const summary = await judge(next.name, job, results, cells, { keep: values.keep });
-                all.push(summary);
-                const { shots, failures, worst, geometry } = summary;
-                const shares = cells.map((cell) => `${cell} ${((worst[cell] ?? 0) * 100).toFixed(1)} %`).join(', ');
-                const verdict = failures.length > 0 ? 'FAIL' : 'ok  ';
-                console.log(
-                    `${verdict} ${next.name}: ${job.runs.length} animations, ${shots} shots, ` +
-                        `of what may differ: ${shares}, vertices: ${geometry.toFixed(3)} px`,
-                );
-                for (const { what, problems } of failures.slice(0, 10)) {
-                    console.log(`     ${what}: ${problems.join('; ')}`);
-                }
-                if (failures.length > 10) console.log(`     and ${failures.length - 10} more`);
-            }
-        } finally {
-            await worker.close();
+    const all = await runWorkers(queue, count, () => new Worker(cells, program), async (worker, next) => {
+        const job = await worker.plan(next.files);
+        const results = await worker.draw(job);
+        const summary = await judge(next.name, job, results, cells, { keep: values.keep });
+        const { shots, failures, worst, geometry } = summary;
+        const shares = cells.map((cell) => `${cell} ${((worst[cell] ?? 0) * 100).toFixed(1)} %`).join(', ');
+        const verdict = failures.length > 0 ? 'FAIL' : 'ok  ';
+        console.log(
+            `${verdict} ${next.name}: ${job.runs.length} animations, ${shots} shots, ` +
+                `of what may differ: ${shares}, vertices: ${geometry.toFixed(3)} px`,
+        );
+        for (const { what, problems } of failures.slice(0, 10)) {
+            console.log(`     ${what}: ${problems.join('; ')}`);
         }
-    };
-    const count = Math.min(Number(values.workers), queue.length);
-    await Promise.all(Array.from({ length: count }, work));
+        if (failures.length > 10) console.log(`     and ${failures.length - 10} more`);
+        return summary;
+    });
     const sum = (key) => all.reduce((sum, summary) => sum + summary[key], 0);
     const failures = all.reduce((count, summary) => count + summary.failures.length, 0);
     console.log(

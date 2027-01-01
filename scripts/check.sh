@@ -98,6 +98,7 @@ wasm_check -p demos
 wasm_check -p benchmarks
 # Nothing here looks at how long anything takes.
 step node --test 'benchmarks/tests/*.test.mjs'
+step node --test 'crates/rpixi-spine/compare/*.test.mjs'
 
 if $is_macos; then
     step node tests/visual/run.mjs test --locked -p rpixi-core --lib
