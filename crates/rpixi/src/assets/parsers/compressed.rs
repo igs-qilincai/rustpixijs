@@ -14,7 +14,7 @@ use crate::assets::{
     ResolvedSrc,
 };
 
-/// Loads the textures of one kind of files without decoding them.
+/// Loads one kind of texture container.
 pub(in crate::assets) struct LoadCompressed(pub ContainerKind);
 
 impl LoaderParser for LoadCompressed {
@@ -25,6 +25,8 @@ impl LoaderParser for LoadCompressed {
     fn name(&self) -> &str {
         match self.0 {
             ContainerKind::Astc => "loadASTC",
+            #[cfg(feature = "basis")]
+            ContainerKind::Basis => "loadBasis",
             ContainerKind::Dds => "loadDDS",
             ContainerKind::Ktx => "loadKTX",
             ContainerKind::Ktx2 => "loadKTX2",
@@ -51,15 +53,8 @@ impl LoaderParser for LoadCompressed {
         let srgb = asset.data.flag("srgb").unwrap_or(false);
         Box::pin(async move {
             let bytes = bytes.await?;
-            let container = kind.read(&bytes, srgb)?;
+            let (container, levels) = kind.decode(&bytes, srgb, &ctx).await?;
             let (width, height) = container.whole_size();
-            ctx.limits().check_image(width, height)?;
-            if !ctx.supports_format(container.format) {
-                return Err(AssetError::Unsupported(format!(
-                    "the GPU does not support textures in the format {:?}, the asset needs another file for it",
-                    container.format
-                )));
-            }
             let by_options = options.descriptor(width, height, &url);
             let descriptor = TextureDescriptor {
                 format: container.format,
@@ -69,7 +64,6 @@ impl LoaderParser for LoadCompressed {
                 ..by_options
             };
             let resolution = descriptor.resolution;
-            let levels = container.take_levels(&bytes);
             let texture = ctx.create_texture(&url, descriptor, levels).await?;
             if (width, height) == (container.width, container.height) {
                 return Ok(Asset::Texture(texture));

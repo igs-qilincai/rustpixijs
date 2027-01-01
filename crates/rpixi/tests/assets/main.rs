@@ -4,6 +4,8 @@
 #[cfg(target_arch = "wasm32")]
 wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
 
+#[cfg(feature = "basis")]
+mod basis;
 mod bundles;
 mod cache;
 mod compressed;

@@ -96,3 +96,24 @@ impl FormatDetection for DetectCompressed {
         names.map(str::to_owned).chain(formats).collect()
     }
 }
+
+// Ported from PixiJS v8.24.0 src/compressed-textures/basis/detectBasis.ts (MIT, see THIRD_PARTY_NOTICES.md).
+// Basis can always fall back to uncompressed RGBA.
+#[cfg(feature = "basis")]
+pub(super) struct DetectBasis;
+
+#[cfg(feature = "basis")]
+impl FormatDetection for DetectBasis {
+    fn priority(&self) -> i32 {
+        3
+    }
+
+    fn test(&self, _: &dyn Platform) -> LocalFuture<bool> {
+        Box::pin(std::future::ready(true))
+    }
+
+    fn add(&self, mut formats: Vec<String>) -> Vec<String> {
+        formats.push("basis".into());
+        formats
+    }
+}

@@ -1,12 +1,14 @@
-//! Files with textures that the GPU can use as they are, compressed or not.
+//! Textures in GPU formats and optional Basis Universal transcoding.
 
 use std::ops::Range;
 
 use rpixi_core::interface::{AlphaMode, BlockSize, TextureCompression, TextureFormat};
 
-use super::AssetError;
+use super::{AssetError, LoadContext};
 
 mod astc;
+#[cfg(feature = "basis")]
+mod basis;
 mod dds;
 mod ktx;
 mod ktx2;
@@ -28,17 +30,28 @@ pub(super) struct Container {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ContainerKind {
     Astc,
+    #[cfg(feature = "basis")]
+    Basis,
     Dds,
     Ktx,
     Ktx2,
 }
 
 impl ContainerKind {
-    pub const ALL: [Self; 4] = [Self::Astc, Self::Dds, Self::Ktx, Self::Ktx2];
+    pub const ALL: &'static [Self] = &[
+        Self::Astc,
+        #[cfg(feature = "basis")]
+        Self::Basis,
+        Self::Dds,
+        Self::Ktx,
+        Self::Ktx2,
+    ];
 
     pub const fn extension(self) -> &'static str {
         match self {
             Self::Astc => ".astc",
+            #[cfg(feature = "basis")]
+            Self::Basis => ".basis",
             Self::Dds => ".dds",
             Self::Ktx => ".ktx",
             Self::Ktx2 => ".ktx2",
@@ -46,13 +59,30 @@ impl ContainerKind {
     }
 
     /// Finds the texture in a file. Files of the other kinds say for themselves whether they have `srgb` colors.
-    pub fn read(self, bytes: &[u8], srgb: bool) -> Result<Container, AssetError> {
-        match self {
+    pub async fn decode(
+        self,
+        bytes: &[u8],
+        srgb: bool,
+        ctx: &LoadContext,
+    ) -> Result<(Container, Vec<Vec<u8>>), AssetError> {
+        let container = match self {
+            #[cfg(feature = "basis")]
+            Self::Basis => return basis::read(bytes, ctx).await,
             Self::Astc => astc::read(bytes, srgb),
             Self::Dds => dds::read(bytes),
             Self::Ktx => ktx::read(bytes),
             Self::Ktx2 => ktx2::read(bytes),
+        }?;
+        let (width, height) = container.whole_size();
+        ctx.limits().check_image(width, height)?;
+        if !ctx.supports_format(container.format) {
+            return Err(AssetError::Unsupported(format!(
+                "the GPU does not support textures in the format {:?}, the asset needs another file for it",
+                container.format
+            )));
         }
+        let levels = container.take_levels(bytes);
+        Ok((container, levels))
     }
 }
 

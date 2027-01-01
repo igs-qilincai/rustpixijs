@@ -1033,3 +1033,11 @@ async fn upstream_files_can_be_read() {
         assert_eq!(descriptor.alpha_mode, AlphaMode::Straight);
     }
 }
+
+#[cfg(not(feature = "basis"))]
+#[async_test]
+async fn basis_needs_the_opt_in_decoder() {
+    let mut world = ready(&ALL).await;
+    let error = error_of(&mut world, "demo.basis", vec![0; 100]).await;
+    assert!(is_unsupported(&error, "feature `basis`"), "{error}");
+}

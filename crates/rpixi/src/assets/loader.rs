@@ -697,7 +697,9 @@ impl Drop for Request<'_> {
 
 /// The feature that has the parser for a file, if it is disabled.
 fn missing_feature(url: &str) -> Option<&'static str> {
-    if cfg!(not(feature = "text")) && is_font(url) {
+    if cfg!(not(feature = "basis")) && has_extension(url, &[".basis"]) {
+        Some("basis")
+    } else if cfg!(not(feature = "text")) && is_font(url) {
         Some("text")
     } else if cfg!(not(feature = "bitmap-text")) && has_extension(url, &[".fnt"]) {
         Some("bitmap-text")

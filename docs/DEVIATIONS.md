@@ -1057,13 +1057,18 @@ What follows from Rust, from the desktop or from the scope of rpixi. The tests a
 
 ## Files with compressed textures
 
-The tests are in `crates/rpixi/tests/assets/compressed.rs`.
+The tests are in `crates/rpixi/tests/assets/compressed.rs` and `crates/rpixi/tests/assets/basis.rs`.
 
 - **KTX:** PixiJS computes the size of ASTC textures with rounded numbers of bytes per pixel, so files with most other
   blocks than 4 x 4 are errors, or incomplete for 10 x 6. rpixi loads all of them. It also loads `GL_RGBA8`, the signed
   formats and `COMPRESSED_RG11_EAC`, which PixiJS takes for the signed format and refuses.
 - **KTX2** is read without a worker and without `libktx`. PixiJS supports three formats besides Basis Universal, rpixi all
   those of BC, ETC2 and ASTC and the common ones without compression. Basis Universal and supercompression are errors so far.
+- **Standalone Basis Universal** files need the [`basis` feature](INTERFACES.md#the-application). The loader accepts a single 2D
+  UASTC LDR image in version 0x13 with contiguous slices. It verifies the header, data and slice checksums. ETC1S,
+  Y-flipped images, extended data, HDR and video are errors. The Rust decoder runs on the calling thread, yielding
+  during checksums and transcoding. In addition to the asset limits, all levels together including edge padding must
+  fit in 4,194,304 blocks and 256 MiB of output. As in PixiJS, the output uses unorm and defaults to straight alpha.
 - **DDS:** mipmaps of textures with other sizes than 4 bytes per pixel have the right length. Both the original and DX10
   headers are checked for cube maps and 3D textures (dimension 4). Arrays and integer formats are also errors.
 - **Premultiplied alpha:** DXT2, DXT4, the alpha mode of the DX10 header and the flag of KTX2 count. PixiJS takes every file

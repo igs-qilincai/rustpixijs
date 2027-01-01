@@ -55,6 +55,9 @@ step env RUSTDOCFLAGS='-D warnings' cargo doc --locked --no-deps --workspace
 step cargo test --locked -p rpixi --lib --no-default-features --features webgpu,webgl,woff
 step cargo test --locked -p rpixi --test assets --no-default-features \
     --features webgpu,webgl,text,png,jpeg,webp,svg -- fonts
+# The optional Basis decoder must work even when the rest of the workspace leaves it disabled.
+step cargo clippy --locked -p rpixi --features basis --test assets -- -D warnings
+step cargo test --locked -p rpixi --features basis --test assets -- basis::
 if $has_reference; then
     step cargo test --locked --workspace
     step node tests/visual/run.mjs check
@@ -91,6 +94,7 @@ for text in '' text bitmap-text text,bitmap-text; do
     done
 done
 step cargo clippy --locked --target wasm32-unknown-unknown -p rpixi --examples -- -D warnings
+wasm_check -p rpixi --features basis --test assets
 wasm_check -p rpixi-spine --features rpixi-render/webgpu,rpixi-render/webgl
 wasm_check -p spine-player
 wasm_check -p rpixi-visual
@@ -107,6 +111,7 @@ if $is_macos; then
     step node tests/visual/run.mjs test --locked -p game --bin game
     step node tests/visual/run.mjs test --locked -p demos --test filters
     step node tests/visual/run.mjs test --locked -p rpixi --lib --test app --test assets
+    step node tests/visual/run.mjs test --locked -p rpixi --features basis --test assets -- basis::
     step node crates/rpixi/tests/compare-svg.mjs
     step node tests/visual/run.mjs test --locked -p rpixi-render --test gpu
     # Again, comparing the state of WebGL2 with what webgl_filter.js recorded before every draw call.

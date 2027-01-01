@@ -507,12 +507,18 @@ present             once, if anything was drawn into the screen
 | `.dds` | all | | | 8 and 10 bits, floats | |
 | `.ktx` | all | all | all | RGBA with 8 bits | |
 | `.ktx2` | all | all | all | 8 and 10 bits, floats | error |
+| `.basis` | BC7 | ETC2 RGBA8 | 4 x 4 | RGBA8 | UASTC LDR with `basis` |
 | Metal | on Macs | with GPUs of Apple | with GPUs of Apple | yes | |
 | WebGPU | `texture-compression-bc` | `texture-compression-etc2` | `texture-compression-astc` | yes | |
 | WebGL2 | `s3tc`, `s3tc_srgb`, `rgtc` and `bptc` together | `etc` | `astc` | yes | |
 
 On an Apple M4 Pro, Metal and Chrome 159 with WebGPU and WebGL2 support all of them. Most GPUs of PCs only have BC, and
 most phones only ETC2 and ASTC.
+
+- **Basis Universal** needs the optional feature `basis` of `rpixi`, off by default on desktop and Web. Use
+  `assets.load::<Texture>("image.basis")` or specify the parser `loadBasis`. The loader converts all mipmap levels to
+  BC7, ASTC 4 x 4, ETC2 RGBA8 or uncompressed RGBA8, in that order of preference. Set the device capabilities as above
+  when using the loader outside an application. See [limits and file types](DEVIATIONS.md#files-with-compressed-textures).
 - **Tests and tools** that drive an application step by step can use `App::context` instead of `App::with`.
 - **Without a GPU:** `App::with_renderer` takes `testing::TestRenderer`, which records what is drawn.
 

@@ -244,7 +244,7 @@ impl Assets {
             shared: Rc::new(Shared::new(Rc::new(platform))),
         }));
         assets.add_parser(parsers::LoadTexture);
-        for kind in ContainerKind::ALL {
+        for &kind in ContainerKind::ALL {
             assets.add_parser(parsers::LoadCompressed(kind));
         }
         #[cfg(feature = "bitmap-text")]
@@ -260,6 +260,8 @@ impl Assets {
         #[cfg(feature = "bitmap-text")]
         assets.add_cache_parser(parsers::CacheBitmapFont);
         let compressions = assets.shared().compressions.clone();
+        #[cfg(feature = "basis")]
+        assets.add_detection(detections::DetectBasis);
         assets.add_detection(DetectCompressed(compressions));
         for (format, names, priority) in [
             (ImageFormat::Avif, &["avif"][..], 1),
