@@ -20,6 +20,8 @@ f0a7fc86fe0b5fe1e567a715d86aff4ff99308ce tests/visual/selftest/baselines/double-
 1176c366a4238b5bf927adbd3ca876dca2e444e9 crates/rpixi-text/tests/fonts/RpixiTestTC.otf [email]: subset of Noto Sans TC 2.004 (OFL 1.1); the email rule matches random bytes in the CFF table, not a mailbox
 37ebb369faefe2b16ee43b4fcd535e095b72bf95 crates/rpixi-text/tests/fonts/RpixiTestHebrew.ttf: subset of Noto Sans Hebrew (OFL 1.1)
 947243fc55474ace7bb3acdac1d209be29f01e6c crates/rpixi-text/tests/fonts/RpixiTestVariable.ttf: ASCII subset of Inter Variable (OFL 1.1)
+495eaef7b94be71c6d7a6de2bcf7cf032efb156e crates/rpixi-text/tests/fonts/RpixiTestSized.ttf: subset of Inter Variable (OFL 1.1)
+b0810ce0d5e315b5041749bd42874558c34ea181 crates/rpixi-text/tests/fonts/RpixiTestOptical.ttf: subset of Roboto Flex (OFL 1.1)
 8ef48eb4a8e842f62f482067c9fb4d98a783583e crates/rpixi-text/tests/fonts/RpixiTestEmoji.ttf: faces drawn by our own script, COLR v0
 e641607e76021c79ec38c48cd2726f872a66a685 crates/rpixi-text/tests/fonts/RpixiTestEmojiBitmap.ttf: faces drawn by our own script, sbix
 
