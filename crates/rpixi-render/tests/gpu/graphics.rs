@@ -1211,8 +1211,8 @@ async fn generated_textures_leave_nothing(backends: Backends) {
 /// in the middle of the blocks of 2 by 2 pixels that derivatives are taken from.
 async fn mipmaps_are_right_up_to_the_edges(backends: Backends) {
     let mut play = Play::new(backends).await;
-    let color = |image: usize, level: usize| [60 * image as u8 + 15, 36 * level as u8, 200, 255];
-    let images: Vec<Texture> = (0..4)
+    let color = |image: usize, level: usize| [15 * image as u8 + 15, 36 * level as u8, 200, 255];
+    let images: Vec<Texture> = (0..16)
         .map(|image| {
             let descriptor = TextureDescriptor {
                 mip_level_count: 7,
@@ -1257,7 +1257,10 @@ async fn mipmaps_are_right_up_to_the_edges(backends: Backends) {
                 })
             })
             .collect();
-        for (used, is_smooth) in [(1, false), (4, false), (1, true), (4, true)] {
+        for (used, is_smooth) in [1, 4, 16]
+            .into_iter()
+            .flat_map(|used| [(used, false), (used, true)])
+        {
             let context = GraphicsContext::new();
             for (left, top, size, number) in &squares {
                 let shape = context.rect(*left, *top, *size, *size);

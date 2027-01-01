@@ -118,16 +118,37 @@ fn sampleTextureImplicit(slot: u32, uv: vec2f) -> vec4f {
 /// In GLSL ES 3.00 (section 6.4), it is enough for derivatives that all pixels of a triangle take the same branch, and
 /// they do, because they have the same slot. PixiJS depends on this, too.
 fn sample_implicit_webgl(max_textures: usize) -> String {
-    let cases = sampling_cases(max_textures, "textureSample", "uv");
+    let body = if max_textures == 1 {
+        let cases = sampling_cases(1, "textureSample", "uv");
+        format!("switch slot {{\n{cases}    }}")
+    } else {
+        sampling_tree(0, max_textures)
+    };
     format!(
         "\
 @diagnostic(off, derivative_uniformity)
 fn sampleTextureImplicit(slot: u32, uv: vec2f) -> vec4f {{
-    switch slot {{
-{cases}    }}
+    {body}
 }}
 "
     )
+}
+
+/// Finds one of the slots from `first` up to `end` by comparing, which takes less time than a `switch` on WebGL2.
+///
+/// What fills the background is drawn first and has the first slot. With many textures, that one has a branch of its own,
+/// and is as fast as in PixiJS. Comparing in turn like there would take twice as long for the last slots.
+fn sampling_tree(first: usize, end: usize) -> String {
+    if end - first <= 1 {
+        return format!("return textureSample(textureSource{first}, textureSampler{first}, uv);");
+    }
+    let middle = if first == 0 && end > 4 {
+        1
+    } else {
+        usize::midpoint(first, end)
+    };
+    let [lower, upper] = [(first, middle), (middle, end)].map(|(a, b)| sampling_tree(a, b));
+    format!("if slot < {middle}u {{ {lower} }} else {{ {upper} }}")
 }
 
 /// What a shader that starts with [`batch_prelude`] has to be on this backend.
@@ -270,6 +291,17 @@ mod tests {
                 wgsl.matches("textureSample(").count()
             });
             assert_eq!(counts, [0, max_textures]);
+        }
+    }
+
+    #[test]
+    fn a_single_texture_needs_no_branch_without_multisampling() {
+        for is_webgl2 in [false, true] {
+            let branches = [1, 4].map(|samples| {
+                let wgsl = adapted(default_batch_shader(1), 1, samples, is_webgl2);
+                wgsl.contains("case ") || wgsl.contains("if slot")
+            });
+            assert_eq!(branches, [false, true], "{is_webgl2}");
         }
     }
 }
