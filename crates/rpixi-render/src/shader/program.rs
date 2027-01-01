@@ -114,9 +114,40 @@ pub(super) struct Program {
     /// Sorted by group and binding.
     pub slots: Vec<Slot>,
     pub inputs: Vec<Member>,
+    outputs: [Option<Output>; 4],
     pub layouts: Vec<Layout>,
     pipelines: IdMap<PipelineKey, Checked<wgpu::RenderPipeline>>,
     pub last_used_ms: f64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Output {
+    Float,
+    Uint,
+    Sint,
+}
+
+impl Output {
+    fn of_type(ty: &str) -> Option<Self> {
+        let scalar = ty
+            .strip_prefix("vec")
+            .and_then(|other| other.get(1..))
+            .unwrap_or(ty);
+        Some(match scalar {
+            "f" | "h" | "f32" | "f16" | "<f32>" | "<f16>" => Self::Float,
+            "i" | "i32" | "<i32>" => Self::Sint,
+            "u" | "u32" | "<u32>" => Self::Uint,
+            _ => return None,
+        })
+    }
+
+    fn of_format(format: wgpu::TextureFormat) -> Self {
+        match format.sample_type(None, None) {
+            Some(wgpu::TextureSampleType::Uint) => Self::Uint,
+            Some(wgpu::TextureSampleType::Sint) => Self::Sint,
+            _ => Self::Float,
+        }
+    }
 }
 
 /// WebGL2 allows no more.
@@ -349,6 +380,12 @@ impl Program {
             }
         }
         let inputs = declarations.inputs(source.vertex_entry());
+        let mut outputs = [None; 4];
+        for (location, ty) in declarations.outputs(source.fragment_entry()) {
+            if let Some(output) = outputs.get_mut(location as usize) {
+                *output = Output::of_type(ty);
+            }
+        }
         let descriptor = wgpu::ShaderModuleDescriptor {
             label: Some(source.label()),
             source: wgpu::ShaderSource::Wgsl(wgsl),
@@ -359,6 +396,7 @@ impl Program {
             module: Checked::new(gpu, |device| device.create_shader_module(descriptor)),
             slots,
             inputs: inputs.into_iter().cloned().collect(),
+            outputs,
             layouts: Vec::new(),
             pipelines: IdMap::default(),
             last_used_ms: 0.0,
@@ -446,6 +484,14 @@ impl Program {
             ..Default::default()
         };
         let module = self.module()?;
+        if let Some(kind) = self.outputs[0]
+            && kind != Output::of_format(key.target.format)
+        {
+            return Err(format!(
+                "fragment output 0 ({kind:?}) is incompatible with {:?}",
+                key.target.format
+            ));
+        }
         let layout = &self.layouts[layout].pipeline;
         let [vertex_entry, fragment_entry] = &self.entry_points;
         let topology = primitive_topology(key.topology);

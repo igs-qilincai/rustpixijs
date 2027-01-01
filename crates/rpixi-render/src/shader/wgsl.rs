@@ -55,6 +55,7 @@ pub struct Member {
 struct Function {
     name: String,
     parameters: Vec<Member>,
+    result: Option<(Option<u32>, String)>,
 }
 
 /// What a WGSL source declares. Mistakes in the source are left to the compiler; here they only lead to something missing.
@@ -416,7 +417,17 @@ impl Declarations {
                     let name = parser.next().unwrap_or_default().to_owned();
                     if parser.accept("(") {
                         let (parameters, _) = parser.members(")");
-                        declarations.functions.push(Function { name, parameters });
+                        let result = if parser.accept("-") && parser.accept(">") {
+                            let attributes = parser.attributes();
+                            Some((attributes.location, parser.until(&["{"])))
+                        } else {
+                            None
+                        };
+                        declarations.functions.push(Function {
+                            name,
+                            parameters,
+                            result,
+                        });
                     }
                     parser.skip_block();
                 }
@@ -446,6 +457,28 @@ impl Declarations {
             }
         }
         declarations
+    }
+
+    /// Locations written by this entry point, excluding builtins such as fragment depth.
+    /// Resolve aliases of both the result struct and its members.
+    pub fn outputs(&self, entry_point: &str) -> Vec<(u32, &str)> {
+        let result = self
+            .functions
+            .iter()
+            .find(|f| f.name == entry_point)
+            .and_then(|f| f.result.as_ref());
+        let Some((location, ty)) = result else {
+            return Vec::new();
+        };
+        let ty = self.resolve(ty);
+        if let Some(location) = location {
+            return vec![(*location, ty)];
+        }
+        self.find(ty)
+            .into_iter()
+            .flat_map(|s| &s.members)
+            .filter_map(|member| Some((member.location?, self.resolve(&member.ty))))
+            .collect()
     }
 
     /// The vertex attributes that an entry point reads, whether they are parameters or in a struct.
@@ -591,6 +624,53 @@ mod tests {
         );
         assert_eq!((found.variables.len(), found.structs.len()), (0, 0));
         assert!(found.inputs("main").is_empty());
+    }
+
+    #[test]
+    fn fragment_outputs_match_naga_by_entry_point_and_location() {
+        let source = "
+            alias Color = vec4<f32>;
+            struct Data {
+                @location(2) tag: vec4u,
+                @builtin(frag_depth) depth: f32,
+                @location(0) color: Color,
+                @location(3) delta: i32,
+            }
+            alias Output = Data;
+            @fragment fn many() -> Output { return Output(); }
+            @fragment fn direct() -> @location(1) Color { return Color(); }
+            @fragment fn depth() -> @builtin(frag_depth) f32 { return 0.5; }
+            @fragment fn empty() {}
+        ";
+        let declarations = Declarations::parse(source);
+        assert_eq!(
+            declarations.outputs("many"),
+            [(2, "vec4u"), (0, "vec4<f32>"), (3, "i32")]
+        );
+        assert_eq!(declarations.outputs("direct"), [(1, "vec4<f32>")]);
+        let module = naga::front::wgsl::parse_str(source).unwrap();
+        for entry in module.entry_points.iter() {
+            let mut locations = vec![];
+            let mut add = |binding: &Option<naga::Binding>| {
+                if let Some(naga::Binding::Location { location, .. }) = binding {
+                    locations.push(*location);
+                }
+            };
+            if let Some(result) = &entry.function.result {
+                add(&result.binding);
+                if let naga::TypeInner::Struct { members, .. } = &module.types[result.ty].inner {
+                    for member in members {
+                        add(&member.binding);
+                    }
+                }
+            }
+            let actual = declarations
+                .outputs(&entry.name)
+                .into_iter()
+                .map(|(location, _)| location)
+                .collect::<Vec<_>>();
+            assert_eq!(actual, locations);
+        }
     }
 
     #[test]
