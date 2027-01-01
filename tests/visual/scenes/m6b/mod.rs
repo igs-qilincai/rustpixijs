@@ -1,5 +1,23 @@
 //! M6b: meshes, custom shaders and special textures.
 
-use crate::scene::Scene;
+use rpixi_core::interface::{NodeId, View};
 
-pub const SCENES: &[Scene] = &[];
+use crate::engine::SceneError;
+use crate::scene::{Scene, SceneContext};
+
+mod shaders;
+
+pub const SCENES: &[Scene] = &[
+    shaders::INSTANCED,
+    shaders::CUSTOM,
+    shaders::FULLY_CUSTOM,
+    shaders::TRIANGLE,
+];
+
+fn add(cx: &mut SceneContext, view: impl View) -> Result<NodeId, SceneError> {
+    let root = cx.stage.root;
+    let scene = cx.stage.scene();
+    let node = scene.create_view(view);
+    scene.add_child(root, node)?;
+    Ok(node)
+}
