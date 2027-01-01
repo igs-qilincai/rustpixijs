@@ -372,3 +372,124 @@ fn a_first_reference_creates_a_label_at_the_current_end() {
     track.add(At::Label("mark", 0.), Tween::to(|v| v, 3.).duration(1.5));
     assert_eq!(track.duration(), 3.5);
 }
+
+use demos::common::{Inertia, Physics2D, PixiProperties, QuickTo};
+
+#[test]
+fn a_pointer_can_move_before_and_after_the_tween_ends() {
+    let mut x = QuickTo::new(10., 0.6, Ease::Power3Out);
+    compare("pointer", 240, |frame, row| {
+        if row[0] != 0. {
+            x.target(row[1]);
+        }
+        check_frame(frame, &[x.advance(1. / 60.)], &row[2..]);
+    });
+}
+
+#[test]
+fn physics_uses_local_seconds_and_reads_the_angle_at_launch() {
+    type State = [PixiProperties; 3];
+    let mut state = [PixiProperties::default(); 3];
+    state[0].x = 1.;
+    state[0].y = 10.;
+    state[1].angle = 12.;
+    state[2].x = 80.;
+    state[2].y = 55.;
+    let mut track = Timeline::<State>::default();
+    track.defaults(2., Ease::Power1Out);
+    let infinite = |tween: Tween<State>| tween.repeat(Repeat::Forever, false, 0.);
+    track.add(
+        At::End,
+        infinite(Tween::<State>::physics_2d(
+            |s| &mut s[0],
+            |_| Physics2D::new(150., 45., 100.),
+        )),
+    );
+    track.add(
+        At::Together,
+        infinite(Tween::<State>::to(|s| &mut s[0].scale_x, 0.1)),
+    );
+    track.add(
+        At::Together,
+        infinite(Tween::<State>::to(|s| &mut s[0].scale_y, 0.2)),
+    );
+    track.add(
+        At::Together,
+        infinite(Tween::<State>::to(|s| &mut s[0].alpha, 0.)),
+    );
+    track.add(
+        At::Together,
+        Tween::<State>::to(|s| &mut s[1].angle, -18.)
+            .duration(1.3)
+            .ease(Ease::Power1InOut),
+    );
+    track.add(
+        At::Seconds(0.8),
+        Tween::<State>::physics_2d(
+            |s| &mut s[2],
+            |s| Physics2D::new(712.5, 270. + s[1].angle, 600.),
+        )
+        .duration(5.3),
+    );
+    compare("particles", 400, |frame, expected| {
+        track.advance(&mut state, 1. / 60.);
+        let [p, g, b] = state;
+        check_frame(
+            frame,
+            &[p.x, p.y, p.scale_x, p.scale_y, p.alpha, g.angle, b.x, b.y],
+            expected,
+        );
+    });
+}
+
+#[test]
+fn inertia_brings_the_sprite_home_while_it_rotates() {
+    let mut tracks = Vec::new();
+    compare("flings", 100, |frame, row| {
+        assert_eq!(row.len(), 80);
+        for (i, case) in row.as_chunks::<8>().0.iter().enumerate() {
+            if frame == 0 {
+                let state = PixiProperties {
+                    x: case[0],
+                    y: case[1],
+                    ..Default::default()
+                };
+                let fling = Inertia::return_to_origin([state.x, state.y], [case[2], case[3]]);
+                let mut track = Timeline::<PixiProperties>::default();
+                track.set_time_scale(1.2);
+                track.add(At::End, fling.tween(|p| p));
+                track.add(
+                    At::Together,
+                    Tween::<PixiProperties>::to(|p| &mut p.angle, 12.)
+                        .duration(0.4)
+                        .repeat(Repeat::Times(1), true, 0.)
+                        .ease(Ease::Power1InOut),
+                );
+                tracks.push((track, state));
+            }
+            let (track, p) = &mut tracks[i];
+            track.advance(p, 1. / 60.);
+            check_frame(frame, &[track.duration(), p.x, p.y, p.angle], &case[4..]);
+        }
+    });
+}
+
+#[test]
+fn animated_pixi_properties_reach_the_node() {
+    use rpixi_core::{interface::NodeKind, scene::Scene};
+    let mut scene = Scene::new();
+    let id = scene.create(NodeKind::Container);
+    scene.set_position(id, [1., 3.]).unwrap();
+    let mut state = PixiProperties::read(&scene, id);
+    assert_eq!([state.x, state.y], [1., 3.]);
+    state.scale_x = 0.125;
+    state.scale_y = -0.5;
+    state.angle = 90.;
+    state.alpha = 0.75;
+    state.x += 7.;
+    state.y -= 11.;
+    state.apply(&mut scene, id).unwrap();
+    assert_eq!(PixiProperties::read(&scene, id), state);
+    scene.destroy(id).unwrap();
+    assert!(state.apply(&mut scene, id).is_err());
+}

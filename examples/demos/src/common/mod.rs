@@ -10,3 +10,6 @@ pub use timing::{Position, Repeat, Stagger, Timing};
 
 mod timeline;
 pub use timeline::{At, Sample, Timeline, Tween};
+
+mod motion;
+pub use motion::{Inertia, Physics2D, PixiProperties, QuickTo};

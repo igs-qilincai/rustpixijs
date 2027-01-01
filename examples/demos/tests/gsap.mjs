@@ -4,8 +4,19 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 
 const require = createRequire(import.meta.url);
+const plugins = ['particles','flings'].includes(process.argv[3]);
+const pixi = plugins ? await import(join(process.argv[2], '../pixi.js/dist/pixi.min.mjs')) : null;
+if (plugins) globalThis.window = {};
+// Keep the root timeline at time zero until the test advances it.
+Date.now = () => 100000;
 const { gsap } = require(join(process.argv[2], 'dist', 'gsap.min.js'));
 assert.equal(gsap.version, '3.14.2');
+if (plugins) {
+    const load = name => require(join(process.argv[2], 'dist', name + '.min.js'))[name];
+    const scale = load('PixiPlugin');
+    gsap.registerPlugin(load('Physics2DPlugin'), scale, load('InertiaPlugin'));
+    scale.registerPIXI(pixi);
+}
 gsap.ticker.sleep();
 
 function curves() {
@@ -95,7 +106,62 @@ function repeating() {
     });
 }
 
+function pointer() {
+    const sprite = { x: 10 };
+    const move = gsap.quickTo(sprite, 'x', {duration:0.6, ease:'power3'});
+    return Array.from({length:240}, (_, i) => {
+        const retarget = i < 80 || (i < 120 && i % 7 === 0) || i === 200;
+        const x = (i * 719) % 1601 - 200;
+        if (retarget) move(x);
+        gsap.globalTimeline.totalTime((i + 1) / 60);
+        return [Number(retarget), x, sprite.x];
+    });
+}
+
+function particles() {
+    const object = new pixi.Container();
+    object.position.set(1, 10);
+    const particle = gsap.to(object, {
+        paused:true, duration:2, repeat:-1, ease:'power1.out',
+        physics2D:{velocity:150,angle:45,gravity:100}, pixi:{scaleX:0.1,scaleY:0.2}, alpha:0,
+    });
+    const gun = {angle: 12};
+    const bullet = {x:80, y:55};
+    const volley = gsap.timeline({paused:true});
+    volley.to(gun, {angle:-18, duration:1.3, ease:'power1.inOut'});
+    volley.to(bullet, {duration:5.3,physics2D:{
+        velocity:712.5,angle:()=>270 + gsap.getProperty(gun,'angle'),gravity:600,
+    }},0.8);
+    return Array.from({length:400}, (_, i) => {
+        const time = (i + 1) / 60;
+        particle.totalTime(Math.round(time * 1e7) / 1e7);
+        volley.totalTime(time);
+        return [object.x,object.y,object.scale.x,object.scale.y,object.alpha,gun.angle,bullet.x,bullet.y];
+    });
+}
+
+function flings() {
+    // Include tiny movements, both sides of the slow-motion threshold and
+    // re-entry before the previous movement has ended.
+    const cases = [
+        [0,0,0,0], [0,0,0,30], [0,0,-45,30], [0,0,60,-90], [0,0,600,1800],
+        [-5,0,30,0], [1,0,-14,90], [-1,2,30,45], [0.75,-4,255,-67], [4,5,0,0],
+    ];
+    const tracks = cases.map(([x,y,vx,vy]) => {
+        const sprite = {x,y,angle:0};
+        const track = gsap.timeline({paused:true});
+        track.timeScale(1.2);
+        track.to(sprite, {inertia:{x:{velocity:vx,end:0},y:{velocity:vy,end:0}}});
+        track.fromTo(sprite,{angle:0},{duration:0.4,angle:12,yoyo:true,repeat:1,ease:'power1.inOut'},'<');
+        return i => {
+            track.totalTime((i + 1) / 60 * track.timeScale());
+            return [x,y,vx,vy,track.duration(),sprite.x,sprite.y,sprite.angle];
+        };
+    });
+    return Array.from({length:100}, (_,i)=>tracks.flatMap(step=>step(i)));
+}
+
 try {
-    const trace = { curves, clips, choices, sequence, repeating }[process.argv[3]]();
+    const trace = { curves, clips, choices, sequence, repeating, pointer, particles, flings }[process.argv[3]]();
     process.stdout.write(JSON.stringify(trace));
 } finally { gsap.ticker.sleep(); }
