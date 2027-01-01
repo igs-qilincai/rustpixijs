@@ -197,8 +197,21 @@ async fn integer_clears_skip_premultiplication_and_float_draws_are_rejected(back
     );
     assert_eq!(rows(&world.capture(1, 1).await), ["G"]);
     world.scene.destroy(read).unwrap();
-    let white = texture(&mut world.scene.textures, 1, &[WHITE]);
-    let sprite = world.add(world.root, Sprite::new(white));
+    // Planning this sprite queues a blit. It must finish before destroying the texture,
+    // even when the integer attachment rejects the draw.
+    let sprite_texture = world
+        .scene
+        .textures
+        .create(
+            TextureDescriptor {
+                generate_mipmaps: true,
+                mip_level_count: 2,
+                ..TextureDescriptor::new(2, 2)
+            },
+            vec![255; 16],
+        )
+        .unwrap();
+    let sprite = world.add(world.root, Sprite::new(sprite_texture));
     assert!(
         world
             .render_to(id)
@@ -207,6 +220,9 @@ async fn integer_clears_skip_premultiplication_and_float_draws_are_rejected(back
             .contains("integer fragment")
     );
     world.scene.destroy(sprite).unwrap();
+    world.scene.textures.destroy(sprite_texture);
+    assert_eq!(rows(&world.capture(1, 1).await), ["."]);
+    assert!(world.renderer.gpu().take_errors().is_empty());
     let graphics = Graphics::new();
     graphics.context().set_batch_mode(BatchMode::NoBatch);
     graphics.rect(0., 0., 1., 1.).fill(0xffffff);

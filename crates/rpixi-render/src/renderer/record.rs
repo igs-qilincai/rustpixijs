@@ -94,7 +94,14 @@ impl WgpuRenderer {
             let patches = self
                 .patches
                 .finish(&self.gpu, &mut self.resources, &mut self.stats);
-            self.gpu.submit(patches.ok().flatten());
+            // Building the plan may already have queued texture mipmaps. The next call
+            // may release their inputs, even when this call never drew anything.
+            let commands = patches
+                .ok()
+                .flatten()
+                .into_iter()
+                .chain(self.store.take_commands());
+            self.gpu.submit(commands);
         }
         result
     }
