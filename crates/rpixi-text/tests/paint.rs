@@ -152,11 +152,18 @@ fn gradients_and_blurred_shadows_always_need_a_texture() {
         drop_shadow: shadow(3.0),
         ..style()
     };
+    let faint = TextStyle {
+        drop_shadow: shadow(0.0).map(|shadow| DropShadow {
+            alpha: 0.5,
+            ..shadow
+        }),
+        ..style()
+    };
     let in_tag = tagged(TagStyle {
         fill: Some(gradient),
         ..TagStyle::default()
     });
-    for style in [&filled, &stroked, &blurred] {
+    for style in [&filled, &stroked, &blurred, &faint] {
         assert_eq!(compositing("I", style), Compositing::Always);
     }
     assert_eq!(compositing("I<a>I</a>", &in_tag), Compositing::Always);

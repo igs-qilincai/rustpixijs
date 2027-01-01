@@ -2,12 +2,13 @@
 
 mod common;
 
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use common::{Picture, SANS, Stage, TC, style};
 use rpixi_core::interface::{
     BlendMode, ColorStop, Gradient, GradientKind, GradientOptions, NodeKind, Paint, SamplerStyle,
-    ScaleMode, SharedResource, WrapMode,
+    ScaleMode, SharedResource, TextureDescriptor, TextureSpace, WrapMode,
 };
 use rpixi_core::math::Point;
 use rpixi_text::atlas::GlyphAtlas;
@@ -98,6 +99,16 @@ fn glyphs_look_like_the_picture_of_the_whole_text() {
         },
         TextStyle {
             stroke: stroked(3.0, red),
+            ..style(24.0)
+        },
+        TextStyle {
+            stroke: stroked(3.0, red).map(|stroke| StrokeStyle {
+                fill: FillStyle {
+                    alpha: 0.5,
+                    ..stroke.fill
+                },
+                ..stroke
+            }),
             ..style(24.0)
         },
         TextStyle {
@@ -333,21 +344,38 @@ fn pictures_that_are_not_shown_make_room() {
 
 #[test]
 fn overlapping_letters_of_transparent_texts_do_not_add_up() {
-    let mut stage = Stage::new();
-    let style = TextStyle {
-        letter_spacing: -6.0,
+    let close = TextStyle {
+        letter_spacing: -12.0,
         ..style(30.0)
     };
-    let node = stage.add(Text::new("HHHH", style));
-    stage.scene.set_alpha(node, 0.5).unwrap();
-    stage.frame();
-    let picture = stage.picture(120, 60);
-    let most = picture
-        .pixels
-        .iter()
-        .map(|pixel| pixel[3])
-        .fold(0.0, f32::max);
-    assert!((most - 0.5).abs() < 0.01, "{most}");
+    let low = TextStyle {
+        line_height: 12.0,
+        ..style(30.0)
+    };
+    for (text, style) in [("HHHH", close), ("H\nH", low)] {
+        let mut stage = Stage::new();
+        let node = stage.add(Text::new(text, style));
+        let most = |stage: &Stage| {
+            let picture = stage.picture(120, 80);
+            let alphas = picture.pixels.iter().map(|pixel| pixel[3]);
+            alphas.fold(0.0, f32::max)
+        };
+        // The letters do overlap: two quads or more cover a pixel.
+        stage.frame();
+        let quads: Vec<_> = stage
+            .elements()
+            .iter()
+            .flat_map(|one| one.positions.as_chunks::<4>().0.to_vec())
+            .collect();
+        let meets = |a: &[[f32; 2]; 4], b: &[[f32; 2]; 4]| {
+            (0..2).all(|axis| a[0][axis] + 2.0 < b[2][axis] && b[0][axis] + 2.0 < a[2][axis])
+        };
+        assert!(meets(&quads[0], &quads[1]), "{text}");
+        stage.scene.set_alpha(node, 0.5).unwrap();
+        stage.frame();
+        let most = most(&stage);
+        assert!((most - 0.5).abs() < 0.01, "{text}: {most}");
+    }
 }
 
 #[test]
@@ -370,6 +398,105 @@ fn bounds_are_those_of_the_layout() {
     assert!(!contains(0.0, 1.0) && !contains(0.6 * expected.width, -1.0));
 }
 
+/// PixiJS draws a text into a canvas of whole pixels. The anchor is a part of that, except for the padding.
+#[test]
+fn anchors_are_parts_of_whole_pixels() {
+    for (font_size, padding, resolution) in [
+        (21.0, 0.0, 1.0),
+        (21.0, 3.3, 1.0),
+        (22.0, 3.3, 1.3),
+        (23.0, 0.0, 2.7),
+        (24.3, 0.0, 4.0),
+    ] {
+        let corner = |anchor| {
+            let style = TextStyle {
+                padding,
+                ..style(font_size)
+            };
+            let text = Text::new("Anchor", style).with_anchor(anchor);
+            let mut stage = Stage::new();
+            let node = stage.add(text.with_resolution(resolution));
+            stage.frame();
+            let layout = stage.view::<Text>(node).layout();
+            let size = [layout.width, layout.height];
+            (size, stage.elements()[0].positions[0])
+        };
+        let (size, start) = corner(Point::ZERO);
+        let (_, moved) = corner(Point::new(0.5, 1.0));
+        for (axis, anchor) in [0.5, 1.0].into_iter().enumerate() {
+            let units = (size[axis] + 2.0 * padding).ceil();
+            let canvas = (units * resolution).ceil() / resolution;
+            let expected = -anchor * (canvas - 2.0 * padding);
+            let found = moved[axis] - start[axis];
+            assert!((found - expected).abs() < 1e-3, "{found}, {expected}");
+        }
+    }
+}
+
+/// A texture begins in the corner of the canvas, which has the padding around the text.
+#[test]
+fn textures_begin_outside_of_the_padding() {
+    for padding in [0.0, 3.0] {
+        let mut stage = Stage::new();
+        let pixels = [[255, 0, 0, 255], [0, 0, 255, 255]].map(|color| [color; 4]);
+        let descriptor = TextureDescriptor::new(8, 1);
+        let pixels = pixels.as_flattened().as_flattened().to_vec();
+        let texture = stage.scene.textures.create(descriptor, pixels).unwrap();
+        let fill = FillStyle {
+            paint: Paint::Texture {
+                texture: texture.into(),
+                matrix: None,
+                space: TextureSpace::Global,
+            },
+            ..FillStyle::default()
+        };
+        let style = TextStyle {
+            fill,
+            padding,
+            ..style(100.0)
+        };
+        stage.add(Text::new("H", style));
+        stage.frame();
+        let picture = stage.picture(80, 120);
+        // The bar of the letter is opaque.
+        let rows = (0..120).filter(|y| (20..50).all(|x| picture.at(x, *y)[3] > 0.99));
+        let bar = rows.min().unwrap();
+        for x in 20..50 {
+            let is_red = (x + padding as usize) % 8 < 4;
+            let [red, _, blue, _] = picture.at(x, bar);
+            assert_eq!(is_red, red > blue, "{x}, {padding}");
+        }
+    }
+}
+
+/// Strokes lie under all letters, also if these do not fit into the same texture.
+#[test]
+fn letters_in_several_textures_are_drawn_in_order() {
+    let plain = style(450.0);
+    let style = TextStyle {
+        stroke: stroked(40.0, [1.0, 0.0, 0.0]),
+        letter_spacing: -60.0,
+        ..plain.clone()
+    };
+    let draw = |text: Text| {
+        let mut stage = Stage::new();
+        // The last letters share a texture with the first strokes, but not with their own ones.
+        stage.add(Text::new("EF", plain.clone()));
+        let node = stage.add(text);
+        stage.frame();
+        let textures: HashSet<_> = stage.elements().iter().map(|one| one.texture).collect();
+        let picture = stage.picture_of(1500, 600, |shown| shown == node);
+        (picture, textures.len())
+    };
+    let (found, textures) = draw(Text::new("ABCDEF", style.clone()));
+    assert!(textures > 1);
+    let mut text = Text::new("ABCDEF", style);
+    text.set_auto_generate_mipmaps(true);
+    let (expected, _) = draw(text);
+    let difference = found.difference(&expected);
+    assert!(difference < 3.5 / 255.0, "{difference}");
+}
+
 #[test]
 fn trimmed_texts_begin_with_their_ink() {
     for anchor in [Point::ZERO, Point::new(1.0, 1.0)] {
@@ -378,7 +505,7 @@ fn trimmed_texts_begin_with_their_ink() {
             ..style(40.0)
         };
         let mut stage = Stage::new();
-        let node = stage.add(Text::new("x", style).with_anchor(anchor));
+        let node = stage.add(Text::new("  x", style).with_anchor(anchor));
         stage.scene.set_position(node, [50.0, 50.0]).unwrap();
         let bounds = stage.bounds(node);
         let (width, height) = (bounds.max_x - bounds.min_x, bounds.max_y - bounds.min_y);
@@ -557,7 +684,9 @@ fn pictures_use_their_place_again() {
         fill: gradient(),
         ..style(30.0)
     };
-    let node = stage.add(Text::new("Score: 888", style));
+    // The page stays because of this one.
+    let other = stage.add(Text::new("other", common::style(20.0)));
+    let node = stage.add(Text::new("Score: 888", style.clone()));
     stage.frame();
     for step in 0..50 {
         stage.change(node, |text: &mut Text| {
@@ -566,14 +695,53 @@ fn pictures_use_their_place_again() {
         stage.frame();
         assert_eq!(stage.scene.textures.len(), 1);
     }
+    let mut node = node;
+    for step in 0..200 {
+        stage.scene.destroy(node).unwrap();
+        let score = format!("Score: {step}");
+        node = stage.add(Text::new(score, style.clone()));
+        stage.frame();
+        assert_eq!(stage.scene.textures.len(), 1);
+    }
     // A large one has a texture of its own, and gives it back.
     stage.change(node, |text: &mut Text| text.style_mut().font_size = 200.0);
     stage.frame();
     assert_eq!(stage.scene.textures.len(), 2);
+    let atlas = stage.scene.resources.get::<GlyphAtlas>().unwrap();
+    assert_eq!(atlas.version(), 0);
+    drop(atlas);
+    stage.scene.destroy(other).unwrap();
     stage.scene.destroy(node).unwrap();
     stage.frame();
     stage.frame();
     assert_eq!(stage.scene.textures.len(), 1);
+}
+
+#[test]
+fn a_picture_follows_its_style_and_resolution() {
+    let mut stage = Stage::new();
+    let node = stage.add(Text::new("Ag", style(30.0)));
+    let nearest = SamplerStyle::new(WrapMode::default(), ScaleMode::Nearest);
+    let mut height = 0;
+    for (sampler, has_mipmaps, resolution) in [
+        (nearest, false, 1.0),
+        (nearest, true, 1.0),
+        (SamplerStyle::default(), true, 1.0),
+        (SamplerStyle::default(), true, 3.0),
+    ] {
+        stage.change(node, |text: &mut Text| {
+            text.set_texture_style(sampler);
+            text.set_auto_generate_mipmaps(has_mipmaps);
+            text.set_resolution(Some(resolution));
+        });
+        stage.frame();
+        let texture = stage.elements()[0].texture.unwrap();
+        let descriptor = stage.scene.textures.get(texture).unwrap().descriptor();
+        assert_eq!(descriptor.style, sampler);
+        assert_eq!(descriptor.generate_mipmaps, has_mipmaps);
+        assert_eq!(resolution > 1.0, height > 0 && descriptor.height > height);
+        height = descriptor.height;
+    }
 }
 
 #[test]
@@ -583,15 +751,41 @@ fn huge_and_odd_texts_are_harmless() {
         fill: gradient(),
         ..style(3000.0)
     };
-    let node = stage.add(Text::new("Huge", text));
+    let node = stage.add(Text::new("Huge", text).with_resolution(1.0));
     stage.frame();
     let element = stage.elements().remove(0);
     let source = stage.scene.textures.get(element.texture.unwrap()).unwrap();
-    assert!(source.descriptor().width <= 8192 && source.descriptor().height <= 8192);
-    assert!(element.positions[2][0] > 3000.0);
-    stage.change(node, |text: &mut Text| text.set_style(style(3000.0)));
+    let (width, height) = (source.descriptor().width, source.descriptor().height);
+    assert!(width <= 8192 && height <= 8192 && width * height < 4200 * 4200);
+    let found = element.positions[2][0] - element.positions[0][0];
+    let expected = stage.view::<Text>(node).layout().width;
+    assert!((found / expected - 1.0).abs() < 0.08, "{found}, {expected}");
+    // No letter is too large, but all of them together are.
+    let lines = ["Huge"; 6].join("\n");
+    stage.change(node, |text: &mut Text| {
+        text.set_text(&lines);
+        text.style_mut().font_size = 1200.0;
+    });
     stage.frame();
-    assert!(!stage.elements().is_empty());
+    let element = stage.elements().remove(0);
+    let source = stage.scene.textures.get(element.texture.unwrap()).unwrap();
+    let (width, height) = (source.descriptor().width, source.descriptor().height);
+    assert!(width.max(height) <= 8192 && width * height < 4200 * 4200);
+    let found = element.positions[2][1] - element.positions[0][1];
+    let expected = stage.view::<Text>(node).layout().height;
+    assert!((found / expected - 1.0).abs() < 0.08, "{found}, {expected}");
+
+    stage.change(node, |text: &mut Text| {
+        text.set_text("Huge");
+        text.set_style(style(3000.0));
+    });
+    stage.frame();
+    let elements = stage.elements();
+    let quads = elements
+        .iter()
+        .flat_map(|one| one.positions.as_chunks::<4>().0);
+    let heights = quads.map(|corners| corners[2][1] - corners[0][1]);
+    assert_eq!(heights.filter(|height| *height > 1000.0).count(), 4);
     for value in [f32::NAN, f32::INFINITY, -1.0, 0.0, f32::MAX] {
         for change in [
             (|style, value| style.font_size = value) as fn(&mut TextStyle, f32),
