@@ -240,13 +240,19 @@ impl LoaderParser for LoadSkeleton {
         ctx: &LoadContext,
     ) -> LocalFuture<Result<Asset, AssetError>> {
         let (bytes, scale) = (ctx.fetch(url), scale_of(resolved));
+        let binary = has_extension(url, &[".skel"]);
+        let json = has_extension(url, &[".json"]);
         Box::pin(async move {
             let bytes = bytes.await?;
-            // Only happens if the application names this parser. Binary files never begin like this.
-            let skeleton = if bytes.trim_ascii_start().starts_with(b"{") {
-                SpineSkeleton::from_json(&String::from_utf8_lossy(&bytes), scale)
+            let from_skel = || SpineSkeleton::from_skel(&bytes, scale);
+            let from_json = || SpineSkeleton::from_json(&String::from_utf8_lossy(&bytes), scale);
+            // A binary hash can start with '{'. Only guess if the application named the parser for another extension.
+            let skeleton = if json {
+                from_json()
+            } else if binary || !bytes.trim_ascii_start().starts_with(b"{") {
+                from_skel()
             } else {
-                SpineSkeleton::from_skel(&bytes, scale)
+                from_json().or_else(|error| from_skel().map_err(|_| error))
             };
             Ok(Asset::custom(skeleton.map_err(|error| failed(&error))?))
         })

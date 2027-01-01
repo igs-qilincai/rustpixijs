@@ -121,6 +121,25 @@ fn skeletons_and_atlases_come_together_by_name() {
 }
 
 #[test]
+fn the_hash_of_a_binary_skeleton_can_look_like_json() {
+    let mut world = World::new();
+    let skeleton = spine2d::SkeletonData::from_json_str(SKELETON).expect("a skeleton");
+    let mut bytes = skeleton.to_skel_bytes().expect("a binary export");
+    bytes[..8].copy_from_slice(b"{\0\x01\x02\x03\x04\x05\x06");
+    world.assets.add_file("hero.skel", bytes.clone());
+    world
+        .load::<SpineSkeleton>("hero.skel?v=1")
+        .expect("a binary skeleton");
+
+    bytes[..8].copy_from_slice(b" \t{\0\x03\x04\x05\x06");
+    world.assets.add_file("hero.bin", bytes);
+    let file = UnresolvedAsset::new("hero.bin").with_parser("spineSkeletonLoader");
+    world
+        .load::<SpineSkeleton>(file)
+        .expect("a binary skeleton");
+}
+
+#[test]
 fn skeletons_have_a_scale() {
     let mut world = World::new();
     world.load::<()>("export/hero.atlas").expect("an atlas");
