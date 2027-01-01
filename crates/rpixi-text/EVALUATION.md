@@ -6,7 +6,7 @@ same result on desktop and in WASM, and what does that mean for the shared inter
 ## Conclusions
 
 1. It works. Layout and glyph masks are bit-identical between the native and the WASM build in Chrome
-   for Testing 159. Only stroked glyphs differ, by at most 20/255 in a few pixels at round joins.
+   for Testing 159. Only stroked glyphs differ, by at most 2/255 in a few pixels at round joins.
 2. Widths, ascent and descent match `measureText` of the same font bytes, with one exception: where
    full-width punctuation marks meet, Chrome sets them closer. rpixi does not. See "Against the browser".
 3. `cosmic-text` is useful here as a shaper with bidirectional reordering and nothing more. Line
@@ -18,7 +18,7 @@ same result on desktop and in WASM, and what does that mean for the shared inter
 5. Rasterize glyphs directly into an atlas and draw them as quads. Two cases need something else: text whose
    parts overlap while it is translucent has to be composited first, and very large text suits the vector
    pipeline better.
-6. Text adds about 521 KB to a gzipped WASM build, bitmap text alone about 42 KB. Each has a Cargo feature, `text`
+6. Text adds about 529 KB to a gzipped WASM build, bitmap text alone about 42 KB. Each has a Cargo feature, `text`
    and `bitmap-text`. Making distance fields has another one, `distance-fields`, which is off by default.
 7. A real Traditional Chinese font confirms these results. Its glyphs are complete, correct and not clipped,
    and loading it takes no noticeable time, even with all 20,950 glyphs.
@@ -59,7 +59,7 @@ alignment, strokes, a variable font and synthetic styles.
 | Line count, line text, line positions and widths | identical |
 | Glyph ids, positions, advances, clusters | identical, compared as exact `f32` values |
 | Fill masks and color images | identical bytes |
-| Stroke masks | 59 of 66 identical, the rest differ by at most 20/255 |
+| Stroke masks | 51 of 66 identical, the rest differ by at most 2/255 |
 
 The stroke difference is in the round joins of `zeno`, which use trigonometric functions. Reference images
 of stroked text need a small tolerance across platforms.
@@ -125,22 +125,28 @@ seeds 11 to 20, outside of the tests:
 | Lines, widths, heights and font metrics of plain text in all white space modes | 18,000 | 0 |
 | The same for tagged text, with its runs | 12,000 | 0 |
 | Order, position, color and gradient of everything drawn to the canvas | 6,000 | 0 |
-| Position and size of trimmed text | 2,736 | 1 |
+| Position and size of trimmed text | 2,746 | 0 |
 | Position of every line, word and character of split text | 4,926 | 0 |
-| Bitmap fonts made from vector fonts: glyphs, kerning, pages, and texts set in them | 12,000 | 4 |
+| Bitmap fonts made from vector fonts: glyphs, kerning, pages, and texts set in them | 10,687 | 0 |
 
-- Numbers may differ by a small amount, such as 0.05 px for widths, 0.02 units for positions in bitmap text, and 2 px
-  for trimmed text, whose edges depend on the rasterizer.
-- The libraries below are less exact than Chrome. What makes up for it was found with single cases, which are tests now.
-  The table is from before that, and its 5 differences came from the last two points:
+- Numbers may differ by 0.005, and by 2 px for trimmed text, whose edges depend on the rasterizer. The recording has
+  three decimals.
+- The libraries below are less exact than Chrome. What makes up for it was found with single cases, which are tests now:
   - `harfrust` rounds the advances and the kerning of variable fonts to whole units of the font. `src/variations.rs`
-    adds what is missing. Without it, 3 of 15,000 texts break at another place, and widths differ by up to 0.05 %.
+    adds what is missing. Without it, 1 of 15,000 texts breaks at another place (seeds 2 to 6), and widths differ by up
+    to 0.08 %.
+  - `skrifa` and `swash` round where Chrome cuts off when they turn a weight into a coordinate of the font. That is one
+    step of 1/16384 at most, but it made a cell of a bitmap font a pixel wider in 28 cases. The rule comes from the
+    widths of 18 letters at every weight from 400 to 900, above and below the default of a font.
+  - Without a size, `swash` rounds the points of variable fonts to whole units. Chrome only does that in composite
+    glyphs such as "É".
   - `swash` rounds the points of outlines to 1/64 pixel. That turns the short edges of a "W" at 8 px so far that the
     miter between them exceeds the limit, and the stroke ends 18 px too low. rpixi scales outlines itself.
   - Chrome rounds advances to 1/65536 pixel, but not the extent of what is drawn. A "V" that is exactly 60 px wide
     gets a cell of 61 px in a bitmap font, and the glyphs after it move. `DynamicBitmapFont` computes sizes alike.
-- The texts have no full-width punctuation side by side. Splits in which PixiJS loses or moves characters are left
-  out, see `docs/DEVIATIONS.md`, and so are shadows that PixiJS cuts off.
+- The texts have no full-width punctuation side by side. Where rpixi deviates on purpose, cases are left out: splits in
+  which PixiJS loses or moves characters, and bitmap text with `\r\n`, see `docs/DEVIATIONS.md`. So are shadows that
+  PixiJS cuts off.
 
 ## Mapping PixiJS text to cosmic-text
 
@@ -335,15 +341,15 @@ with one pixel between images. The stroke is an eighth of the font size wide.
 
 | Operation | Native | Chrome |
 | --- | --- | --- |
-| Layout of a changing 13 character label | 2.5 µs | 2.8 µs |
-| Layout of a 108 character mixed paragraph, PixiJS breaks | 6.0 µs | 8.3 µs |
-| The same with Unicode breaks | 6.1 µs | 8.1 µs |
-| Fill masks of 52 Latin letters, 26 px | 87 µs | 119 µs |
-| Fill masks of 52 Latin letters, 100 px | 165 µs | 217 µs |
-| Stroke masks of 52 Latin letters, 26 px | 373 µs | 502 µs |
-| Fill masks of 46 Chinese characters, 26 px | 184 µs | 242 µs |
-| Fill masks of 46 Chinese characters, 100 px | 430 µs | 612 µs |
-| Stroke masks of 46 Chinese characters, 26 px | 1,450 µs | 1,832 µs |
+| Layout of a changing 13 character label | 2.6 µs | 3.0 µs |
+| Layout of a 108 character mixed paragraph, PixiJS breaks | 6.2 µs | 8.4 µs |
+| The same with Unicode breaks | 6.3 µs | 8.2 µs |
+| Fill masks of 52 Latin letters, 26 px | 97 µs | 141 µs |
+| Fill masks of 52 Latin letters, 100 px | 177 µs | 241 µs |
+| Stroke masks of 52 Latin letters, 26 px | 387 µs | 521 µs |
+| Fill masks of 46 Chinese characters, 26 px | 204 µs | 269 µs |
+| Fill masks of 46 Chinese characters, 100 px | 473 µs | 565 µs |
+| Stroke masks of 46 Chinese characters, 26 px | 1,573 µs | 1,851 µs |
 
 The library keeps the glyphs of the last 2,048 words, so that only new words are shaped. The first layout of the
 paragraph takes 0.3 to 0.5 ms.
@@ -363,8 +369,8 @@ Loading a Chinese font and laying out the same paragraph with it:
 - Stroked Chinese is the expensive case: 32 to 40 µs per character. A screen with 200 new stroked characters
   takes about 7 ms, so long texts should be spread over frames or prepared before they are shown.
 
-Fastest of ten batches on a machine that was also doing other work. The first run of each operation took
-up to 2.5 times as long, and more for the very first layout.
+Fastest of ten batches, and of at least three runs, on a machine that was also doing other work (load average 10 to 13
+in the first table). The first run of each operation took up to 2.5 times as long, and more for the very first layout.
 
 ### Changing texts
 
@@ -376,17 +382,17 @@ One update of a text that is kept, on the desktop. Memory is reused, so most upd
 | `Text`, nothing changed, 172 characters | 0.02 µs | 0 |
 | only the color changed | 0.02 µs | 0 |
 | reading the key and place of every image | 1.3 µs | 0 |
-| "Score: 12345" with a number that is always new | 1.9 µs | 23 |
-| "Score: 42" with one of 100 numbers | 0.16 µs | 0 |
-| a number in front of 172 characters, wrapped and centered | 5.7 µs | 0 |
-| the same with two tags | 6.5 µs | 7 |
+| "Score: 12345" with a number that is always new | 2.1 µs | 23 |
+| "Score: 42" with one of 100 numbers | 0.17 µs | 0 |
+| a number in front of 172 characters, wrapped and centered | 5.8 µs | 0 |
+| the same with two tags | 6.8 µs | 7 |
 | a number in front of 47 Chinese characters, Unicode breaks | 2.4 µs | 5 |
-| cutting 172 characters into lines, words and characters | 4.5 µs | 19 |
-| `BitmapText`, "Score: 12345" with a new number, layout and reading every image | 0.23 µs | 0 |
-| the same, and looking for characters that the font lacks | 0.26 µs | 0 |
-| a number in front of 172 characters | 3.3 µs | 0 |
+| cutting 172 characters into lines, words and characters | 4.6 µs | 19 |
+| `BitmapText`, "Score: 12345" with a new number, layout and reading every image | 0.21 µs | 0 |
+| the same, and looking for characters that the font lacks | 0.25 µs | 0 |
+| a number in front of 172 characters | 3.1 µs | 0 |
 
-The time of `Text` does not include masks for digits in a new size or place. What allocates is shaping new words, tags, and Unicode breaks.
+Fastest of three runs at a load average of 10 to 11. The time of `Text` does not include masks for digits in a new size or place. What allocates is shaping new words, tags, and Unicode breaks.
 
 ## Bitmap fonts
 
@@ -426,7 +432,7 @@ Unlike upstream, `\r\n` starts a line, see `docs/DEVIATIONS.md`.
 text needs, gives each a cell on a page and returns what has to be drawn there. Drawing into the pages is up to the
 renderer, with the same code as for `Text`. `DynamicFontKey` decides which texts share a font.
 
-Measuring 62 Latin letters takes 0.04 ms, and 4.6 ms with the kerning between all of them. Pairs of ideographs are not
+Measuring 62 Latin letters takes 0.05 ms, and 4.8 ms with the kerning between all of them. Pairs of ideographs are not
 measured: for 200 of them that took 76 ms on a Linux machine and found nothing.
 
 ### Distance fields
@@ -441,7 +447,7 @@ The parser reports `Sdf` or `Msdf` and the range. Drawing them needs:
 PixiJS only loads distance fields. With the Cargo feature `distance-fields`, which is off by default,
 `GlyphCell::distance_field` can also make them: for the fill of fonts with outlines, without strokes, shadows and emoji.
 The code is not taken from another project. At 100 px, a glyph takes
-0.6 ms (SDF) or 1.0 ms (MSDF) for Latin and 1.4 or 2.3 ms for Chinese, 4.2 ms at most. Enlarged four times, fields of
+0.6 ms (SDF) or 1.1 ms (MSDF) for Latin and 1.5 or 2.5 ms for Chinese, 4.5 ms at most. Enlarged four times, fields of
 42 px differ from drawn glyphs by 2.6 % to 4.3 % of their coverage, in `tests/distance_field.rs`.
 
 ## WASM size
@@ -451,11 +457,11 @@ The code is not taken from another project. At 100 px, a glyph takes
 | Features | Used | WASM | gzip -9 | brotli |
 | --- | --- | --- | --- | --- |
 | `bitmap-text` | Parser of bitmap fonts | 59,184 | 25,496 | 21,514 |
-| | Everything | 101,898 | 42,292 | 34,074 |
-| `text` | Layout | 1,012,219 | 413,471 | 325,891 |
-| | Everything | 1,268,463 | 520,959 | 412,455 |
-| both | Everything | 1,336,324 | 551,933 | 437,057 |
-| `distance-fields` | Everything | 1,371,506 | 566,276 | 450,071 |
+| | Everything | 101,969 | 42,313 | 33,999 |
+| `text` | Layout | 1,029,546 | 421,341 | 332,083 |
+| | Everything | 1,285,773 | 528,997 | 418,742 |
+| both | Everything | 1,354,415 | 559,359 | 443,582 |
+| `distance-fields` | Everything | 1,389,582 | 574,988 | 455,937 |
 
 About 10 KB of `bitmap-text`, gzipped, are the tables of `unicode-segmentation`, which are needed to split emoji and
 letters with accents as PixiJS does.
@@ -471,7 +477,7 @@ What can be removed:
   0.50, and Cargo picks the newest. `cargo update -p skrifa@0.50.0 --precise 0.40.0` left one version, removed
   nine packages and saved 19 KB gzipped. The evaluation report stayed byte-identical. Only the lock file records
   this, so a later `cargo update` undoes it, and `scripts/check.sh` fails when a second version appears.
-- **Text itself**, for games that only use bitmap fonts. Without the feature `text` a build is about 510 KB
+- **Text itself**, for games that only use bitmap fonts. Without the feature `text` a build is about 517 KB
   smaller after gzip.
 - **cosmic-text.** Calling `harfrust` and `unicode-bidi` directly would remove roughly 80 KB of code before
   compression and the `cosmic-text` traps above, at the cost of owning run splitting and reordering. Estimated from
