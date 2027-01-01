@@ -181,7 +181,12 @@ fn lose(stage: &mut Stage) {
 }
 
 async fn pipes_only_hear_of_a_reset_without_a_device(backend: Backends) {
-    let mut stage = Stage::new(backend).await;
+    // In browsers, the system clock starts with the page, so the time for `release_idle` could come at any moment.
+    let mut stage = Stage::with(RendererOptions {
+        clock: Rc::new(ManualClock::default()),
+        ..options(backend)
+    })
+    .await;
     let entries = Rc::new(RefCell::new(Vec::new()));
     let pipe = Diary {
         entries: Rc::clone(&entries),
