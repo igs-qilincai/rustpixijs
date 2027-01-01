@@ -197,12 +197,14 @@ impl Inertia {
         Self {
             start,
             velocity,
-            duration: round_time(stop.min(limit)),
+            duration: stop.min(limit),
         }
     }
 
+    /// The public clock rounds the duration to seven places. The
+    /// distance of the throw uses the original time.
     pub fn duration(&self) -> f64 {
-        self.duration
+        round_time(self.duration)
     }
 
     pub fn at(&self, progress: f64) -> [f64; 2] {
@@ -220,6 +222,6 @@ impl Inertia {
                 .position
                 .map_or(self.start, |at| self.at(at.progress));
         })
-        .duration(self.duration)
+        .duration(self.duration())
     }
 }

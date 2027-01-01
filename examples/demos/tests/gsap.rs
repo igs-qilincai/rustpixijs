@@ -446,7 +446,7 @@ fn physics_uses_local_seconds_and_reads_the_angle_at_launch() {
 fn inertia_brings_the_sprite_home_while_it_rotates() {
     let mut tracks = Vec::new();
     compare("flings", 100, |frame, row| {
-        assert_eq!(row.len(), 80);
+        assert_eq!(row.len(), 88);
         for (i, case) in row.as_chunks::<8>().0.iter().enumerate() {
             if frame == 0 {
                 let state = PixiProperties {
