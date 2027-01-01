@@ -4,9 +4,10 @@
 use std::rc::Rc;
 
 use rpixi_core::graphics::{BatchMode, Graphics, GraphicsContext};
-use rpixi_core::interface::{RenderGroup, TextureDescriptor, TextureLibrary};
+use rpixi_core::interface::{FilterAntialias, RenderGroup, TextureDescriptor, TextureLibrary};
 use rpixi_core::scene::Sprite;
 use rpixi_render::RendererOptions;
+use rpixi_render::filter::AlphaFilter;
 use rpixi_render::registry::ManualClock;
 use rpixi_render::wgpu::Backends;
 
@@ -175,6 +176,49 @@ async fn collected_drawings_recover_without_scene_changes(backend: Backends) {
     assert!(world.renderer.stats().buffer_uploads > 0);
 }
 
+/// The filter leaves the multisampled target and then resumes it.
+/// Check the pool's transient attachment separately from the source textures.
+async fn transient_samples_and_sprite_bindings_return_after_collection(backend: Backends) {
+    let clock = ManualClock::default();
+    let mut world = World::with(RendererOptions {
+        clock: Rc::new(clock.clone()),
+        max_idle_ms: Some(30.),
+        ..options(backend)
+    })
+    .await;
+    let red = texture(&mut world.scene.textures, 8, &[RED; 32]);
+    let blue = texture(&mut world.scene.textures, 4, &[BLUE; 16]);
+    world.add(world.root, Sprite::new(red));
+    let over = world.add(world.root, Sprite::new(blue));
+    let mut filter = AlphaFilter::new(0.5).filter();
+    filter.antialias = FilterAntialias::Off;
+    world.filter(over, [filter]);
+    let mut options = image(8, 4);
+    let baseline = world.capture_with(&options).await;
+    let plain = world.renderer.stats().live_textures;
+    options.antialias = true;
+    let before = world.capture_with(&options).await;
+    assert_near(pixel(&before, 1, 2), [128, 0, 128, 255], 1);
+    assert_eq!(pixel(&before, 6, 2), RED);
+    let live = world.renderer.stats().live_textures;
+    assert_eq!(live, plain + 1);
+
+    // Texture bind groups can outlive the first sweep by two rounds.
+    for _ in 0..3 {
+        clock.advance(31.);
+        world.renderer.collect_garbage();
+    }
+    assert!(world.renderer.stats().live_textures < plain);
+    options.antialias = false;
+    assert_eq!(world.capture_with(&options).await, baseline);
+    assert_eq!(world.renderer.stats().live_textures, plain);
+    assert_eq!(world.renderer.stats().texture_uploads, 2);
+    options.antialias = true;
+    assert_eq!(world.capture_with(&options).await, before);
+    assert_eq!(world.renderer.stats().live_textures, live);
+    assert_eq!(world.renderer.stats().texture_uploads, 0);
+}
+
 async fn thousand_frames_and_final_idle_collection(backend: Backends) {
     let clock = ManualClock::default();
     let mut stage = Stage::with(RendererOptions {
@@ -240,5 +284,6 @@ on_all_backends!(
     schedule_and_current_frame,
     texture_opt_out_survives_new_copies_and_devices,
     collected_drawings_recover_without_scene_changes,
+    transient_samples_and_sprite_bindings_return_after_collection,
     thousand_frames_and_final_idle_collection,
 );

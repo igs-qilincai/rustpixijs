@@ -1395,7 +1395,7 @@ reason = "Compares the identity of cached GPUBindGroup objects and private cache
 cases = ["BindGroupSystem cache sweep > renders again after a sweep, rebuilding only what the frame needs"]
 owner = "W4a"
 milestone = "M6a"
-reason = "Needs the GC policy: after a sweep frees every idle resource, rendering again must give the same picture."
+reason = "In rpixi-render/tests/gpu/gc.rs, transient_samples_and_sprite_bindings_return_after_collection checks identical pixels after three idle sweeps, two source uploads on reuse and none on the next frame."
 
 [[test]]
 path = "src/rendering/renderers/gpu/__tests__/GpuDeviceSystem.test.ts"
@@ -1531,7 +1531,7 @@ reason = "Needs a filter that returns to an antialiased root target."
 cases = ["GpuRenderTargetAdaptor transient msaa colour > should let the GC free an idle back texture and re-create it on the next restore"]
 owner = "W4a"
 milestone = "M6a"
-reason = "Needs the GC policy: a freed idle multisample helper texture is rebuilt with the same picture."
+reason = "In rpixi-render/tests/gpu/gc.rs, transient_samples_and_sprite_bindings_return_after_collection checks that resuming an antialiased target after a filter produces the same picture and live texture count before and after collection."
 
 [[test.deferred]]
 cases = [
