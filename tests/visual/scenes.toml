@@ -119,6 +119,7 @@ needs = "nested cacheAsTexture (antialias, resolution 2), Text"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
 reason = "All visible content is Text in the default Arial system font rasterized by the browser."
 note = "The outermost cached container uses antialias: true and resolution: 2."
 
@@ -169,6 +170,7 @@ needs = "visible/alpha/RenderGroup, Graphics roundRect, Text"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
 reason = "The visible quadrant contains a two-line Text label in the default Arial system font."
 note = "Laid out for about 330x330 but rendered at 128x128: only the first quadrant is visible. A larger self baseline would cover the invisible, alpha 0 and render group cases."
 
@@ -278,8 +280,9 @@ needs = "Graphics shapes with alpha, Text"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
 reason = "The visible part is dominated by two Text lines in the default Arial system font (bold with letterSpacing, italic)."
-note = "Laid out for 400x300 but rendered at 128x128. The title starts with a check mark (U+2713) that needs a fallback glyph."
+note = "Laid out for 400x300 but rendered at 128x128. The title starts with a check mark (U+2713) that needs a fallback glyph. Our picture shows 正 instead, which one of the test fonts has."
 
 [[scene]]
 id = "alpha-filter"
@@ -2376,8 +2379,10 @@ needs = "Text, dynamic BitmapText, one dynamic font reused at 13 font sizes"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
+unnoticed = { blocks = 2, largest = 11 }
 reason = "Text uses the system font Verdana for both Text and BitmapText."
-note = "Renderer size 300x300."
+note = "Renderer size 300x300. Unnoticed: 11 px each within the strokes of an o and of an H, at most 26 levels off. The letters are noticed."
 
 [[scene]]
 id = "bitmap-text-dynamic-update"
@@ -2530,6 +2535,7 @@ needs = "Graphics stroke, Text, BitmapFont.install, dynamic BitmapText, lineHeig
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
 reason = "Text uses the system font Arial for Text and both BitmapTexts."
 
 [[scene]]
@@ -2629,6 +2635,7 @@ needs = "Text, dynamic BitmapText, stroke, letterSpacing, lineHeight"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
+strict = { tolerance = 4, max_diff = 10 }
 reason = "Glyphs are rasterized by the browser from the web font outfit.woff2 for both Text and BitmapText."
 
 [[scene]]
