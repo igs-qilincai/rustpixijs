@@ -67,14 +67,19 @@ async fn every_kind_of_node_can_be_a_mask(backend: Backends) {
     let drawn = world.rect(root, [6.0, 0.0, 1.0, 1.0], 0xffffff);
     world.scene.attach_to_layer(layer, drawn).unwrap();
     let empty = world.container(root, 0.0, 0.0);
-    for (node, expected) in [
+    let all = [
         (plain, ".RR....."),
         (shapes, "RR..RR.."),
         (sprite, "RR......"),
         (container, "...RR..."),
         (layer, "......R."),
         (empty, "........"),
-    ] {
+    ];
+    for (node, expected) in all {
+        for (other, _) in all {
+            world.scene.set_visible(other, other == node).unwrap();
+        }
+        world.scene.set_visible(drawn, node == layer).unwrap();
         for method in [None, Some(MaskMethod::Stencil)] {
             for inverse in [false, true] {
                 let options = Mask {
@@ -95,8 +100,9 @@ async fn every_kind_of_node_can_be_a_mask(backend: Backends) {
         }
     }
     world.scene.set_mask(square, None).unwrap();
+    world.scene.set_visible(shapes, true).unwrap();
     // What was a mask until now is drawn again.
-    assert_eq!(rows(&world.capture(8, 1).await), ["WWRWWRWR"]);
+    assert_eq!(rows(&world.capture(8, 1).await), ["WWRRWWRR"]);
 }
 
 /// The value is that of the picture, multiplied with its alpha.
@@ -128,7 +134,8 @@ async fn alpha_masks_read_one_channel(backend: Backends) {
         mask(&mut world, square, options);
         let shown = world.capture(8, 1).await;
         for (x, alpha) in expected.into_iter().enumerate() {
-            assert_near(pixel(&shown, x as u32, 0), [255, 255, 255, alpha], 2);
+            let color = if alpha == 0 { 0 } else { 255 };
+            assert_near(pixel(&shown, x as u32, 0), [color, color, color, alpha], 2);
         }
     }
     // The same through a texture of its own, which has everything that the mask draws.
@@ -142,7 +149,8 @@ async fn alpha_masks_read_one_channel(backend: Backends) {
     mask(&mut world, square, options);
     let shown = world.capture(8, 1).await;
     for (x, alpha) in [255, 255, 0, 128, 64, 0, 255, 0].into_iter().enumerate() {
-        assert_near(pixel(&shown, x as u32, 0), [255, 255, 255, alpha], 2);
+        let color = if alpha == 0 { 0 } else { 255 };
+        assert_near(pixel(&shown, x as u32, 0), [color, color, color, alpha], 2);
     }
 }
 
@@ -153,7 +161,9 @@ async fn masks_that_miss_hide_everything(backend: Backends) {
     let picture = white(&mut world, 2);
     let sprite = world.add(world.root, Sprite::new(picture));
     let shape = world.rect(world.root, [0.0, 0.0, 2.0, 1.0], 0xffffff);
-    for node in [sprite, shape] {
+    for (node, other) in [(sprite, shape), (shape, sprite)] {
+        world.scene.set_visible(node, true).unwrap();
+        world.scene.set_visible(other, false).unwrap();
         for x in [-9.0, -2.0, 4.0, 90.0] {
             world.scene.set_position(node, [x, 0.0]).unwrap();
             for inverse in [false, true] {
@@ -206,8 +216,12 @@ async fn masks_can_be_nested(backend: Backends) {
                 .map(|shown| if shown { 'R' } else { '.' })
                 .collect();
             let expected = [expected, "B".repeat(16)];
-            assert_eq!(rows(&world.capture(16, 2).await), expected);
-            assert_eq!(rows(&world.capture_with(&smooth(16)).await)[..2], expected);
+            let options = [image(16, 16), smooth(16)];
+            for options in options {
+                let shown = world.capture_with(&options).await;
+                let case = (inverse, apart, options.antialias);
+                assert_eq!(rows(&shown)[..2], expected, "{case:?}");
+            }
         }
     }
 }
@@ -223,7 +237,7 @@ async fn masks_can_be_nested_deeply(backend: Backends) {
             let node = match kind {
                 // Every one leaves out another place.
                 0 => world.rect(root, [x * 2.0, 0.0, 1.0, 1.0], 0xffffff),
-                1 => circle(&mut world, root, 4.0, 0.5, 4.0 - x / 2.0),
+                1 => circle(&mut world, root, 4.0, 0.5, 3.8 - x / 2.0),
                 _ => {
                     let outer = world.container(root, 0.0, 0.0);
                     world.rect(outer, [x, 0.0, 8.0, 1.0], 0xffffff);

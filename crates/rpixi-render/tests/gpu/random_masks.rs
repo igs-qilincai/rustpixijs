@@ -206,11 +206,16 @@ impl Play {
         self.place(index);
     }
 
-    /// Layers cannot have children.
     fn parents(&self) -> Vec<usize> {
         let mut parents = self.present.clone();
-        parents.retain(|index| !matches!(self.items[*index].kind, Kind::Layer(_)));
+        parents.retain(|index| self.takes_children(*index));
         parents
+    }
+
+    /// Layers cannot have children, and the model knows nothing about inherited blend modes.
+    fn takes_children(&self, index: usize) -> bool {
+        let item = &self.items[index];
+        !matches!(item.kind, Kind::Layer(_)) && item.blend == BlendMode::Inherit
     }
 
     fn note(&mut self, change: String) {
@@ -248,15 +253,16 @@ impl Play {
             4 => {
                 let is_leaf = !matches!(item.kind, Kind::Container | Kind::Layer(_));
                 let blend = random.pick(&[BlendMode::Inherit, BlendMode::Add]);
-                // The model knows nothing about inherited modes, or about those of whole textures.
-                if !is_leaf || !item.children.is_empty() {
+                // Nor does it know those of whole textures.
+                if !is_leaf || !item.children.is_empty() || item.cached {
                     return;
                 }
                 item.blend = blend;
                 scene.set_blend(node, blend).unwrap();
                 format!("blend {index}: {blend:?}")
             }
-            5 => {
+            // As in PixiJS, layers have no effects.
+            5 if !matches!(item.kind, Kind::Layer(_)) => {
                 item.filtered = random.chance(60);
                 let filter = item.filtered.then(|| AlphaFilter::new(0.5).filter());
                 let result = format!("filter {index}: {}", item.filtered);
@@ -269,7 +275,7 @@ impl Play {
                 item.cached &= item.is_group;
                 format!("group {index}: {}", item.is_group)
             }
-            7 if index != ROOT && !self.has_layers => {
+            7 if index != ROOT && !self.has_layers && item.blend == BlendMode::Inherit => {
                 item.cached = random.chance(60);
                 item.is_group = item.cached;
                 let cache = item.cached.then(CacheOptions::default);
@@ -290,12 +296,8 @@ impl Play {
         if user == ROOT || matches!(self.items[user].kind, Kind::Layer(_)) {
             return;
         }
+        let is_rectangle = self.is_rectangle(item);
         let random = &mut self.random;
-        let is_rectangle = {
-            let item = &self.items[item];
-            let is_single = matches!(&item.kind, Kind::Shapes(areas, _) if areas.len() == 1);
-            is_single && item.children.is_empty() && item.mask.is_none()
-        };
         let methods = [
             None,
             None,
@@ -322,14 +324,30 @@ impl Play {
         self.note(format!("mask {user}: {mask:?} {result:?}"));
     }
 
+    fn is_rectangle(&self, index: usize) -> bool {
+        let item = &self.items[index];
+        let is_single = matches!(&item.kind, Kind::Shapes(areas, _) if areas.len() == 1);
+        is_single && item.children.is_empty() && item.mask.is_none()
+    }
+
+    fn unmask(&mut self, index: usize) {
+        let item = &mut self.items[index];
+        item.mask = None;
+        self.world.scene.set_mask(item.node, None).unwrap();
+    }
+
     fn adopt(&mut self, index: usize, parent: usize) {
-        if matches!(self.items[parent].kind, Kind::Layer(_)) {
+        if !self.takes_children(parent) {
             return;
         }
         let [child, node] = [index, parent].map(|index| self.items[index].node);
         let result = self.world.scene.add_child(node, child);
         if result.is_ok() {
             let old = self.items[index].parent;
+            if old != parent {
+                // As in PixiJS, it is drawn at its own place again.
+                self.leave(index);
+            }
             self.items[old].children.retain(|child| *child != index);
             self.items[parent].children.push(index);
             self.items[index].parent = parent;
@@ -379,8 +397,19 @@ impl Play {
         self.note(format!("destroy {index}"));
     }
 
-    /// Caches keep what they show. As a mask, they would be as large as their texture.
+    /// Caches keep what they show. As a mask, they would be as large as their texture. Of a mask that a sprite has which is
+    /// an alpha mask itself, only the bounds count, as in PixiJS. Scissors only work with a single rectangle.
     fn settle(&mut self) {
+        for index in self.present.clone() {
+            let Some(mask) = self.items[index].mask else {
+                continue;
+            };
+            if mask.method == Some(MaskMethod::Scissor) && !self.is_rectangle(mask.item) {
+                self.unmask(index);
+            } else if self.is_picture(&mask) {
+                self.unmask(mask.item);
+            }
+        }
         let mut parts: Vec<_> = self.masks().collect();
         let mut next = 0;
         while let Some(&index) = parts.get(next) {
@@ -549,19 +578,17 @@ impl Play {
         };
         let item = &self.items[index];
         if share.is_none() && !item.filtered && !item.cached {
-            return self.paint_content(index, place, out);
+            return self.paint_content(index, place, false, out);
         }
         let mut layer = [0.0; 4];
-        self.paint_content(index, place, &mut layer);
+        self.paint_content(index, place, true, &mut layer);
         let factor = share.unwrap_or(1.0) * if item.filtered { 0.5 } else { 1.0 };
         over(out, layer.map(|channel| channel * factor));
     }
 
-    fn paint_content(&self, index: usize, place: [f32; 2], out: &mut Pixel) {
+    fn paint_content(&self, index: usize, place: [f32; 2], is_apart: bool, out: &mut Pixel) {
         if let Some(color) = self.color(index, place) {
-            let item = &self.items[index];
-            let is_apart = item.mask.is_some() || item.filtered || item.cached;
-            if item.blend == BlendMode::Add && !is_apart {
+            if self.items[index].blend == BlendMode::Add && !is_apart {
                 for (below, channel) in out.iter_mut().zip(color) {
                     *below = (*below + channel).min(1.0);
                 }
@@ -572,6 +599,33 @@ impl Play {
         for child in self.below(index) {
             self.paint(child, place, out);
         }
+    }
+
+    /// The present state of an item and everything below it, one line for each.
+    fn describe(&self, index: usize, depth: usize) -> String {
+        let item = &self.items[index];
+        let flags = [
+            (!item.visible, "hidden"),
+            (item.is_group, "group"),
+            (item.cached, "cached"),
+            (item.filtered, "filtered"),
+            (item.blend != BlendMode::Inherit, "add"),
+        ];
+        let flags = flags.iter().filter(|(is_set, _)| *is_set);
+        let flags: Vec<_> = flags.map(|(_, name)| *name).collect();
+        let mut text = format!(
+            "{}{index}: {:?} at {:?}, {} turns, {flags:?}, layer {:?}, {:?}\n",
+            "  ".repeat(depth),
+            item.kind,
+            item.position,
+            item.turns,
+            item.layer,
+            item.mask,
+        );
+        for child in &item.children {
+            text += &self.describe(*child, depth + 1);
+        }
+        text
     }
 
     #[track_caller]
@@ -592,12 +646,9 @@ impl Play {
                 let is_invisible = actual[3] <= TOLERANCE && expected[3] <= TOLERANCE;
                 assert!(
                     is_same || is_invisible,
-                    "{name}: {actual:?} instead of {expected:?} at {x}, {y}\n{}\n{:#?}",
+                    "{name}: {actual:?} instead of {expected:?} at {x}, {y}\n{}\n{}",
                     self.trace.join("\n"),
-                    self.present
-                        .iter()
-                        .map(|index| (index, &self.items[*index]))
-                        .collect::<Vec<_>>(),
+                    self.describe(ROOT, 0),
                 );
             }
         }

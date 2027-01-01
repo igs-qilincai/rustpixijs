@@ -361,12 +361,15 @@ impl Play {
         if index == ROOT || above == index {
             return;
         }
+        let (parent_node, node) = (self.items[parent].node, self.items[index].node);
+        // It can also be refused because of a mask.
+        if self.world.scene.add_child(parent_node, node).is_err() {
+            return;
+        }
         let old = self.items[index].parent;
         self.items[old].children.retain(|child| *child != index);
         self.items[parent].children.push(index);
         self.items[index].parent = parent;
-        let (parent_node, node) = (self.items[parent].node, self.items[index].node);
-        self.world.scene.add_child(parent_node, node).unwrap();
         self.renew(old);
         self.renew_below(index);
     }
