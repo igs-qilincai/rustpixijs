@@ -1,6 +1,7 @@
 //! SVG documents and paths.
 
 mod draw;
+mod export;
 mod path_data;
 mod xml;
 
@@ -10,10 +11,14 @@ use xml::Element;
 use super::GraphicsContext;
 use crate::color::ColorError;
 
-/// Why SVG could not be read.
+/// Why an SVG document could not be read or exported.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 #[non_exhaustive]
 pub enum SvgError {
+    #[error("SVG precision must be between 0 and 100 decimal places")]
+    Precision,
+    #[error("SVG export requires finite coordinates and styles and at most 128 MiB of output")]
+    Export,
     #[error("there is no <svg> element")]
     NoDocument,
     #[error("malformed path data")]
