@@ -5,18 +5,12 @@
 // Writes the reports and comparison.png, with rpixi on the left and Chrome on the right.
 // CHROME and WASM_BINDGEN override the tools expected in .tools. EXTRA_FONT names a font to time as well.
 
-import { execFileSync, spawn } from 'node:child_process';
-import { createServer } from 'node:http';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { crate, root, runInChrome, serve } from './chrome.mjs';
 
-const crate = fileURLToPath(new URL('..', import.meta.url));
-const root = resolve(crate, '../..');
 const output = resolve(process.argv[2] ?? join(root, 'target/text-eval'));
-const chrome = process.env.CHROME ?? join(root, '.tools/chrome-for-testing/chrome-mac-arm64',
-    'Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing');
 const wasmBindgen = process.env.WASM_BINDGEN ?? join(root, '.tools/bin/wasm-bindgen');
 const target = join(root, process.env.CARGO_TARGET_DIR ?? 'target');
 
@@ -32,117 +26,14 @@ function build() {
         join(target, 'wasm32-unknown-unknown/release/examples/text_eval_web.wasm')]);
 }
 
-/** Serves the build output, the page and the test fonts. */
-async function serve() {
-    const types = { html: 'text/html', js: 'text/javascript', wasm: 'application/wasm' };
-    const server = createServer((request, response) => {
-        const name = new URL(request.url, 'http://localhost').pathname.slice(1);
-        const directory = /\.([ot]tf|txt)$/.test(name) ? join(crate, 'tests/fonts')
-            : name.startsWith('page.') ? join(crate, 'eval') : join(output, 'www');
-        const path = name === 'extra-font' ? resolve(process.env.EXTRA_FONT ?? '')
-            : join(directory, name.replaceAll('/', ''));
-
-        try {
-            const body = readFileSync(path);
-
-            // Isolated pages get a precise clock.
-            response.writeHead(200, {
-                'content-type': types[name.split('.').pop()] ?? 'application/octet-stream',
-                'cross-origin-opener-policy': 'same-origin',
-                'cross-origin-embedder-policy': 'require-corp',
-            });
-            response.end(body);
-        } catch {
-            response.writeHead(404).end();
-        }
-    });
-
-    await new Promise((done) => server.listen(0, '127.0.0.1', done));
-
-    return server;
-}
-
-/** Minimal DevTools protocol client. */
-async function connect(url) {
-    const socket = new WebSocket(url);
-    const pending = new Map();
-    let id = 0;
-
-    await new Promise((done, fail) => {
-        socket.onopen = done;
-        socket.onerror = () => fail(new Error('cannot connect to Chrome'));
-    });
-    socket.onmessage = ({ data }) => {
-        const message = JSON.parse(data);
-
-        pending.get(message.id)?.(message);
-        pending.delete(message.id);
-    };
-
-    return {
-        close: () => socket.close(),
-        send: (method, params = {}, sessionId) => new Promise((done, fail) => {
-            pending.set(++id, ({ result, error }) => (error ? fail(new Error(error.message)) : done(result)));
-            socket.send(JSON.stringify({ id, method, params, sessionId }));
-        }),
-    };
-}
-
-async function runInChrome(url) {
-    const profile = mkdtempSync(join(tmpdir(), 'rpixi-text-eval-'));
-    const browser = spawn(chrome, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
-        '--no-first-run', '--no-default-browser-check', '--disable-background-networking',
-        '--disable-component-update', '--disable-sync', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
-
-    try {
-        const endpoint = await new Promise((done, fail) => {
-            let log = '';
-
-            browser.on('exit', () => fail(new Error(`Chrome exited early\n${log}`)));
-            browser.stderr.on('data', (chunk) => {
-                log += chunk;
-                const match = log.match(/DevTools listening on (ws:\S+)/);
-
-                if (match) done(match[1]);
-            });
-        });
-        const client = await connect(endpoint);
-        const version = await client.send('Browser.getVersion');
-        const { targetId } = await client.send('Target.createTarget', { url });
-        const { sessionId } = await client.send('Target.attachToTarget', { targetId, flatten: true });
-        let result;
-
-        // The script may not have run yet when the target is attached.
-        do {
-            result = await client.send('Runtime.evaluate', {
-                expression: 'globalThis.evaluation ?? new Promise((r) => setTimeout(r, 100))',
-                awaitPromise: true, returnByValue: true,
-            }, sessionId);
-        } while (!result.exceptionDetails && result.result.value === undefined);
-
-        if (result.exceptionDetails) {
-            throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
-        }
-        const exited = new Promise((done) => browser.once('exit', done));
-
-        browser.removeAllListeners('exit').once('exit', () => {});
-        await Promise.race([client.send('Browser.close').catch(() => {}), exited]);
-
-        return { browser: version.product, ...result.result.value };
-    } finally {
-        if (browser.exitCode === null) {
-            const exited = new Promise((done) => browser.once('exit', done));
-
-            browser.kill();
-            await exited;
-        }
-        rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-    }
-}
-
 mkdirSync(output, { recursive: true });
 build();
-const server = await serve();
+const server = await serve((name) => {
+    if (name === 'extra-font') return resolve(process.env.EXTRA_FONT ?? '');
+    const directory = /\.([ot]tf|txt)$/.test(name) ? 'tests/fonts' : name.startsWith('page.') && 'eval';
+
+    return directory ? join(crate, directory, name) : join(output, 'www', name);
+});
 let web;
 
 try {

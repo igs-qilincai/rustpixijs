@@ -3,12 +3,12 @@
 use swash::scale::ScaleContext;
 use swash::scale::outline::Outline;
 use swash::zeno::{
-    Angle, Bounds, Command, Format, Join, Mask, Origin, Placement, Stroke, Transform, Vector, Verb,
+    Bounds, Command, Format, Join, Mask, Origin, Placement, Stroke, Transform, Vector, Verb,
 };
 
 use crate::color_bitmap;
 use crate::color_layers::{self, ColorLayer};
-use crate::font::{FaceId, FontLibrary, weight_coords};
+use crate::font::{FaceId, FontLibrary, for_each_line, weight_coords};
 use crate::layout::PositionedGlyph;
 use crate::style::{LineJoin, StrokeStyle, non_negative};
 
@@ -137,10 +137,16 @@ pub fn rasterize(fonts: &mut FontLibrary, key: &GlyphKey) -> Option<GlyphImage> 
         };
     }
 
-    let outline = imitate_styles(scaler.scale_outline(key.glyph_id)?, key, size)?;
+    // Chrome makes bold strokes by widening them, not by stroking the bold outline.
+    let is_bold = key.synthetic_bold && key.stroke.is_none();
+    let outline = styled(scaler.scale_outline(key.glyph_id)?, key, is_bold, size)?;
     let (data, placement) = match key.stroke {
         None => coverage(outline.points(), outline.verbs(), offset),
-        Some(stroke) => {
+        Some(mut stroke) => {
+            if key.synthetic_bold {
+                let width = f32::from_bits(stroke.width) + size / 32.0;
+                stroke.width = width.to_bits();
+            }
             let (points, verbs) = stroke_path(&outline, stroke)?;
             coverage(&points, &verbs, offset)
         }
@@ -158,16 +164,22 @@ pub fn rasterize(fonts: &mut FontLibrary, key: &GlyphKey) -> Option<GlyphImage> 
     })
 }
 
-/// Makes the outline bold or italic if its font is not. `None` if there is nothing to draw, or too much.
-fn imitate_styles(mut outline: Outline, key: &GlyphKey, size: f32) -> Option<Outline> {
-    if key.synthetic_bold {
-        let strength = size * synthetic_bold_ratio(size);
+/// Makes an outline at `size` pixels per em bold or italic if its font is not, as Chrome does.
+pub(crate) fn imitate_styles(outline: &mut Outline, is_bold: bool, is_italic: bool, size: f32) {
+    if is_italic {
+        outline.transform(&Transform::new(1.0, 0.0, 0.25, 1.0, 0.0, 0.0));
+    }
+    if is_bold {
+        // Every edge moves outwards by this much. Swash then puts the glyph back on its left and lower edge.
+        let strength = size / 64.0;
         outline.embolden(strength, strength);
+        outline.transform(&Transform::translation(-strength, -strength));
     }
-    if key.synthetic_italic {
-        let skew = Transform::skew(Angle::from_degrees(14.0), Angle::from_degrees(0.0));
-        outline.transform(&skew);
-    }
+}
+
+fn styled(mut outline: Outline, key: &GlyphKey, is_bold: bool, size: f32) -> Option<Outline> {
+    imitate_styles(&mut outline, is_bold, key.synthetic_italic, size);
+    // There may be nothing to draw, or too much.
     let is_drawn = !outline.is_empty() && fits(outline.points().iter());
     is_drawn.then_some(outline)
 }
@@ -195,7 +207,12 @@ pub(crate) fn glyph_outline(fonts: &mut FontLibrary, key: &GlyphKey) -> Option<O
     if is_color {
         return None;
     }
-    imitate_styles(scaler.scale_outline(key.glyph_id)?, key, size)
+    styled(
+        scaler.scale_outline(key.glyph_id)?,
+        key,
+        key.synthetic_bold,
+        size,
+    )
 }
 
 /// Whether an image of a path with these points stays within `MAX_GLYPH_SIZE`.
@@ -248,7 +265,94 @@ fn stroke_path(outline: &Outline, stroke: StrokeKey) -> Option<(Vec<Vector>, Vec
             Command::Close => Verb::Close,
         });
     }
+    if stroke.join == LineJoin::Miter {
+        add_sharp_miters(outline, width / 2.0, miter_limit, &mut points, &mut verbs);
+    }
     fits(points.iter()).then_some((points, verbs))
+}
+
+/// Zeno cuts off every corner of less than 90 degrees, whatever the limit is. This adds what is missing.
+fn add_sharp_miters(
+    outline: &Outline,
+    radius: f32,
+    limit: f32,
+    points: &mut Vec<Vector>,
+    verbs: &mut Vec<Verb>,
+) {
+    let cross = |a: Vector, b: Vector| a.x * b.y - a.y * b.x;
+    // Both edges of a stroke have it on the same side, and the tips must have the same winding.
+    let mut area = 0.0;
+    for_each_line(points, verbs, |from, to| area += cross(from, to));
+
+    let mut add = |corner: Vector, before: Vector, after: Vector| {
+        let (before, after) = (before.normalize(), after.normalize());
+        let cosine = before.dot(after);
+        // Half of the angle between the two edges.
+        let sine = ((1.0 + cosine) / 2.0).max(0.0).sqrt();
+        if !(cosine < 0.0 && sine * limit >= 1.0) {
+            return;
+        }
+        let side = if cross(before, after) > 0.0 {
+            1.0
+        } else {
+            -1.0
+        };
+        let normal = |direction: Vector| Vector::new(direction.y, -direction.x) * side;
+        let (first, last) = (normal(before), normal(after));
+        let tip = corner + (first + last).normalize() * (radius / sine);
+        let mut triangle = [corner + first * radius, tip, corner + last * radius];
+        let turn = cross(triangle[1] - triangle[0], triangle[2] - triangle[0]);
+        if (turn > 0.0) != (area > 0.0) {
+            triangle.swap(0, 2);
+        }
+        points.extend(triangle);
+        verbs.extend([Verb::MoveTo, Verb::LineTo, Verb::LineTo, Verb::Close]);
+    };
+
+    // Directions are taken from the control points, so curves do not have to be cut into lines.
+    let mut rest = outline.points().iter().copied();
+    let mut contour: Vec<Vector> = Vec::new();
+    // Where segments end.
+    let mut ends: Vec<usize> = Vec::new();
+    let mut finish = |contour: &mut Vec<Vector>, ends: &mut Vec<usize>| {
+        if contour.len() > 1 && contour.first() == contour.last() {
+            contour.pop();
+        }
+        let count = contour.len();
+        for end in ends.drain(..) {
+            let at = end % count.max(1);
+            let Some(corner) = contour.get(at).copied() else {
+                continue;
+            };
+            let neighbor = |step: usize| {
+                // Damaged glyphs can have thousands of points in the same place.
+                let mut others =
+                    (1..count.min(8)).map(|index| contour[(at + index * step) % count]);
+                others.find(|point| *point != corner)
+            };
+            if let (Some(before), Some(after)) = (neighbor(count - 1), neighbor(1)) {
+                add(corner, corner - before, after - corner);
+            }
+        }
+        contour.clear();
+    };
+    for verb in outline.verbs() {
+        let length = match verb {
+            Verb::MoveTo => {
+                finish(&mut contour, &mut ends);
+                1
+            }
+            Verb::LineTo => 1,
+            Verb::QuadTo => 2,
+            Verb::CurveTo => 3,
+            Verb::Close => 0,
+        };
+        contour.extend(rest.by_ref().take(length));
+        if length > 0 {
+            ends.push(contour.len().saturating_sub(1));
+        }
+    }
+    finish(&mut contour, &mut ends);
 }
 
 /// Not generic, because every kind of path would add 66 KB to a WASM build.
@@ -261,12 +365,6 @@ fn coverage(points: &[Vector], verbs: &[Verb], offset: Vector) -> (Vec<u8>, Plac
         .render_offset(offset)
         .inspect(|_, _, _| {})
         .render()
-}
-
-/// Emboldening strength per em used by Skia, and therefore by Chrome.
-fn synthetic_bold_ratio(size: f32) -> f32 {
-    let t = ((size - 9.0) / (36.0 - 9.0)).clamp(0.0, 1.0);
-    1.0 / 24.0 + t * (1.0 / 32.0 - 1.0 / 24.0)
 }
 
 pub(crate) fn scale_by(value: u8, alpha: u8) -> u8 {

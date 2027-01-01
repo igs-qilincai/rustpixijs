@@ -37,6 +37,9 @@ thiserror.workspace = true
 unicode-linebreak = { version = "=0.1.5", optional = true }
 unicode-segmentation = { version = "=1.14.0", optional = true }
 
+[dev-dependencies]
+serde_json = "=1.0.158"
+
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 js-sys.workspace = true
 wasm-bindgen.workspace = true
@@ -51,6 +54,10 @@ required-features = ["bitmap-text"]
 
 [[test]]
 name = "dynamic_font"
+required-features = ["bitmap-text", "text"]
+
+[[test]]
+name = "pixi"
 required-features = ["bitmap-text", "text"]
 
 [[test]]

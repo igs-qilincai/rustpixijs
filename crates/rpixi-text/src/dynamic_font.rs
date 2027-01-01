@@ -303,7 +303,7 @@ impl DynamicBitmapFont {
             self.options.padding + shadow.map_or(0.0, |shadow| finite(shadow.distance)) + stroke;
 
         let chain = fonts.chain(&self.style)?;
-        let lettering = Lettering::new(&self.style);
+        let lettering = self.lettering();
         let x_advance = advance(fonts, chain, lettering, character, BASE_SIZE, 0.0) as f32;
         let measured = layout_text(fonts, character, &self.style)?;
         // Italics need more room, so that they do not overlap.
@@ -312,7 +312,7 @@ impl DynamicBitmapFont {
         } else {
             1.0
         };
-        let width = (room * measured.width * scale).ceil() + padding * 2.0;
+        let width = ceil(room * measured.width * scale) + padding * 2.0;
         let height = measured.height * scale + padding * 2.0;
 
         let is_blank = BLANK.contains(&character);
@@ -380,10 +380,20 @@ impl DynamicBitmapFont {
         Ok(())
     }
 
+    /// Advances are measured at the size of the drawing, which matters for small capitals.
+    fn lettering(&self) -> Lettering {
+        Lettering::new(&TextStyle {
+            font_size: self.face.metrics().rendered_size,
+            font_variant: self.style.font_variant,
+            letter_spacing: self.style.letter_spacing,
+            ..TextStyle::default()
+        })
+    }
+
     /// Measures each new glyph before every other one.
     fn add_kerning(&mut self, fonts: &mut FontLibrary, known: usize) -> Result<(), TextError> {
         let chain = fonts.chain(&self.style)?;
-        let lettering = Lettering::new(&self.style);
+        let lettering = self.lettering();
         let texts: Vec<Box<str>> = self
             .face
             .glyphs()
@@ -398,6 +408,11 @@ impl DynamicBitmapFont {
         }
         Ok(())
     }
+}
+
+/// Whole numbers stay as they are, even if they are off by a rounding error.
+fn ceil(value: f32) -> f32 {
+    ((value * 1024.0).round() / 1024.0).ceil()
 }
 
 /// Whether the letters can be white and take their color later.

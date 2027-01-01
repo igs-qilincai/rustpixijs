@@ -387,6 +387,54 @@ fn stroke_surrounds_the_fill() {
     assert!(fill.top < 0 && fill.top + fill.height as i32 >= 0);
 }
 
+/// The hole of "A" has corners of less than 90 degrees, whose miters are longer than 1.5 times the width.
+#[test]
+fn sharp_corners_get_miters_up_to_the_limit() {
+    let mut fonts = library(&["Sans"]);
+    let mut covered = |join, miter_limit| {
+        let style = TextStyle {
+            font_size: 64.0,
+            stroke: Some(StrokeStyle {
+                miter_limit,
+                ..stroke(4.0, join)
+            }),
+            ..style(&["Sans"])
+        };
+        let image = images(&mut fonts, "A", &style).remove(0).unwrap();
+        image
+            .data
+            .iter()
+            .map(|value| u32::from(*value))
+            .sum::<u32>()
+    };
+    let bevel = covered(LineJoin::Bevel, 10.0);
+    assert_eq!(covered(LineJoin::Miter, 1.0), bevel);
+    let right_angles = covered(LineJoin::Miter, 1.5);
+    assert!(right_angles > bevel);
+    assert!(covered(LineJoin::Miter, 10.0) > right_angles + 255);
+}
+
+#[test]
+fn artificial_bold_grows_evenly() {
+    let mut fonts = library(&["Sans"]);
+    let plain = TextStyle {
+        font_size: 128.0,
+        ..style(&["Sans"])
+    };
+    let bold = TextStyle {
+        font_weight: 700,
+        ..plain.clone()
+    };
+    let thin = images(&mut fonts, "|", &plain).remove(0).unwrap();
+    let thick = images(&mut fonts, "|", &bold).remove(0).unwrap();
+    // By 1/64 em on every side, as in Chrome.
+    assert_eq!((thin.left - thick.left, thin.top - thick.top), (2, 2));
+    assert_eq!(
+        (thick.width - thin.width, thick.height - thin.height),
+        (4, 4)
+    );
+}
+
 #[test]
 fn stroke_covers_the_edge_of_every_contour() {
     let mut fonts = library(&["Sans", "TC"]);

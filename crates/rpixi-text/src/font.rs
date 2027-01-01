@@ -9,6 +9,7 @@ use cosmic_text::{
     Hinting, LayoutLine, ShapeBuffer, ShapeLine, Shaping, Wrap, fontdb,
 };
 use read_fonts::TableProvider;
+use read_fonts::types::Tag;
 use rpixi_core::interface::SharedResource;
 use swash::scale::ScaleContext;
 use swash::zeno::{Bounds, Vector, Verb};
@@ -17,13 +18,19 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::color_layers;
 use crate::error::TextError;
 use crate::layout::PositionedGlyph;
-use crate::style::{FontStyle, FontVariant, TextBaseline, TextStyle, finite, unquote};
+use crate::raster::imitate_styles;
+use crate::style::{
+    FontStyle, FontVariant, TextBaseline, TextStyle, finite, non_negative, unquote,
+};
 
 /// Glyphs PixiJS measures to obtain the height of a font.
 const METRICS_STRING: &str = "|ÉqÅM";
 
-/// Size of small capitals without a feature of the font, as in Chrome.
+/// Size of small capitals without a feature of the font. Chrome rounds the product to whole pixels.
 const SMALL_CAPS_SCALE: f32 = 0.7;
+
+/// Sizes of small capitals with words of their own, for each font.
+const CACHED_SCALES: usize = 8;
 
 /// Words that are kept for each font, twice: those used since the last clean-up, and those from before it.
 const CACHED_WORDS: usize = 2048;
@@ -120,14 +127,18 @@ struct WordCache {
 pub(crate) struct Lettering {
     /// Letter spacing prevents ligatures.
     pub spaced: bool,
-    pub small_caps: bool,
+    /// Size of small capitals relative to the others, as bits.
+    small_caps: Option<u32>,
 }
 
 impl Lettering {
     pub fn new(style: &TextStyle) -> Self {
         Self {
             spaced: finite(style.letter_spacing) != 0.0,
-            small_caps: style.font_variant == FontVariant::SmallCaps,
+            small_caps: (style.font_variant == FontVariant::SmallCaps).then(|| {
+                let size = non_negative(style.font_size);
+                finite((size * SMALL_CAPS_SCALE).round() / size).to_bits()
+            }),
         }
     }
 }
@@ -141,8 +152,37 @@ struct Chain {
     /// For a size of 1.
     metrics: FontMetrics,
     baselines: Baselines,
-    /// By [`Lettering`].
-    words: [WordCache; 4],
+    words: Words,
+}
+
+/// Caches for every [`Lettering`].
+#[derive(Default)]
+struct Words {
+    plain: [WordCache; 2],
+    small_caps: Vec<(u32, [WordCache; 2])>,
+}
+
+impl Words {
+    fn cache(&mut self, lettering: Lettering) -> &mut WordCache {
+        let caches = match lettering.small_caps {
+            None => &mut self.plain,
+            Some(scale) => {
+                let known = self
+                    .small_caps
+                    .iter()
+                    .position(|(known, _)| *known == scale);
+                let index = known.unwrap_or_else(|| {
+                    if self.small_caps.len() >= CACHED_SCALES {
+                        self.small_caps.remove(0);
+                    }
+                    self.small_caps.push((scale, Default::default()));
+                    self.small_caps.len() - 1
+                });
+                &mut self.small_caps[index].1
+            }
+        };
+        &mut caches[usize::from(lettering.spaced)]
+    }
 }
 
 /// Number of a chain. Valid until the library changes.
@@ -155,6 +195,8 @@ struct Baselines {
     em_top: f32,
     ascent: f32,
     descent: f32,
+    /// Only if the font says where it is.
+    ideographic: Option<f32>,
 }
 
 /// How many bands [`GlyphProfile`] has, from half an em below the baseline to one and a half above.
@@ -180,6 +222,16 @@ pub(crate) struct InkBounds {
     pub max_y: f32,
 }
 
+/// What an outline depends on, apart from its size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct OutlineKey {
+    face: FaceId,
+    weight: u16,
+    glyph: u16,
+    is_bold: bool,
+    is_italic: bool,
+}
+
 pub struct FontLibrary {
     system: FontSystem,
     faces: BTreeMap<FaceId, Face>,
@@ -189,8 +241,8 @@ pub struct FontLibrary {
     laid_out: Vec<LayoutLine>,
     chains: Vec<Chain>,
     pub(crate) scale_context: ScaleContext,
-    ink_bounds: HashMap<(FaceId, u16, u16), Option<InkBounds>>,
-    profiles: HashMap<(FaceId, u16, u16), Option<GlyphProfile>>,
+    ink_bounds: HashMap<OutlineKey, Option<InkBounds>>,
+    profiles: HashMap<OutlineKey, Option<GlyphProfile>>,
     version: u64,
 }
 
@@ -317,8 +369,8 @@ impl FontLibrary {
         };
         self.chains.clear();
         self.version += 1;
-        self.ink_bounds.retain(|key, _| key.0 != id);
-        self.profiles.retain(|key, _| key.0 != id);
+        self.ink_bounds.retain(|key, _| key.face != id);
+        self.profiles.retain(|key, _| key.face != id);
         // cosmic-text never closes fonts, so it has to start again. Moving the database keeps its ids.
         let empty = FontSystem::new_with_locale_and_db(String::new(), fontdb::Database::new());
         let (locale, mut db) = std::mem::replace(&mut self.system, empty).into_locale_and_db();
@@ -462,7 +514,10 @@ impl FontLibrary {
             TextBaseline::Middle => (lines.em_top - 0.5) * size,
             TextBaseline::Bottom => (lines.em_top - 1.0) * size,
             TextBaseline::Hanging => (lines.ascent * size).round() * 0.8,
-            TextBaseline::Ideographic => -(lines.descent * size).round(),
+            TextBaseline::Ideographic => match lines.ideographic {
+                Some(height) => height * size,
+                None => -(lines.descent * size).round(),
+            },
         }
     }
 
@@ -474,13 +529,11 @@ impl FontLibrary {
             clusters: 0,
             ink: None,
         };
-        let cache = usize::from(lettering.spaced) + usize::from(lettering.small_caps) * 2;
         let Some(known) = self.chains.get_mut(chain.0) else {
             return &NOTHING;
         };
-        let words = &mut known.words[cache];
-        if !words.recent.contains_key(text) {
-            let word = match words.old.remove_entry(text) {
+        if !known.words.cache(lettering).recent.contains_key(text) {
+            let word = match known.words.cache(lettering).old.remove_entry(text) {
                 Some(known) => known,
                 None => {
                     let faces = std::mem::take(&mut known.faces);
@@ -491,14 +544,14 @@ impl FontLibrary {
                     (text.into(), word)
                 }
             };
-            let words = &mut self.chains[chain.0].words[cache];
+            let words = self.chains[chain.0].words.cache(lettering);
             if words.recent.len() >= CACHED_WORDS {
                 std::mem::swap(&mut words.recent, &mut words.old);
                 words.recent.clear();
             }
             words.recent.insert(word.0, word.1);
         }
-        let words = &self.chains[chain.0].words[cache];
+        let words = self.chains[chain.0].words.cache(lettering);
         words.recent.get(text).unwrap_or(&NOTHING)
     }
 
@@ -548,10 +601,11 @@ impl FontLibrary {
     }
 
     fn shape_letters(&mut self, text: &str, faces: &[ResolvedFace], lettering: Lettering) -> Word {
-        if lettering.small_caps && text.contains(char::is_lowercase) {
-            self.shape_small_caps(text, faces, lettering.spaced)
-        } else {
-            self.shape(text, faces, lettering.spaced, 1.0)
+        match lettering.small_caps {
+            Some(scale) if text.contains(char::is_lowercase) => {
+                self.shape_small_caps(text, faces, lettering.spaced, f32::from_bits(scale))
+            }
+            _ => self.shape(text, faces, lettering.spaced, 1.0),
         }
     }
 
@@ -586,7 +640,13 @@ impl FontLibrary {
     }
 
     /// Draws lowercase letters as smaller capitals, which Chrome does for fonts without the feature for it.
-    fn shape_small_caps(&mut self, text: &str, faces: &[ResolvedFace], spaced: bool) -> Word {
+    fn shape_small_caps(
+        &mut self,
+        text: &str,
+        faces: &[ResolvedFace],
+        spaced: bool,
+        scale: f32,
+    ) -> Word {
         let mut word = Word::default();
         let mut start = 0;
         while let Some(first) = text[start..].graphemes(true).next() {
@@ -598,7 +658,7 @@ impl FontLibrary {
             let end = start + same.map(str::len).sum::<usize>();
             let part = &text[start..end];
             let mut shaped = if small {
-                self.shape(&part.to_uppercase(), faces, spaced, SMALL_CAPS_SCALE)
+                self.shape(&part.to_uppercase(), faces, spaced, scale)
             } else {
                 self.shape(part, faces, spaced, 1.0)
             };
@@ -714,14 +774,20 @@ impl FontLibrary {
     }
 
     pub(crate) fn ink_bounds(&mut self, glyph: &ShapedGlyph) -> Option<InkBounds> {
-        self.ink_bounds_of((glyph.face, glyph.weight, glyph.glyph_id))
+        self.ink_bounds_of(OutlineKey {
+            face: glyph.face,
+            weight: glyph.weight,
+            glyph: glyph.glyph_id,
+            is_bold: glyph.synthetic_bold,
+            is_italic: glyph.synthetic_italic,
+        })
     }
 
-    fn ink_bounds_of(&mut self, key: (FaceId, u16, u16)) -> Option<InkBounds> {
+    fn ink_bounds_of(&mut self, key: OutlineKey) -> Option<InkBounds> {
         if let Some(bounds) = self.ink_bounds.get(&key) {
             return *bounds;
         }
-        let (id, weight, glyph_id) = key;
+        let (id, weight, glyph_id) = (key.face, key.weight, key.glyph);
         let face_index = self.face_index(id);
         let bounds = self.font(id, weight).and_then(|font| {
             let upem = f32::from(font.metrics().units_per_em);
@@ -733,7 +799,10 @@ impl FontLibrary {
                 .build();
             let outline = scaler.scale_outline(glyph_id);
             let bounds = match outline.filter(|outline| !outline.points().is_empty()) {
-                Some(outline) => outline.bounds(),
+                Some(mut outline) => {
+                    imitate_styles(&mut outline, key.is_bold, key.is_italic, upem);
+                    outline.bounds()
+                }
                 None => {
                     let layers =
                         color_layers::scale(font.data(), face_index?, glyph_id, &mut scaler)
@@ -757,31 +826,23 @@ impl FontLibrary {
 
     /// `None` if nothing is drawn. Color glyphs fill their box.
     pub(crate) fn profile(&mut self, glyph: &PositionedGlyph) -> Option<GlyphProfile> {
-        let key = (glyph.face, glyph.weight, glyph.glyph_id);
-        let known = match self.profiles.get(&key) {
-            Some(known) => known.clone(),
-            None => {
-                let profile = self.trace_profile(key);
-                self.profiles.insert(key, profile.clone());
-                profile
-            }
+        let key = OutlineKey {
+            face: glyph.face,
+            weight: glyph.weight,
+            glyph: glyph.glyph_id,
+            is_bold: glyph.synthetic_bold,
+            is_italic: glyph.synthetic_italic,
         };
-        let mut profile = known?;
-        if glyph.synthetic_bold {
-            // The largest strength of `raster`, which makes the glyph wider on both sides.
-            const SPREAD: f32 = 1.0 / 24.0;
-            profile.left -= SPREAD;
-            profile.right += SPREAD;
-            for (left, right) in &mut profile.bands {
-                *left -= SPREAD;
-                *right += SPREAD;
-            }
+        if let Some(known) = self.profiles.get(&key) {
+            return known.clone();
         }
-        Some(profile)
+        let profile = self.trace_profile(key);
+        self.profiles.insert(key, profile.clone());
+        profile
     }
 
-    fn trace_profile(&mut self, key: (FaceId, u16, u16)) -> Option<GlyphProfile> {
-        let (id, weight, glyph_id) = key;
+    fn trace_profile(&mut self, key: OutlineKey) -> Option<GlyphProfile> {
+        let (id, weight, glyph_id) = (key.face, key.weight, key.glyph);
         let ink = self.ink_bounds_of(key)?;
         let mut profile = GlyphProfile {
             left: ink.min_x,
@@ -798,13 +859,14 @@ impl FontLibrary {
             .size(0.0)
             .normalized_coords(weight_coords(&font, weight))
             .build();
-        let Some(outline) = scaler
+        let Some(mut outline) = scaler
             .scale_outline(glyph_id)
             .filter(|o| !o.points().is_empty())
         else {
             profile.bands = [(ink.min_x, ink.max_x); BANDS];
             return Some(profile);
         };
+        imitate_styles(&mut outline, key.is_bold, key.is_italic, upem);
 
         let band_of = |y: f32| ((y + 0.5) * 16.0).clamp(0.0, BANDS as f32 - 1.0) as usize;
         let mut line = |from: Vector, to: Vector| {
@@ -963,7 +1025,27 @@ fn baselines(face: &ResolvedFace) -> Baselines {
         em_top: above / (above + below),
         ascent,
         descent,
+        ideographic: ideographic_baseline(face).map(|height| height / upem),
     }
+}
+
+/// Height of the line below ideographs for the default script in the `BASE` table, in font units.
+fn ideographic_baseline(face: &ResolvedFace) -> Option<f32> {
+    let font = read_fonts::FontRef::from_index(face.font.data(), face.index).ok()?;
+    let axis = font.base().ok()?.horiz_axis()?.ok()?;
+    let tags = axis.base_tag_list()?.ok()?;
+    let mut tags = tags.baseline_tags().iter();
+    let index = tags.position(|tag| tag.get() == Tag::new(b"ideo"))?;
+    let scripts = axis.base_script_list().ok()?;
+    let mut records = scripts.base_script_records().iter();
+    let record = records.find(|record| record.base_script_tag() == Tag::new(b"DFLT"))?;
+    let values = record
+        .base_script(scripts.offset_data())
+        .ok()?
+        .base_values()?
+        .ok()?;
+    let coordinate = values.base_coords().get(index).ok()?.coordinate();
+    Some(f32::from(coordinate))
 }
 
 /// The character that byte `at` of the uppercase text comes from.
@@ -1082,8 +1164,15 @@ mod tests {
         };
         let removed = open(&mut fonts, bold);
         assert!(removed.upgrade().is_some());
+        let key = |face| OutlineKey {
+            face,
+            weight: 400,
+            glyph: 1,
+            is_bold: false,
+            is_italic: false,
+        };
         for id in [regular, bold] {
-            fonts.ink_bounds.insert((id, 400, 1), None);
+            fonts.ink_bounds.insert(key(id), None);
         }
         fonts.remove(bold);
         assert!(removed.upgrade().is_none());
@@ -1091,7 +1180,7 @@ mod tests {
         // The database holds the file.
         assert_eq!(fonts.system.db().len(), 1);
         assert_eq!(fonts.ink_bounds.len(), 1);
-        assert!(fonts.ink_bounds.contains_key(&(regular, 400, 1)));
+        assert!(fonts.ink_bounds.contains_key(&key(regular)));
         assert_eq!(fonts.system.locale(), "en-US");
     }
 }

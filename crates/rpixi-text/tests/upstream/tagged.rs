@@ -348,7 +348,8 @@ fn should_handle_nested_tags() {
     assert_eq!(inner.font_style, FontStyle::Italic);
 
     let inherited = measure("<big><red>Hello</red></big>", &style);
-    assert_near(inherited.lines[0].ascent, layout.lines[0].ascent * 2.0);
+    let plain = measure("<red>Hello</red>", &style);
+    assert_near(inherited.lines[0].ascent, plain.lines[0].ascent * 2.0);
     assert_eq!(colors(&inherited), [RED]);
 }
 

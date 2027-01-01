@@ -2630,6 +2630,7 @@ dependencies = [
  "read-fonts 0.37.0",
  "roxmltree",
  "rpixi-core",
+ "serde_json",
  "swash",
  "thiserror 2.0.28",
  "unicode-linebreak",
