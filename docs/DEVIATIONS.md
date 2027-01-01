@@ -1303,3 +1303,19 @@ texture before reporting completion. A callback can replace itself, seek or chan
 a callback that is already running is skipped on nested calls.
 
 See `crates/rpixi-core/src/objects/animated_sprite/tests.rs` for these cases.
+
+## Spine skeletons
+
+These compare `rpixi-spine` with the official runtime for PixiJS, `spine-pixi-v8` 4.3.17.
+
+- **Alpha of render groups:** with two-color tinting, upstream leaves the alpha of a render group out of the dark color
+  (`spine-ts/spine-pixi-v8/src/darktint/darkTintBit.ts`), so a skeleton that fades out as a render group leaves a glow.
+  rpixi fades both colors. The test `tint_and_alpha_of_the_node_apply` in `crates/rpixi-spine/tests/gpu/two_color.rs`
+  covers it.
+- **Nodes in slots:** upstream overwrites the transform and the alpha of the node in every update. In rpixi, its own apply
+  on top of those of the slot, so that a node can be moved relative to its bone without another one around it.
+- **Clipped nodes in slots:** if a clipping attachment starts while another one still has an effect, upstream ignores it for
+  the meshes, but not for the nodes in the slots that follow (`updateAndSetPixiMask` in `src/Spine.ts`). rpixi ignores it
+  for both. Inverse clipping attachments do not clip nodes at all, where upstream shows the wrong side.
+- **Mipmaps:** an atlas can ask for the nearest mipmap with names like `MipMapLinearNearest`. Upstream always mixes two of
+  them (`src/SpineTexture.ts`), rpixi follows the atlas.

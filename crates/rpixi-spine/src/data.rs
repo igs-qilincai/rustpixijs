@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use rpixi_core::interface::{AlphaMode, SamplerStyle, ScaleMode, TextureId, WrapMode};
 use spine2d::{Atlas, AtlasWrap, AttachmentData, Error, SkeletonData};
 
 use crate::SpineError;
@@ -16,36 +17,36 @@ pub struct AtlasPage {
     pub height: u32,
     /// Whether the image file already holds premultiplied colors.
     pub premultiplied_alpha: bool,
-    /// How to combine texels when the texture is drawn smaller than it is.
-    pub min_filter: TextureFilter,
-    /// How to combine texels when it is drawn larger.
-    pub mag_filter: TextureFilter,
-    /// How to combine neighboring mipmaps, `None` when the page is meant to be drawn without them.
-    pub mipmap_filter: Option<TextureFilter>,
-    /// Horizontally and vertically.
-    pub wrap: [TextureWrap; 2],
+    /// Whether the texture needs mipmaps.
+    pub mipmaps: bool,
+    /// Filters and wrapping.
+    pub style: SamplerStyle,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum TextureFilter {
-    Nearest,
-    Linear,
+impl AtlasPage {
+    /// For the texture that gets the pixels of the image file.
+    pub const fn alpha_mode(&self) -> AlphaMode {
+        if self.premultiplied_alpha {
+            AlphaMode::Premultiplied
+        } else {
+            AlphaMode::PremultiplyOnUpload
+        }
+    }
 }
 
-/// What a texture shows outside of its edges.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum TextureWrap {
-    Clamp,
-    Repeat,
-    /// Repeats with every other copy mirrored.
-    Mirror,
-}
-
-fn filter(linear: bool) -> TextureFilter {
+const fn filter(linear: bool) -> ScaleMode {
     if linear {
-        TextureFilter::Linear
+        ScaleMode::Linear
     } else {
-        TextureFilter::Nearest
+        ScaleMode::Nearest
+    }
+}
+
+const fn wrap(wrap: AtlasWrap) -> WrapMode {
+    match wrap {
+        AtlasWrap::ClampToEdge => WrapMode::ClampToEdge,
+        AtlasWrap::Repeat => WrapMode::Repeat,
+        AtlasWrap::MirroredRepeat => WrapMode::MirrorRepeat,
     }
 }
 
@@ -54,6 +55,7 @@ fn filter(linear: bool) -> TextureFilter {
 pub struct SpineAtlas {
     pub(crate) inner: Arc<Atlas>,
     pages: Vec<AtlasPage>,
+    textures: Vec<TextureId>,
 }
 
 impl SpineAtlas {
@@ -67,27 +69,42 @@ impl SpineAtlas {
                 width: page.width,
                 height: page.height,
                 premultiplied_alpha: page.pma,
-                min_filter: filter(page.min_filter.is_texel_linear()),
-                mag_filter: filter(page.mag_filter.is_texel_linear()),
-                mipmap_filter: page
-                    .min_filter
-                    .uses_mipmaps()
-                    .then(|| filter(page.min_filter.mipmap_is_linear())),
-                wrap: [page.wrap_u, page.wrap_v].map(|wrap| match wrap {
-                    AtlasWrap::ClampToEdge => TextureWrap::Clamp,
-                    AtlasWrap::Repeat => TextureWrap::Repeat,
-                    AtlasWrap::MirroredRepeat => TextureWrap::Mirror,
-                }),
+                mipmaps: page.min_filter.uses_mipmaps(),
+                style: SamplerStyle {
+                    wrap: [wrap(page.wrap_u), wrap(page.wrap_v), WrapMode::ClampToEdge],
+                    min_filter: filter(page.min_filter.is_texel_linear()),
+                    mag_filter: filter(page.mag_filter.is_texel_linear()),
+                    mipmap_filter: filter(page.min_filter.mipmap_is_linear()),
+                    ..SamplerStyle::default()
+                },
             })
             .collect();
         Ok(Self {
             inner: Arc::new(inner),
             pages,
+            textures: Vec::new(),
         })
     }
 
     pub fn pages(&self) -> &[AtlasPage] {
         &self.pages
+    }
+
+    /// Says what skeletons draw that are loaded with this atlas from now on: one texture for each page, in the same order.
+    /// Make them with [`AtlasPage::alpha_mode`] and [`AtlasPage::style`].
+    pub fn with_textures(mut self, textures: Vec<TextureId>) -> Result<Self, SpineError> {
+        if textures.len() != self.pages.len() {
+            let (pages, count) = (self.pages.len(), textures.len());
+            let message = format!("{count} textures for the {pages} pages of the atlas");
+            return Err(SpineError::InvalidArgument(message));
+        }
+        self.textures = textures;
+        Ok(self)
+    }
+
+    /// Empty until [`SpineAtlas::with_textures`] sets them.
+    pub fn textures(&self) -> &[TextureId] {
+        &self.textures
     }
 }
 
@@ -190,6 +207,18 @@ impl SpineData {
             .slots()
             .iter()
             .map(|slot| (slot.name(), slot.bone_index()))
+    }
+
+    /// The index of a slot.
+    pub fn slot(&self, name: &str) -> Result<usize, SpineError> {
+        let index = self.slots().position(|(slot, _)| slot == name);
+        index.ok_or_else(|| SpineError::UnknownSlot(name.to_owned()))
+    }
+
+    /// The index of a bone.
+    pub fn bone(&self, name: &str) -> Result<usize, SpineError> {
+        let index = self.bones().position(|bone| bone == name);
+        index.ok_or_else(|| SpineError::UnknownBone(name.to_owned()))
     }
 
     /// Whether any slot uses two-color tinting, which needs a second color per vertex.

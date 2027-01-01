@@ -3,7 +3,8 @@
 
 use std::path::{Path, PathBuf};
 
-use rpixi_spine::{BlendMode, Spine, SpineAtlas, SpineData, SpineError, SpineEventKind};
+use rpixi_core::interface::BlendMode;
+use rpixi_spine::{Spine, SpineAtlas, SpineData, SpineError, SpineEventKind};
 
 fn root() -> &'static Path {
     Path::new(option_env!("SPINE_EXAMPLES_DIR").unwrap_or(""))
@@ -191,7 +192,7 @@ fn corrupted_binaries_do_not_panic() {
                 spine.play(0, animation, true).expect("listed animation");
                 spine.update(0.4);
                 drawn(&mut spine);
-                spine.bounds();
+                spine.visible_bounds();
             }
         }
     }
@@ -260,7 +261,7 @@ fn spineboy_walks_on_the_ground() {
     assert!(steps[0] > 0 && steps[0] == steps[1], "{steps:?}");
 
     // The ground is y = 0, so he is above it except for what little his soles sink in.
-    let bounds = spine.bounds().expect("visible");
+    let bounds = spine.visible_bounds().expect("visible");
     let (above, below) = (-bounds.y, bounds.y + bounds.height);
     assert!(above > below.abs(), "{bounds:?}");
     let bone = |name: &str| {

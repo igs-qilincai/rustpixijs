@@ -1,41 +1,19 @@
+use std::cell::RefCell;
 use std::sync::Arc;
 
+use rpixi_core::bounds::Bounds;
+use rpixi_core::interface::ElementDesc;
 use rpixi_core::math::Matrix;
 use rpixi_core::shapes::Rectangle;
 use spine2d::{
-    AnimationEventRecord, AnimationState, AnimationStateData, AnimationStateEvent, AttachmentData,
-    Error, Physics, Skeleton, SkeletonBounds, SkeletonRenderer, SkinData,
+    AnimationEventRecord, AnimationState, AnimationStateData, AnimationStateEvent, Bone, Error,
+    Physics, Skeleton, SkeletonBounds, SkeletonRenderer, SkinData,
 };
 
+use crate::meshes::{Meshes, SlotMesh};
+use crate::slot_objects::SlotObject;
+use crate::view::Plan;
 use crate::{SpineData, SpineError};
-
-/// How a slot is composited.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum BlendMode {
-    Normal,
-    Additive,
-    Multiply,
-    Screen,
-}
-
-/// The visible geometry of one slot, already clipped.
-#[derive(Clone, Copy, Debug)]
-pub struct SlotMesh<'a> {
-    /// Index into [`SpineData::slots`].
-    pub slot: usize,
-    /// Index into [`SpineAtlas::pages`](crate::SpineAtlas::pages).
-    pub page: usize,
-    pub blend: BlendMode,
-    /// Product of the skeleton, slot and attachment colors, not premultiplied.
-    pub color: [f32; 4],
-    /// Color that dark texels are tinted to, for slots with two-color tinting.
-    pub dark_color: Option<[f32; 3]>,
-    /// In skeleton space, y down.
-    pub positions: &'a [[f32; 2]],
-    pub uvs: &'a [[f32; 2]],
-    /// Triangle list. Clipping can change its length and content from frame to frame.
-    pub indices: &'a [u32],
-}
 
 /// Something that happened on an animation track.
 #[derive(Clone, Debug, PartialEq)]
@@ -76,13 +54,22 @@ pub struct KeyedEvent {
 }
 
 /// A posed instance of a skeleton together with its animation tracks.
+///
+/// It is a [`View`](rpixi_core::interface::View), so `scene.create_view(Spine::new(&data))` makes a node that shows it,
+/// and `scene.view_mut::<Spine>(node)` gets it back. Only [`Spine::update`] lets time pass.
 pub struct Spine {
-    data: SpineData,
-    skeleton: Skeleton,
+    pub(crate) data: SpineData,
+    pub(crate) skeleton: Skeleton,
     state: AnimationState,
-    renderer: SkeletonRenderer,
-    hit_boxes: SkeletonBounds,
     records: Vec<AnimationEventRecord>,
+    pub(crate) two_color: bool,
+    /// Of the present pose unless `is_outdated`.
+    pub(crate) meshes: Meshes,
+    is_outdated: bool,
+    /// Of the present pose, once someone asked for it.
+    pub(crate) bounds: RefCell<Option<Bounds>>,
+    pub(crate) objects: Vec<SlotObject>,
+    pub(crate) plan: Plan,
 }
 
 impl Spine {
@@ -94,9 +81,13 @@ impl Spine {
             data: data.clone(),
             skeleton,
             state: AnimationState::new(AnimationStateData::new(Arc::clone(&data.skeleton))),
-            renderer: SkeletonRenderer::new(),
-            hit_boxes: SkeletonBounds::new(),
             records: Vec::new(),
+            two_color: data.has_dark_tint(),
+            meshes: Meshes::default(),
+            is_outdated: true,
+            bounds: RefCell::default(),
+            objects: Vec::new(),
+            plan: Plan::default(),
         };
         spine.update(0.0);
         spine
@@ -125,7 +116,30 @@ impl Spine {
                 .map_err(invalid)?;
         }
         self.skeleton.setup_pose_slots();
+        self.changed();
         Ok(())
+    }
+
+    /// Red, green, blue and alpha of the whole skeleton, not premultiplied. White and opaque at first.
+    pub fn color(&self) -> [f32; 4] {
+        self.skeleton.color()
+    }
+
+    /// Unlike the tint of the node, this also colors what follows a slot.
+    pub fn set_color(&mut self, color: [f32; 4]) {
+        self.skeleton.set_color(color);
+        self.changed();
+    }
+
+    /// Whether all slots are drawn with the material for two colors, which needs [`register`](crate::register).
+    pub const fn two_color(&self) -> bool {
+        self.two_color
+    }
+
+    /// Without it, slots ignore their dark color. At first, it is on if any slot of the skeleton has one.
+    pub const fn set_two_color(&mut self, two_color: bool) {
+        self.is_outdated |= self.two_color != two_color;
+        self.two_color = two_color;
     }
 
     /// Sets how long changes between animations are blended, in seconds.
@@ -190,6 +204,27 @@ impl Spine {
             log::error!("cannot apply Spine animations: {error}");
         }
         self.skeleton.update_world_transform(Physics::Update);
+        self.changed();
+    }
+
+    /// The pose is another one, or what it shows.
+    fn changed(&mut self) {
+        self.is_outdated = true;
+        *self.bounds.get_mut() = None;
+    }
+
+    /// Computes the meshes if the pose is another one.
+    pub(crate) fn refresh(&mut self) {
+        if std::mem::take(&mut self.is_outdated) {
+            let atlas = &self.data.atlas.inner;
+            self.meshes.compute(&self.skeleton, atlas, self.two_color);
+        }
+    }
+
+    /// What is drawn, if there are textures.
+    pub(crate) fn elements(&self) -> impl Iterator<Item = ElementDesc<'_>> {
+        let elements = self.meshes.elements(self.data.atlas.textures());
+        elements.filter(|element| element.texture.is_some())
     }
 
     /// Takes the events since the last call, in order. They are kept until then, so call this regularly.
@@ -218,43 +253,9 @@ impl Spine {
     }
 
     /// Visits what each slot draws, back to front. Slots that show nothing are left out.
-    pub fn for_each_slot(&mut self, mut visit: impl FnMut(SlotMesh<'_>)) {
-        let Self {
-            data,
-            skeleton,
-            renderer,
-            ..
-        } = self;
-        renderer.emit(skeleton, Some(&data.atlas.inner), |part| {
-            // The part's own colors follow the page's premultiplication, so they are put together again here.
-            let (Some(page), Some(slot)) = (part.page_index, skeleton.slots().get(part.slot_index))
-            else {
-                return;
-            };
-            let attachment = match part.attachment {
-                AttachmentData::Region(region) => region.color(),
-                AttachmentData::Mesh(mesh) => mesh.color(),
-                _ => return,
-            };
-            let (whole, own) = (skeleton.color(), slot.applied_color());
-            visit(SlotMesh {
-                slot: part.slot_index,
-                page,
-                blend: match part.blend {
-                    spine2d::BlendMode::Normal => BlendMode::Normal,
-                    spine2d::BlendMode::Additive => BlendMode::Additive,
-                    spine2d::BlendMode::Multiply => BlendMode::Multiply,
-                    spine2d::BlendMode::Screen => BlendMode::Screen,
-                },
-                color: std::array::from_fn(|i| whole[i] * own[i] * attachment[i]),
-                dark_color: slot
-                    .applied_has_dark_color()
-                    .then(|| slot.applied_dark_color()),
-                positions: part.positions,
-                uvs: part.uvs,
-                indices: part.indices,
-            });
-        });
+    pub fn for_each_slot(&mut self, visit: impl FnMut(SlotMesh<'_>)) {
+        self.refresh();
+        self.meshes.slots().for_each(visit);
     }
 
     /// All slot indices back to front, including those that show nothing.
@@ -270,35 +271,42 @@ impl Spine {
             .bones()
             .get(bone)
             .filter(|bone| bone.is_active())?;
-        // A bone's own y axis points up, so it is flipped for the content.
-        Some(Matrix::new(
-            bone.a(),
-            bone.c(),
-            -bone.b(),
-            -bone.d(),
-            bone.world_x(),
-            bone.world_y(),
-        ))
+        Some(bone_matrix(bone))
     }
 
-    /// Smallest box around the visible geometry in skeleton space. `None` when nothing is visible.
-    pub fn bounds(&mut self) -> Option<Rectangle> {
-        let (x, y, width, height) = self
-            .renderer
-            .render_bounds(&self.skeleton, Some(&self.data.atlas.inner))?;
+    /// Smallest box around the visible geometry in skeleton space, without what is clipped away. `None` when nothing is
+    /// visible.
+    pub fn visible_bounds(&self) -> Option<Rectangle> {
+        let mut renderer = SkeletonRenderer::new();
+        let (x, y, width, height) =
+            renderer.render_bounds(&self.skeleton, Some(&self.data.atlas.inner))?;
         Some(Rectangle::new(x, y, width, height))
     }
 
     /// The slot of the first bounding box attachment that contains the point, given in skeleton space.
-    pub fn hit_test(&mut self, x: f32, y: f32) -> Option<usize> {
-        self.hit_boxes.update(&self.skeleton, true);
-        self.hit_boxes.contains_point_slot(x, y)
+    pub fn hit_test(&self, x: f32, y: f32) -> Option<usize> {
+        let mut boxes = SkeletonBounds::new();
+        boxes.update(&self.skeleton, true);
+        boxes.contains_point_slot(x, y)
     }
 
     /// Lets physics react to the display object having moved by this much in skeleton space.
     pub fn physics_translate(&mut self, x: f32, y: f32) {
         self.skeleton.physics_translate(x, y);
     }
+}
+
+/// From y-down content attached to a bone to skeleton space.
+pub(crate) fn bone_matrix(bone: &Bone) -> Matrix {
+    // A bone's own y axis points up, so it is flipped for the content.
+    Matrix::new(
+        bone.a(),
+        bone.c(),
+        -bone.b(),
+        -bone.d(),
+        bone.world_x(),
+        bone.world_y(),
+    )
 }
 
 fn invalid(error: Error) -> SpineError {

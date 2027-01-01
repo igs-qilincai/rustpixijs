@@ -1,28 +1,44 @@
 //! Optional Spine 4.3 integration.
 //!
-//! This crate poses skeletons and hands out their geometry slot by slot. It draws nothing itself. Using it requires a
-//! Spine Editor license, see the README.
+//! Using it requires a Spine Editor license, see the README.
 //!
 //! Everything is in rpixi's coordinates: y points down and angles grow clockwise.
 //!
 //! ```
-//! # fn run(atlas: &str, skeleton: &[u8]) -> Result<(), rpixi_spine::SpineError> {
+//! # use rpixi_core::interface::TextureId;
+//! # use rpixi_core::scene::Scene;
+//! # fn run(scene: &mut Scene, atlas: &str, textures: Vec<TextureId>, skeleton: &[u8])
+//! # -> Result<(), Box<dyn std::error::Error>> {
 //! use rpixi_spine::{Spine, SpineAtlas, SpineData};
 //!
-//! let atlas = SpineAtlas::parse(atlas)?;
+//! let atlas = SpineAtlas::parse(atlas)?.with_textures(textures)?;
 //! let data = SpineData::from_skel(skeleton, &atlas)?;
 //! let mut spine = Spine::new(&data);
 //! spine.play(0, "walk", true)?;
-//! spine.update(1.0 / 60.0);
-//! spine.for_each_slot(|mesh| println!("slot {} has {} vertices", mesh.slot, mesh.positions.len()));
+//! let node = scene.create_view(spine);
+//!
+//! // In every frame:
+//! if let Some(spine) = scene.view_mut::<Spine>(node) {
+//!     spine.update(1.0 / 60.0);
+//! }
 //! # Ok(())
 //! # }
 //! ```
+//!
+//! Skeletons with two-color tinting need [`register`] once for each renderer.
 
+mod bounds;
 mod data;
 mod error;
+mod meshes;
+mod slot_objects;
 mod spine;
+mod two_color;
+mod view;
 
-pub use data::{AtlasPage, SpineAtlas, SpineData, TextureFilter, TextureWrap};
+pub use data::{AtlasPage, SpineAtlas, SpineData};
 pub use error::SpineError;
-pub use spine::{BlendMode, KeyedEvent, SlotMesh, Spine, SpineEvent, SpineEventKind};
+pub use meshes::SlotMesh;
+pub use slot_objects::SlotObjectOptions;
+pub use spine::{KeyedEvent, Spine, SpineEvent, SpineEventKind};
+pub use two_color::{TwoColorMaterial, register};

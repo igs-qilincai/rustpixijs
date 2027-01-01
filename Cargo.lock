@@ -2638,10 +2638,14 @@ dependencies = [
 name = "rpixi-spine"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "log",
+ "pollster",
  "rpixi-core",
+ "rpixi-render",
  "spine2d",
  "thiserror 2.0.28",
+ "wasm-bindgen-test",
 ]
 
 [[package]]

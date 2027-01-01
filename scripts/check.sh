@@ -87,7 +87,7 @@ for text in '' text bitmap-text text,bitmap-text; do
     done
 done
 step cargo clippy --locked --target wasm32-unknown-unknown -p rpixi --examples -- -D warnings
-wasm_check -p rpixi-spine
+wasm_check -p rpixi-spine --features rpixi-render/webgpu,rpixi-render/webgl
 wasm_check -p rpixi-visual
 wasm_check -p spike
 wasm_check -p demos
@@ -102,6 +102,7 @@ if $is_macos; then
     step node tests/visual/run.mjs test --locked -p rpixi-render --test gpu
     # Again, comparing the state of WebGL2 with what webgl_filter.js recorded before every draw call.
     step env RPIXI_WEBGL_CALLS=check node tests/visual/run.mjs test --locked -p rpixi-render --test gpu -- --skip webgpu::
+    step node tests/visual/run.mjs test --locked -p rpixi-spine --test gpu
     step node tests/visual/run.mjs selftest
     step node tests/visual/run.mjs scenes --milestone M1
     step node tests/visual/run.mjs scenes --milestone M2
@@ -120,6 +121,7 @@ else
     skip 'the tests of rpixi on wasm32: they need Chrome for Testing on macOS'
     skip 'compare-svg.mjs: it needs Chrome for Testing and the fonts of macOS'
     skip 'the pixel tests of rpixi-render with WebGPU and WebGL2, also in check mode: they need Chrome for Testing on macOS'
+    skip 'the pixel tests of rpixi-spine with WebGPU and WebGL2: they need Chrome for Testing on macOS'
     skip 'the visual scenes of M0 to M6a, and run.mjs selftest: they need Metal and Chrome for Testing on macOS'
     skip 'the self-tests of tests/demos, and drawing a port: they need Metal and Chrome for Testing on macOS'
     skip 'the tests of benchmarks that draw: they need Metal and Chrome for Testing on macOS'

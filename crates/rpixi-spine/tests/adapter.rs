@@ -1,67 +1,14 @@
 //! Checks the adapter on small hand-written skeletons whose poses can be worked out on paper.
 
+mod common;
+
+use common::{ATLAS, SKELETON, atlas};
+use rpixi_core::interface::{AlphaMode, BlendMode, ScaleMode, WrapMode};
 use rpixi_core::math::{Matrix, Point};
 use rpixi_core::shapes::Rectangle;
 use rpixi_spine::{
-    BlendMode, KeyedEvent, Spine, SpineAtlas, SpineData, SpineError, SpineEvent, SpineEventKind,
-    TextureFilter, TextureWrap,
+    KeyedEvent, Spine, SpineAtlas, SpineData, SpineError, SpineEvent, SpineEventKind,
 };
-
-const ATLAS: &str = concat!(
-    "page.png\n",
-    "\tsize: 64, 64\n",
-    "\tfilter: Linear, Linear\n",
-    "quad\n",
-    "\tbounds: 0, 0, 16, 16\n",
-    "\n",
-    "other.png\n",
-    "\tsize: 32, 32\n",
-    "\tfilter: Nearest, Nearest\n",
-    "\tpma: true\n",
-    "\trepeat: x\n",
-    "second\n",
-    "\tbounds: 0, 0, 16, 16\n",
-);
-
-const SKELETON: &str = r#"{
-"skeleton": { "spine": "4.3.00" },
-"bones": [
-	{ "name": "root" },
-	{ "name": "arm", "parent": "root", "x": 10, "y": 20, "rotation": 90 },
-	{ "name": "hanging", "parent": "root", "x": 100, "y": 0 }
-],
-"slots": [
-	{ "name": "arm", "bone": "arm", "attachment": "quad", "color": "ff800080" },
-	{ "name": "clip", "bone": "root", "attachment": "clip" },
-	{ "name": "clipped", "bone": "root", "attachment": "second", "blend": "additive", "dark": "204060" },
-	{ "name": "hat", "bone": "root", "attachment": "hat", "blend": "screen" },
-	{ "name": "box", "bone": "root", "attachment": "box" }
-],
-"constraints": [ { "type": "physics", "name": "hanging", "bone": "hanging", "x": 1, "y": 1, "gravity": 10 } ],
-"skins": [
-	{ "name": "default", "attachments": {
-		"arm": { "quad": { "x": 4, "width": 16, "height": 8, "color": "80ffffff" } },
-		"clip": { "clip": { "type": "clipping", "end": "clipped", "vertexCount": 4, "vertices": [ -4, -4, 4, -4, 4, 4, -4, 4 ] } },
-		"clipped": { "second": { "width": 16, "height": 16 } },
-		"box": { "box": { "type": "boundingbox", "vertexCount": 4, "vertices": [ 0, 0, 10, 0, 10, 10, 0, 10 ] } }
-	} },
-	{ "name": "small hat", "attachments": { "hat": { "hat": { "path": "quad", "y": 40, "width": 8, "height": 8 } } } },
-	{ "name": "big hat", "attachments": { "hat": { "hat": { "path": "quad", "y": 40, "width": 80, "height": 8 } } } }
-],
-"events": { "step": { "int": 3, "float": 1.5, "string": "left", "audio": "step.wav", "volume": 0.5, "balance": -0.5 } },
-"animations": {
-	"swap": {
-		"bones": { "arm": { "translate": [ {}, { "time": 1, "x": 10 } ] } },
-		"drawOrder": [ { "offsets": [ { "slot": "arm", "offset": 2 } ] } ],
-		"events": [ { "time": 0.5, "name": "step", "int": 7 } ]
-	},
-	"wave": { "bones": { "hanging": { "rotate": [ {}, { "time": 1, "value": 90 } ] } } }
-}
-}"#;
-
-fn atlas() -> SpineAtlas {
-    SpineAtlas::parse(ATLAS).expect("valid atlas")
-}
 
 fn spine() -> Spine {
     Spine::new(&SpineData::from_json(SKELETON, &atlas()).expect("valid skeleton"))
@@ -137,7 +84,7 @@ fn geometry_comes_slot_by_slot_with_its_material() {
     // The bone sits 20 above the origin and its x axis points up, both of which are negative y here.
     assert_near(&arm.extent, &[6.0, -32.0, 14.0, -16.0]);
 
-    assert_eq!((clipped.page, clipped.blend), (1, BlendMode::Additive));
+    assert_eq!((clipped.page, clipped.blend), (1, BlendMode::Add));
     assert_near(
         &clipped.dark_color.expect("two-color tint"),
         &[32.0 / 255.0, 64.0 / 255.0, 96.0 / 255.0],
@@ -157,17 +104,18 @@ fn atlas_pages_describe_their_textures() {
         (first.path.as_str(), first.width, first.height),
         ("page.png", 64, 64)
     );
-    assert_eq!(first.wrap, [TextureWrap::Clamp, TextureWrap::Clamp]);
-    assert_eq!(second.wrap, [TextureWrap::Repeat, TextureWrap::Clamp]);
+    let (clamp, repeat) = (WrapMode::ClampToEdge, WrapMode::Repeat);
+    assert_eq!(first.style.wrap, [clamp; 3]);
+    assert_eq!(second.style.wrap, [repeat, clamp, clamp]);
     assert_eq!(
-        [first.premultiplied_alpha, second.premultiplied_alpha],
-        [false, true]
+        [first.alpha_mode(), second.alpha_mode()],
+        [AlphaMode::PremultiplyOnUpload, AlphaMode::Premultiplied]
     );
 }
 
 #[test]
 fn atlas_filters_are_split_into_texels_and_mipmaps() {
-    use TextureFilter::{Linear, Nearest};
+    use ScaleMode::{Linear, Nearest};
     for (names, expected) in [
         ("Linear, Nearest", (Linear, Nearest, None)),
         ("Nearest, Linear", (Nearest, Linear, None)),
@@ -188,7 +136,9 @@ fn atlas_filters_are_split_into_texels_and_mipmaps() {
     ] {
         let atlas = SpineAtlas::parse(&ATLAS.replace("Linear, Linear", names)).expect(names);
         let page = &atlas.pages()[0];
-        let filters = (page.min_filter, page.mag_filter, page.mipmap_filter);
+        let style = page.style;
+        let mipmaps = page.mipmaps.then_some(style.mipmap_filter);
+        let filters = (style.min_filter, style.mag_filter, mipmaps);
         assert_eq!(filters, expected, "{names}");
     }
 }
@@ -197,7 +147,7 @@ fn atlas_filters_are_split_into_texels_and_mipmaps() {
 fn every_blend_mode_is_passed_on() {
     for (name, blend) in [
         ("normal", BlendMode::Normal),
-        ("additive", BlendMode::Additive),
+        ("additive", BlendMode::Add),
         ("multiply", BlendMode::Multiply),
         ("screen", BlendMode::Screen),
     ] {
@@ -254,13 +204,13 @@ fn physics_follows_the_display_object() {
 
 #[test]
 fn bounds_and_hit_test() {
-    let mut spine = spine();
+    let spine = spine();
     let Rectangle {
         x,
         y,
         width,
         height,
-    } = spine.bounds().expect("visible");
+    } = spine.visible_bounds().expect("visible");
     assert_near(&[x, y, width, height], &[-4.0, -32.0, 18.0, 36.0]);
     assert_eq!(spine.hit_test(5.0, -5.0), Some(4));
     assert_eq!(spine.hit_test(5.0, 5.0), None);
@@ -568,7 +518,7 @@ fn corrupted_text_does_not_panic() {
             spine.play(0, &name, true).expect("listed animation");
             spine.update(0.6);
             meshes(&mut spine);
-            spine.bounds();
+            spine.visible_bounds();
         }
     }
 }
@@ -588,7 +538,7 @@ fn odd_arguments_do_not_panic() {
         spine.update(seconds);
         spine.physics_translate(seconds, seconds);
         meshes(&mut spine);
-        spine.bounds();
+        spine.visible_bounds();
         spine.hit_test(seconds, seconds);
     }
 }

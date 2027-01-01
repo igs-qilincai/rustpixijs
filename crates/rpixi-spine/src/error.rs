@@ -1,3 +1,4 @@
+use rpixi_core::interface::SceneError;
 use thiserror::Error;
 
 /// Why a Spine asset could not be loaded or a request could not be carried out.
@@ -22,6 +23,17 @@ pub enum SpineError {
     UnknownAnimation(String),
     #[error("unknown skin {0:?}")]
     UnknownSkin(String),
+    #[error("there is no slot {0:?}")]
+    UnknownSlot(String),
+    #[error("there is no bone {0:?}")]
+    UnknownBone(String),
+    /// The skeleton can be posed, but not drawn.
+    #[error(
+        "the atlas has no textures, add them with SpineAtlas::with_textures before loading the skeleton"
+    )]
+    NoTextures,
+    #[error(transparent)]
+    Scene(#[from] SceneError),
     #[error("invalid argument: {0}")]
     InvalidArgument(String),
 }

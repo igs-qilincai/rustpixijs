@@ -1,8 +1,7 @@
 # rpixi-spine
 
 Optional [Spine](https://esotericsoftware.com) 4.3 integration for rpixi. It loads atlases and skeletons, plays
-animations and hands out the resulting geometry slot by slot. It does not draw: connecting it to the renderer is a later
-milestone.
+animations and draws them as nodes of a scene.
 
 ## License
 
@@ -32,13 +31,35 @@ Spine and Spine Runtimes are products of Esoteric Software LLC, which is not inv
 
 Coordinates have y pointing down, like everything in rpixi. The skeleton's origin is at 0, 0.
 
+## Drawing
+
+`Spine` is a view, so `scene.create_view(Spine::new(&data))` makes a node. It draws one element for each visible slot, in
+the order of the skeleton, and behaves like the official runtime for PixiJS, `spine-pixi-v8` 4.3:
+
+- **Batches:** neighboring slots, and neighboring skeletons, share a draw call as long as their blend mode and material are
+  the same.
+- **Two colors:** if any slot has a dark color, the whole skeleton is drawn with a material for two colors. Renderers only
+  know it after `rpixi_spine::register(renderer.extensions())`. `Spine::set_two_color` overrides the choice.
+- **Slots with nodes:** `Spine::add_slot_object` draws any other node right after a slot and moves it with the bone.
+- **Bounds:** those of the bounding box attachments, or if there is none, of all images, even where they are clipped or
+  transparent. `Spine::visible_bounds` leaves those parts out.
+
+Nothing has to be built again as long as only positions, colors or images change. A new draw order, another attachment with
+other triangles, and clipping that cuts in another way make the render group start over, which takes a little longer.
+
 ## Tests
 
 ```sh
 cargo test -p rpixi-spine
 ```
 
-Most tests use small skeletons written by hand. Those in `tests/official_examples.rs` need Esoteric Software's example
-projects, which are not in this repository. Without them, the tests are reported as ignored along with the reason. To run
-them, get the examples as described in [EVALUATION.md](EVALUATION.md#running-it-again). If they are somewhere else, set
-`SPINE_EXAMPLES_DIR` to the absolute path of their `examples` directory.
+Most tests use small skeletons written by hand. `tests/gpu` draws with Metal, and in Chrome with WebGPU and WebGL2:
+
+```sh
+node tests/visual/run.mjs test -p rpixi-spine --test gpu
+```
+
+Those in `tests/official_examples.rs` need Esoteric Software's example projects, which are not in this repository. Without
+them, the tests are reported as ignored along with the reason. To run them, get the examples as described in
+[EVALUATION.md](EVALUATION.md#running-it-again). If they are somewhere else, set `SPINE_EXAMPLES_DIR` to the absolute path
+of their `examples` directory.
