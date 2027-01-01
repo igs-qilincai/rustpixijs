@@ -3,7 +3,9 @@
 //! Ported from PixiJS v8.24.0 src/rendering/renderers/gpu/__tests__/GpuDeviceSystem.test.ts, the cases about device loss.
 //! The one with a shared device is `devices_can_be_shared` in targets.rs.
 
+use std::cell::Cell;
 use std::pin::pin;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Wake, Waker};
@@ -17,7 +19,7 @@ use rpixi_core::interface::{
 use rpixi_core::math::Matrix;
 use rpixi_render::gpu::{Gpu, Screen};
 use rpixi_render::registry::{CustomItem, CustomPipe, DrawPass, PipeContext, TargetInfo};
-use rpixi_render::wgpu::{Backends, DeviceLostReason};
+use rpixi_render::wgpu::{self, Backends, DeviceLostReason};
 use rpixi_render::{RendererOptions, WgpuRenderer};
 
 use crate::graphics::Play;
@@ -356,6 +358,8 @@ enum Moment {
 struct Thief {
     moment: Moment,
     steal: Box<dyn Fn(&Gpu)>,
+    /// How often it was told that its resources are gone.
+    resets: Rc<Cell<u32>>,
 }
 
 impl Thief {
@@ -391,7 +395,9 @@ impl CustomPipe for Thief {
         self.come(Moment::Draw, ctx)
     }
 
-    fn reset(&mut self) {}
+    fn reset(&mut self) {
+        self.resets.set(self.resets.get() + 1);
+    }
 }
 
 /// Textures, buffers and pipelines are created on a device that is gone already, also for the first time.
@@ -423,9 +429,11 @@ async fn a_device_can_be_lost_while_drawing(backend: Backends) {
                     gpu.device().destroy();
                 }
             };
+            let resets = Rc::new(Cell::new(0));
             let thief = Thief {
                 moment,
                 steal: Box::new(steal),
+                resets: resets.clone(),
             };
             stage.renderer.extensions().add_pipe(THIEF, thief);
             let nodes = [(); 3].map(|()| stage.builder.node());
@@ -461,7 +469,9 @@ async fn a_device_can_be_lost_while_drawing(backend: Backends) {
 
             #[cfg(target_arch = "wasm32")]
             restore(extension).await;
+            assert_eq!(resets.get(), 0, "{what}");
             stage.renderer.reopen(device.screen()).await.unwrap();
+            assert!(resets.get() > 0, "{what}");
             picture(&mut stage);
             assert_eq!(rows(&stage.capture(2, 2).await), ["RG", "BW"], "{what}");
             assert_eq!(stage.renderer.gpu().take_errors(), [""; 0], "{what}");
@@ -489,6 +499,102 @@ async fn destroyed_renderers_only_return_errors(backend: Backends) {
     let waiting = stage.renderer.capture(&mut frame, &image(2, 2));
     stage.renderer = open(backend).await;
     assert_eq!(waiting.await, Err(RenderError::Destroyed));
+}
+
+/// Nobody knows how long a busy browser takes to tell of a loss, after it has ended what waited for the device.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen_test::wasm_bindgen_test]
+async fn a_capture_ends_with_the_loss_that_is_told_late() {
+    let delay = |body: &str| js_sys::Function::new_no_args(body).call0(&js_sys::global());
+    delay(
+        "const lost = Object.getOwnPropertyDescriptor(GPUDevice.prototype, 'lost');
+        const late = (info) => new Promise((resolve) => setTimeout(resolve, 80, info));
+        const get = function () { return lost.get.call(this).then(late); };
+        Object.defineProperty(GPUDevice.prototype, 'lost', { configurable: true, get });
+        globalThis.undelay = () => Object.defineProperty(GPUDevice.prototype, 'lost', lost);",
+    )
+    .unwrap();
+    let mut stage = Stage::new(Backends::BROWSER_WEBGPU).await;
+    delay("undelay()").unwrap();
+    picture(&mut stage);
+    let waiting = stage
+        .renderer
+        .capture(&mut stage.builder.frame(), &image(2, 2));
+    stage.renderer.gpu().device().destroy();
+    let error = waiting.await;
+    assert!(matches!(error, Err(RenderError::Lost(_))), "{error:?}");
+}
+
+/// The buffer that collects many small changes is only used again when there are as many.
+async fn many_small_changes_arrive_on_a_new_device(backend: Backends) {
+    const SIDE: usize = 128;
+    let mut stage = Stage::new(backend).await;
+    let nodes: Vec<_> = (0..SIDE * SIDE).map(|_| stage.builder.node()).collect();
+    let place = |index: usize| {
+        let (x, y) = ((index % SIDE) as f32, (index / SIDE) as f32);
+        Matrix::new(1.0, 0.0, 0.0, 1.0, x, y)
+    };
+    stage.write(|writer| {
+        for (index, node) in nodes.iter().enumerate() {
+            let node = NodeState {
+                transform: place(index),
+                ..*node
+            };
+            draw(writer, node, &[quad(0, [0.0, 0.0, 1.0, 1.0])])?;
+        }
+        Ok(())
+    });
+    for (tint, letter) in [([255, 0, 0], 'R'), ([0, 255, 0], 'G')] {
+        // Uploads everything.
+        stage.capture(SIDE as u32, SIDE as u32).await;
+        let set = &mut stage.root().instructions;
+        set.begin_frame();
+        let changed = (5..SIDE * SIDE).step_by(211);
+        for index in changed.clone() {
+            let slot = set.element(index as u32).unwrap().slot;
+            set.set_node(slot, place(index), tint, 1.0, false);
+        }
+        let shown = rows(&stage.capture(SIDE as u32, SIDE as u32).await).concat();
+        let places = shown.match_indices(letter).map(|(index, _)| index);
+        assert!(places.eq(changed), "{letter}");
+        assert_eq!(stage.renderer.stats().buffer_uploads, 1);
+        assert_eq!(stage.renderer.gpu().take_errors(), [""; 0]);
+        stage.renderer.reopen(None).await.unwrap();
+        // With WebGL2, there is a canvas that nobody asked for.
+        assert_eq!(stage.renderer.screen_format(), None);
+    }
+}
+
+/// What other code binds while there is no device cannot belong to the new one.
+async fn textures_bound_without_a_device_are_gone(backend: Backends) {
+    let mut stage = Stage::new(backend).await;
+    let other = open(backend).await;
+    let library = &mut stage.builder.textures;
+    let id = library.create_target(TextureDescriptor::new(1, 1)).unwrap();
+    let node = stage.builder.node();
+    stage.write(|writer| draw(writer, node, &[sprite(0, [0.0, 0.0, 1.0, 1.0], id)]));
+    let reopening = stage.renderer.start_reopening();
+    let texture = other
+        .gpu()
+        .device()
+        .create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d::default(),
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            texture_binding_view_dimension: None,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+    stage
+        .renderer
+        .bind_texture(&stage.builder.textures, id, texture);
+    let device = reopening.open(None).await.unwrap();
+    stage.renderer.finish_reopening(device).unwrap();
+    assert_eq!(rows(&stage.capture(1, 1).await), ["."]);
+    assert_eq!(stage.renderer.gpu().take_errors(), [""; 0]);
 }
 
 /// Whoever draws with the device of a renderer hears that it is gone. The renderer itself does not call that a loss.
@@ -526,5 +632,7 @@ on_all_backends!(
     a_device_can_be_opened_in_the_background,
     reopening_can_be_given_up,
     a_device_can_be_lost_while_drawing,
+    many_small_changes_arrive_on_a_new_device,
+    textures_bound_without_a_device_are_gone,
     destroyed_renderers_only_return_errors,
 );

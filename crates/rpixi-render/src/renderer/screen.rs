@@ -132,9 +132,9 @@ impl ScreenSurface {
             }
         }
         gpu.check_errors()?;
-        Err(RenderError::Gpu(
-            "the window has no image to draw into".to_owned(),
-        ))
+        // A device that other code destroyed has none either, and wgpu drops the error that says so.
+        let error = RenderError::Gpu("the window has no image to draw into".to_owned());
+        Err(gpu.explain(error))
     }
 
     /// `None` while the size is not known to the surface.

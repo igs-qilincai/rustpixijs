@@ -14,6 +14,8 @@ mod frames;
 mod graphics;
 mod groups;
 mod harness;
+#[cfg(target_os = "macos")]
+mod layers;
 mod loss;
 mod meshes;
 mod owners;

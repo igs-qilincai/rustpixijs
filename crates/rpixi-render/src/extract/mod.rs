@@ -1,6 +1,5 @@
 //! Reading pixels back from the GPU.
 
-#[cfg(not(target_arch = "wasm32"))]
 use std::future::poll_fn;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -243,19 +242,28 @@ async fn give_way(gpu: &Gpu) {
     _ = gpu.device().poll(wgpu::PollType::Poll);
 }
 
+/// How long to wait for the browser after an error, to learn whether the device is lost.
+#[cfg(target_arch = "wasm32")]
+const LOSS_TIMEOUT_MS: i32 = 250;
+
 /// See [`Gpu::explain`].
 #[cfg_attr(
     not(target_arch = "wasm32"),
     expect(clippy::unused_async, reason = "browsers need it")
 )]
 async fn explain(gpu: &Gpu, error: RenderError) -> RenderError {
-    // Browsers end everything that waits for the device before they tell that it is lost.
+    // Browsers end everything that waits for the device before they tell that it is lost, usually right afterwards.
     #[cfg(target_arch = "wasm32")]
-    for _ in 0..10 {
-        if gpu.check().is_err() {
-            break;
-        }
-        crate::web::sleep(2).await;
+    {
+        let mut timeout = std::pin::pin!(crate::web::sleep(LOSS_TIMEOUT_MS));
+        poll_fn(|context| {
+            if gpu.check().is_err() {
+                return Poll::Ready(());
+            }
+            gpu.watch(context.waker());
+            timeout.as_mut().poll(context)
+        })
+        .await;
     }
     gpu.explain(error)
 }
