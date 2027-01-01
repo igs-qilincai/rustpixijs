@@ -72,6 +72,13 @@ test('the time of the processor is not the time per frame, and has quantiles of 
     assert.match(quantiles, /\| 1000 \| 20\.0 \/ 30\.0 \| 8\.00 \/ 12\.0 \|/);
 });
 
+test('the step of the clock hides differences between single frames, but not between the means of many', () => {
+    const text = renderReport(exportData([...runsOf(1000, 'P-GPU', 0.11), ...runsOf(1000, 'R-GPU', 0.1)]), SCENES);
+    const [, time, cpu] = text.split(/(?=Time (?:per frame|of the processor per frame) in ms)/);
+    assert.match(time, /\| 1000 \| .* \| \*\*1\.10× faster\*\* \|/);
+    assert.match(cpu, /\| 1000 \| .* \| no significant difference \|/);
+});
+
 test('nothing is concluded from a part of the repetitions, and the report says what is missing', () => {
     const failed = { problem: 'the page crashed', result: undefined };
     const runs = [

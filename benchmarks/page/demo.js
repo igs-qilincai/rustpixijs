@@ -21,7 +21,7 @@ export function watchDemo(job) {
 }
 
 /** What does not belong to the time: input, loading, and seeking in videos. */
-class Waiting {
+export class Waiting {
     /** Without the time in which the GPU still had work. */
     ms = 0;
     #engine;
