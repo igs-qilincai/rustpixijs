@@ -12,7 +12,8 @@ use rpixi_core::interface::{
 };
 use rpixi_core::math::Point;
 use rpixi_core::scene::{Scene, Sprite};
-use rpixi_spine::{SlotObjectOptions, Spine, SpineAtlas, SpineData, SpineError};
+use rpixi_core::shapes::Rectangle;
+use rpixi_spine::{BoundsOptions, SlotObjectOptions, Spine, SpineAtlas, SpineData, SpineError};
 
 // Slots of the skeleton. The one between these has the outline for the clipped one.
 const ARM: usize = 0;
@@ -644,6 +645,125 @@ fn bounds_are_those_of_the_boxes_or_of_whole_images() {
         .expect("known animation");
     stage.view().update(1.0);
     check_bounds(&mut stage, [-8.0, -32.0, 24.0, 8.0]);
+}
+
+#[test]
+fn sampled_bounds_follow_skins_and_clipping_but_include_transparent_images() {
+    let source = SKELETON.replace("ff800080", "ff800000");
+    let data = SpineData::from_json(&source, &atlas()).unwrap();
+    let mut options = BoundsOptions::default();
+    let check = |options, expected: [[f32; 2]; 2]| {
+        let rect = data.sample_bounds(options).unwrap();
+        let actual = [[rect.x, rect.y], [rect.right(), rect.bottom()]];
+        assert!(near(&actual, &expected), "{actual:?} != {expected:?}");
+    };
+    check(options, [[-8.0, -32.0], [14.0, 8.0]]);
+    options.clipping = true;
+    check(options, [[-4.0, -32.0], [14.0, 4.0]]);
+    options.skins = &["big hat", "small hat"];
+    check(options, [[-4.0, -44.0], [14.0, 4.0]]);
+    options.skins = &["small hat", "big hat"];
+    check(options, [[-40.0, -44.0], [40.0, 4.0]]);
+}
+
+#[test]
+fn clipped_mesh_bounds_accumulate_the_animated_outline() {
+    let source = common::moving_clip()
+        .replace(
+            r#""second": { "width": 16, "height": 16 }"#,
+            r#""second": { "type": "mesh", "uvs": [0,0, 1,0, 1,1, 0,1],
+        "triangles": [0,1,2, 0,2,3], "vertices": [-8,-8, 8,-8, 8,8, -8,8], "hull": 4 }"#,
+        )
+        .replace(r#""attachment": "quad""#, r#""attachment": null"#);
+    let data = SpineData::from_json(&source, &atlas()).unwrap();
+    let options = BoundsOptions {
+        animation: Some("swap"),
+        time_step: 0.5,
+        clipping: true,
+        ..BoundsOptions::default()
+    };
+    let rect = data.sample_bounds(options).unwrap();
+    let actual = [[rect.x, rect.y], [rect.right(), rect.bottom()]];
+    assert!(near(&actual, &[[-4.0, -4.0], [4.5, 4.0]]), "{actual:?}");
+}
+
+#[test]
+fn fixed_and_animation_bounds_preserve_pose_events_and_polygon_hit_testing() {
+    let mut stage = Stage::new();
+    check_bounds(&mut stage, [0.0, -10.0, 10.0, 0.0]);
+    let spine = stage.view();
+    spine.play(0, "wave", true).unwrap();
+    spine.update(0.3);
+    let previous = spine.bone_transform(2);
+    let images = spine.visible_bounds();
+    let options = BoundsOptions {
+        animation: Some("swap"),
+        time_step: 0.25,
+        ..BoundsOptions::default()
+    };
+    let rect = spine.data().sample_bounds(options).unwrap();
+    assert_eq!(spine.bone_transform(2), previous);
+    assert_eq!(spine.drain_events().count(), 1);
+    spine.set_fixed_bounds(Some(rect));
+    assert_eq!(spine.visible_bounds(), images);
+    // Samples at 0, 0.25, 0.5 and 0.75. The arm travels 10 units in one second.
+    check_bounds(&mut stage, [-8.0, -32.0, 21.5, 8.0]);
+    stage.view().update(0.2);
+    stage.view().set_skins(&["big hat"]).unwrap();
+    check_bounds(&mut stage, [-8.0, -32.0, 21.5, 8.0]);
+    let rect = Rectangle::new(30.0, 0.0, 5.0, 6.0);
+    stage.view().set_fixed_bounds(Some(rect));
+    check_bounds(&mut stage, [30.0, 0.0, 35.0, 6.0]);
+    assert_eq!(stage.view().hit_test(5.0, -5.0), Some(BOX));
+    assert!(
+        !stage
+            .scene
+            .view_contains(stage.spine, Point::new(5.0, -5.0))
+            .unwrap()
+    );
+    stage.view().set_fixed_bounds(None);
+    check_bounds(&mut stage, [0.0, -10.0, 10.0, 0.0]);
+}
+
+#[test]
+fn sampling_rejects_unknown_names_and_degenerate_steps() {
+    let mut stage = Stage::new();
+    let data = stage.view().data();
+    let options = BoundsOptions {
+        animation: Some("swap"),
+        ..BoundsOptions::default()
+    };
+    for time_step in [-1.0, 0.0, f32::NAN, f32::INFINITY, f32::MIN_POSITIVE] {
+        assert!(matches!(
+            data.sample_bounds(BoundsOptions {
+                time_step,
+                ..options
+            }),
+            Err(SpineError::InvalidArgument(_))
+        ));
+    }
+    assert!(matches!(
+        data.sample_bounds(BoundsOptions {
+            animation: Some("gone"),
+            ..options
+        }),
+        Err(SpineError::UnknownAnimation(_))
+    ));
+    assert!(matches!(
+        data.sample_bounds(BoundsOptions {
+            skins: &["gone"],
+            ..options
+        }),
+        Err(SpineError::UnknownSkin(_))
+    ));
+    let source =
+        r#"{"skeleton":{"spine":"4.3.00"},"bones":[{"name":"root"}],"animations":{"still":{}}}"#;
+    let data = SpineData::from_json(source, &atlas()).unwrap();
+    let options = BoundsOptions {
+        animation: Some("still"),
+        ..options
+    };
+    assert_eq!(data.sample_bounds(options).unwrap(), Rectangle::EMPTY);
 }
 
 #[test]

@@ -49,8 +49,8 @@ rpixi_spine::auto_update(cx, node);
 ```
 
 An atlas is loaded with its images and with what it says about them, such as filters. `SpineAtlasOptions` can replace
-images, and `scale` in the data of a skeleton makes it larger or smaller. Without `auto_update`, time only passes with
-`Spine::update`.
+images, and `scale` in the data of a skeleton makes it larger or smaller. Without `auto_update`, advance time manually
+with `Spine::update` or `Spine::update_in_scene`.
 
 Call `Spine::drain_events` regularly to read animation events in order. Each skeleton keeps the latest 1,024 unread
 events, including during automatic playback. It logs a warning on the first overflow. `Spine::dropped_events` reports
@@ -82,6 +82,25 @@ the order of the skeleton, and behaves like the official runtime for PixiJS, `sp
 
 Nothing has to be built again as long as only positions, colors or images change. A new draw order, another attachment with
 other triangles, and clipping that cuts in another way make the render group start over, which takes a little longer.
+
+## Fixed bounds
+
+Use `spine.set_fixed_bounds(Some(rect))` to keep a view's size stable through animation. Use `None` to follow the
+current pose again. The rectangle can be supplied directly or measured on a separate skeleton.
+
+```rust
+let rect = data.sample_bounds(rpixi_spine::BoundsOptions {
+    animation: Some("walk"),
+    clipping: true,
+    ..Default::default()
+})?;
+spine.set_fixed_bounds(Some(rect));
+```
+
+Default options measure images in the setup pose, including fully transparent and clipped parts. Set `skins` to
+measure a particular combination. Animation samples start at zero and stop before the end, at intervals of
+`time_step` seconds (default 0.05). Motion between samples may exceed the measured area. The interval must be
+finite and positive, with at most one million samples. Unknown animations and skins return errors.
 
 ## Tests
 

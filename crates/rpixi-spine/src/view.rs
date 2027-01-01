@@ -133,6 +133,11 @@ impl View for Spine {
     /// The bounding box attachments, or if there is none, the whole images of all slots, even where they are clipped or
     /// transparent.
     fn bounds(&self) -> Bounds {
+        if let Some(rect) = self.fixed_bounds {
+            let mut bounds = Bounds::default();
+            bounds.add_rect(&rect, None);
+            return bounds;
+        }
         self.bounds
             .borrow_mut()
             .get_or_insert_with(|| measure(&self.data.atlas, &self.skeleton))

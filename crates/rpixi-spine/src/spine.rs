@@ -90,7 +90,7 @@ impl PendingEvents {
 pub struct Spine {
     pub(crate) data: SpineData,
     pub(crate) skeleton: Skeleton,
-    state: AnimationState,
+    pub(crate) state: AnimationState,
     events: PendingEvents,
     pub(crate) movement: Movement,
     pub(crate) two_color: bool,
@@ -99,6 +99,7 @@ pub struct Spine {
     is_outdated: bool,
     /// Of the present pose, once someone asked for it.
     pub(crate) bounds: RefCell<Option<Bounds>>,
+    pub(crate) fixed_bounds: Option<Rectangle>,
     pub(crate) objects: Vec<SlotObject>,
     pub(crate) plan: Plan,
 }
@@ -121,6 +122,7 @@ impl Spine {
             meshes: Meshes::default(),
             is_outdated: true,
             bounds: RefCell::default(),
+            fixed_bounds: None,
             objects: Vec::new(),
             plan: Plan::default(),
         };
@@ -371,7 +373,7 @@ pub(crate) fn bone_matrix(bone: &Bone) -> Matrix {
     )
 }
 
-fn invalid(error: Error) -> SpineError {
+pub(crate) fn invalid(error: Error) -> SpineError {
     match error {
         Error::UnknownAnimation { name } => SpineError::UnknownAnimation(name),
         Error::UnknownSkin { name } => SpineError::UnknownSkin(name),

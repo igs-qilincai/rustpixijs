@@ -41,6 +41,7 @@ mod view;
 
 pub use app::{auto_update, install};
 pub use assets::{SpineAtlasOptions, SpineImage, add_parsers};
+pub use bounds::BoundsOptions;
 pub use data::{AtlasPage, SpineAtlas, SpineData, SpineSkeleton};
 pub use error::SpineError;
 pub use meshes::SlotMesh;
