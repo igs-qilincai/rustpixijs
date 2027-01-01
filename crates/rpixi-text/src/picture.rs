@@ -241,7 +241,13 @@ impl Painter {
             (target.left - shift_x).saturating_sub(x0),
             (target.top - shift_y).saturating_sub(y0),
         );
-        for (row, to) in target.pixels.chunks_exact_mut(target.width * 4).enumerate() {
+        // A text has many shadows, so the whole target would be too much for each.
+        let (columns, rows) = (
+            reached(from_x, width, target.width),
+            reached(from_y, height, target.height),
+        );
+        let lines = target.pixels.chunks_exact_mut(target.width * 4).enumerate();
+        for (row, to) in lines.take(rows.end).skip(rows.start) {
             let y = from_y.saturating_add(row as i32);
             let line = |y: i32| {
                 let start = usize::try_from(y).ok().filter(|y| *y < height)? * width;
@@ -251,7 +257,8 @@ impl Painter {
             if above.or(below).is_none() {
                 continue;
             }
-            for (column, to) in to.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let pixels = to.as_chunks_mut::<4>().0.iter_mut().enumerate();
+            for (column, to) in pixels.take(columns.end).skip(columns.start) {
                 let x = from_x.saturating_add(column as i32);
                 let value = |row: Option<&[u8]>, x: i32| {
                     let value = usize::try_from(x).ok().and_then(|x| row?.get(x));
@@ -287,6 +294,16 @@ fn inside(start: i32, length: u32, end: usize) -> Range<usize> {
     let start = i64::from(start);
     let (first, last) = ((-start).max(0), (end - start).min(i64::from(length)));
     first as usize..last.max(first) as usize
+}
+
+/// Which of `end` pixels are next to one of `length` values, where the first pixel is at `from`.
+fn reached(from: i32, length: usize, end: usize) -> Range<usize> {
+    let from = i64::from(from);
+    let length = i64::try_from(length).unwrap_or(i64::MAX - 1);
+    let first = (-from).max(0);
+    let last = (length + 1).saturating_sub(from);
+    let end = i64::try_from(end).unwrap_or(i64::MAX);
+    first as usize..last.min(end).max(0) as usize
 }
 
 /// Whole pixels, and what remains. Hardly any remainder is none.
