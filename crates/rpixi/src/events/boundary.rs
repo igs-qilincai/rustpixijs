@@ -102,7 +102,7 @@ impl EventBoundary {
     }
 
     /// Whether there are `globalpointermove`, `globalmousemove` and `globaltouchmove`. Applications set
-    /// [`EventFeatures::global_move`](super::EventFeatures::global_move) instead.
+    /// [`EventFeatures::global_moves`](super::EventFeatures::global_moves) instead.
     pub fn set_global_moves(&self, are_on: bool) {
         self.has_global_moves.set(are_on);
     }
