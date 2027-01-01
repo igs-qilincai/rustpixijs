@@ -81,6 +81,11 @@ async fn schedule_and_current_frame(backend: Backends) {
     clock.advance(1.);
     stage.renderer.collect_garbage();
     assert_ne!(copy(&mut stage), fourth);
+    let fifth = copy(&mut stage);
+    clock.advance(60_000.);
+    assert_eq!(rows(&stage.read(id).await), ["R"]);
+    stage.renderer.collect_garbage();
+    assert_eq!(copy(&mut stage), fifth);
 }
 
 async fn texture_opt_out_survives_new_copies_and_devices(backend: Backends) {

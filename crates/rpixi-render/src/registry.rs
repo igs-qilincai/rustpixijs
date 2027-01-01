@@ -290,6 +290,8 @@ impl<T> ResourceTable<T> {
     ///
     /// Like the renderer, keeps entries used at the current timestamp even
     /// when the limit is zero. Negative or non-finite limits disable collection.
+    /// Only collect tables you own. A pipe must not sweep the renderer's
+    /// shared tables, which include the resources of other pipes and targets.
     pub fn collect_idle(
         &mut self,
         max_idle_ms: f64,

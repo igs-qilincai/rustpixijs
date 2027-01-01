@@ -213,6 +213,7 @@ async fn pipes_only_hear_of_a_reset_without_a_device(backend: Backends) {
             stage.renderer.destroy();
         }
         // No call can begin.
+        stage.renderer.collect_garbage();
         let target = TextureDescriptor::new(1, 1);
         let target = stage.builder.textures.create_target(target).unwrap();
         assert!(stage.render_to(target, None, None).is_err());

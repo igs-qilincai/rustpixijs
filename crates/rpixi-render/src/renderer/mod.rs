@@ -587,6 +587,7 @@ impl WgpuRenderer {
         region: Option<TextureRegion>,
     ) -> Result<Readback, RenderError> {
         self.gpu.check()?;
+        self.resources.time().advance();
         self.store.select(&mut self.resources, library);
         let unknown = || RenderError::Gpu(format!("{id:?} cannot be read"));
         let source = library.get(id).ok_or_else(unknown)?;
@@ -722,9 +723,9 @@ impl WgpuRenderer {
     }
 
     /// Collects idle resources now, using the same clock and limit as the
-    /// scheduler. Has no effect when the idle limit is `None`.
+    /// scheduler. Has no effect without a device or if the idle limit is `None`.
     pub fn collect_garbage(&mut self) {
-        if self.settings.max_idle_ms.is_none() {
+        if self.settings.max_idle_ms.is_none() || self.gpu.check().is_err() {
             return;
         }
         self.resources.time().advance();

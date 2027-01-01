@@ -437,7 +437,9 @@ the current timestamp stay even if the limit is zero. The renderer keeps the con
 only on the GPU. `set_texture_auto_gc(&library, source, false)` keeps a source's copy in that renderer across idle
 periods. Explicit unloads, deletion and device loss still invalidate it. The setting applies to new copies too.
 
-Custom pipes can use `ResourceTable::collect_idle` to visit old entries. It invalidates each handle before calling
+Custom pipes can use `ResourceTable::collect_idle` on a table of their own. The renderer's shared tables also
+contain resources owned by others, including render targets, and must never be swept by a pipe.
+Collection invalidates each handle before calling
 the pipe with the value, skips entries the callback removed, touched or protected with `set_auto_gc`, and leaves
 new entries for a later call. Recursive collection of the same table does nothing. The separate `idle` and
 `is_idle` queries still report ages strictly over the limit, regardless of protection.
