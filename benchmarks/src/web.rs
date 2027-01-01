@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use rpixi::app::{Context, WebApp};
+use rpixi_render::batch::MAX_TEXTURES;
 use rpixi_render::wgpu;
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
@@ -25,6 +26,12 @@ fn to_js(error: Error) -> JsError {
 pub fn written_scenes() -> Vec<String> {
     let written = scenes::ALL.iter().filter(|(_, create)| create.is_some());
     written.map(|(name, _)| (*name).to_owned()).collect()
+}
+
+/// How many textures a draw call can take.
+#[wasm_bindgen(js_name = texturesPerBatch)]
+pub fn textures_per_batch() -> usize {
+    MAX_TEXTURES
 }
 
 /// The files of a scene by name.

@@ -5,6 +5,7 @@ use std::io::{Write, stdin, stdout};
 use std::time::Instant;
 
 use rpixi::app::App;
+use rpixi_render::batch::MAX_TEXTURES;
 use rpixi_render::wgpu;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -137,6 +138,7 @@ async fn run(mut job: Job, start: Instant) -> Result<Value, Error> {
     }
     result["backend"] = json!(backend.to_lowercase());
     result["adapter"] = json!(adapter);
+    result["texturesPerBatch"] = json!(MAX_TEXTURES);
     Ok(result)
 }
 

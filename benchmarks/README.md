@@ -74,7 +74,7 @@ and take several times as long for the same work.
 - Before, `calibrate` has to find known differences: twice as many pixels, 2 ms more in every frame, and 64 MB more
   memory. What it does not find with a group is not measured with it. It is valid for 12 hours and for this build, and
   `--group` does it again for some groups. One that was only tried out does not count. It also measures frames with a
-  single sprite, which is the limit of measuring.
+  single sprite.
 - Warming up takes at least 5 s, until the medians of two sequences of 60 frames differ by at most 5 %, or 30 s. Then at
   least 600 frames are measured, and at least 2 s.
 - There are 5 repetitions. Each goes through all scenes and groups, in another order each time.
@@ -88,9 +88,11 @@ and take several times as long for the same work.
   5 %. The clock of browsers has steps of 0.005 ms. So medians of the processor that differ by up to 0.02 ms are not
   told apart either, and there is no ratio if one is below 0.05 ms. This is not used for other times, which are more
   precise.
-- If the time per frame is less than twice that of a single sprite with both sides, most of it is not the scene. The
-  report says so instead of comparing, and the overview leaves it out. If that is so with only one side, the other one is
-  slower for certain, but the report has the difference instead of a ratio.
+- A frame with a single sprite is the limit of measuring, because most of its time is not the scene. What it takes the
+  faster one of PixiJS and rpixi counts for both, or rpixi could hide what every frame costs it. If the time per frame
+  is less than twice as long with both sides, the report has the difference, but does not say which is faster. The
+  overview tells how many there are, and how many of them take rpixi longer. If that is so with only one side, the other
+  one is slower for certain, and the report has the difference instead of a ratio. This is not used for the processor.
 - If anything changes on either side or in how it is measured, all groups of a scene are measured again. The report only
   uses the files that are there when it is written. `build` notes the commit that they are made from.
 
@@ -107,6 +109,9 @@ on the desktop.
   the enlarged ones lead to conclusions.
 - Steps 1 to 300 are for warming up, and 301 to 600 are measured, unless `demos.toml` has other numbers.
 - There are 3 repetitions. If enlarged demos overlap or are apart by 5 to 15 %, 5 others decide.
+- If the calibration gets too old meanwhile, it is repeated before the next demo.
+- Demos that are `light` in `demos.toml` have lines of their own in the overview, and a list of their own of what is
+  slower.
 - In browsers, they draw to the canvas as usual. The desktop draws into a texture of the same size.
 - Input, loading and seeking in videos are not part of the time. Both pages let other tasks run equally often in the
   meantime. If something really has to be waited for, the frames that are with the GPU are waited for first, and that
@@ -116,9 +121,10 @@ on the desktop.
   `run.mjs compare` of `tests/demos` calls its own build out of date afterwards.
 
 `copies` finds out how many copies there have to be: the first number with which P-GL needs 4 ms per frame, or less if
-PixiJS fails with so many. With `--write`, it sets `copies` in `demos.toml`, before rpixi is measured for the first
-time. `check-demos` then runs all ports with these numbers once. What fails has to be corrected before measuring,
-because a new build means that everything is measured again.
+PixiJS fails with so many. If it needs less than 4 ms with the result, the demo is `light`. With `--write`, it sets
+`copies` and `light` in `demos.toml`, before rpixi is measured for the first time. Neither changes afterwards.
+`check-demos` then runs all ports with these numbers once. What fails has to be corrected before measuring, because a
+new build means that everything is measured again.
 
 ## Another scene
 

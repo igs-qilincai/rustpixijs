@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import { extname, join, posix, sep } from 'node:path';
 
 import { pathOf, readScenes } from './cases.mjs';
-import { HERE, PIXI, REFERENCE } from './paths.mjs';
+import { HERE, NPM, PIXI } from './paths.mjs';
 
 const TYPES = {
     '.html': 'text/html; charset=utf-8',
@@ -24,7 +24,7 @@ export async function serve(rpixi) {
         '/page/': join(HERE, 'page'),
         '/scenes/': join(HERE, 'scenes'),
         '/pixi/': PIXI,
-        '/npm/': join(REFERENCE, 'npm'),
+        '/npm/': NPM,
         '/rpixi/': rpixi,
     };
     // Only what the scenes name, as /files/<scene>/<name>.

@@ -48,9 +48,13 @@ export function problemOf(calibration, fingerprint, metric, group, now = Date.no
     return checks.length > 0 || metric === 'memory' ? undefined : 'this group is not calibrated';
 }
 
-/** Adds what an earlier calibration says about other groups, if it is about the same build and was made in the same way. */
-export function withOthers(calibration, last, groups) {
+/**
+ * Adds what an earlier calibration says about other groups, if it is about the same build and was made in the same way.
+ * Not if it is too old, or the result would be as old and never valid.
+ */
+export function withOthers(calibration, last, groups, now = Date.now()) {
     if (last?.fingerprint !== calibration.fingerprint || last.isTrial !== calibration.isTrial) return calibration;
+    if (isOutdated(last, now)) return calibration;
     const others = (values) => Object.fromEntries(Object.entries(values).filter(([group]) => !groups.includes(group)));
     const checks = last.checks.filter(({ group }) => !groups.includes(group));
     if (checks.length === 0) return calibration;

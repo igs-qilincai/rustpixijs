@@ -63,6 +63,7 @@ for (const one of cases) {
             const count = result.counts ? result.counts.at(-1).all : result.stats.at(-1);
             assert.ok(count > 0, group);
             if (known) assert.equal(count, known, group);
+            assert.ok(result.texturesPerBatch > 0, group);
             assert.equal(result.messages, undefined, `${group} has logged ${result.messages}`);
         }
         const isCounted = (group) => draws.find((run) => run.group === group).result.counts.every(({ stats }) => stats > 0);

@@ -1,23 +1,22 @@
 // Measures the demos of the website: as they are, and enlarged. tests/demos has their pages, and demos.toml says which
 // there are. Only what is different from the scenes is here.
 
-import { readdirSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { desktopBuild, runDesktop } from '../../tests/demos/driver/build.mjs';
 import { LAST_STEP, capture, pageSize } from '../../tests/demos/driver/capture.mjs';
 import { findCopies } from '../../tests/demos/driver/copies.mjs';
-import { COPIES } from '../../tests/demos/driver/inventory.mjs';
+import { COPIES, sourceFiles } from '../../tests/demos/driver/inventory.mjs';
 import { pageOf, rpixiPageOf } from '../../tests/demos/driver/pages.mjs';
 import { BACKEND_OF, directoryOf, judge, pixiBuild, rpixiBuild, store } from '../../tests/demos/driver/results.mjs';
 import { serve } from '../../tests/demos/driver/server.mjs';
-import { DEMOS, DRIVERS, fingerprint, nativeProgram } from './build.mjs';
+import { run, runOrThrow } from '../../tests/visual/driver/tools.mjs';
+import { DEMOS, DEMO_PICTURES, DRIVERS, filesBelow, fingerprint, nativeProgram, packageFiles } from './build.mjs';
 import { bundle } from './bundle.mjs';
 import { Chrome } from './chrome.mjs';
 import { GROUPS, PAIRS, isNative } from './groups.mjs';
 import { runNative } from './measure.mjs';
-import { HERE, OUTPUT, PIXI, REFERENCE, ROOT } from './paths.mjs';
+import { HERE, OUTPUT, REFERENCE, ROOT } from './paths.mjs';
 import { Recorder, inTurn } from './recorder.mjs';
 import { CLOCK_MS, SAME, compare, medianOf, summarize } from './stats.mjs';
 import { withoutSecrets } from './store.mjs';
@@ -139,8 +138,8 @@ export class DemoBench {
         let desktop;
         if (web.length < jobs.length) {
             // Its errors are in the files that are compared.
-            await runDesktop(['--demo', demo.id], { release: true, capture: true });
-            desktop = await desktopBuild({ release: true });
+            await run(DEMO_PICTURES, ['--demo', demo.id], { capture: true });
+            desktop = (await runOrThrow(DEMO_PICTURES, ['--build'], { capture: true })).trim();
         }
         const builds = { pixi: await pixiBuild(this.#manifest, demo), rpixi: build, desktop };
         const found = {};
@@ -173,28 +172,39 @@ function demoScripts() {
     return Promise.all(names.map((name) => readFile(join(ROOT, 'tests/demos/page', name), 'utf8')));
 }
 
-function filesBelow(directory) {
-    const files = readdirSync(directory, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile());
-    return files.map((entry) => join(entry.parentPath, entry.name)).sort();
+/** Where everything is that a fingerprint depends on. Tests have files of their own. */
+const PLACES = {
+    reference: REFERENCE,
+    /** The main file of a demo and what it imports, below `reference`. */
+    sourcesOf: async ({ source }) => [...(await sourceFiles(source)).files.keys()],
+    /** For browsers, what is measured on the desktop, and what draws the pictures there. */
+    builds: async () => [...filesBelow(DEMOS), await nativeProgram(), DEMO_PICTURES],
+};
+
+/** Everything that runs for a demo, or only what belongs to PixiJS. */
+export async function filesOfDemo(demo, { onlyPixi = false } = {}, { reference, sourcesOf, builds } = PLACES) {
+    const npm = join(reference, 'npm');
+    return [
+        join(npm, 'pixi.js/dist/pixi.min.mjs'),
+        ...demo.packages.flatMap((name) => packageFiles(name, npm)),
+        ...[...(await sourcesOf(demo)), ...demo.assets].map((file) => join(reference, file)),
+        ...DRIVERS,
+        join(HERE, 'driver/demos.mjs'),
+        // The addresses with the input, the size of the page, and what the server makes of TypeScript.
+        ...['pages', 'capture', 'server'].map((name) => join(ROOT, `tests/demos/driver/${name}.mjs`)),
+        ...filesBelow(join(HERE, 'page')),
+        ...filesBelow(join(ROOT, 'tests/demos/page')),
+        ...(onlyPixi ? [] : await builds()),
+    ];
 }
 
 /**
- * Changes with everything that is measured, or only with what belongs to PixiJS. The number of copies is part of the id of
- * a run.
+ * Changes with these files. The number of copies is part of the id of a run, so what demos.toml says about it does not
+ * count.
  */
-export async function demoFingerprint(manifest, demo, { onlyPixi = false } = {}) {
-    const { copies, copies_failed: _, ...entry } = demo;
-    const files = [
-        join(PIXI, 'pixi.min.mjs'),
-        join(REFERENCE, demo.source),
-        ...DRIVERS,
-        join(HERE, 'driver/demos.mjs'),
-        // The addresses with the input, and the size of the page.
-        ...['pages', 'capture'].map((name) => join(ROOT, `tests/demos/driver/${name}.mjs`)),
-        ...filesBelow(join(HERE, 'page')),
-        ...filesBelow(join(ROOT, 'tests/demos/page')),
-        ...(onlyPixi ? [] : [...filesBelow(DEMOS), await nativeProgram()]),
-    ];
+export async function demoFingerprint(manifest, demo, options, places) {
+    const { copies, light, copies_failed: _, ...entry } = demo;
+    const files = await filesOfDemo(demo, options, places);
     return fingerprint(files, JSON.stringify([entry, manifest.patch, manifest.font]));
 }
 
@@ -205,6 +215,7 @@ export class DemoSession {
     #manifest;
     #ported;
     #problemOf;
+    #renew;
     #options;
     #log;
 
@@ -215,8 +226,20 @@ export class DemoSession {
      *     something is done already
      * @param isStrict - times only count if nothing disturbed them
      * @param problemOf - see `Session`
+     * @param renew - calibrates again if that was too long ago, which changes what `problemOf` says
      */
-    constructor({ bench, store, watcher, options, isStrict, manifest, ported, problemOf = () => undefined, log = console.log }) {
+    constructor({
+        bench,
+        store,
+        watcher,
+        options,
+        isStrict,
+        manifest,
+        ported,
+        problemOf = () => undefined,
+        renew = async () => {},
+        log = console.log,
+    }) {
         this.#bench = bench;
         this.#store = store;
         this.#recorder = new Recorder({ store, watcher, options, isStrict, log });
@@ -224,6 +247,7 @@ export class DemoSession {
         this.#manifest = manifest;
         this.#ported = ported;
         this.#problemOf = problemOf;
+        this.#renew = renew;
         this.#log = log;
     }
 
@@ -251,12 +275,15 @@ export class DemoSession {
      * @param options.copies - instead of the number in demos.toml. For trying things out
      */
     async demos(demos, groups, { copies } = {}) {
-        groups = groups.filter((group) => {
-            const problem = this.#problemOf('time', group);
-            if (problem) this.failures.push({ id: 'everything', group, metric: 'time', problem });
-            return !problem;
-        });
-        for (const demo of demos) {
+        for (const [i, demo] of demos.entries()) {
+            // All of them take longer than a calibration is valid.
+            await this.#renew();
+            // A group that fails is out for good, because nobody has found out why.
+            groups = groups.filter((group) => {
+                const problem = this.#problemOf('time', group);
+                if (problem) this.failures.push({ id: i === 0 ? 'everything' : `everything from ${demo.id} on`, group, metric: 'time', problem });
+                return !problem;
+            });
             const fingerprint = await this.fingerprintOf(demo);
             const possible = groups.filter((group) => canRun(demo, group, this.#ported));
             const refused = await this.#refused(demo, possible.filter(isOurs), fingerprint);
@@ -332,7 +359,8 @@ export class DemoSession {
     /**
      * Finds out how many copies there have to be, which only PixiJS decides.
      *
-     * @returns for each demo `copies`, `failed` for demos.toml, and `times`: milliseconds per frame by number of copies
+     * @returns for each demo `copies`, `light` and `failed` for demos.toml, and `times`: milliseconds per frame by number
+     *     of copies
      */
     async copies(demos) {
         const found = {};
@@ -360,7 +388,8 @@ export class DemoSession {
                 this.failures.push(failure);
                 continue;
             }
-            found[demo.id] = { ...result, times };
+            const light = result.copies ? times[result.copies] < ENOUGH_MS : undefined;
+            found[demo.id] = { ...result, light, times };
             const failures = result.failed.map(({ copies, reason }) => `; ${copies} fail: ${reason}`).join('');
             this.#log(`  ${demo.id}: ${result.copies ? `${result.copies} copies` : 'PixiJS cannot run it'}${failures}`);
         }

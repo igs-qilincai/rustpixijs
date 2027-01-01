@@ -109,13 +109,31 @@ async function measure(use) {
         const versions = { headless: flags.headless, chrome: await bench.version(), pixi: version };
         await bench.close();
         await saveJson('environment.json', await readEnvironment());
-        const [calibration, fingerprint] = [await readJson('calibration.json'), await calibrationFingerprint()];
+        let calibration = await readJson('calibration.json');
+        const fingerprint = await calibrationFingerprint();
         const shared = {
             watcher,
             isStrict: !flags.smoke,
             problemOf: isFormal ? (metric, group) => problemOf(calibration, fingerprint, metric, group) : undefined,
         };
-        const failures = (await use({ bench, versions, shared })) ?? [];
+        const failures = [];
+        const calibrateNow = async () => {
+            const options = { ...(flags.smoke ? SMOKE : FULL), ...versions };
+            const recorder = new Recorder({ store: openStore('runs.jsonl'), options, ...shared });
+            const found = { ...(await calibrate({ recorder, bench, groups, options })), isTrial: !isFormal };
+            await bench.close();
+            calibration = withOthers(found, calibration, groups);
+            await saveJson('calibration.json', calibration);
+            const describe = ({ name, value, expected }) => `${name}: ${value.toFixed(2)} instead of ${expected}`;
+            const wrong = found.checks.filter((check) => !check.isRight);
+            failures.push(...recorder.failures, ...wrong.map((check) => ({ ...check, id: 'calibration', problem: describe(check) })));
+        };
+        const renew = async () => {
+            if (!isFormal || !calibration || !isOutdated(calibration)) return;
+            console.log('The calibration is too old, so it is repeated');
+            await calibrateNow();
+        };
+        failures.push(...((await use({ bench, versions, shared, calibrateNow, renew })) ?? []));
         if (failures.length === 0) return;
         console.log(`\n${failures.length} measurements are missing:`);
         for (const { id, group, metric, problem } of failures) {
@@ -139,19 +157,21 @@ const measureScenes = (use) =>
     });
 
 const measureDemos = (use) =>
-    measure(async ({ versions, shared }) => {
-        const manifest = await readManifest();
-        const ported = JSON.parse(await readFile(join(DEMOS, 'ported.json'), 'utf8'));
+    measure(async ({ versions, shared, renew }) => {
+        const [manifest, ported] = [await readManifest(), await readPorted()];
         const options = { ...(flags.smoke ? SMOKE_DEMOS : FULL_DEMOS), ...versions };
         const bench = await DemoBench.open({ manifest, headless: flags.headless });
         try {
-            const session = new DemoSession({ bench, store: openStore('demos.jsonl'), options, manifest, ported, ...shared });
+            const session = new DemoSession({ bench, store: openStore('demos.jsonl'), options, manifest, ported, renew, ...shared });
             await use(session, chooseDemos(manifest));
             return session.failures;
         } finally {
             await bench.close();
         }
     });
+
+/** The ids of the demos that the build contains. */
+const readPorted = async () => JSON.parse(await readFile(join(DEMOS, 'ported.json'), 'utf8'));
 
 function chooseDemos({ demo }) {
     const own = choose(flags['demo-group'], [...new Set(demo.map(({ group }) => group))]);
@@ -168,19 +188,7 @@ const commands = {
         for (const { name, missing } of scenes) if (missing) console.log(`${name}: not written yet, ${missing}`);
     },
     build: () => buildAll(),
-    calibrate: () =>
-        measure(async ({ bench, versions, shared }) => {
-            const options = { ...(flags.smoke ? SMOKE : FULL), ...versions };
-            const recorder = new Recorder({ store: openStore('runs.jsonl'), options, ...shared });
-            const calibration = { ...(await calibrate({ recorder, bench, groups, options })), isTrial: !isFormal };
-            await saveJson('calibration.json', withOthers(calibration, await readJson('calibration.json'), groups));
-            const wrong = calibration.checks.filter((check) => !check.isRight);
-            const describe = ({ name, value, expected }) => `${name}: ${value.toFixed(2)} instead of ${expected}`;
-            return [
-                ...recorder.failures,
-                ...wrong.map((check) => ({ ...check, id: 'calibration', problem: describe(check) })),
-            ];
-        }),
+    calibrate: () => measure(({ calibrateNow }) => calibrateNow()),
     scenes: (metrics = choose(flags.metric, METRICS)) =>
         measureScenes((session) => session.scenes(casesOf(readScenes(), flags.scene?.split(',')), groups, metrics)),
     start: () =>
@@ -196,7 +204,9 @@ const commands = {
             if (!flags.write) return;
             if (!isFormal) throw new Error('what was only tried out is not written to tests/demos.toml');
             let text = await readFile(MANIFEST, 'utf8');
-            for (const [id, { copies, failed }] of Object.entries(found)) text = recordCopies(text, id, { copies: copies ?? undefined, failed });
+            for (const [id, { copies, light, failed }] of Object.entries(found)) {
+                text = recordCopies(text, id, { copies: copies ?? undefined, light, failed });
+            }
             await writeFile(MANIFEST, text);
         }),
     demos: () =>
@@ -236,7 +246,7 @@ const commands = {
         const demoData = exportData({ runs, environment, calibration, fingerprints });
         if (demoData.options) {
             await saveJson('demos.json', demoData);
-            console.log(`The report about the demos is ${await save('DEMOS.md', renderDemos(demoData, demos))}`);
+            console.log(`The report about the demos is ${await save('DEMOS.md', renderDemos(demoData, demos, await readPorted()))}`);
         }
         if (!data.options && !demoData.options) throw new Error('nothing was measured with the present build');
     },

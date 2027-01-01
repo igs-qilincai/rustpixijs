@@ -1,12 +1,12 @@
 // Goes through what has to be measured, leaves out what is done already, and repeats what was disturbed.
 
-import { readdirSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { DRIVERS, fingerprint, nativeProgram, sizes, webDirectory } from './build.mjs';
+import { DRIVERS, fingerprint, nativeProgram, packageFiles, sizes, webDirectory } from './build.mjs';
 import { casesOf, pathOf, writtenScenes } from './cases.mjs';
 import { GROUPS, PICTURE_OF } from './groups.mjs';
-import { HERE, PIXI } from './paths.mjs';
+import { HERE, NPM, PIXI } from './paths.mjs';
 import { comparePictures, compareTexts } from './pictures.mjs';
 import { Recorder, inTurn } from './recorder.mjs';
 import { FRAME_60_FPS_MS, median, medianOf } from './stats.mjs';
@@ -61,13 +61,21 @@ export async function filesOf(scene) {
 }
 
 /** What is not built before. */
-export function sourcesOf(scene) {
+export function sourcesOf(scene, { html = readFileSync(join(HERE, 'page/index.html'), 'utf8'), npm = NPM } = {}) {
     return [
         join(PIXI, 'pixi.min.mjs'),
+        ...pluginsOf(html).flatMap((name) => packageFiles(name, npm)),
         ...DRIVERS,
         ...list(join(HERE, 'page'), /\.(js|html)$/),
         ...list(join(HERE, 'scenes', scene), /\.js$/),
     ];
+}
+
+/** The packages that the import map of the page names besides PixiJS, because scenes need them. */
+function pluginsOf(html) {
+    const { imports } = JSON.parse(/<script type="importmap">([^<]*)</.exec(html)[1]);
+    const names = Object.values(imports).flatMap((path) => /^\/npm\/((?:@[^/]+\/)?[^/]+)/.exec(path)?.[1] ?? []);
+    return [...new Set(names)];
 }
 
 function list(directory, pattern) {

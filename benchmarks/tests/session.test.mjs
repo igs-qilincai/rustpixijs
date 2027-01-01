@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -288,6 +288,25 @@ test('what runs in the page decides whether something is measured again', () => 
         assert.ok(files.includes(name), name);
     }
     assert.ok(files.includes('driver/chrome.mjs') && files.includes('dist/pixi.min.mjs'));
+});
+
+test('so does a plugin that the page imports', () => {
+    const npm = mkdtempSync(join(tmpdir(), 'rpixi-npm-'));
+    try {
+        for (const name of ['@some/plugin/dist', 'other']) {
+            mkdirSync(join(npm, name), { recursive: true });
+            for (const file of ['index.js', 'part.mjs', 'README.md']) writeFileSync(join(npm, name, file), '');
+        }
+        const filesWith = (imports) => {
+            const html = `<script type="importmap">${JSON.stringify({ imports: { 'pixi.js': '/pixi/pixi.min.mjs', ...imports } })}</script>`;
+            return sourcesOf('spine', { html, npm }).filter((file) => file.startsWith(npm)).map((file) => file.slice(npm.length + 1));
+        };
+        assert.deepEqual(filesWith({}), []);
+        const both = { '@some/plugin': '/npm/@some/plugin/dist/index.js', '@some/plugin/': '/npm/@some/plugin/' };
+        assert.deepEqual(filesWith(both), ['@some/plugin/dist/index.js', '@some/plugin/dist/part.mjs']);
+    } finally {
+        rmSync(npm, { recursive: true });
+    }
 });
 
 test('pauses are found', () => {

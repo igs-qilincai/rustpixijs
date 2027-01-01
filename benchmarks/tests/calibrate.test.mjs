@@ -40,13 +40,16 @@ test('some groups can be calibrated again, and the others are as old as before',
         idle: { ms: 8, factors: { [group]: value } },
         medians: { [group]: {} },
     });
-    const both = withOthers(of('P-GPU', 2.1, TIME), of('P-GL', 2, TIME), ['P-GPU']);
-    const again = withOthers(of('P-GPU', 1.9, 'later'), both, ['P-GPU']);
+    const both = withOthers(of('P-GPU', 2.1, TIME), of('P-GL', 2, TIME), ['P-GPU'], LATER);
+    const again = withOthers(of('P-GPU', 1.9, 'later'), both, ['P-GPU'], LATER);
     assert.deepEqual(again.checks.map(({ group, value }) => [group, value]), [['P-GL', 2], ['P-GPU', 1.9]]);
     assert.deepEqual(again.floor, { 'P-GL': { frame: 2 }, 'P-GPU': { frame: 1.9 } });
     assert.deepEqual(again.idle.factors, { 'P-GL': 2, 'P-GPU': 1.9 });
     assert.equal(again.time, TIME);
     for (const other of [{ ...both, fingerprint: 'old' }, { ...both, isTrial: true }, undefined]) {
-        assert.equal(withOthers(of('P-GPU', 1.9, 'later'), other, ['P-GPU']).checks.length, 1);
+        assert.equal(withOthers(of('P-GPU', 1.9, 'later'), other, ['P-GPU'], LATER).checks.length, 1);
     }
+    // Otherwise the new part would be too old at once, and repeated before every demo.
+    const nextDay = withOthers(of('P-GPU', 1.9, 'next day'), both, ['P-GPU'], Date.parse('2026-01-02T09:00:00Z'));
+    assert.deepEqual([nextDay.time, nextDay.checks.length], ['next day', 1]);
 });

@@ -1,16 +1,16 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 
 import { renderDemos } from '../driver/demo-report.mjs';
-import { DemoSession, FULL_DEMOS, SMOKE_DEMOS, canRun, isClose, stepsOf } from '../driver/demos.mjs';
+import { DemoSession, FULL_DEMOS, SMOKE_DEMOS, canRun, demoFingerprint, filesOfDemo, isClose, stepsOf } from '../driver/demos.mjs';
 import { exportData } from '../driver/report.mjs';
 import { Store } from '../driver/store.mjs';
 
 const CELLS = { p_gpu: 'run', p_gl: 'run', r_gpu: 'full', r_gl: 'full', r_n: 'full' };
-const demoOf = (id, more = {}) => ({ id, group: 'objects', enlarge: 'copies', input: [], ...CELLS, ...more });
+const demoOf = (id, more = {}) => ({ id, group: 'objects', features: ['M4: Text'], enlarge: 'copies', input: [], ...CELLS, ...more });
 const ALL = ['P-GPU', 'P-GL', 'R-GPU', 'R-GL', 'R-N'];
 const OPTIONS = { ...FULL_DEMOS, headless: false, chrome: 'Chrome/1', pixi: '8.24.0' };
 const WATCHER = { conditions: async () => ({}), quiet: async () => {}, since: async () => ({ isBusy: false }) };
@@ -106,6 +106,23 @@ test('everything is measured three times, and only close comparisons of enlarged
     });
 });
 
+test('a calibration that gets too old is repeated before the next demo', async () => {
+    const bench = new FakeBench();
+    let [asked, problem] = [0, undefined];
+    // The second one finds something wrong, and the third one would not.
+    const renew = async () => {
+        problem = ++asked === 2 ? 'the calibration has failed' : undefined;
+    };
+    const problemOf = (_, group) => (group === 'P-GL' ? problem : undefined);
+    const demos = ['a', 'b', 'c'].map((id) => demoOf(id, { copies: 1 }));
+    await withSession(bench, async ({ session }) => {
+        await session.demos(demos, ['P-GL', 'P-GPU']);
+        const timed = bench.jobs.filter(({ metric }) => metric === 'time').map(({ id, group }) => `${id} ${group}`);
+        assert.deepEqual([...new Set(timed)].sort(), ['a P-GL', 'a P-GPU', 'b P-GPU', 'c P-GPU']);
+        assert.deepEqual(session.failures, [{ id: 'everything from b on', group: 'P-GL', metric: 'time', problem: 'the calibration has failed' }]);
+    }, { renew, problemOf });
+});
+
 test('what does not look like PixiJS, or is not calibrated, is not measured', async () => {
     const bench = new FakeBench();
     bench.differs = ['R-GL'];
@@ -151,12 +168,15 @@ test('there are as many copies as P-GL needs for 4 ms', async () => {
     bench.timeOf = (_, copies) => copies / 4;
     await withSession(bench, async ({ session }) => {
         const found = await session.copies([demoOf('a'), demoOf('b')]);
-        assert.deepEqual(found.a, { copies: 16, failed: [], times: { 1: 0.25, 4: 1, 16: 4 } });
+        assert.deepEqual(found.a, { copies: 16, light: false, failed: [], times: { 1: 0.25, 4: 1, 16: 4 } });
         assert.ok(bench.jobs.every(({ group }) => !group || group === 'P-GL'));
     });
     const light = new FakeBench();
     light.timeOf = () => 0.1;
-    await withSession(light, async ({ session }) => assert.equal((await session.copies([demoOf('a')])).a.copies, 256));
+    await withSession(light, async ({ session }) => {
+        const { a } = await session.copies([demoOf('a')]);
+        assert.deepEqual([a.copies, a.light], [256, true]);
+    });
 });
 
 test('a number of copies with which PixiJS fails is a result, and any other failure is none', async () => {
@@ -171,15 +191,67 @@ test('a number of copies with which PixiJS fails is a result, and any other fail
     });
     bench.cannotRun = [16];
     await withSession(bench, async ({ session }) => {
-        assert.equal((await session.copies([demoOf('a')])).a.copies, 4);
+        const { a } = await session.copies([demoOf('a')]);
+        assert.deepEqual([a.copies, a.light], [4, true]);
         assert.deepEqual(session.failures, []);
     });
+});
+
+test('a demo is measured again if anything changes that runs for it', async () => {
+    const reference = mkdtempSync(join(tmpdir(), 'rpixi-reference-'));
+    const put = (name, text) => {
+        mkdirSync(dirname(join(reference, name)), { recursive: true });
+        writeFileSync(join(reference, name), text);
+    };
+    const files = ['npm/pixi.js/dist/pixi.min.mjs', 'npm/gsap/index.js', 'npm/gsap/src/all.mjs', 'demos/a.ts', 'demos/shared.ts', 'demos/a.png'];
+    const [web, native, pictures] = ['web/demos.js', 'native', 'pictures'];
+    const unrelated = ['npm/gsap/README.md', 'npm/three/index.js'];
+    for (const name of [...files, ...unrelated, web, native, pictures]) put(name, 'before');
+    const places = {
+        reference,
+        sourcesOf: async ({ source }) => [source, 'demos/shared.ts'],
+        builds: async () => [web, native, pictures].map((name) => join(reference, name)),
+    };
+    const demo = demoOf('a', { source: 'demos/a.ts', assets: ['demos/a.png'], packages: ['gsap'], copies: 4 });
+    const manifest = { patch: [], font: [] };
+    const both = (own = demo, list = manifest) =>
+        Promise.all([false, true].map((onlyPixi) => demoFingerprint(list, own, { onlyPixi }, places)));
+    try {
+        const [all, pixi] = await both();
+        assert.notEqual(all, pixi);
+        const names = (await filesOfDemo(demo, { onlyPixi: true }, places)).map((file) => file.split('/').slice(-3).join('/'));
+        const ours = ['page/demo.js', 'page/gpu.js', 'driver/demos.mjs', 'driver/chrome.mjs', 'driver/recorder.mjs'];
+        const shared = ['page/run.html', 'page/runner.js', 'page/witness.js', 'driver/pages.mjs', 'driver/capture.mjs', 'driver/server.mjs'];
+        for (const name of ours) assert.ok(names.includes(`benchmarks/${name}`), name);
+        for (const name of shared) assert.ok(names.includes(`demos/${name}`), name);
+        for (const name of [...files, web, native, pictures]) {
+            put(name, 'after');
+            const isOurs = !files.includes(name);
+            const [changed, changedPixi] = await both();
+            assert.notEqual(changed, all, name);
+            // Or looking for the number of copies would start again with every build.
+            assert.equal(changedPixi === pixi, isOurs, name);
+            put(name, 'before');
+        }
+        for (const name of unrelated) put(name, 'after');
+        // The number of copies is found after the first measurements.
+        const found = { ...demo, copies: 16, light: true, copies_failed: [{ copies: 64 }] };
+        assert.deepEqual(await both(found), [all, pixi]);
+        const others = [
+            both({ ...demo, input: [{ step: 1, type: 'move' }] }),
+            both(demo, { ...manifest, patch: [{ file: 'demos/a.ts' }] }),
+            both(demo, { ...manifest, font: [{ families: ['Arial'] }] }),
+        ];
+        for (const [changed, changedPixi] of await Promise.all(others)) assert.ok(changed !== all && changedPixi !== pixi);
+    } finally {
+        rmSync(reference, { recursive: true });
+    }
 });
 
 const ENVIRONMENT = { build: { commit: 'abc' } };
 const CALIBRATION = { checks: [], floor: {} };
 
-function reportOf(demos, times, { options = OPTIONS, more = [], calibration = CALIBRATION } = {}) {
+function reportOf(demos, times, { options = OPTIONS, more = [], calibration = CALIBRATION, ported = demos.map(({ id }) => id) } = {}) {
     const runs = Object.entries(times).flatMap(([key, list]) => {
         const [id, copies, group] = key.split(' ');
         return list.map(([frameMs, cpuMs, problem], i) => ({
@@ -196,7 +268,7 @@ function reportOf(demos, times, { options = OPTIONS, more = [], calibration = CA
     const ids = demos.flatMap(({ id }) => ['', '/1', '/4', '/16'].map((end) => id + end));
     const fingerprints = new Map(ids.map((id) => [id, 'new']));
     const own = more.map((run) => ({ repetition: 1, fingerprint: 'new', options, ...run }));
-    return renderDemos(exportData({ runs: [...own, ...runs], environment: ENVIRONMENT, calibration, fingerprints }), demos);
+    return renderDemos(exportData({ runs: [...own, ...runs], environment: ENVIRONMENT, calibration, fingerprints }), demos, ported);
 }
 
 const three = (time, cpu) => [0, 1, 2].map((i) => [time + i / 1000, cpu]);
@@ -211,12 +283,20 @@ test('the overview only counts enlarged demos, and leaves times without a ratio 
         'b 4 P-GPU': three(8, 4), 'b 4 R-GPU': three(1, 0.03),
         'c 16 R-GPU': three(8, 4),
     });
-    assert.match(text, /\| Time per frame, R-GPU and P-GPU \| 2 \| 2 \| 0 \| 0 \| 0 \| 4\.00× as fast \|/);
-    assert.match(text, /\| Time of the processor, R-GPU and P-GPU \| 2 \| 2 \| 0 \| 0 \| 0 \| 4\.00× as fast, without 1 that is too short for a ratio \|/);
-    assert.match(text, /\| Time per frame, R-GL and P-GL \| 0 \| 0 \| 0 \| 0 \| 0 \| – \|/);
+    assert.match(text, /\| Time per frame, R-GPU and P-GPU \| 4 ms or more \| 2 \| 2 \| 0 \| 0 \| 0 \| 4\.00× as fast \|/);
+    assert.match(text, /\| Time of the processor, R-GPU and P-GPU \| 4 ms or more \| 2 \| 2 \| 0 \| 0 \| 0 \| 4\.00× as fast, without 1 that is too short for a ratio \|/);
+    assert.match(text, /\| Time per frame, R-GL and P-GL \| 4 ms or more \| 0 \| 0 \| 0 \| 0 \| 0 \| – \|/);
+    assert.match(text, /Where rpixi is slower: nowhere\./);
     // None is left out, whatever the reason is.
     assert.match(rowOf(text, 'Enlarged: time per frame', 'c'), /P-GPU: PixiJS does not support it/);
-    assert.match(text, /## Not measured\n\nThese 1: d\./);
+    assert.match(text, /## Not measured\n\n- d: not measured yet\n/);
+});
+
+test('demos that are not ported yet say so, and what they need', () => {
+    const demos = [demoOf('a', { copies: 16 }), demoOf('b', { features: ['M5: pointer events', 'M6b: MeshRope'] })];
+    const text = reportOf(demos, { 'a 16 P-GPU': three(8, 4) }, { ported: [] });
+    assert.match(rowOf(text, 'Enlarged: time per frame', 'a'), /\| rpixi: not ported yet \(needs M4: Text\);/);
+    assert.match(text, /\n- b: not ported yet \(needs M5: pointer events; M6b: MeshRope\)\n/);
 });
 
 test('the overview has what is slower or the same, and both belong to the mean', () => {
@@ -226,23 +306,47 @@ test('the overview has what is slower or the same, and both belong to the mean',
         'b 16 P-GL': three(5, 4), 'b 16 R-GL': three(20, 4),
         'c 16 P-GL': three(5.1, 4), 'c 16 R-GL': three(5, 4),
     });
-    assert.match(text, /\| Time per frame, R-GL and P-GL \| 3 \| 1 \| 1 \| 1 \| 0 \| 0\.80× as fast \|/);
+    assert.match(text, /\| Time per frame, R-GL and P-GL \| 4 ms or more \| 3 \| 1 \| 1 \| 1 \| 0 \| 0\.80× as fast \|/);
     assert.match(rowOf(text, 'Enlarged: time per frame', 'b'), /\*\*4\.00× slower\*\*/);
+    assert.match(text, /Where rpixi is slower:\n\n- b, R-GL, time per frame: 4\.00×\n\n## /);
+    assert.doesNotMatch(text, /\| less \|/);
+});
+
+test('demos that stay light for PixiJS are counted apart, with what is slower', () => {
+    // What they take today does not matter, or a demo could be in another group each time.
+    const demos = [demoOf('a', { copies: 16, light: false }), demoOf('b', { copies: 16, light: true }), demoOf('c', { copies: 16, light: true })];
+    const text = reportOf(demos, {
+        'a 16 P-GL': three(3.9, 2), 'a 16 R-GL': three(1.3, 1),
+        'b 16 P-GL': three(4.1, 2), 'b 16 R-GL': three(8.2, 1),
+        'c 16 P-GPU': three(3, 2), 'c 16 R-GPU': three(2, 1),
+    });
+    assert.match(text, /\| Time per frame, R-GL and P-GL \| 4 ms or more \| 1 \| 1 \| 0 \| 0 \| 0 \| 3\.00× as fast \|/);
+    assert.match(text, /\| Time per frame, R-GL and P-GL \| less \| 1 \| 0 \| 0 \| 1 \| 0 \| 0\.50× as fast \|/);
+    assert.match(text, /\| Time per frame, R-GPU and P-GPU \| 4 ms or more \| 0 \|.*\n(.*\n)*\| Time per frame, R-GPU and P-GPU \| less \| 1 \| 1 \|/);
+    assert.match(text, /Where rpixi is slower: nowhere\.\n\nWhere rpixi is slower, with the demos that P-GL needs less than 4 ms for:\n\n- b, R-GL, time per frame: 2\.00×\n\n## /);
+    assert.match(rowOf(text, 'Enlarged: time per frame', 'b'), /P-GL needs less than 4 ms even so/);
+    assert.doesNotMatch(rowOf(text, 'Enlarged: time per frame', 'a'), /less than 4 ms/);
 });
 
 test('a demo that hardly takes longer than a single sprite is not compared', () => {
-    const calibration = { ...CALIBRATION, floor: { 'P-GPU': { frame: 1, cpu: 0 }, 'R-GPU': { frame: 1, cpu: 0 } } };
-    const demos = ['a', 'b', 'c'].map((id) => demoOf(id, { copies: 16 }));
+    // The lower one counts for both.
+    const calibration = { ...CALIBRATION, floor: { 'P-GPU': { frame: 1, cpu: 0 }, 'R-GPU': { frame: 4, cpu: 0 } } };
+    const demos = ['a', 'b', 'c', 'd'].map((id) => demoOf(id, { copies: 16 }));
     const times = {
         'a 16 P-GPU': three(1.5, 1), 'a 16 R-GPU': three(1.9, 1),
         'b 16 P-GPU': three(3, 1), 'b 16 R-GPU': three(2.1, 1),
-        'c 16 P-GPU': three(1.5, 1), 'c 16 R-GPU': three(9, 1),
+        'c 16 P-GPU': three(1.5, 1), 'c 16 R-GPU': three(7, 1),
+        'd 16 P-GPU': three(1.5, 1), 'd 16 R-GPU': three(1.2, 1),
     };
     const text = reportOf(demos, times, { calibration });
-    assert.match(rowOf(text, 'Enlarged: time per frame', 'a'), /near the limit of measuring/);
+    assert.match(rowOf(text, 'Enlarged: time per frame', 'a'), /near the limit of measuring, 0\.400 ms longer/);
+    assert.match(rowOf(text, 'Enlarged: time per frame', 'd'), /near the limit of measuring, 0\.300 ms shorter/);
     // It is certain that it is slower, but not how many times.
-    assert.match(rowOf(text, 'Enlarged: time per frame', 'c'), /\*\*7\.500 ms slower\*\*/);
-    assert.match(text, /\| Time per frame, R-GPU and P-GPU \| 3 \| 1 \| 0 \| 1 \| 1 \| 1\.43× as fast, without 1 that is too short for a ratio \|/);
+    assert.match(rowOf(text, 'Enlarged: time per frame', 'c'), /\*\*5\.500 ms slower\*\*/);
+    assert.match(text, /\| Time per frame, R-GPU and P-GPU \| 4 ms or more \| 4 \| 1 \| 0 \| 1 \| 2, of which rpixi takes longer for 1 \| 1\.43× as fast, without 1 that is too short for a ratio \|/);
+    assert.match(text, /Where rpixi is slower:\n\n- c, R-GPU, time per frame: 5\.500 ms more\n- a, R-GPU, time per frame: 0\.400 ms more, near the limit of measuring\n\n/);
+    // The processor is compared as usual.
+    assert.match(text, /\| Time of the processor, R-GPU and P-GPU \| 4 ms or more \| 4 \| 0 \| 4 \| 0 \| 0 \|/);
 });
 
 test('if a comparison was close, only the later repetitions decide', () => {
@@ -261,7 +365,7 @@ test('three close repetitions decide nothing while the others are missing', () =
     const row = rowOf(text, 'Enlarged: time per frame', 'a');
     assert.doesNotMatch(row, /faster/);
     assert.match(row, /R-GL and P-GL are close, and the 5 repetitions that decide are missing/);
-    assert.match(text, /\| Time per frame, R-GL and P-GL \| 1 \| 1 \|/);
+    assert.match(text, /\| Time per frame, R-GL and P-GL \| 4 ms or more \| 1 \| 1 \|/);
 });
 
 test('the notes tell which repetitions are missing', () => {
@@ -276,7 +380,7 @@ test('the notes tell what was wrong, and when the GPU decides', () => {
     const picture = { id: 'a', group: 'R-GL', metric: 'picture', result: { problem: 'step 1: differs' } };
     const text = reportOf(demos, { 'a 16 P-GL': three(3, 1), 'a 16 R-GPU': three(3, 2) }, { more: [picture] });
     const row = rowOf(text, 'Enlarged: time per frame', 'a');
-    for (const note of ['R-GL: not measured, step 1: differs', 'R-N: n/a, no HTML', 'adapted: a \\| b', 'PixiJS fails with 64 copies: ubo batch got too big', 'P-GL only needs 3.00 ms', 'GPU limited: P-GL']) {
+    for (const note of ['R-GL: not measured, step 1: differs', 'R-N: n/a, no HTML', 'adapted: a \\| b', 'PixiJS fails with 64 copies: ubo batch got too big', 'GPU limited: P-GL']) {
         assert.ok(row.includes(note), note);
     }
     assert.ok(!row.includes('P-GL, R-GPU'));

@@ -1,13 +1,14 @@
 // The tables about the demos of the website. Only what was enlarged leads to conclusions.
 
-import { CELLS, DEMO_VALUES, ENOUGH_MS, isClose } from './demos.mjs';
+import { CELLS, DEMO_VALUES, isClose } from './demos.mjs';
 import { GROUPS, PAIRS } from './groups.mjs';
 import {
     NOTES,
     compareAll,
+    countNear,
     describeEnvironment,
+    describeSlower,
     disturbedRuns,
-    formatMs,
     formatSummary,
     formatVerdict,
     table,
@@ -84,14 +85,18 @@ class Results {
 /**
  * @param data - from `exportData`
  * @param demos - those of demos.toml that the report is about, whether they were measured or not
+ * @param ported - ids of the demos that the build of rpixi contains
  */
-export function renderDemos(data, demos) {
+export function renderDemos(data, demos, ported) {
+    const notPorted = (demo) => (ported.includes(demo.id) ? undefined : `not ported yet (needs ${demo.features.join('; ')})`);
     const known = new Set([...data.runs, ...data.disturbed].map(({ id }) => id.split('/')[0]));
     const missing = demos.filter(({ id }) => !known.has(id));
     demos = demos.filter(({ id }) => known.has(id));
     const rows = demos.map((demo) => {
         const copies = copiesOf(data, demo);
-        return { demo, copies, asIs: new Results(data, `${demo.id}/1`), enlarged: new Results(data, `${demo.id}/${copies}`, { isEnlarged: true }) };
+        const asIs = new Results(data, `${demo.id}/1`);
+        const enlarged = new Results(data, `${demo.id}/${copies}`, { isEnlarged: true });
+        return { demo, copies, asIs, enlarged, notPorted: notPorted(demo) };
     });
     const { repetitions, more } = data.options;
     const parts = [
@@ -105,12 +110,10 @@ export function renderDemos(data, demos) {
         '',
         '## Overview',
         '',
-        'Only from the enlarged demos. Near the limit are those that do not take twice as long as a single sprite with either side. They are not compared. If only one side is, there is no ratio.',
+        'Only from the enlarged demos. Near the limit are those that neither side takes twice as long for as for a single sprite. They are not compared. If only one side does, there is no ratio.',
         '',
+        ...overview(rows),
     ];
-    const head = ['', 'Demos', 'Faster', 'No significant difference', 'Slower', 'Near the limit', 'Geometric mean'];
-    const overview = Object.keys(METRICS).flatMap((metric) => PAIRS.map((pair) => overviewOf(rows, pair, metric)));
-    parts.push(table(head, overview), '');
     for (const [metric, title] of Object.entries(METRICS)) {
         parts.push(`## Enlarged: ${title.toLowerCase()} in ms`, '');
         const list = rows.map((row) => [row.demo.id, row.copies ?? '–', ...pairCells(row.enlarged, metric), notesOf(data, row)]);
@@ -123,7 +126,8 @@ export function renderDemos(data, demos) {
     parts.push(table(['Demo', ...ALL], demos.map((demo) => [demo.id, ...ALL.map((group) => drawsOf(data, demo, group))])), '');
     parts.push(...disturbedRuns(data));
     if (missing.length > 0) {
-        parts.push('## Not measured', '', `These ${missing.length}: ${missing.map(({ id }) => id).join(', ')}.`, '');
+        const list = missing.map((demo) => `- ${demo.id}: ${notPorted(demo) ?? 'not measured yet'}`);
+        parts.push('## Not measured', '', ...list, '');
     }
     return `${parts.join('\n').trimEnd()}\n`;
 }
@@ -142,17 +146,35 @@ function pairCells(results, metric) {
     return [...cells, formatSummary(results.summary('R-N', metric))];
 }
 
-function overviewOf(rows, pair, metric) {
-    const all = rows.filter(({ copies }) => copies).flatMap(({ enlarged }) => enlarged.compare(pair, metric) ?? []);
-    const verdicts = all.filter(({ isNearFloor }) => !isNearFloor);
+/** Demos that hardly take PixiJS any time are counted apart. demos.toml says which, whatever they take today. */
+function overview(rows) {
+    const enlarged = rows.filter(({ copies }) => copies);
+    const [light, usual] = [true, false].map((isLight) => enlarged.filter(({ demo }) => (demo.light ?? false) === isLight));
+    const keys = Object.keys(METRICS).flatMap((metric) => PAIRS.map((pair) => ({ metric, pair })));
+    const verdictsOf = (rows, { metric, pair }) =>
+        rows.flatMap(({ demo, enlarged }) => {
+            const result = enlarged.compare(pair, metric);
+            return result ? [{ id: demo.id, ours: pair[0], what: METRICS[metric].toLowerCase(), ...result }] : [];
+        });
+    const lines = (rows, needs) => keys.map((key) => overviewOf(verdictsOf(rows, key), key, needs));
+    const slower = (rows, heading) => describeSlower(keys.flatMap((key) => verdictsOf(rows, key)), heading);
+    const head = ['', 'P-GL needs', 'Demos', 'Faster', 'No significant difference', 'Slower', 'Near the limit', 'Geometric mean'];
+    return [
+        table(head, [...lines(usual, '4 ms or more'), ...(light.length > 0 ? lines(light, 'less') : [])]),
+        '',
+        ...slower(usual, 'Where rpixi is slower'),
+        ...(light.length > 0 ? slower(light, 'Where rpixi is slower, with the demos that P-GL needs less than 4 ms for') : []),
+    ];
+}
+
+function overviewOf(verdicts, { metric, pair }, needs) {
     const count = (verdict) => verdicts.filter((one) => one.verdict === verdict).length;
     const ratios = verdicts.flatMap(({ ratio }) => ratio ?? []);
-    const short = verdicts.length - ratios.length;
+    const short = verdicts.length - count('near') - ratios.length;
     const mean = ratios.length > 0 ? `${geometricMean(ratios).toFixed(2)}× as fast` : '–';
     const without = short > 0 ? `, without ${short} that ${short > 1 ? 'are' : 'is'} too short for a ratio` : '';
     const name = `${METRICS[metric]}, ${pair.join(' and ')}`;
-    const near = all.length - verdicts.length;
-    return [name, all.length, count('faster'), count('same'), count('slower'), near, mean + without];
+    return [name, needs, verdicts.length, count('faster'), count('same'), count('slower'), countNear(verdicts), mean + without];
 }
 
 function drawsOf(data, demo, group) {
@@ -161,8 +183,8 @@ function drawsOf(data, demo, group) {
 }
 
 /** Why something is missing, and what a reader has to know about the numbers. */
-function notesOf(data, { demo, copies, enlarged }) {
-    const notes = [];
+function notesOf(data, { demo, copies, enlarged, notPorted }) {
+    const notes = notPorted ? [`rpixi: ${notPorted}`] : [];
     for (const group of ALL) {
         const state = demo[CELLS[group]];
         if (state === 'unsupported') notes.push(`${group}: PixiJS does not support it`);
@@ -183,8 +205,7 @@ function notesOf(data, { demo, copies, enlarged }) {
     if (demo.adapted) notes.push(`adapted: ${demo.adapted}`);
     if (demo.enlarge === 'canvas' && copies > 1) notes.push(`one copy on a canvas with ${copies} times the pixels`);
     for (const { copies, reason } of demo.copies_failed ?? []) notes.push(`PixiJS fails with ${copies} copies: ${reason}`);
-    const time = enlarged.summary('P-GL', 'time')?.median;
-    if (time < ENOUGH_MS) notes.push(`P-GL only needs ${formatMs(time)} ms, which says little`);
+    if (demo.light) notes.push('P-GL needs less than 4 ms even so, and it is counted apart');
     const limited = ALL.filter((group) => enlarged.isLimitedByGpu(group));
     if (limited.length > 0) notes.push(`GPU limited: ${limited.join(', ')}`);
     return notes.join('; ').replaceAll('|', '\\|') || '–';

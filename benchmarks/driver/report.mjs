@@ -67,21 +67,26 @@ export function formatSummary(summary) {
  * @param byGroup - summaries
  * @param pair - ours and theirs
  * @param rule.clockMs - see `compare`
- * @param rule.floor - of the calibration, for the time per frame. If both take less than twice as long, the result is
- *     `isNearFloor`. If only one of them does, it is certain which is faster, but not how many times, so there is no ratio
+ * @param rule.floor - of the calibration, for the time per frame. If both take less than twice as long, the verdict is
+ *     `near`, and `isLonger` tells about ours. If only one of them does, it is certain which is faster, but not how many
+ *     times, so there is no ratio
  */
 export function compareAll(byGroup, pair, repetitions, { clockMs, floor } = {}) {
     const [ours, theirs] = pair.map((group) => byGroup[group]);
     if (![ours, theirs].every((summary) => summary?.count >= repetitions)) return undefined;
-    const near = pair.filter((group) => byGroup[group].median < 2 * floor?.[group]?.frame);
-    const result = { ...compare(ours, theirs, { clockMs }), isNearFloor: near.length === pair.length };
+    const result = compare(ours, theirs, { clockMs });
+    // One limit for both. With a limit of its own, rpixi could hide what every frame costs it, whatever is drawn.
+    const floors = pair.flatMap((group) => floor?.[group]?.frame ?? []);
+    const near = [ours, theirs].filter(({ median }) => floors.length > 0 && median < 2 * Math.min(...floors));
     if (near.length > 0) result.ratio = undefined;
-    return result;
+    return near.length < 2 ? result : { ...result, verdict: 'near', isLonger: ours.median > theirs.median };
 }
 
 export function formatVerdict(result) {
     if (!result) return '–';
-    if (result.isNearFloor) return 'near the limit of measuring';
+    if (result.verdict === 'near') {
+        return `near the limit of measuring, ${result.difference.toFixed(3)} ms ${result.isLonger ? 'longer' : 'shorter'}`;
+    }
     if (result.verdict === 'same') return 'no significant difference';
     if (!result.ratio) return `**${result.difference.toFixed(3)} ms ${result.verdict}**`;
     const times = Math.max(result.ratio, 1 / result.ratio);
@@ -126,6 +131,7 @@ export function renderReport(data, scenes) {
         '',
         ...trial(data, 5),
         ...describeEnvironment(data),
+        ...describeBatches(runs),
         `- ${repetitions} repetitions of at least ${frames} frames and ${minMs / 1000} s, after ${warmUp.minMs / 1000} to ${warmUp.maxMs / 1000} s of warming up`,
         '- Each value is the median of the repetitions, with the lowest and highest. If one is missing, nothing is compared',
         ...NOTES,
@@ -209,6 +215,13 @@ export function describeEnvironment({ environment, options }) {
     ];
 }
 
+/** What one draw call can take at most, which decides how many there are. It depends on the device. */
+function describeBatches(runs) {
+    const ofGroup = (group) => runs.find((run) => run.group === group && run.result.texturesPerBatch)?.result.texturesPerBatch;
+    const list = ALL.filter(ofGroup).map((group) => `${group} ${ofGroup(group)}`);
+    return list.length > 0 ? [`- Textures in a batch: ${list.join(', ')}`] : [];
+}
+
 /** The levels of optimization and so on, as Cargo.toml has them, in one line. */
 function settingsOf(profile = '') {
     const lines = profile.split('\n').filter((line) => line && !line.startsWith('#'));
@@ -226,7 +239,7 @@ function describeCalibration(calibration) {
         '',
         table(['Known difference', 'Group', 'x is', 'Measured', 'Right'], rows),
         '',
-        'What a frame with a single sprite takes, in ms. It is the limit of measuring: if the time per frame is less than twice as long with both sides, they are not compared, and if only with one of them, there is no ratio.',
+        'What a frame with a single sprite takes, in ms. The lower one of PixiJS and rpixi is the limit of measuring for both: if neither takes twice as long per frame, they are not compared, and if only one does, there is no ratio.',
         '',
         table(['', ...floors], [
             ['Time per frame', ...floors.map((group) => formatMs(floor[group].frame))],
@@ -312,24 +325,39 @@ function startAndSize(cases, repetitions) {
     return parts;
 }
 
-function overview(all) {
-    const verdicts = all.filter(({ isNearFloor }) => !isNearFloor);
-    const near = all.length - verdicts.length;
+function overview(verdicts) {
     if (verdicts.length === 0) return [];
     const count = (verdict) => verdicts.filter((one) => one.verdict === verdict).length;
-    const slower = verdicts.filter((one) => one.verdict === 'slower');
-    slower.sort((a, b) => (a.ratio ?? 1) - (b.ratio ?? 1));
-    const list = slower.map(({ id, what, ours, ratio, difference }) => {
-        const much = ratio ? `${(1 / ratio).toFixed(2)}×` : `${difference.toFixed(3)} ms more`;
-        return `- ${id}, ${ours}, ${what}: ${much}`;
-    });
+    const near = count('near');
     return [
         '## Overview',
         '',
-        `Of ${verdicts.length} comparisons, rpixi is faster in ${count('faster')}, slower in ${count('slower')}, and ${count('same')} show no significant difference.${near > 0 ? ` ${near} more are near the limit of measuring, and not compared.` : ''}`,
+        `Of ${verdicts.length - near} comparisons, rpixi is faster in ${count('faster')}, slower in ${count('slower')}, and ${count('same')} show no significant difference.${near > 0 ? ` Not compared, because they are near the limit of measuring: ${countNear(verdicts)}.` : ''}`,
         '',
-        ...(list.length > 0 ? ['Where it is slower:', '', ...list, ''] : []),
+        ...describeSlower(verdicts),
     ];
+}
+
+/** Says how many take rpixi longer, because nobody would expect that among those that are not compared. */
+export function countNear(verdicts) {
+    const near = verdicts.filter(({ verdict }) => verdict === 'near');
+    return near.length > 0 ? `${near.length}, of which rpixi takes longer for ${near.filter(({ isLonger }) => isLonger).length}` : '0';
+}
+
+/**
+ * Lists everything that takes rpixi longer, also if there is no ratio, or if it is near the limit of measuring.
+ *
+ * @param verdicts - results of `compareAll`, each also with `id`, `ours`, a group, and `what` was measured
+ */
+export function describeSlower(verdicts, heading = 'Where it is slower') {
+    if (verdicts.length === 0) return [];
+    const slower = verdicts.filter(({ verdict }) => verdict === 'slower').sort((a, b) => (a.ratio ?? 1) - (b.ratio ?? 1));
+    const near = verdicts.filter(({ verdict, isLonger }) => verdict === 'near' && isLonger);
+    const list = [...slower, ...near].map(({ id, what, ours, ratio, difference, verdict }) => {
+        const much = ratio ? `${(1 / ratio).toFixed(2)}×` : `${difference.toFixed(3)} ms more`;
+        return `- ${id}, ${ours}, ${what}: ${much}${verdict === 'near' ? ', near the limit of measuring' : ''}`;
+    });
+    return list.length > 0 ? [`${heading}:`, '', ...list, ''] : [`${heading}: nowhere.`, ''];
 }
 
 /** What failed or was always disturbed, and why. Nothing is concluded from the repetitions that are there. */

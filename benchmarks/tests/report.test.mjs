@@ -118,18 +118,41 @@ test('a trial says that it is one', () => {
 });
 
 test('what hardly takes longer than a single sprite is not compared', () => {
-    const textOf = (frame, ours = frame) => {
-        const calibration = { ...CALIBRATION, floor: { 'P-GPU': { frame, cpu: 0.01 }, 'R-GPU': { frame: ours, cpu: 0.01 } } };
-        return renderReport(exportData(RUNS.slice(0, 20), { calibration }), SCENES);
+    const textOf = (theirs, ours, runs = RUNS.slice(0, 20)) => {
+        const calibration = { ...CALIBRATION, floor: { 'P-GPU': { frame: theirs, cpu: 9 }, 'R-GPU': { frame: ours, cpu: 9 } } };
+        return renderReport(exportData(runs, { calibration }), SCENES);
     };
-    assert.match(textOf(2.4), /Of 4 comparisons, rpixi is faster in 2, slower in 2,/);
-    const near = textOf(5.1);
-    assert.match(near, /\| 1000 \| 10\.0 \(10\.0–10\.0\) \| 5\.00 \(5\.00–5\.00\) \| near the limit of measuring \|/);
-    assert.match(near, /Of 3 comparisons, rpixi is faster in 1, .* 1 more are near the limit/);
-    // Otherwise it would hide that the other side is slower.
-    const one = textOf(5.1, 0.1);
-    assert.match(one, /\| 1000 \| 10\.0 \(10\.0–10\.0\) \| 5\.00 \(5\.00–5\.00\) \| \*\*5\.000 ms faster\*\* \|/);
-    assert.match(one, /Of 4 comparisons, rpixi is faster in 2, slower in 2,/);
+    assert.match(textOf(2.4, 2.4), /Of 4 comparisons, rpixi is faster in 2, slower in 2, and 0 show no significant difference\.\n/);
+    const near = textOf(5.1, 9);
+    assert.match(near, /\| 1000 \| 10\.0 \(10\.0–10\.0\) \| 5\.00 \(5\.00–5\.00\) \| near the limit of measuring, 5\.000 ms shorter \|/);
+    assert.match(near, /Of 3 comparisons, rpixi is faster in 1, .*near the limit of measuring: 1, of which rpixi takes longer for 0\./);
+    // If it is so for one side, it is certain which is faster.
+    for (const one of [textOf(5.1, 4), textOf(3, 9)]) {
+        assert.match(one, /\| 1000 \| 10\.0 \(10\.0–10\.0\) \| 5\.00 \(5\.00–5\.00\) \| \*\*5\.000 ms faster\*\* \|/);
+        assert.match(one, /Of 4 comparisons, rpixi is faster in 2, slower in 2, and 0 show no significant difference\.\n/);
+    }
+});
+
+test('what every frame costs rpixi does not hide that it is slower', () => {
+    const textOf = (theirs, ours) => {
+        const calibration = { ...CALIBRATION, floor: { 'P-GPU': { frame: 0.15, cpu: 0 }, 'R-GPU': { frame: 0.6, cpu: 0 } } };
+        const runs = [...runsOf(1000, 'P-GPU', theirs), ...runsOf(1000, 'R-GPU', ours)];
+        return renderReport(exportData(runs, { calibration }), SCENES);
+    };
+    // Both take less than twice as long as a single sprite takes them.
+    const slower = textOf(0.28, 1.1);
+    assert.match(slower, /\*\*0\.820 ms slower\*\*/);
+    assert.match(slower, /Of 2 comparisons, rpixi is faster in 0, slower in 2,/);
+    assert.match(slower, /\n- sprites\/moving\/1000, R-GPU, time per frame: 0\.820 ms more\n/);
+    const near = textOf(0.2, 0.28);
+    assert.match(near, /near the limit of measuring: 1, of which rpixi takes longer for 1\./);
+    assert.match(near, /\n- sprites\/moving\/1000, R-GPU, time per frame: 0\.080 ms more, near the limit of measuring\n/);
+});
+
+test('the report says how many textures are in a batch', () => {
+    const runs = RUNS.map((run) => ({ ...run, result: { ...run.result, texturesPerBatch: run.group === 'P-GL' ? 8 : 16 } }));
+    assert.match(renderReport(exportData(runs), SCENES), /\n- Textures in a batch: P-GPU 16, P-GL 8, R-GPU 16, R-GL 16\n/);
+    assert.doesNotMatch(renderReport(exportData(RUNS), SCENES), /Textures in a batch/);
 });
 
 test('times of the GPU are only listed, with what may change them', () => {

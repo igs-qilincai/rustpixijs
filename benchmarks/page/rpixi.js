@@ -14,6 +14,6 @@ export async function open(canvas, { backend, scene, count, params, antialias = 
         blocks: () => JSON.parse(bench.blocks()),
         drawCalls: () => bench.drawCalls(),
         errors: () => bench.errors(),
-        info: {},
+        info: { texturesPerBatch: module.texturesPerBatch() },
     };
 }

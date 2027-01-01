@@ -2,14 +2,14 @@
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
-import { cp, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { existsSync, readdirSync } from 'node:fs';
+import { copyFile, cp, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { brotliCompressSync, gzipSync } from 'node:zlib';
 
 import { findWasmBindgen, runOrThrow, targetDirectory } from '../../tests/visual/driver/tools.mjs';
-import { HERE, OUTPUT, PIXI, ROOT } from './paths.mjs';
+import { HERE, NPM, OUTPUT, PIXI, ROOT } from './paths.mjs';
 
 const TOOLS = process.env.RPIXI_TOOLS_DIR ?? join(ROOT, '.tools');
 const WASM = 'wasm32-unknown-unknown';
@@ -29,6 +29,8 @@ export const webDirectory = (isDebug) => join(OUTPUT, isDebug ? 'web-debug' : 'w
 
 /** The web build of examples/demos. `tests/demos` has one as well, but without the optimizations of a release. */
 export const DEMOS = join(OUTPUT, 'demos-web');
+/** Draws the pictures of demos on the desktop. A copy, because `tests/demos` builds the same program from newer sources. */
+export const DEMO_PICTURES = join(OUTPUT, 'demo-pictures');
 const BUILD = join(OUTPUT, 'build.json');
 
 /** What decides how something is measured, besides the page. */
@@ -53,12 +55,15 @@ export async function buildAll(log = console.log) {
     await buildDemos();
     log('Building for the desktop');
     await buildNative();
+    // macOS does not run a signed program that was written over.
+    await rm(DEMO_PICTURES, { force: true });
+    await copyFile(await buildNative({ crate: 'demos' }), DEMO_PICTURES);
     await writeFile(BUILD, JSON.stringify(build));
 }
 
 /** What `buildAll` has noted. */
 export async function readBuild() {
-    if (!existsSync(BUILD)) throw new Error('there is no complete build; run the command build first');
+    if (![BUILD, DEMO_PICTURES].every((file) => existsSync(file))) throw new Error('there is no complete build; run the command build first');
     return JSON.parse(await readFile(BUILD, 'utf8'));
 }
 
@@ -111,6 +116,14 @@ export async function fingerprint(files, more = '') {
     for (const file of files) hash.update(await readFile(file));
     return hash.digest('hex').slice(0, 16);
 }
+
+export function filesBelow(directory) {
+    const files = readdirSync(directory, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile());
+    return files.map((entry) => join(entry.parentPath, entry.name)).sort();
+}
+
+/** The code of a package that a page loads besides PixiJS. Often more than one file. */
+export const packageFiles = (name, npm = NPM) => filesBelow(join(npm, name)).filter((file) => /\.m?js$/.test(file));
 
 /** How much has to be loaded, by kind of compression. */
 export async function sizes() {
