@@ -291,7 +291,11 @@ impl Gpu {
 
     /// Whether this is a browser without WebGPU, which has some gaps that wgpu does not mention.
     pub(crate) fn is_webgl2(&self) -> bool {
-        cfg!(target_arch = "wasm32") && self.0.backend == wgpu::Backend::Gl
+        cfg!(target_arch = "wasm32") && self.is_gl()
+    }
+
+    pub(crate) fn is_gl(&self) -> bool {
+        self.0.backend == wgpu::Backend::Gl
     }
 
     /// Longest side of a texture in pixels.

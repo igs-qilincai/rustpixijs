@@ -39,6 +39,8 @@ pub struct DrawPass<'a> {
     stencil_reference: u32,
     /// The only part that may change: left, top, width and height in pixels.
     scissor: Option<[u32; 4]>,
+    /// The GL backend of wgpu only resolves samples within the scissor, and pipes may have set one as well.
+    resolves_in_scissor: bool,
     /// Whether the current instruction said that it clears.
     pub(crate) may_clear: bool,
 }
@@ -59,6 +61,7 @@ impl<'a> DrawPass<'a> {
             options,
             stencil_reference,
             scissor,
+            resolves_in_scissor: ctx.gpu.is_gl(),
             may_clear: false,
         };
         pass.start(ctx);
@@ -66,7 +69,6 @@ impl<'a> DrawPass<'a> {
     }
 
     fn start(&mut self, ctx: &mut PipeContext<'_>) {
-        self.pass = None;
         let mut pass = self.target.begin(
             ctx.gpu,
             ctx.resources,
@@ -83,6 +85,16 @@ impl<'a> DrawPass<'a> {
         }
         self.pass = Some(pass.forget_lifetime());
         ctx.stats.passes += 1;
+    }
+
+    fn end(&mut self) {
+        if let Some(mut pass) = self.pass.take()
+            && self.resolves_in_scissor
+            && self.options.resolve
+            && self.target.multisampled.is_some()
+        {
+            pass.set_scissor_rect(0, 0, self.target.width, self.target.height);
+        }
     }
 
     /// Goes on with other masks.
@@ -112,6 +124,7 @@ impl<'a> DrawPass<'a> {
         if *clear == Clear::default() {
             return Ok(());
         }
+        self.end();
         self.options = PassOptions {
             clear: clear.color,
             clear_depth: clear.depth,
@@ -120,6 +133,12 @@ impl<'a> DrawPass<'a> {
         };
         self.start(ctx);
         Ok(())
+    }
+}
+
+impl Drop for DrawPass<'_> {
+    fn drop(&mut self) {
+        self.end();
     }
 }
 
