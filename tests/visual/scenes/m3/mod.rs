@@ -10,6 +10,7 @@ use crate::scene::Scene;
 mod blend_modes;
 mod containers;
 mod custom_filters;
+mod displacement;
 mod filters;
 mod reopened_targets;
 mod sprite;
@@ -26,6 +27,7 @@ pub const SCENES: &[Scene] = &[
     containers::SKIP_FILTER,
     custom_filters::CLIPPED,
     custom_filters::NOT_CLIPPED,
+    displacement::DISPLACEMENT,
     filters::ALPHA,
     filters::ANTIALIAS,
     filters::AREA,

@@ -1,0 +1,11 @@
+# Scenes of M3 that upstream does not have. PixiJS 8.24.0 in Chrome 159 draws exactly the same pixels for this one, both
+# with WebGPU and with WebGL2.
+
+[[scene]]
+id = "m3-displacement"
+milestone = "M3"
+needs = "DisplacementFilter with a map that is scaled and turned"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 20
+reason = "upstream has no scene with it"
