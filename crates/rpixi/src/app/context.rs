@@ -14,6 +14,7 @@ use rpixi_render::{GenerateTextureOptions, WgpuRenderer};
 #[cfg(feature = "text")]
 use rpixi_text::font::FontLibrary;
 
+use super::device::Device;
 use super::resize::ResizeListeners;
 use super::tasks::{Finish, Tasks};
 use super::{AppRenderer, ResizeTo, TaskId, Ticker};
@@ -55,6 +56,7 @@ pub struct Services {
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) window: Option<std::sync::Arc<winit::window::Window>>,
     pub(super) renderer: Box<dyn AppRenderer>,
+    pub(super) device: Device,
     pub(super) clock: Rc<dyn Clock>,
     pub(super) tasks: Tasks,
     /// Of everything that was drawn since the last frame.
@@ -105,6 +107,20 @@ impl Services {
     pub fn wgpu(&mut self) -> Option<&mut WgpuRenderer> {
         let renderer: &mut dyn Any = &mut *self.renderer;
         renderer.downcast_mut()
+    }
+
+    /// Shows what was drawn into the screen. Returns whether there was anything.
+    pub(super) fn present(&mut self) -> bool {
+        let is_presented = self.renderer.present();
+        if is_presented {
+            self.device.end_redraw();
+        }
+        is_presented
+    }
+
+    /// Whether whoever runs the application should call for a frame.
+    pub(super) const fn wants_frame(&self) -> bool {
+        self.ticker.is_started() || self.is_resize_queued || self.device.is_redraw_due()
     }
 
     /// How to draw something into the screen like the stage: on top of the background, or of what is there if

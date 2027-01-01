@@ -4,7 +4,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use js_sys::{Function, Promise};
-use rpixi::app::{App, UpdatePriority, WebApp};
+use rpixi::app::{App, DeviceEvent, UpdatePriority, WebApp};
 use rpixi_core::interface::CapturedImage;
 use rpixi_render::gpu::Screen;
 use rpixi_render::registry::{Clock, ManualClock, SystemClock};
@@ -44,6 +44,23 @@ pub fn shown(canvas: &HtmlCanvasElement) -> Vec<String> {
         height,
         pixels: data.unwrap().data().0,
     })
+}
+
+/// Can take the context of a canvas away, and lets the browser restore it.
+pub fn lose_context_extension(canvas: &HtmlCanvasElement) -> WebglLoseContext {
+    let context = canvas.get_context("webgl2").unwrap().unwrap();
+    let context: WebGl2RenderingContext = context.unchecked_into();
+    let extension = context.get_extension("WEBGL_lose_context");
+    extension.unwrap().unwrap().unchecked_into()
+}
+
+pub async fn sleep(ms: i32) {
+    let elapsed = Promise::new(&mut |resolve: Function, _| {
+        window()
+            .set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, ms)
+            .unwrap();
+    });
+    JsFuture::from(elapsed).await.unwrap();
 }
 
 pub async fn next_frame() {
@@ -171,38 +188,100 @@ async fn the_browser_calls_for_frames(backends: Backends) {
     app.destroy();
 }
 
-/// Nothing panics, and nothing goes on in the background. Going on with a new device is left to whoever opened it.
-async fn a_lost_device_ends_the_application(backends: Backends) {
-    let canvas = new_canvas();
-    let count = Rc::new(Cell::new(0));
-    let frames = count.clone();
-    let app = WebApp::open(canvas.clone(), options(backends), move |cx| {
-        square(cx.scene, cx.app.stage(), 1, [255, 0, 0, 255]);
-        cx.app.ticker.add(move |_, _| frames.set(frames.get() + 1));
-    });
-    let app = app.await.unwrap();
-    while count.get() < 2 {
+/// The browser wakes the application, which draws again even if the ticker stands still. With WebGL2, nothing is tried
+/// before the browser gives the context back.
+async fn a_canvas_shows_its_picture_again_after_a_loss(backends: Backends) {
+    for is_running in [true, false] {
+        let canvas = new_canvas();
+        let log = Log::default();
+        let events = log.clone();
+        let app = WebApp::open(canvas.clone(), options(backends), |cx| {
+            square(cx.scene, cx.app.stage(), 1, [255, 0, 0, 255]);
+            cx.app.on_device(move |_, event| {
+                events.add(match event {
+                    DeviceEvent::Lost(_) => "lost",
+                    DeviceEvent::Restored => "restored",
+                    _ => "failed",
+                });
+            });
+        });
+        let app = app.await.unwrap();
         next_frame().await;
-    }
-    if backends == Backends::GL {
-        let context = canvas.get_context("webgl2").unwrap().unwrap();
-        let context: WebGl2RenderingContext = context.unchecked_into();
-        let extension = context.get_extension("WEBGL_lose_context");
-        let extension: WebglLoseContext = extension.unwrap().unwrap().unchecked_into();
-        extension.lose_context();
-    } else {
-        app.with(|cx| cx.app.wgpu().unwrap().gpu().device().destroy())
-            .unwrap();
-    }
-    while app.with(|_| ()).is_some() {
         next_frame().await;
+        if !is_running {
+            app.with(|cx| cx.app.ticker.stop()).unwrap();
+        }
+        for _ in 0..3 {
+            let extension = (backends == Backends::GL).then(|| lose_context_extension(&canvas));
+            match &extension {
+                Some(extension) => extension.lose_context(),
+                None => app
+                    .with(|cx| cx.app.wgpu().unwrap().gpu().device().destroy())
+                    .unwrap(),
+            }
+            if let Some(extension) = &extension {
+                sleep(100).await;
+                assert_eq!(log.take(), ["lost"]);
+                assert!(!app.with(|cx| cx.app.recover()).unwrap());
+                sleep(50).await;
+                assert_eq!(log.take(), [""; 0]);
+                extension.restore_context();
+            }
+            let mut events = Vec::new();
+            while events.last() != Some(&"restored") {
+                next_frame().await;
+                events.extend(log.take());
+            }
+            // Only the canvas itself tells what the page shows. It is asked before the next picture is drawn.
+            let mut picture = Vec::new();
+            for _ in 0..10 {
+                next_frame().await;
+                picture = shown(&canvas);
+                if picture == ["RBBB", "BBBB"] {
+                    break;
+                }
+            }
+            assert_eq!(picture, ["RBBB", "BBBB"], "{is_running}");
+        }
+        app.destroy();
     }
-    let last = count.get();
-    next_frame().await;
-    next_frame().await;
-    assert_eq!(count.get(), last);
-    app.settled().await;
-    app.destroy();
+}
+
+/// Neither the old nor the new device stays, and somebody else can use the canvas.
+async fn an_application_can_be_destroyed_without_a_device(backends: Backends) {
+    for waits in [0, 1, 5, 30] {
+        let canvas = new_canvas();
+        let app = WebApp::open(canvas.clone(), options(backends), |_| ());
+        let app = app.await.unwrap();
+        next_frame().await;
+        let extension = (backends == Backends::GL).then(|| lose_context_extension(&canvas));
+        match &extension {
+            Some(extension) => extension.lose_context(),
+            None => app
+                .with(|cx| cx.app.wgpu().unwrap().gpu().device().destroy())
+                .unwrap(),
+        }
+        sleep(waits).await;
+        app.destroy();
+        assert!(app.with(|_| ()).is_none());
+        sleep(20).await;
+        if let Some(extension) = &extension {
+            extension.restore_context();
+            sleep(20).await;
+        }
+        let app = WebApp::open(canvas.clone(), options(backends), |cx| {
+            square(cx.scene, cx.app.stage(), 1, [255, 0, 0, 255]);
+            cx.render_stage().unwrap();
+        });
+        let app = app.await.unwrap();
+        next_frame().await;
+        app.with(|cx| {
+            cx.render_stage().unwrap();
+            assert_eq!(cx.app.wgpu().unwrap().gpu().take_errors(), [""; 0]);
+        });
+        assert_eq!(shown(&canvas), ["RBBB", "BBBB"], "{waits}");
+        app.destroy();
+    }
 }
 
 async fn a_callback_can_destroy_the_application_from_outside(backends: Backends) {
@@ -230,7 +309,8 @@ on_all_backends!(
     a_step_draws_everything_at_once,
     the_stage_can_be_drawn_on_top,
     the_browser_calls_for_frames,
-    a_lost_device_ends_the_application,
+    a_canvas_shows_its_picture_again_after_a_loss,
+    an_application_can_be_destroyed_without_a_device,
     a_callback_can_destroy_the_application_from_outside,
 );
 

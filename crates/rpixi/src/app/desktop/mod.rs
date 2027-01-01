@@ -5,6 +5,7 @@ mod input;
 
 use std::cell::RefCell;
 use std::mem::ManuallyDrop;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Wake, Waker};
 use std::time::{Duration, Instant};
@@ -159,7 +160,10 @@ impl Running {
             .with_title(options.title)
             .with_inner_size(LogicalSize::new(renderer.width, renderer.height));
         let window = Arc::new(event_loop.create_window(attributes)?);
-        let create_surface = |instance: &wgpu::Instance| instance.create_surface(window.clone());
+        let create_surface = {
+            let window = Arc::clone(&window);
+            move |instance: &wgpu::Instance| instance.create_surface(window.clone())
+        };
         let (width, height, resolution) = measure(&window).unwrap_or((1.0, 1.0, 1.0));
         let mut app = pollster::block_on(App::open(AppOptions {
             renderer: RendererOptions {
@@ -171,6 +175,7 @@ impl Running {
             },
             ..options.app
         }))?;
+        app.services.set_surface_source(Rc::new(create_surface));
         app.services.window = Some(Arc::clone(&window));
         app.services.resize_to = Some(ResizeTo::Window);
         app.with(start);
@@ -194,8 +199,7 @@ impl Running {
 
     /// Calls for the next frame if there should be one.
     fn go_on(&self) {
-        let services = &self.app.services;
-        if !self.is_hidden() && (services.ticker.is_started() || services.is_resize_queued) {
+        if !self.is_hidden() && self.app.services.wants_frame() {
             self.window.request_redraw();
         }
     }
@@ -263,7 +267,9 @@ impl Running {
             self.go_on();
         } else {
             let wait = RETRY * 2_u32.pow(self.missed.min(4));
-            self.missed += 1;
+            // Without a device, nothing will come, and callbacks should not run more seldom because of that.
+            let is_lost = self.app.services.renderer.lost().is_some();
+            self.missed += u32::from(!is_lost);
             event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + wait));
         }
         Ok(())

@@ -206,9 +206,7 @@ impl Runner {
     /// Asks for the next frame if there should be one.
     fn go_on(&self) {
         let is_wanted = match self.app.try_borrow() {
-            Ok(app) => app.as_ref().is_some_and(|app| {
-                app.services.ticker.is_started() || app.services.is_resize_queued
-            }),
+            Ok(app) => app.as_ref().is_some_and(|app| app.services.wants_frame()),
             // Whoever uses it calls this afterwards.
             Err(_) => false,
         };

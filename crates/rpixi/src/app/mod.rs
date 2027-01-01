@@ -7,7 +7,9 @@
 mod context;
 #[cfg(not(target_arch = "wasm32"))]
 mod desktop;
+mod device;
 mod extract;
+mod listeners;
 mod renderer;
 mod resize;
 mod tasks;
@@ -32,6 +34,7 @@ use rpixi_render::{RendererOptions, WgpuRenderer};
 pub use context::{Context, Services};
 #[cfg(not(target_arch = "wasm32"))]
 pub use desktop::{RunError, WindowInput, WindowOptions, run};
+pub use device::{DeviceEvent, DeviceListenerId, Opened, ScreenSource};
 pub use extract::{ExtractOptions, ExtractTarget};
 pub use renderer::AppRenderer;
 pub use resize::ResizeListenerId;
@@ -42,6 +45,7 @@ pub use web::WebApp;
 
 use crate::assets::Assets;
 use crate::events::{EventFeatures, EventSystem};
+use device::Device;
 use resize::ResizeListeners;
 use tasks::Tasks;
 use ticker::Step;
@@ -140,12 +144,14 @@ impl App {
             set_default_bezier_smoothness(smoothness);
         }
         let clock = Rc::clone(&options.renderer.clock);
+        let device = Device::new(options.renderer.screen.as_ref());
         let renderer = WgpuRenderer::new(RendererOptions {
             auto_present: false,
             ..options.renderer
         })
         .await?;
         let mut app = Self::with_parts(renderer, clock, options.assets);
+        app.services.device = device;
         app.scene.set_default_event_mode(options.event_mode);
         app.services.background = options.background;
         app.services.clear_before_render = options.clear_before_render;
@@ -188,6 +194,7 @@ impl App {
                 #[cfg(not(target_arch = "wasm32"))]
                 window: None,
                 renderer: Box::new(renderer),
+                device: Device::default(),
                 clock,
                 tasks,
                 report: FrameReport::default(),
@@ -195,6 +202,7 @@ impl App {
             },
         };
         app.with(|cx| cx.update_pool());
+        app.services.watch_device();
         app
     }
 
@@ -225,12 +233,13 @@ impl App {
     /// Lends the context, for example for an event. If something was drawn into the screen, it is shown after that.
     pub fn with<R>(&mut self, callback: impl FnOnce(&mut Context<'_>) -> R) -> R {
         let result = callback(&mut self.context());
-        self.services.renderer.present();
+        self.services.present();
         result
     }
 
     /// Updates and draws once: first tasks and assets that are ready, then the ticker with everything that belongs to
-    /// it, which includes drawing the stage. If the renderer has no window or canvas, the stage is only updated.
+    /// it, which includes drawing the stage. If the renderer has no window or canvas, or has lost its device, the stage is
+    /// only updated.
     ///
     /// To get a picture of exactly this frame, capture [`Scene::render_frame`] with [`Services::renderer`]. Unlike
     /// [`Context::capture`], that updates nothing.
@@ -264,20 +273,24 @@ impl App {
                         callback(&mut cx, &tick);
                         cx.app.ticker.put_back(id, callback);
                     }
-                    Step::Draw => {
-                        drawn = Some(match cx.draw_stage(tick.delta_ms as f32) {
-                            Err(RenderError::NoScreen) => Ok(()),
-                            result => result,
-                        });
-                    }
+                    Step::Draw => drawn = Some(cx.draw_stage(tick.delta_ms as f32)),
                 }
             }
             cx.app.ticker.end(now_ms);
+        } else if cx.app.device.end_redraw() {
+            drawn = Some(cx.draw_stage(0.0));
         }
-        let is_presented = self.services.renderer.present();
+        let is_presented = self.services.present();
+        if matches!(drawn, Some(Err(_))) {
+            self.context().check_device();
+        }
         let report = match drawn {
-            Some(Ok(())) => std::mem::take(&mut self.services.report),
-            Some(Err(error)) => return Err(error),
+            Some(Err(error))
+                if error != RenderError::NoScreen && self.services.renderer.lost().is_none() =>
+            {
+                return Err(error);
+            }
+            Some(_) => std::mem::take(&mut self.services.report),
             None => FrameReport::default(),
         };
         Ok(Frame {
@@ -296,6 +309,7 @@ impl App {
             }
             work.start();
             self.with(|cx| {
+                cx.check_device();
                 cx.update_assets();
                 for id in cx.app.tasks.ready() {
                     if !cx.app.has_ended

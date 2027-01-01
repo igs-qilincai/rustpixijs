@@ -24,7 +24,10 @@ mod windows {
     use std::task::{Poll, Waker};
     use std::time::Duration;
 
-    use rpixi::app::{AppOptions, Context, ResizeTo, Tick, WindowOptions, run};
+    use rpixi::app::{
+        AppOptions, Context, DeviceEvent, ResizeTo, Tick, UpdatePriority, WindowOptions, run,
+    };
+    use rpixi_core::color::Color;
     use rpixi_core::interface::NodeKind;
     use rpixi_render::RendererOptions;
     use winit::dpi::LogicalSize;
@@ -47,6 +50,10 @@ mod windows {
         println!("frames_wait_while_the_window_is_minimized ... ok");
         a_stopped_ticker_draws_nothing();
         println!("a_stopped_ticker_draws_nothing ... ok");
+        a_window_gets_a_new_device();
+        println!("a_window_gets_a_new_device ... ok");
+        a_window_shows_its_picture_again_without_a_ticker();
+        println!("a_window_shows_its_picture_again_without_a_ticker ... ok");
     }
 
     fn options(auto_start: bool) -> WindowOptions<'static> {
@@ -197,6 +204,92 @@ mod windows {
         // It knows how long that took, and callbacks are told of less, as in a page that was in the background.
         assert!(ticks[0].elapsed_ms > 2000.0, "{ticks:?}");
         assert!(ticks[0].delta_ms <= 100.0, "{ticks:?}");
+    }
+
+    /// Writes down what happens to the device.
+    fn listen(cx: &mut Context<'_>) -> Rc<RefCell<Vec<&'static str>>> {
+        let log: Rc<RefCell<Vec<&str>>> = Rc::default();
+        let events = Rc::clone(&log);
+        cx.app.on_device(move |_, event| {
+            events.borrow_mut().push(match event {
+                DeviceEvent::Lost(_) => "lost",
+                DeviceEvent::Restored => "restored",
+                _ => "failed",
+            });
+        });
+        log
+    }
+
+    fn lose_device(cx: &mut Context<'_>) {
+        let device = cx.app.wgpu().unwrap().gpu().device();
+        device.destroy();
+        // Only then, wgpu tells about it.
+        _ = device.poll(rpixi_render::wgpu::PollType::wait_indefinitely());
+    }
+
+    /// The old surface has to go first, because a window can only have one. The picture is read from the window itself.
+    fn a_window_gets_a_new_device() {
+        let pictures = Rc::new(Cell::new(0));
+        let count = Rc::clone(&pictures);
+        let mut options = options(true);
+        options.app.background = Color::new("lime").unwrap();
+        run(options, move |cx| {
+            let log = listen(cx);
+            let mut losses = 0;
+            cx.app
+                .ticker
+                .add_with(UpdatePriority::UTILITY, move |cx, _| {
+                    let is_working = log.borrow().len() == 2 * losses;
+                    assert!(!log.borrow().contains(&"failed"));
+                    if !is_working {
+                        return;
+                    }
+                    let renderer = cx.app.wgpu().unwrap();
+                    let picture = renderer.read_screen(Duration::from_secs(5));
+                    let pictures = Rc::clone(&count);
+                    cx.spawn(picture, move |_, picture| {
+                        // There is no image to draw into while the window is hidden.
+                        let Ok(picture) = picture else {
+                            return;
+                        };
+                        let pixels = picture.pixels.as_chunks::<4>().0;
+                        assert!(pixels.iter().all(|pixel| *pixel == [0, 255, 0, 255]));
+                        pictures.set(pictures.get() + 1);
+                    });
+                    if count.get() > 5 * losses {
+                        if losses == 3 {
+                            return cx.app.exit();
+                        }
+                        losses += 1;
+                        lose_device(cx);
+                    }
+                });
+        })
+        .unwrap();
+        assert!(pictures.get() > 15);
+    }
+
+    fn a_window_shows_its_picture_again_without_a_ticker() {
+        let times = Rc::new(RefCell::new(Vec::new()));
+        let result = Rc::clone(&times);
+        run(options(false), move |cx| {
+            let log = listen(cx);
+            let (events, updates) = (Rc::clone(&log), Rc::clone(&times));
+            let callback = move |_: &mut _, _: &_| updates.borrow_mut().push(events.borrow().len());
+            let stage = cx.app.stage();
+            _ = cx.scene.set_on_render(stage, Some(Box::new(callback)));
+            after(cx, Duration::from_millis(300), |cx| {
+                cx.render_stage().unwrap();
+                lose_device(cx);
+            });
+            after(cx, Duration::from_millis(1500), move |cx| {
+                assert_eq!(*log.borrow(), ["lost", "restored"]);
+                cx.app.exit();
+            });
+        })
+        .unwrap();
+        // The last one is for the new device.
+        assert_eq!(*result.borrow(), [0, 2]);
     }
 
     fn a_stopped_ticker_draws_nothing() {

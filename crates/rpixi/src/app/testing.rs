@@ -1,7 +1,10 @@
 //! For testing applications without a GPU.
 
-use std::cell::Cell;
+use std::any::Any;
+use std::cell::{Cell, RefCell};
+use std::future::poll_fn;
 use std::rc::Rc;
+use std::task::{Poll, Waker};
 use std::time::Duration;
 
 use rpixi_core::interface::testing::RecordingRenderer;
@@ -13,8 +16,53 @@ use rpixi_core::interface::{
 use rpixi_core::math::Matrix;
 use rpixi_core::shapes::Rectangle;
 use rpixi_render::GenerateTextureOptions;
+use rpixi_render::gpu::GpuError;
 
-use super::AppRenderer;
+use super::{AppRenderer, Opened, ScreenSource};
+
+/// What happens when a [`TestRenderer`] needs a new device.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Opening {
+    #[default]
+    Works,
+    Fails,
+    /// Goes on when this changes.
+    Waits,
+}
+
+/// Takes the device away from a [`TestRenderer`] that belongs to an application, and decides about the next one.
+#[derive(Default)]
+pub struct TestDevices {
+    opening: Cell<Opening>,
+    openings: Cell<u32>,
+    lost: RefCell<Option<String>>,
+    wakers: RefCell<Vec<Waker>>,
+}
+
+impl TestDevices {
+    /// Everything that needs the device fails from now on.
+    pub fn lose(&self, reason: &str) {
+        *self.lost.borrow_mut() = Some(reason.to_owned());
+        self.wake();
+    }
+
+    /// What happens with new devices from now on, including one that is waited for.
+    pub fn set_opening(&self, opening: Opening) {
+        self.opening.set(opening);
+        self.wake();
+    }
+
+    /// How often a new device was asked for.
+    pub fn openings(&self) -> u32 {
+        self.openings.get()
+    }
+
+    fn wake(&self) {
+        for waker in self.wakers.take() {
+            waker.wake();
+        }
+    }
+}
 
 /// Draws nothing and writes down what it is told, see [`RecordingRenderer`]. Its screen has 800 by 600 pixels.
 pub struct TestRenderer {
@@ -23,6 +71,7 @@ pub struct TestRenderer {
     resolution: f32,
     has_drawn: bool,
     frames: Rc<Cell<u32>>,
+    devices: Rc<TestDevices>,
 }
 
 impl Default for TestRenderer {
@@ -33,6 +82,7 @@ impl Default for TestRenderer {
             resolution: 1.0,
             has_drawn: false,
             frames: Rc::default(),
+            devices: Rc::default(),
         }
     }
 }
@@ -46,6 +96,17 @@ impl TestRenderer {
     pub fn frames(&self) -> Rc<Cell<u32>> {
         Rc::clone(&self.frames)
     }
+
+    pub fn devices(&self) -> Rc<TestDevices> {
+        Rc::clone(&self.devices)
+    }
+
+    /// Passes a loss on. Has to be called before everything that needs the device.
+    fn update(&mut self) {
+        if let Some(reason) = &*self.devices.lost.borrow() {
+            self.inner.lose(reason);
+        }
+    }
 }
 
 impl Renderer for TestRenderer {
@@ -54,7 +115,8 @@ impl Renderer for TestRenderer {
     }
 
     fn lost(&self) -> Option<String> {
-        self.inner.lost()
+        let lost = self.devices.lost.borrow().clone();
+        lost.or_else(|| self.inner.lost())
     }
 
     fn render(
@@ -62,12 +124,14 @@ impl Renderer for TestRenderer {
         frame: &mut RenderFrame<'_>,
         options: &RenderOptions,
     ) -> Result<(), RenderError> {
+        self.update();
         self.inner.render(frame, options)?;
         self.has_drawn |= options.target == RenderTarget::Screen;
         Ok(())
     }
 
     fn upload(&mut self, frame: &mut RenderFrame<'_>) -> Result<(), RenderError> {
+        self.update();
         self.inner.upload(frame)
     }
 
@@ -76,6 +140,7 @@ impl Renderer for TestRenderer {
         frame: &mut RenderFrame<'_>,
         options: &CaptureOptions,
     ) -> LocalFuture<'static, Result<CapturedImage, RenderError>> {
+        self.update();
         self.inner.capture(frame, options)
     }
 
@@ -134,6 +199,7 @@ impl AppRenderer for TestRenderer {
             clear: Some(options.clear),
             transform: Some(Matrix::new(1.0, 0.0, 0.0, 1.0, -region.x, -region.y)),
         };
+        self.update();
         self.inner.render(frame, &options).map(|()| id)
     }
 
@@ -145,6 +211,9 @@ impl AppRenderer for TestRenderer {
         region: Option<TextureRegion>,
         _: Duration,
     ) -> LocalFuture<'static, Result<CapturedImage, RenderError>> {
+        if let Some(reason) = self.lost() {
+            return Box::pin(std::future::ready(Err(RenderError::Lost(reason))));
+        }
         let size = library.get(id).map(|source| {
             let descriptor = source.descriptor();
             region.map_or((descriptor.width, descriptor.height), |region| {
@@ -158,5 +227,39 @@ impl AppRenderer for TestRenderer {
         });
         let image = image.ok_or_else(|| RenderError::Gpu(format!("{id:?} cannot be read")));
         Box::pin(std::future::ready(image))
+    }
+
+    fn watch(&self, waker: &Waker) {
+        self.devices.wakers.borrow_mut().push(waker.clone());
+        if self.lost().is_some() {
+            self.devices.wake();
+        }
+    }
+
+    fn open_device(&mut self, _: Option<ScreenSource>) -> LocalFuture<'static, Opened> {
+        self.has_drawn = false;
+        let devices = Rc::clone(&self.devices);
+        devices.openings.set(devices.openings.get() + 1);
+        Box::pin(poll_fn(move |cx| match devices.opening.get() {
+            Opening::Works => {
+                let device: Box<dyn Any> = Box::new(());
+                Poll::Ready(Ok(device))
+            }
+            Opening::Fails => {
+                let reason = "the test wants it".to_owned();
+                Poll::Ready(Err(GpuError::NoBackend(vec![reason])))
+            }
+            Opening::Waits => {
+                devices.wakers.borrow_mut().push(cx.waker().clone());
+                Poll::Pending
+            }
+        }))
+    }
+
+    /// Nothing is left of what was written down before.
+    fn use_device(&mut self, _: Box<dyn Any>) -> Result<(), GpuError> {
+        self.inner = RecordingRenderer::new();
+        self.devices.lost.take();
+        Ok(())
     }
 }

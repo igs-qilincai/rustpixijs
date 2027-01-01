@@ -2,7 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::fmt::Debug;
 use std::rc::Rc;
 
-use rpixi::app::testing::TestRenderer;
+use rpixi::app::testing::{TestDevices, TestRenderer};
 use rpixi::app::{App, Context, Frame, Tick};
 use rpixi_core::interface::{NodeId, SamplerStyle, ScaleMode, TextureDescriptor, WrapMode};
 use rpixi_core::scene::{Scene, Sprite};
@@ -14,17 +14,23 @@ pub struct Stand {
     pub clock: ManualClock,
     /// How often the screen has shown something new.
     pub frames: Rc<Cell<u32>>,
+    pub devices: Rc<TestDevices>,
 }
 
 impl Stand {
     /// The ticker runs already.
     pub fn new() -> Self {
         let renderer = TestRenderer::new();
-        let frames = renderer.frames();
+        let (frames, devices) = (renderer.frames(), renderer.devices());
         let clock = ManualClock::default();
         let mut app = App::with_renderer(renderer, Rc::new(clock.clone()));
         app.with(|cx| cx.app.ticker.start());
-        Self { app, clock, frames }
+        Self {
+            app,
+            clock,
+            frames,
+            devices,
+        }
     }
 
     pub fn step(&mut self, ms: f64) -> Frame {

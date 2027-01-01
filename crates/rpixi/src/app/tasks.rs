@@ -53,6 +53,16 @@ impl Work {
     }
 }
 
+impl Wake for Work {
+    fn wake(self: Arc<Self>) {
+        self.notify();
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        self.notify();
+    }
+}
+
 struct TaskWaker {
     is_ready: AtomicBool,
     work: Arc<Work>,
@@ -74,6 +84,7 @@ struct Task {
     id: TaskId,
     future: LocalFuture<'static, Finish>,
     waker: Arc<TaskWaker>,
+    is_background: bool,
 }
 
 #[derive(Default)]
@@ -90,6 +101,15 @@ impl Tasks {
     }
 
     pub fn spawn(&mut self, future: LocalFuture<'static, Finish>) -> TaskId {
+        self.add(future, false)
+    }
+
+    /// Nobody waits for the end of this one.
+    pub fn spawn_in_background(&mut self, future: LocalFuture<'static, Finish>) {
+        self.add(future, true);
+    }
+
+    fn add(&mut self, future: LocalFuture<'static, Finish>, is_background: bool) -> TaskId {
         self.last_id += 1;
         let id = TaskId(self.last_id);
         self.tasks.push(Task {
@@ -99,6 +119,7 @@ impl Tasks {
                 is_ready: AtomicBool::new(true),
                 work: self.work.clone(),
             }),
+            is_background,
         });
         self.work.notify();
         id
@@ -109,8 +130,9 @@ impl Tasks {
         index.map(|index| self.tasks.remove(index)).is_some()
     }
 
-    pub const fn is_empty(&self) -> bool {
-        self.tasks.is_empty()
+    /// Whether there is nothing to wait for.
+    pub fn is_empty(&self) -> bool {
+        self.tasks.iter().all(|task| task.is_background)
     }
 
     /// Those that can go on.

@@ -1,4 +1,5 @@
 use std::any::Any;
+use std::task::Waker;
 use std::time::Duration;
 
 use rpixi_core::interface::{
@@ -6,7 +7,10 @@ use rpixi_core::interface::{
     TextureRegion,
 };
 use rpixi_core::shapes::Rectangle;
-use rpixi_render::{GenerateTextureOptions, WgpuRenderer};
+use rpixi_render::gpu::GpuError;
+use rpixi_render::{GenerateTextureOptions, NewDevice, WgpuRenderer};
+
+use super::device::{Opened, ScreenSource};
 
 /// What an application needs of its renderer. Tests use the one in [`testing`](super::testing).
 pub trait AppRenderer: Renderer + Any {
@@ -41,6 +45,17 @@ pub trait AppRenderer: Renderer + Any {
         region: Option<TextureRegion>,
         timeout: Duration,
     ) -> LocalFuture<'static, Result<CapturedImage, RenderError>>;
+
+    /// Wakes `waker` once when the device is lost, which can be at once. Without this, the application only notices it
+    /// when it does something else.
+    fn watch(&self, waker: &Waker);
+
+    /// Gives the old device back and opens a new one, for the same window or canvas if there is one. Everything that
+    /// needs a device fails in the meantime.
+    fn open_device(&mut self, screen: Option<ScreenSource>) -> LocalFuture<'static, Opened>;
+
+    /// Goes on with what [`AppRenderer::open_device`] has returned.
+    fn use_device(&mut self, device: Box<dyn Any>) -> Result<(), GpuError>;
 }
 
 impl AppRenderer for WgpuRenderer {
@@ -80,5 +95,25 @@ impl AppRenderer for WgpuRenderer {
         timeout: Duration,
     ) -> LocalFuture<'static, Result<CapturedImage, RenderError>> {
         self.read_texture(library, id, region, timeout)
+    }
+
+    fn watch(&self, waker: &Waker) {
+        self.gpu().watch(waker);
+    }
+
+    fn open_device(&mut self, screen: Option<ScreenSource>) -> LocalFuture<'static, Opened> {
+        let reopening = self.start_reopening();
+        Box::pin(async move {
+            let screen = screen.as_ref().map(ScreenSource::screen);
+            let device: Box<dyn Any> = Box::new(reopening.open(screen).await?);
+            Ok(device)
+        })
+    }
+
+    fn use_device(&mut self, device: Box<dyn Any>) -> Result<(), GpuError> {
+        let Ok(device) = device.downcast::<NewDevice>() else {
+            return Err(GpuError::Lost("this is no new device".to_owned()));
+        };
+        self.finish_reopening(*device)
     }
 }
