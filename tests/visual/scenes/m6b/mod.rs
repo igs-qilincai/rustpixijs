@@ -6,11 +6,17 @@ use crate::engine::SceneError;
 use crate::scene::{Scene, SceneContext};
 
 mod shaders;
+mod surfaces;
 
 pub const SCENES: &[Scene] = &[
     shaders::INSTANCED,
     shaders::CUSTOM,
     shaders::FULLY_CUSTOM,
+    surfaces::PATH,
+    surfaces::PLANE,
+    surfaces::ROPE,
+    surfaces::PERSPECTIVE,
+    surfaces::SHEET,
     shaders::TRIANGLE,
 ];
 
