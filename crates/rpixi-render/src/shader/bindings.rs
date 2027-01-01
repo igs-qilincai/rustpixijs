@@ -1,7 +1,5 @@
 //! Buffers with uniforms and vertices, and the bind groups made of them.
 
-use std::collections::HashMap;
-
 use rpixi_core::interface::{
     Buffer, BufferUsage, ContentId, Pending, Revision, UniformGroup, WeakBuffer,
 };
@@ -9,6 +7,7 @@ use rpixi_core::interface::{
 use super::uniforms;
 use super::wgsl::UNIFORM_UNIT;
 use crate::gpu::Gpu;
+use crate::hash::IdMap;
 use crate::registry::{GpuResources, Handle};
 use crate::stats::RenderStats;
 
@@ -76,7 +75,7 @@ pub(super) struct Dynamic {
 
 #[derive(Default)]
 pub(super) struct Buffers {
-    copies: HashMap<ContentId, Copy>,
+    copies: IdMap<ContentId, Copy>,
     chunks: Vec<Chunk>,
     /// Contents of all chunks one after the other for the current call.
     data: Vec<u8>,
@@ -273,7 +272,7 @@ pub(super) const GIVEN: u64 = u64::MAX;
 
 /// Tests use something simpler than bind groups.
 pub(super) struct BindGroups<G = wgpu::BindGroup> {
-    cached: HashMap<BindGroupKey, CachedBindGroup<G>>,
+    cached: IdMap<BindGroupKey, CachedBindGroup<G>>,
     /// Counts the calls of the renderer.
     call: u32,
 }
@@ -281,7 +280,7 @@ pub(super) struct BindGroups<G = wgpu::BindGroup> {
 impl<G> Default for BindGroups<G> {
     fn default() -> Self {
         Self {
-            cached: HashMap::default(),
+            cached: IdMap::default(),
             call: 0,
         }
     }

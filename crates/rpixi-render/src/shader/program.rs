@@ -1,7 +1,6 @@
 //! Compiled shaders and their pipelines.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::pin::{Pin, pin};
 use std::task::{Context, Poll, Waker};
 
@@ -12,6 +11,7 @@ use super::geometry::VertexSlots;
 use super::wgsl::{Member, UNIFORM_UNIT, Variable, fill_uniforms};
 use crate::batch::{TargetFormat, primitive_topology};
 use crate::gpu::Gpu;
+use crate::hash::IdMap;
 
 type Failure = Pin<Box<dyn Future<Output = Option<wgpu::Error>>>>;
 
@@ -115,7 +115,7 @@ pub(super) struct Program {
     pub slots: Vec<Slot>,
     pub inputs: Vec<Member>,
     pub layouts: Vec<Layout>,
-    pipelines: HashMap<PipelineKey, Checked<wgpu::RenderPipeline>>,
+    pipelines: IdMap<PipelineKey, Checked<wgpu::RenderPipeline>>,
     pub last_used_ms: f64,
 }
 
@@ -240,7 +240,7 @@ impl Program {
             slots,
             inputs: inputs.into_iter().cloned().collect(),
             layouts: Vec::new(),
-            pipelines: HashMap::new(),
+            pipelines: IdMap::default(),
             last_used_ms: 0.0,
         }
     }
@@ -391,7 +391,7 @@ impl Program {
 
 #[derive(Default)]
 pub(super) struct Programs {
-    programs: HashMap<ContentId, Program>,
+    programs: IdMap<ContentId, Program>,
     pub next_layout: u32,
 }
 

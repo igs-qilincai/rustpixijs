@@ -1,10 +1,9 @@
 //! Textures for intermediate results that are used again.
 
-use std::collections::HashMap;
-
 use rpixi_core::interface::RenderError;
 
 use crate::gpu::Gpu;
+use crate::hash::IdMap;
 use crate::registry::{GpuResources, ScratchTexture};
 use crate::texture::ScreenSizes;
 use crate::texture::screens::covering;
@@ -30,7 +29,7 @@ impl Key {
 
 #[derive(Default)]
 pub(crate) struct ScratchPool {
-    free: HashMap<Key, Vec<ScratchTexture>>,
+    free: IdMap<Key, Vec<ScratchTexture>>,
     /// Handed out in this frame.
     used: Vec<ScratchTexture>,
     /// Of the renderer.

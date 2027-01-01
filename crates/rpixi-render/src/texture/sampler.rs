@@ -1,10 +1,9 @@
 //! Samplers, shared by all textures with the same style.
 
-use std::collections::HashMap;
-
 use rpixi_core::interface::{CompareFunction, SamplerStyle, ScaleMode, WrapMode};
 
 use crate::gpu::Gpu;
+use crate::hash::IdMap;
 
 /// A style that can be hashed.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -46,7 +45,7 @@ impl Key {
 }
 
 #[derive(Default)]
-pub(crate) struct Samplers(HashMap<Key, (u32, wgpu::Sampler)>);
+pub(crate) struct Samplers(IdMap<Key, (u32, wgpu::Sampler)>);
 
 impl Samplers {
     /// The sampler and its number.
