@@ -89,6 +89,9 @@ wasm_check -p rpixi-spine
 wasm_check -p rpixi-visual
 wasm_check -p spike
 wasm_check -p demos
+wasm_check -p benchmarks
+# Nothing here looks at how long anything takes.
+step node --test 'benchmarks/tests/*.test.mjs'
 
 if $is_macos; then
     step node tests/visual/run.mjs test --locked -p rpixi-core --lib
@@ -105,6 +108,7 @@ if $is_macos; then
     step node tests/demos/run.mjs build
     step node tests/demos/run.mjs rpixi --demo container_tinting
     step cargo run --locked -p demos -- --demo container_tinting
+    step node --test --test-concurrency=1 'benchmarks/tests/browser/*.test.mjs'
 else
     skip 'the contract tests of rpixi-core on wasm32: they need Chrome for Testing on macOS'
     skip 'the tests of rpixi on wasm32: they need Chrome for Testing on macOS'
@@ -112,6 +116,7 @@ else
     skip 'the pixel tests of rpixi-render with WebGPU and WebGL2, also in check mode: they need Chrome for Testing on macOS'
     skip 'the visual scenes of M0, M1 and M2, and run.mjs selftest: they need Metal and Chrome for Testing on macOS'
     skip 'the self-tests of tests/demos, and drawing a port: they need Metal and Chrome for Testing on macOS'
+    skip 'the tests of benchmarks that draw: they need Metal and Chrome for Testing on macOS'
 fi
 
 if [[ ${#skipped[@]} -gt 0 ]]; then
