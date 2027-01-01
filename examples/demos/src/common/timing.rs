@@ -87,7 +87,8 @@ impl Timing {
 
     /// `None` during the initial delay. A negative delay starts partway through.
     pub fn at(self, elapsed: f64) -> Option<Position> {
-        let age = round_time(elapsed - self.delay);
+        let seconds = elapsed - self.delay;
+        let age = round_time(seconds);
         if age < 0.0 {
             return None;
         }
@@ -98,9 +99,17 @@ impl Timing {
         let (iteration, mut time) = match self.repeat {
             Repeat::Times(n) if complete => (u64::from(n), duration),
             _ if period == 0 => (0, 0),
+            Repeat::Times(0) => (0, age.min(duration)),
             _ => {
-                let play = age.saturating_sub(1) / period;
-                (play, (age - play * period).min(duration))
+                // The repeat boundary uses the cycle count rounded to seven
+                // places, independently of the rounding of the local clock.
+                let cycles = round_time(seconds / (round_time(self.duration) + self.repeat_delay));
+                if cycles >= 1.0 && cycles.fract() == 0.0 {
+                    (cycles as u64 - 1, duration)
+                } else {
+                    let play = age.saturating_sub(1) / period;
+                    (play, (age - play * period).min(duration))
+                }
             }
         };
         let reverse = self.yoyo && iteration % 2 == 1;
@@ -118,5 +127,42 @@ impl Timing {
             iteration,
             complete,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_repeat_boundaries_follow_the_rounded_cycle_fraction() {
+        // Observed with GSAP 3.14.2 totalTime(), iteration() and time().
+        let repeating = Timing {
+            repeat: Repeat::Forever,
+            ..Timing::new(5.6)
+        };
+        for t in [5.5999998, 5.5999999, 5.6, 5.6000001, 5.6000002] {
+            let position = repeating.at(t).unwrap();
+            assert_eq!((position.iteration, position.time), (0, 5.6), "{t}");
+        }
+        let next = repeating.at(5.6000003).unwrap();
+        assert_eq!((next.iteration, next.time), (1, 0.0000003));
+        assert_eq!(repeating.at(0.0000001).unwrap().time, 0.0000001);
+        let twice = Timing {
+            duration: 2.0,
+            ..repeating
+        };
+        assert_eq!(twice.at(1.9999999).unwrap().time, 2.0);
+        assert_eq!(twice.at(2.0000001).unwrap().time, 0.0000001);
+        let yoyo = Timing {
+            duration: 1.,
+            repeat_delay: 1.2,
+            yoyo: true,
+            ..repeating
+        };
+        let turn = yoyo.at(4.4000001).unwrap();
+        assert_eq!((turn.iteration, turn.time), (1, 0.));
+        // Ordinary one-shot tweens do not use this rounding.
+        assert_eq!(Timing::new(5.6).at(5.5999999).unwrap().time, 5.5999999);
     }
 }
