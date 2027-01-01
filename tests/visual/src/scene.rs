@@ -20,7 +20,7 @@ pub struct Scene<E: Engine = ActiveEngine> {
     pub setup: Setup,
     pub build: Build<E>,
     /// The same scene with the property under test reversed, so that it draws something. Needed when
-    /// the expected picture is empty, see [`crate::manifest::Guard::Control`].
+    /// the expected picture is empty, see [`crate::manifest::Entry::control_min_diff`].
     pub control: Option<Build<E>>,
 }
 

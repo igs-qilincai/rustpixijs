@@ -100,8 +100,8 @@ pub fn scene_names() -> Vec<String> {
     scene::NAMES.map(str::to_owned).to_vec()
 }
 
-/// Opens a device the way the wgpu documentation suggests, without the retry of [`Gpu::open`], and
-/// returns its backend.
+/// Opens a device the way the wgpu documentation suggests, without the retry of
+/// [`Gpu::open`](rpixi_render::gpu::Gpu::open), and returns its backend.
 #[wasm_bindgen(js_name = detectWithWgpu)]
 pub async fn detect_with_wgpu(canvas: HtmlCanvasElement) -> Result<String, JsError> {
     let instance = wgpu::util::new_instance_with_webgpu_detection(
