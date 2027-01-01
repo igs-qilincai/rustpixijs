@@ -1235,6 +1235,23 @@ masks in each other, each used twice, took longer than that and needed 3 GB unti
 - **Example:** 2,047 nodes that show a context with 1,000 circles.
 - **Ported test:** none covers this. `many_large_graphics_are_drawn` in `crates/rpixi-render/tests/gpu/graphics.rs` does.
 
+## Implicit starting points in exported SVG
+
+PixiJS 8.24.0 in `src/scene/graphics/shared/svg/buildSVGPath.ts` can start a path with a line or a curve
+without a move. For instance, exporting `lineTo(50, 0).lineTo(50, 50).lineTo(0, 50).fill(0)` gives
+`L50 0L50 50L0 50`. SVG requires an initial move, so the path disappears when read back. A line after
+`circle(20, 30, 5)` also starts at the left edge of the circle in SVG even though it starts at the center
+in the drawing.
+
+rpixi writes `M0 0` for the implicit origin and uses the drawing's shapes to find a continuation after
+a closed shape. This can turn curves in that path into line segments. It rejects non-finite coordinates
+before building shapes, including the radius in `roundRect(5, 5, 20, 20, NaN)`, for which PixiJS writes
+`NaN` into the path. Export also returns an error if the document would exceed 128 MiB.
+
+The upstream tests do not cover these inputs. The regressions in
+`crates/rpixi-core/src/graphics/svg/export/tests.rs` check the path data, read the square back, and cover
+the limits on numbers and output size.
+
 ## Limits of Graphics
 
 - **Upstream:** the time and memory for a drawing are only limited by its numbers, so that a single one of them can

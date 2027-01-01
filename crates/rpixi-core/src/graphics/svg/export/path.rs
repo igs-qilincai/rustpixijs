@@ -4,7 +4,7 @@
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::fmt::{self, Write};
 
-use super::Document;
+use super::{Document, finite};
 use crate::graphics::affine::{Affine, Vertex};
 use crate::graphics::path::{GraphicsPath, PathInstruction as Command, Primitive};
 use crate::math::{Matrix, Point};
@@ -21,6 +21,112 @@ fn transform(matrix: &Option<Matrix>) -> Affine {
 fn corners(rect: Rectangle) -> [f64; 4] {
     let [x, y, w, h] = [rect.x, rect.y, rect.width, rect.height].map(f64::from);
     [x, y, x + w, y + h]
+}
+
+// Check before the shape builder can discard an invalid point or clamp a
+// non-finite radius to a normal corner. Nested paths have the same limits
+// on depth and total commands as when drawing them.
+fn validate(path: &GraphicsPath) -> fmt::Result {
+    for command in path.instructions() {
+        if let Command::AddPath { transform, .. }
+        | Command::Rect { transform, .. }
+        | Command::RoundRect { transform, .. }
+        | Command::Circle { transform, .. }
+        | Command::Ellipse { transform, .. }
+        | Command::Poly { transform, .. }
+        | Command::RegularPoly { transform, .. }
+        | Command::ChamferRect { transform, .. } = command
+            && let Some(matrix) = transform
+        {
+            finite(matrix.to_array(false))?;
+        }
+        match *command {
+            Command::MoveTo(p) | Command::LineTo(p) => finite([p.x, p.y])?,
+            Command::QuadraticCurveTo { control, end, .. } => {
+                finite([control.x, control.y, end.x, end.y])?
+            }
+            Command::BezierCurveTo {
+                control1,
+                control2,
+                end,
+                ..
+            } => finite([control1.x, control1.y, control2.x, control2.y, end.x, end.y])?,
+            Command::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+                ..
+            } => finite([center.x, center.y, radius, start_angle, end_angle])?,
+            Command::ArcTo {
+                control,
+                end,
+                radius,
+            } => finite([control.x, control.y, end.x, end.y, radius])?,
+            Command::ArcToSvg {
+                radii,
+                rotation,
+                end,
+                ..
+            } => finite([radii.x, radii.y, rotation, end.x, end.y])?,
+            Command::ClosePath => (),
+            Command::AddPath { ref path, .. } => validate(path)?,
+            Command::Rect { rect: r, .. } => finite([r.x, r.y, r.width, r.height])?,
+            Command::RoundRect { rect: r, .. } => finite([r.x, r.y, r.width, r.height, r.radius])?,
+            Command::Circle { circle: c, .. } => finite([c.x, c.y, c.radius])?,
+            Command::Ellipse { ellipse: e, .. } => finite([e.x, e.y, e.half_width, e.half_height])?,
+            Command::Poly { ref polygon, .. } => {
+                if polygon.points.iter().any(|n| !n.is_finite()) {
+                    return Err(fmt::Error);
+                }
+            }
+            Command::RegularPoly {
+                center,
+                radius,
+                rotation,
+                ..
+            } => finite([center.x, center.y, radius, rotation])?,
+            Command::RoundPoly {
+                center,
+                radius,
+                rotation,
+                corner,
+                ..
+            } => finite([center.x, center.y, radius, rotation, corner])?,
+            Command::RoundShape {
+                ref points, radius, ..
+            } => {
+                finite([radius])?;
+                for point in points {
+                    finite([point.x, point.y, point.radius.unwrap_or(radius)])?;
+                }
+            }
+            Command::FilletRect { rect: r, fillet } => {
+                finite([r.x, r.y, r.width, r.height, fillet])?
+            }
+            Command::ChamferRect {
+                rect: r, chamfer, ..
+            } => finite([r.x, r.y, r.width, r.height, chamfer])?,
+        }
+    }
+    Ok(())
+}
+
+fn continues(cmd: &Command) -> bool {
+    matches!(
+        cmd,
+        Command::LineTo(_)
+            | Command::QuadraticCurveTo { .. }
+            | Command::BezierCurveTo { .. }
+            | Command::ArcToSvg { .. }
+    )
+}
+
+fn implicit_start(cmd: &Command) -> bool {
+    match cmd {
+        Command::AddPath { path, .. } => path.instructions().first().is_some_and(implicit_start),
+        _ => continues(cmd),
+    }
 }
 
 impl Document {
@@ -204,21 +310,39 @@ impl Document {
     }
 
     pub(super) fn path(&mut self, path: &GraphicsPath, flatten: bool) -> fmt::Result {
-        if path.instructions().iter().any(|cmd| {
-            matches!(
-                cmd,
-                Command::RegularPoly { .. }
-                    | Command::RoundPoly { .. }
-                    | Command::RoundShape { .. }
-                    | Command::FilletRect { .. }
-                    | Command::ChamferRect { .. }
-                    | Command::ArcTo { .. }
-            )
-        }) {
+        validate(path)?;
+        self.commands(path, flatten)
+    }
+
+    fn commands(&mut self, path: &GraphicsPath, flatten: bool) -> fmt::Result {
+        let commands = path.instructions();
+        // After a shape, the next line can start somewhere other than the
+        // current SVG point. For example a circle leaves its center in PixiJS.
+        let resumes_shape = commands.windows(2).any(|pair| {
+            (continues(&pair[1]) && !continues(&pair[0]) && !matches!(pair[0], Command::MoveTo(_)))
+                || matches!(&pair[1], Command::AddPath { .. } if implicit_start(&pair[1]))
+        });
+        if resumes_shape
+            || commands.iter().any(|cmd| {
+                matches!(
+                    cmd,
+                    Command::RegularPoly { .. }
+                        | Command::RoundPoly { .. }
+                        | Command::RoundShape { .. }
+                        | Command::FilletRect { .. }
+                        | Command::ChamferRect { .. }
+                        | Command::ArcTo { .. }
+                )
+            })
+        {
             return self.primitives(path, flatten);
         }
+        // Graphics implicitly starts at the origin. SVG needs a move first.
+        if commands.first().is_some_and(continues) {
+            self.point('M', [0.; 2])?;
+        }
         let mut current = false;
-        for cmd in path.instructions() {
+        for cmd in commands {
             current = match cmd {
                 Command::MoveTo(p) => {
                     self.point('M', pair(*p))?;
@@ -261,7 +385,9 @@ impl Document {
                     true
                 }
                 Command::ClosePath => {
-                    self.write_char('Z')?;
+                    if current {
+                        self.write_char('Z')?;
+                    }
                     false
                 }
                 Command::Arc {
@@ -331,9 +457,9 @@ impl Document {
                 Command::AddPath { path, transform } => {
                     if let Some(matrix) = transform.filter(|m| !m.is_identity()) {
                         let mut nested = path.as_ref().clone();
-                        self.path(nested.transform(&matrix), flatten)?;
+                        self.commands(nested.transform(&matrix), flatten)?;
                     } else {
-                        self.path(path, flatten)?;
+                        self.commands(path, flatten)?;
                     }
                     true
                 }

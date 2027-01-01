@@ -125,6 +125,80 @@ fn curves_keep_their_control_points() {
     );
 }
 
+#[test]
+fn implicit_path_starts_are_explicit_in_svg() {
+    let g = GraphicsContext::new();
+    g.line_to(50., 0.)
+        .line_to(50., 50.)
+        .line_to(0., 50.)
+        .fill(0);
+    let svg = g.to_svg().unwrap();
+    assert!(svg.contains(r#"d="M0 0L50 0L50 50L0 50""#), "{svg}");
+    let copy = GraphicsContext::new();
+    copy.svg(&svg).unwrap();
+    assert!(copy.contains_point(Point::splat(25.)));
+    g.clear()
+        .quadratic_curve_to(25., 50., 50., 0., None)
+        .stroke(0);
+    assert!(g.to_svg().unwrap().contains(r#"d="M0 0Q25 50 50 0"#));
+    g.clear()
+        .bezier_curve_to(10., 20., 30., 40., 50., 60., None)
+        .stroke(0);
+    assert!(g.to_svg().unwrap().contains(r#"d="M0 0C10 20 30 40 50 60"#));
+    g.clear()
+        .arc_to_svg(10., 10., 0., true, false, 20., 0.)
+        .stroke(0);
+    assert!(g.to_svg().unwrap().contains(r#"d="M0 0A10 10 0 1 0 20 0"#));
+    g.clear()
+        .close_path()
+        .move_to(3., 4.)
+        .line_to(5., 6.)
+        .stroke(0);
+    assert!(g.to_svg().unwrap().contains(r#"d="M3 4L5 6"#));
+}
+
+#[test]
+fn continuation_after_shape_uses_its_position() {
+    let g = GraphicsContext::new();
+    g.circle(20., 30., 5.).line_to(40., 45.).stroke(0);
+    let svg = g.to_svg().unwrap();
+    assert!(svg.contains("ZM20 30L40 45"), "{svg}");
+    g.clear()
+        .translate(3., 5.)
+        .round_rect(5., 6., 20., 20., 4.)
+        .line_to(40., 45.)
+        .stroke(0);
+    let svg = g.to_svg().unwrap();
+    assert!(svg.contains("ZM8 11L43 50"), "{svg}");
+    let mut line = GraphicsPath::new();
+    line.line_to(40., 45.);
+    g.clear()
+        .reset_transform()
+        .circle(20., 30., 5.)
+        .path(&line)
+        .stroke(0);
+    let svg = g.to_svg().unwrap();
+    assert!(svg.contains("ZM20 30L40 45"), "{svg}");
+}
+
+#[test]
+fn non_finite_curves_cannot_become_valid_round_shapes() {
+    let g = GraphicsContext::new();
+    for n in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        g.clear().round_rect(5., 5., 20., 20., n).fill(0);
+        assert_eq!(g.to_svg(), Err(SvgError::Export));
+        g.clear().arc(10., 10., 5., 0., n, false).stroke(0);
+        assert_eq!(g.to_svg(), Err(SvgError::Export));
+        let mut nested = GraphicsPath::new();
+        nested.round_rect(0., 0., 20., 20., n);
+        g.clear()
+            .path(&nested)
+            .regular_poly(50., 50., 20., 5, 0., None)
+            .fill(0);
+        assert_eq!(g.to_svg(), Err(SvgError::Export));
+    }
+}
+
 fn black(width: f32) -> StrokeStyle {
     StrokeStyle {
         width,
@@ -360,4 +434,7 @@ fn nested_shared_paths_obey_the_output_limit() {
     assert!(doc.draw(&g).is_err());
     assert!(doc.text.len() < svg.len());
     assert_eq!(g.to_svg().unwrap(), svg);
+    g.clear().translate(3., 5.).path(&path).fill(0);
+    let svg = g.to_svg().unwrap();
+    assert_eq!(svg.matches("M3 5L5 5L5 7L3 7Z").count(), 64);
 }
