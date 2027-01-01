@@ -371,7 +371,8 @@ mod gpu {
     }
 
     async fn source_uploads_do_not_require_sprite_sampling(backends: Backends) {
-        use rpixi_core::interface::{TextureFormat, TextureShape};
+        use rpixi_core::graphics::BatchMode;
+        use rpixi_core::interface::{RenderError, TextureFormat, TextureShape};
 
         let (mut app, clock) = open(backends).await;
         let mut cx = app.context();
@@ -413,6 +414,36 @@ mod gpu {
         assert!(
             matches!(poll(&mut done), Poll::Ready(Err(PrepareError::Texture(id))) if id == oversized)
         );
+
+        let cx = app.context();
+        let direct = PrepareItem::Texture(oversized).upload(cx.app.renderer(), cx.scene, 2.);
+        assert!(matches!(
+            direct,
+            Err(PrepareError::Render(RenderError::Gpu(_)))
+        ));
+        for mode in [BatchMode::Batch, BatchMode::NoBatch] {
+            let drawing = GraphicsContext::new();
+            drawing.set_batch_mode(mode).texture(
+                &Texture::from(oversized),
+                0xffffff,
+                0.,
+                0.,
+                Some(1.),
+                Some(1.),
+            );
+            let mut done = app.context().prepare().add(drawing).upload();
+            tick(&mut app, &clock);
+            assert!(
+                matches!(
+                    poll(&mut done),
+                    Poll::Ready(Err(PrepareError::Render(RenderError::Gpu(_))))
+                ),
+                "{mode:?}"
+            );
+        }
+        let mut retry = app.context().prepare().add(a).add(b).upload();
+        tick(&mut app, &clock);
+        assert!(matches!(poll(&mut retry), Poll::Ready(Ok(()))));
     }
 
     on_all_backends!(

@@ -9,6 +9,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use rpixi_core::bounds::Bounds;
+use rpixi_core::graphics::GraphicsDrawing;
 use rpixi_core::interface::{
     CaptureOptions, CapturedImage, Counters, Filter, LocalFuture, PipeId, RenderError, RenderFrame,
     RenderGroupId, RenderOptions, RenderTarget, Renderer, RendererInfo, SamplerStyle, Texture,
@@ -866,15 +867,33 @@ impl WgpuRenderer {
             };
             let set = &group.instructions;
             let elements = (0..set.element_count() as u32).filter_map(|index| set.element(index));
-            for texture in elements.filter_map(|element| element.texture) {
-                if textures.insert(texture) {
-                    self.store.prepare(
-                        &self.gpu,
-                        &mut self.resources,
-                        frame.textures,
-                        &mut self.stats,
-                        texture,
-                    );
+            // The graphics pipe can draw with a fallback for missing
+            // textures. An explicit upload must say whether it succeeded.
+            let drawings = set
+                .customs()
+                .iter()
+                .filter(|custom| custom.pipe == GraphicsDrawing::PIPE)
+                .filter_map(|custom| custom.payload.get::<GraphicsDrawing>())
+                .flat_map(|drawing| drawing.textures().iter().flatten().copied());
+            for texture in elements
+                .filter_map(|element| element.texture)
+                .chain(drawings)
+            {
+                if !textures.insert(texture) {
+                    continue;
+                }
+                let prepared = self.store.prepare(
+                    &self.gpu,
+                    &mut self.resources,
+                    frame.textures,
+                    &mut self.stats,
+                    texture,
+                );
+                if prepared.is_none() && frame.textures.contains(texture) {
+                    self.gpu.check()?;
+                    return Err(RenderError::Gpu(format!(
+                        "cannot upload texture {texture:?}"
+                    )));
                 }
             }
             for instruction in set.instructions() {
