@@ -60,6 +60,12 @@ impl Services {
         self.is_resize_queued = false;
     }
 
+    /// Whether the screen has so many pixels, and so many per logical unit.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn has_size(&self, pixels: (u32, u32), resolution: f32) -> bool {
+        self.renderer.size() == pixels && self.resolution() == resolution
+    }
+
     /// Width, height and resolution that the screen should have. `None` if it can stay as it is.
     fn wanted_size(&self) -> Option<(f32, f32, f32)> {
         let resize_to = self.resize_to.as_ref()?;

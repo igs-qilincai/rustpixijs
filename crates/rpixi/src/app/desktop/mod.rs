@@ -229,9 +229,17 @@ impl Running {
     }
 
     fn resize(&mut self) {
+        let size = self.window.inner_size();
+        let scale = self.window.scale_factor() as f32;
         // That is how Windows says that it is minimized.
-        self.is_minimized = measure(&self.window).is_none();
-        self.app.with(|cx| cx.fit());
+        let was_minimized =
+            std::mem::replace(&mut self.is_minimized, measure(&self.window).is_none());
+        // MacOS also reports the size that a window was opened with, and an application that was not started has nothing
+        // to draw yet.
+        let is_known = self.app.services.has_size((size.width, size.height), scale);
+        if was_minimized || !is_known {
+            self.app.with(|cx| cx.fit());
+        }
     }
 
     fn draw(&mut self, event_loop: &ActiveEventLoop) -> Result<(), RenderError> {

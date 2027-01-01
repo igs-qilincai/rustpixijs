@@ -55,7 +55,7 @@ pub struct AppOptions<'a> {
     pub background: Color,
     /// See [`Services::clear_before_render`].
     pub clear_before_render: bool,
-    /// Otherwise nothing is drawn until [`Ticker::start`] is called.
+    /// Otherwise nothing is drawn until [`Ticker::start`] is called or the screen gets another size.
     pub auto_start: bool,
     pub event_features: EventFeatures,
     /// What nodes have that are not given a mode themselves, as with [`Scene::set_default_event_mode`].

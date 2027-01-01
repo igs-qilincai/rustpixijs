@@ -121,8 +121,8 @@ mod windows {
                 frame += 1;
                 match frame {
                     3 => {
-                        // What the system says at the start does not count.
-                        list.take();
+                        // The size that it was opened with is nothing new, although macOS reports it.
+                        assert_eq!(list.take(), []);
                         // Every time at once, and the two that can wait together.
                         cx.fit();
                         cx.fit();
