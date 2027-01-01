@@ -17,7 +17,7 @@ use rpixi_text::split::TextSplit;
 use rpixi_text::style::{
     DropShadow, FontStyle, FontVariant, TagStyle, TextAlign, TextBaseline, TextStyle, WhiteSpace,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 
 fn library() -> FontLibrary {
     let mut fonts = FontLibrary::new();
@@ -185,9 +185,6 @@ fn tag_style(value: &Value) -> TagStyle {
     }
 }
 
-/// What Chrome rounds differently in variable fonts, relative to the number.
-const ROUNDING: f32 = 0.0005;
-
 /// Collects differences instead of stopping at the first one.
 #[derive(Default)]
 struct Comparison {
@@ -207,7 +204,7 @@ impl Comparison {
         self.values += actual.len();
         for (a, b) in actual.iter().zip(expected) {
             let difference = (a - b).abs();
-            if difference > tolerance + b.abs() * ROUNDING || difference.is_nan() {
+            if difference > tolerance || difference.is_nan() {
                 self.errors
                     .push(format!("{what}: {actual:?}, PixiJS {expected:?}"));
                 return;
@@ -348,6 +345,40 @@ fn measured(name: &str) {
 #[test]
 fn plain_text() {
     measured("measured");
+}
+
+/// Two cases of larger recordings, in which a tenth of a pixel decides.
+#[test]
+fn full_lines_in_variable_fonts() {
+    let mut fonts = library();
+    for (text, style, expected) in [
+        (
+            "quick \n AVATAR état  mm (a)\nlazy ",
+            json!({
+                "fontFamily": ["Rpixi Test Variable"], "fontSize": 20, "fontStyle": "italic", "fontWeight": "700",
+                "letterSpacing": 2.5, "whiteSpace": "pre", "wordWrap": true, "wordWrapWidth": 39, "breakWords": true,
+            }),
+            &[
+                "qui", "ck", "", "AV", "AT", "AR", "éta", "t", "mm", "(a)", "laz", "y",
+            ][..],
+        ),
+        (
+            "supercalifragilistic",
+            json!({
+                "fontFamily": ["Rpixi Test Variable"], "fontSize": 33.5, "fontWeight": "700", "wordWrap": true,
+                "wordWrapWidth": 165, "breakWords": true,
+            }),
+            &["supercali", "fragilistic"],
+        ),
+    ] {
+        let layout = layout_text(&mut fonts, text, &self::style(&style)).unwrap();
+        let lines: Vec<&str> = layout
+            .lines
+            .iter()
+            .map(|line| layout.line_text(line))
+            .collect();
+        assert_eq!(lines, expected);
+    }
 }
 
 #[test]
@@ -600,7 +631,7 @@ fn bitmap_fonts() {
             let glyph = &face.glyphs()[number as usize];
             let name = &*glyph.text;
             let values = [glyph.x_offset, glyph.y_offset, glyph.x_advance];
-            comparison.near(name, 0.01, &values, &numbers(&char[1]));
+            comparison.near(name, 0.0015, &values, &numbers(&char[1]));
             let frame = glyph.image.map_or(Vec::new(), |(page, frame)| {
                 vec![page as f32, frame.x, frame.y, frame.width, frame.height]
             });
@@ -636,7 +667,7 @@ fn bitmap_fonts() {
                 let what = format!("kerning of {name} after {}", glyph.text);
                 comparison.near(
                     &what,
-                    0.03,
+                    0.0015,
                     &[face.kerning(other as u32, number)],
                     &[expected],
                 );

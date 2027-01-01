@@ -32,6 +32,8 @@ pub mod style;
 #[cfg(feature = "text")]
 pub mod tagged;
 #[cfg(feature = "text")]
+mod variations;
+#[cfg(feature = "text")]
 pub mod wrap;
 
 #[cfg(feature = "text")]

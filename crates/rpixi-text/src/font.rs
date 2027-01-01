@@ -22,6 +22,7 @@ use crate::raster::imitate_styles;
 use crate::style::{
     FontStyle, FontVariant, TextBaseline, TextStyle, finite, non_negative, unquote,
 };
+use crate::variations::Variations;
 
 /// Glyphs PixiJS measures to obtain the height of a font.
 const METRICS_STRING: &str = "|ÉqÅM";
@@ -759,7 +760,46 @@ impl FontLibrary {
                 cluster: 0,
             });
         }
+        if scale > 0.0 {
+            self.add_fractions(&mut word, scale);
+        }
         word
+    }
+
+    /// Adds what shaping rounds off in variable fonts.
+    fn add_fractions(&mut self, word: &mut Word, scale: f32) {
+        let mut moved = 0.0;
+        for run in word
+            .glyphs
+            .chunk_by_mut(|a, b| (a.face, a.weight) == (b.face, b.weight))
+        {
+            let (face, weight) = (run[0].face, run[0].weight);
+            let index = self.face_index(face).unwrap_or_default();
+            let font = self.font(face, weight);
+            let variations = font.as_ref().and_then(|font| {
+                let coords = weight_coords(font, weight);
+                let upem = f32::from(font.metrics().units_per_em);
+                Some((Variations::new(font.data(), index, &coords)?, upem))
+            });
+            for at in 0..run.len() {
+                run[at].x += moved;
+                let Some((variations, upem)) = &variations else {
+                    continue;
+                };
+                let glyph = &run[at];
+                // To the left if the text runs from right to left.
+                let next = [at.wrapping_sub(1), at + 1]
+                    .into_iter()
+                    .filter_map(|other| run.get(other))
+                    .find(|other| other.start > glyph.start);
+                let units = (glyph.advance / scale * upem).round() as i32;
+                let rest = variations.rest(glyph.glyph_id, next.map(|next| next.glyph_id), units);
+                let rest = rest / upem * scale;
+                run[at].advance += rest;
+                moved += rest;
+            }
+        }
+        word.advance += moved;
     }
 
     pub(crate) fn font(&mut self, id: FaceId, weight: u16) -> Option<Arc<Font>> {
