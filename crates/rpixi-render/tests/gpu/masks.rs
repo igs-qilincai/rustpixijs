@@ -4,9 +4,10 @@
 use rpixi_core::bounds::Bounds;
 use rpixi_core::graphics::Graphics;
 use rpixi_core::interface::{
-    BlendMode, CacheOptions, CaptureOptions, Effects, ElementColor, ElementDesc, ElementKey, Mask,
-    MaskChannel, MaskMethod, NodeId, NodeKind, RenderOptions, RenderTarget, Renderer, SectionKind,
-    Texture, TextureDescriptor, TextureFrame, TextureId,
+    BlendMode, CacheOptions, CaptureOptions, Effects, ElementColor, ElementDesc, ElementKey,
+    Filter, FilterProgram, Mask, MaskChannel, MaskMethod, NodeId, NodeKind, Payload, PipeId,
+    RenderOptions, RenderTarget, Renderer, SectionKind, Texture, TextureDescriptor, TextureFrame,
+    TextureId,
 };
 use rpixi_core::math::{GroupD8, Matrix, Point};
 use rpixi_core::scene::{RenderLayer, Sprite};
@@ -17,6 +18,7 @@ use rpixi_render::wgpu::Backends;
 
 use crate::harness::*;
 use crate::random::{Drawing, replace_device};
+use crate::shaders::Show;
 use crate::world::World;
 
 fn mask(world: &mut World, user: NodeId, mask: Mask) {
@@ -857,6 +859,54 @@ async fn masks_of_passes_leave_nothing_behind(backend: Backends) {
     }
 }
 
+/// Something that is drawn in a pass of its own, and what comes before and after it, which has other masks. Filters can
+/// begin their last pass themselves.
+async fn filters_and_their_neighbors_have_their_own_masks(backend: Backends) {
+    const OWN_PASS: PipeId = PipeId("own pass");
+    let own_pass = FilterProgram::Pipe {
+        pipe: OWN_PASS,
+        parameters: Payload::new(0.0_f32),
+    };
+    let filters = [AlphaFilter::new(1.0).filter(), Filter::new(own_pass)];
+    for (filter, is_rect) in filters.iter().flat_map(|f| [(f, false), (f, true)]) {
+        for antialias in [false, true] {
+            let mut world = World::new(backend).await;
+            let extensions = world.renderer.extensions();
+            extensions.add_filter(OWN_PASS, Show::new("texel"));
+            let root = world.root;
+            let node = if is_rect {
+                let left = if antialias { 1.0 } else { 0.6 };
+                world.rect(root, [left, 0.0, 2.0 - left, 5.0], 0xffffff)
+            } else {
+                sides(&mut world, root, 5.0)
+            };
+            let add = |world: &mut World, y: f32, color, is_masked: bool, is_filtered: bool| {
+                let user = world.container(root, 0.0, y);
+                let square = world.rect(user, [0.0, 0.0, 8.0, 1.0], color);
+                if is_filtered {
+                    world.filter(square, [filter.clone()]);
+                }
+                if is_masked {
+                    mask(world, user, Mask::new(node));
+                }
+            };
+            add(&mut world, 0.0, 0x00ff00, false, true);
+            add(&mut world, 1.0, 0xff0000, true, true);
+            add(&mut world, 2.0, 0xff0000, true, true);
+            add(&mut world, 3.0, 0x00ff00, false, true);
+            add(&mut world, 4.0, 0xff0000, true, false);
+            add(&mut world, 5.0, 0x0000ff, false, false);
+            let options = CaptureOptions {
+                antialias,
+                ..image(8, 6)
+            };
+            let shown = rows(&world.capture_with(&options).await);
+            let red = if is_rect { ".R......" } else { "RR..RR.." };
+            assert_eq!(shown, ["GGGGGGGG", red, red, "GGGGGGGG", red, "BBBBBBBB"]);
+        }
+    }
+}
+
 /// In PixiJS, filters have no effect on what follows after these, see docs/DEVIATIONS.md.
 async fn filters_go_on_after_textures_of_others(backend: Backends) {
     for has_mask in [false, true] {
@@ -1294,6 +1344,7 @@ on_all_backends!(
     polygons_move_with_their_node,
     alpha_masks_look_like_the_sprite,
     masks_of_passes_leave_nothing_behind,
+    filters_and_their_neighbors_have_their_own_masks,
     filters_go_on_after_textures_of_others,
     sprites_without_size_hide_everything,
     colors_of_alpha_masks_count,
