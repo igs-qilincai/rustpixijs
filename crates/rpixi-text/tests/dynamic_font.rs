@@ -458,6 +458,69 @@ fn kerning_counts_in_both_directions() {
     }
 }
 
+/// Ligatures of this font are not as wide as their letters, and letter spacing prevents them. Texts that differ in it share
+/// a font, so it must not matter which one comes first.
+#[test]
+fn kerning_does_not_depend_on_letter_spacing() {
+    let mut fonts = library();
+    let style = TextStyle {
+        font_family: vec!["Rpixi Test Optical".to_owned()],
+        font_weight: 550,
+        ..style()
+    };
+    let spaced = TextStyle {
+        letter_spacing: 3.0,
+        ..style.clone()
+    };
+    assert!(DynamicFontKey::new(&style).matches(&spaced));
+    let [joined, apart] = [&style, &spaced].map(|style| {
+        let layout = layout_text(&mut fonts, "fi", style).unwrap();
+        layout.glyphs.iter().map(|glyph| glyph.advance).sum::<f32>()
+    });
+    assert!((joined - apart).abs() > 0.1, "{joined} {apart}");
+
+    let [kerning, other] = [&style, &spaced].map(|style| {
+        let options = DynamicFontOptions::default();
+        let mut font = DynamicBitmapFont::for_all_sizes(&mut fonts, style, options).unwrap();
+        font.ensure_characters(&mut fonts, "office").unwrap();
+        let count = font.face().glyphs().len() as u32;
+        let pairs = (0..count).flat_map(|first| (0..count).map(move |second| (first, second)));
+        let kerning = pairs.map(|(first, second)| font.face().kerning(first, second));
+        kerning.collect::<Vec<_>>()
+    });
+    assert!(kerning.iter().any(|amount| *amount != 0.0));
+    assert_eq!(kerning, other);
+}
+
+/// The stroke is what casts the shadow, and emoji have none of their own.
+#[test]
+fn emoji_with_a_stroke_cast_a_shadow() {
+    let mut fonts = library();
+    let style = TextStyle {
+        font_family: vec!["Rpixi Test Emoji".to_owned()],
+        drop_shadow: shadowed(3.0).drop_shadow,
+        ..stroked(2.0)
+    };
+    let options = DynamicFontOptions::default();
+    let mut font = DynamicBitmapFont::for_size(&mut fonts, &style, options).unwrap();
+    let cells = font.ensure_characters(&mut fonts, "😀").unwrap();
+    let draws: Vec<_> = cells[0]
+        .draws()
+        .map(|draw| (draw.is_shadow, draw.part, draw.key))
+        .collect();
+    let images = draws
+        .iter()
+        .map(|(is_shadow, part, key)| (*is_shadow, *part, rasterize(&mut fonts, key).is_some()));
+    assert_eq!(
+        images.collect::<Vec<_>>(),
+        [
+            (true, GlyphPart::Stroke, true),
+            (false, GlyphPart::Stroke, true),
+            (false, GlyphPart::Fill, true)
+        ]
+    );
+}
+
 #[test]
 fn only_white_text_is_tinted_when_installed() {
     let mut fonts = library();

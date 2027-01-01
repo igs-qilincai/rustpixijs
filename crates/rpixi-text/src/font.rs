@@ -70,6 +70,8 @@ pub struct FaceId(u32);
 #[derive(Debug, Clone, Default)]
 pub struct FontDescriptor {
     pub family: Option<String>,
+    /// The only weight that the font is used for. As in CSS, bold letters are made from it if it is lighter than 600. That
+    /// also goes for variable fonts, which have all weights of their axis without this.
     pub weight: Option<u16>,
     pub style: Option<FontStyle>,
 }
@@ -89,6 +91,8 @@ struct Face {
     /// Unique name that makes cosmic-text pick exactly this face.
     alias: Arc<str>,
     family: String,
+    /// Whether its letters depend on the weight.
+    is_variable: bool,
     min_weight: u16,
     max_weight: u16,
     style: FontStyle,
@@ -506,8 +510,7 @@ impl FontLibrary {
         self.faces.is_empty()
     }
 
-    /// Adds every face of a TTF, OTF or TTC file. A weight in `descriptor` applies to static faces
-    /// only.
+    /// Adds every face of a TTF, OTF or TTC file.
     ///
     /// Damaged fonts are harmless, but one that was made for it can take all memory when text is laid out with it. Do not
     /// load fonts that strangers can supply.
@@ -562,11 +565,16 @@ impl FontLibrary {
                 continue;
             }
             let axis = swash.variations().find_by_tag(WEIGHT_AXIS);
-            let static_weight = descriptor.weight.unwrap_or(info.weight.0);
-            let (min_weight, max_weight) = axis.map_or((static_weight, static_weight), |axis| {
-                let (min, max) = (axis.min_value() as u16, axis.max_value() as u16);
-                (min.min(max), max.max(min))
-            });
+            let is_variable = axis.is_some();
+            let only = |weight| (weight, weight);
+            let (min_weight, max_weight) = match (descriptor.weight, axis) {
+                (Some(weight), _) => only(weight),
+                (None, None) => only(info.weight.0),
+                (None, Some(axis)) => {
+                    let (min, max) = (axis.min_value() as u16, axis.max_value() as u16);
+                    (min.min(max), max.max(min))
+                }
+            };
             let is_color = [b"COLR", b"CBDT", b"sbix"]
                 .iter()
                 .any(|tag| swash.table(swash::Tag::from_be_bytes(**tag)).is_some());
@@ -579,6 +587,7 @@ impl FontLibrary {
                     file_weight: info.weight.0,
                     alias,
                     family,
+                    is_variable,
                     min_weight,
                     max_weight,
                     style: descriptor.style.unwrap_or(file_style),
@@ -641,9 +650,8 @@ impl FontLibrary {
             let Some((&id, face)) = best else { continue };
             let index = self.face_index(id).unwrap_or(0);
 
-            let is_variable = face.min_weight != face.max_weight;
             let weight = style.font_weight.clamp(face.min_weight, face.max_weight);
-            let load_weight = if is_variable {
+            let load_weight = if face.is_variable {
                 weight
             } else {
                 face.file_weight

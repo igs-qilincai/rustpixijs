@@ -144,6 +144,38 @@ fn descriptor_overrides_the_names_in_the_file() {
     assert!(layout.glyphs[0].synthetic_bold && layout.glyphs[0].synthetic_italic);
 }
 
+/// Like Chrome with the descriptor that PixiJS gives to loaded fonts.
+#[test]
+fn a_weight_in_the_descriptor_also_limits_variable_fonts() {
+    let mut fonts = FontLibrary::new();
+    let mut add = |family: &str, weight| {
+        let descriptor = FontDescriptor {
+            family: Some(family.to_owned()),
+            weight,
+            style: None,
+        };
+        fonts.add(font_file("Variable"), &descriptor).unwrap();
+    };
+    add("Whole", None);
+    add("Regular", Some(400));
+    add("Bold", Some(700));
+    let mut glyph = |family: &str, font_weight| {
+        let style = TextStyle {
+            font_family: vec![family.to_owned()],
+            font_weight,
+            ..TextStyle::default()
+        };
+        let layout = layout_text(&mut fonts, "n", &style).unwrap();
+        (layout.width, layout.glyphs[0].synthetic_bold)
+    };
+    let (regular, bold) = (glyph("Whole", 400), glyph("Whole", 700));
+    assert!(regular.0 < bold.0 && !bold.1);
+    assert_eq!(glyph("Regular", 400), regular);
+    assert_eq!(glyph("Regular", 700), (regular.0, true));
+    assert_eq!(glyph("Bold", 400), bold);
+    assert_eq!(glyph("Bold", 900), bold);
+}
+
 #[test]
 fn removing_a_font_changes_nothing_for_the_others() {
     let mut fonts = library(&["Sans", "TC"]);
@@ -728,7 +760,7 @@ fn stroke_covers_the_edge_of_every_contour() {
 }
 
 #[test]
-fn color_glyphs_are_premultiplied_images_without_stroke() {
+fn color_glyphs_are_premultiplied_images_also_as_strokes() {
     for family in ["Emoji", "EmojiBitmap"] {
         let mut fonts = library(&[family]);
         let name = if family == "Emoji" {
@@ -750,7 +782,8 @@ fn color_glyphs_are_premultiplied_images_without_stroke() {
         assert!(opaque > 40, "{family} {opaque}");
 
         style.stroke = Some(stroke(2.0, LineJoin::Round));
-        assert_eq!(images(&mut fonts, "😀", &style), [None]);
+        // The image for the stroke comes first.
+        assert_eq!(images(&mut fonts, "😀", &style)[0].as_ref(), Some(&image));
     }
 }
 

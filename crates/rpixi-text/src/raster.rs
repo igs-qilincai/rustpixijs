@@ -118,8 +118,8 @@ pub struct GlyphImage {
     pub data: Vec<u8>,
 }
 
-/// Draws one glyph. `None` means there is nothing to draw: a space, a color glyph asked for its
-/// stroke, or a glyph larger than `MAX_GLYPH_SIZE`.
+/// Draws one glyph. `None` means there is nothing to draw: a space, or a glyph larger than `MAX_GLYPH_SIZE`. As in Chrome,
+/// the stroke of a color glyph is the glyph itself.
 pub fn rasterize(fonts: &mut FontLibrary, key: &GlyphKey) -> Option<GlyphImage> {
     let size = f32::from_bits(key.size);
     if !size.is_finite() || size <= 0.0 {
@@ -150,7 +150,7 @@ pub fn rasterize(fonts: &mut FontLibrary, key: &GlyphKey) -> Option<GlyphImage> 
             .map(|layer| layer.outline.bounds())
             .map(|bounds| bounds.width() * bounds.height())
             .sum();
-        if key.stroke.is_some() || !fits(points) || covered > MAX_LAYER_PIXELS {
+        if !fits(points) || covered > MAX_LAYER_PIXELS {
             return None;
         }
         let palette = font.as_swash().color_palettes().next();
@@ -162,10 +162,7 @@ pub fn rasterize(fonts: &mut FontLibrary, key: &GlyphKey) -> Option<GlyphImage> 
         && let Some(bitmap) = color_bitmap::find(font.data(), face_index, key.glyph_id, size)
     {
         // The outline of such a glyph is a placeholder at best, so it is no substitute.
-        return match key.stroke {
-            Some(_) => None,
-            None => color_bitmap::draw(&bitmap, size, key.is_italic()),
-        };
+        return color_bitmap::draw(&bitmap, size, key.is_italic());
     }
 
     // Chrome makes bold strokes by widening them, not by stroking the bold outline.

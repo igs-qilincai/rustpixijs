@@ -420,12 +420,12 @@ impl DynamicBitmapFont {
         Ok((width, height * scale))
     }
 
-    /// Advances are measured at the size of the drawing, which matters for small capitals and fonts that differ by size.
+    /// Advances are measured at the size of the drawing, which matters for small capitals and fonts that differ by size. As
+    /// upstream, without letter spacing: texts that differ in it share the font.
     fn lettering(&self) -> Lettering {
         Lettering::new(&TextStyle {
             font_size: self.face.metrics().rendered_size,
             font_variant: self.style.font_variant,
-            letter_spacing: self.style.letter_spacing,
             ..TextStyle::default()
         })
     }
