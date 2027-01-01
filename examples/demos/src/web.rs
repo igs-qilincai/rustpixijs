@@ -4,7 +4,7 @@ use demos::demo::Demo;
 use demos::list::List;
 use demos::player::input::InputEvent;
 use demos::player::texts::TextDescription;
-use demos::player::{Player, PlayerOptions};
+use demos::player::{Offscreen, Player, PlayerOptions};
 use rpixi::assets::Assets;
 use rpixi_render::gpu::Screen;
 use rpixi_render::wgpu;
@@ -60,6 +60,7 @@ impl DemoPlayer {
         let player = Player::open(PlayerOptions {
             demo,
             screen: Some(Screen::Canvas(canvas)),
+            offscreen: Offscreen::default(),
             backends: match options.backend.as_str() {
                 "webgpu" => wgpu::Backends::BROWSER_WEBGPU,
                 "webgl2" => wgpu::Backends::GL,

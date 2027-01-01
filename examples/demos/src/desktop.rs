@@ -13,7 +13,7 @@ use std::sync::{Mutex, PoisonError};
 use demos::demo::Demo;
 use demos::list::{Entry, List};
 use demos::player::texts::TextDescription;
-use demos::player::{Player, PlayerOptions};
+use demos::player::{Offscreen, Player, PlayerOptions};
 use rpixi::assets::{Assets, NativePlatform};
 use rpixi_core::interface::{Backend, CapturedImage, Renderer};
 use rpixi_render::wgpu;
@@ -250,6 +250,7 @@ async fn draw(
     let mut player = Player::open(PlayerOptions {
         demo,
         screen: None,
+        offscreen: Offscreen::Picture,
         backends: wgpu::Backends::PRIMARY,
         size: SIZE,
         copies: 1,

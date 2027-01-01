@@ -16,7 +16,8 @@ use rpixi::app::{App, AppOptions, Context, DeviceEvent, UpdatePriority};
 use rpixi::assets::{AssetError, Assets};
 use rpixi_core::color::{Color, ColorError};
 use rpixi_core::interface::{
-    CaptureOptions, CapturedImage, LocalFuture, NodeId, NodeKind, RenderError, SceneError,
+    CaptureOptions, CapturedImage, LocalFuture, NodeId, NodeKind, RenderError, RenderOptions,
+    RenderTarget, SceneError, TextureDescriptor, TextureError, TextureId,
 };
 use rpixi_render::gpu::{GpuError, GpuOptions, Screen};
 use rpixi_render::registry::Clock;
@@ -50,6 +51,8 @@ pub enum PlayerError {
     Render(#[from] RenderError),
     #[error(transparent)]
     Scene(#[from] SceneError),
+    #[error(transparent)]
+    Texture(#[from] TextureError),
     #[error("there is no picture, because the demo has not drawn anything in this step")]
     NoPicture,
 }
@@ -57,8 +60,10 @@ pub enum PlayerError {
 /// What to run, and how.
 pub struct PlayerOptions<'a> {
     pub demo: &'static Demo,
-    /// The canvas. Without one, every step is captured, see [`Player::picture`].
+    /// The canvas.
     pub screen: Option<Screen<'a>>,
+    /// What happens without one.
+    pub offscreen: Offscreen,
     /// Others are not tried.
     pub backends: wgpu::Backends,
     /// Of the page, for demos that fill it.
@@ -71,6 +76,16 @@ pub struct PlayerOptions<'a> {
     pub assets: Assets,
     /// Addresses of font files, and what they are registered as.
     pub fonts: Vec<(String, FontDescriptor)>,
+}
+
+/// Where steps are drawn if there is no canvas, because the application does not draw then.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Offscreen {
+    /// Every step is captured, see [`Player::picture`].
+    #[default]
+    Picture,
+    /// Every step is drawn into the same texture, and never read. For the performance measurement.
+    Texture,
 }
 
 /// The clock of the demo. It only moves between two steps.
@@ -122,7 +137,7 @@ impl Player {
         let [width, height] = setup.size.unwrap_or(options.size);
         let mut background = Color::new(setup.background)?;
         background.set_alpha(setup.background_alpha);
-        let has_screen = options.screen.is_some();
+        let offscreen = options.screen.is_none().then_some(options.offscreen);
         let clock = Rc::new(StepClock::default());
         let app = App::open(AppOptions {
             renderer: RendererOptions {
@@ -144,7 +159,14 @@ impl Player {
         .await?;
         let mut player = Self::new(app, clock, options.input);
         player.add_fonts(options.fonts).await?;
-        player.watch_drawing(options.has_texts, (!has_screen).then_some(setup.antialias));
+        let output = match offscreen {
+            None => None,
+            Some(Offscreen::Picture) => Some(Output::Picture {
+                antialias: setup.antialias,
+            }),
+            Some(Offscreen::Texture) => Some(Output::Texture(player.target(setup.antialias)?)),
+        };
+        player.watch_drawing(options.has_texts, output);
         player.start(start, options.copies).await?;
         Ok(player)
     }
@@ -240,10 +262,20 @@ impl Player {
         Ok(stage)
     }
 
+    /// A texture like the screen.
+    fn target(&mut self, antialias: bool) -> Result<TextureId, TextureError> {
+        let cx = self.app.context();
+        let (width, height) = cx.app.renderer().size();
+        let descriptor = TextureDescriptor {
+            antialias,
+            ..TextureDescriptor::new(width, height)
+        };
+        cx.scene.textures.create_target(descriptor)
+    }
+
     /// Puts what is to be drawn on the stage only for that moment, and leaves out the texts if they are not wanted. With
-    /// `capture`, it also draws every step into a picture, because the application does not draw without a screen. The
-    /// value is whether edges are smoothed.
-    fn watch_drawing(&mut self, has_texts: bool, capture: Option<bool>) {
+    /// `output`, it also draws every step, because the application does not draw without a screen.
+    fn watch_drawing(&mut self, has_texts: bool, output: Option<Output>) {
         let (root, outside) = (self.root, self.outside);
         let ticker = &mut self.app.context().app.ticker;
         let drawing = Rc::clone(&self.drawing);
@@ -258,8 +290,12 @@ impl Player {
         // The application draws with this priority as well, and has come first.
         ticker.add_with(UpdatePriority::LOW, move |cx, _| {
             drawing.is_done.set(true);
-            if let Some(antialias) = capture {
-                *drawing.picture.borrow_mut() = take_picture(cx, antialias);
+            match output {
+                None => {}
+                Some(Output::Picture { antialias }) => {
+                    *drawing.picture.borrow_mut() = take_picture(cx, antialias);
+                }
+                Some(Output::Texture(target)) => draw_into(cx, target),
             }
             texts::show(cx.scene, drawing.hidden.take());
             cx.app.set_stage(outside);
@@ -370,6 +406,30 @@ impl Player {
         for error in renderer.gpu().take_errors() {
             log::error!("{error}");
         }
+    }
+}
+
+/// What every step is drawn into besides the screen.
+#[derive(Clone, Copy)]
+enum Output {
+    /// The value is whether edges are smoothed.
+    Picture {
+        antialias: bool,
+    },
+    Texture(TextureId),
+}
+
+/// Draws the frame that was just updated, as the application does with a screen.
+fn draw_into(cx: &mut Context<'_>, target: TextureId) {
+    let options = RenderOptions {
+        target: RenderTarget::texture(target),
+        ..cx.app.screen_options()
+    };
+    let Some(mut frame) = cx.scene.render_frame() else {
+        return;
+    };
+    if let Err(error) = cx.app.renderer().render(&mut frame, &options) {
+        log::error!("{error}");
     }
 }
 
