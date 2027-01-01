@@ -6,7 +6,7 @@
 pub mod batch;
 mod buffer;
 mod extract;
-mod filter;
+pub mod filter;
 pub mod gpu;
 pub mod graphics;
 mod hash;

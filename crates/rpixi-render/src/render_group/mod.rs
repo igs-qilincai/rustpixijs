@@ -5,30 +5,33 @@
 //! only interrupted where something has to read what is already there.
 
 mod cache;
+mod targets;
 
 use std::collections::HashSet;
 use std::ops::Range;
 
 use rpixi_core::bounds::Bounds;
 use rpixi_core::interface::{
-    BlendMode, Filter, Instruction, NodeSlot, RenderError, RenderFrame, RenderGroupId,
-    SamplerStyle, ScaleMode, Section, SectionIndex, SectionKind, WrapMode,
+    BlendMode, Instruction, NodeSlot, RenderError, RenderFrame, RenderGroupId, Section,
+    SectionIndex, SectionKind,
 };
 use rpixi_core::math::{Matrix, Point};
 use rpixi_core::shapes::Rectangle;
 
 use cache::CachedImage;
 pub(crate) use cache::Caches;
+use targets::Part;
+pub(crate) use targets::PlanTarget;
 
 use crate::batch::{BatchContext, Batcher, Quad, Quads};
 use crate::buffer::{MirroredBuffer, Patches};
-use crate::filter;
+use crate::filter::{self, Area, Recording, Surroundings};
 use crate::gpu::Gpu;
 use crate::registry::{Extensions, GpuResources, TargetInfo};
 use crate::shader::{Blend, GlobalUniforms};
 use crate::stats::RenderStats;
-use crate::target::{Attachments, DEPTH_STENCIL};
-use crate::texture::TextureStore;
+use crate::target::{Attachments, DEPTH_STENCIL, sample_count};
+use crate::texture::{ScratchPool, TextureStore};
 
 /// All backends allow dynamic offsets that are a multiple of this.
 const GLOBALS_STRIDE: usize = 256;
@@ -105,13 +108,20 @@ pub(crate) enum Step {
     Custom(CustomStep),
     Quad {
         index: u32,
-        image: wgpu::BindGroup,
+        image: QuadImage,
         blend: Blend,
         globals: u32,
     },
     WriteMask(wgpu::ColorWrites),
     /// In the place of something that turned out to be impossible.
     Nothing,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum QuadImage {
+    Bound(wgpu::BindGroup),
+    /// A position in [`Plan::targets`]. Nobody else needs its content.
+    Target(usize),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -144,22 +154,39 @@ pub(crate) struct Pass {
 pub(crate) struct FilterJob {
     pub group: RenderGroupId,
     pub section: SectionIndex,
-    /// Position of the input in [`Plan::targets`].
+    /// Position of the input in [`Plan::targets`]. Nobody else needs its content.
     pub input: usize,
     /// The used part of the input in pixels, which starts at its top left corner.
     pub size: [u32; 2],
-    pub area: Rectangle,
+    pub area: Area,
     /// From the coordinates of the group to those of `area`.
     pub transform: Matrix,
     /// What the last filter draws into.
     pub output: usize,
     pub target: TargetInfo,
+    /// The top left corner of the output, in the coordinates of `area`.
+    pub origin: Point,
+    /// See [`FilterUniforms::global_frame`](crate::filter::FilterUniforms::global_frame).
+    pub global_frame: [f32; 4],
+    /// The visible part of the target of the call.
+    pub frame_size: Point,
+    /// Whether somebody reads the output before something else is drawn into it.
+    pub resolve: bool,
 }
 
 #[derive(Debug)]
 pub(crate) enum Job {
     Pass(Pass),
     Filter(FilterJob),
+}
+
+/// What is around a layer, for its filters.
+#[derive(Clone, Copy)]
+struct Space {
+    /// The visible part of the frame, or what a cached group covers.
+    viewport: Rectangle,
+    /// The top left corner and the resolution of the closest filter around it.
+    filter: Option<(Point, f32)>,
 }
 
 /// What is drawn into one target, until it is complete.
@@ -174,6 +201,11 @@ struct Layer {
     steps: Vec<Step>,
     /// The visible part, in the coordinates in which the projection starts.
     area: Rectangle,
+    /// Where the projection starts.
+    origin: Point,
+    space: Space,
+    /// Position of the last job in [`Plan::jobs`] that drew into it.
+    last_job: Option<usize>,
     /// Tells layers apart after their target was used again.
     serial: u32,
 }
@@ -189,7 +221,7 @@ enum Closing {
         alpha: f32,
         blend: BlendMode,
     },
-    Filter,
+    Filter(Area),
 }
 
 /// A group whose instructions are being walked.
@@ -235,7 +267,7 @@ pub(crate) struct PlanContext<'a> {
 pub(crate) struct Plan {
     pub jobs: Vec<Job>,
     /// The target of the call and then those of the layers.
-    pub targets: Vec<Attachments>,
+    pub targets: Vec<PlanTarget>,
     pub globals: Globals,
     pub quads: Quads,
     quad_count: u32,
@@ -243,9 +275,14 @@ pub(crate) struct Plan {
     walks: Vec<Walk>,
     sections: Vec<Closing>,
     layer_count: u32,
+    /// Width, height and resolution of the whole target of the call, which can be larger than the visible part.
+    whole: [f32; 3],
+    /// The visible part.
+    frame_size: Point,
     spare_steps: Vec<Vec<Step>>,
     /// Kinds of sections that were logged because they have no effect.
     reported: HashSet<&'static str>,
+    pub recording: Recording,
 }
 
 /// The coordinates of a target of the given size in pixels.
@@ -293,7 +330,16 @@ impl Plan {
         let [_, _, width, height] = target.viewport();
         let resolution = frame.resolution;
         let area = whole(width, height, resolution);
-        self.open_layer(ctx, target, Point::default(), resolution, area, clear);
+        let image = target.color().texture();
+        let length = |pixels: u32| pixels as f32 / resolution;
+        self.whole = [length(image.width()), length(image.height()), resolution];
+        self.frame_size = Point::new(area.width, area.height);
+        let space = Space {
+            viewport: area,
+            filter: None,
+        };
+        let target = PlanTarget::new(target);
+        self.open_layer(ctx, target, resolution, area, space, clear);
         let root = frame
             .groups
             .get(frame.root)
@@ -310,22 +356,25 @@ impl Plan {
     fn open_layer(
         &mut self,
         ctx: &PlanContext<'_>,
-        target: Attachments,
-        origin: Point,
+        target: PlanTarget,
         resolution: f32,
         area: Rectangle,
+        space: Space,
         clear: Option<[f32; 4]>,
     ) {
-        let [left, top, width, height] = target.viewport();
+        let Some(([left, top, width, height], format, samples)) = target.describe() else {
+            return;
+        };
+        let origin = Point::new(area.x, area.y);
         let info = TargetInfo {
             origin: [left, top],
             width,
             height,
             resolution,
             projection: TargetInfo::projection_at(origin, width, height, resolution),
-            format: target.color().texture().format(),
+            format,
             depth_stencil: ctx.depth.then_some(DEPTH_STENCIL),
-            sample_count: target.samples(),
+            sample_count: samples,
             stencil_reference: 0,
             write_mask: wgpu::ColorWrites::ALL,
         };
@@ -339,13 +388,31 @@ impl Plan {
             clears: false,
             steps: self.spare_steps.pop().unwrap_or_default(),
             area,
+            origin,
+            space,
+            last_job: None,
             serial: self.layer_count,
         });
     }
 
     /// Turns the steps of the top layer into a pass. The layer goes on without clearing, unless it is the last pass.
+    /// `resolve` says that somebody reads what is in the target now.
     fn end_pass(&mut self, resolve: bool, last: bool) {
         if let Some(layer) = self.layers.last_mut() {
+            let draws = |step: &Step| !matches!(step, Step::WriteMask(_) | Step::Nothing);
+            let nothing_new = layer.clear.is_none() && !layer.steps.iter().any(draws);
+            if nothing_new && (layer.last_job.is_some() || !last) {
+                layer.steps.clear();
+                layer.first_mask = layer.info.write_mask;
+                if resolve && let Some(job) = layer.last_job {
+                    match &mut self.jobs[job] {
+                        Job::Pass(pass) => pass.resolve = true,
+                        Job::Filter(job) => job.resolve = true,
+                    }
+                }
+                return;
+            }
+            layer.last_job = Some(self.jobs.len());
             let steps =
                 std::mem::replace(&mut layer.steps, self.spare_steps.pop().unwrap_or_default());
             self.jobs.push(Job::Pass(Pass {
@@ -365,7 +432,9 @@ impl Plan {
 
     fn close_layer(&mut self, resolve: bool, last: bool) -> Option<Layer> {
         self.end_pass(resolve, last);
-        self.layers.pop()
+        let mut layer = self.layers.pop()?;
+        self.spare_steps.push(std::mem::take(&mut layer.steps));
+        Some(layer)
     }
 
     fn push(&mut self, step: Step) {
@@ -417,9 +486,13 @@ impl Plan {
         let Some((image, target)) = image else {
             return Ok(());
         };
-        let origin = Point::new(image.area.x, image.area.y);
+        let space = Space {
+            viewport: image.area,
+            filter: None,
+        };
+        let target = PlanTarget::new(target);
         let clear = Some([0.0; 4]);
-        self.open_layer(ctx, target, origin, image.resolution, image.area, clear);
+        self.open_layer(ctx, target, image.resolution, image.area, space, clear);
         // Nothing outside may have an effect on the texture.
         self.walk(ctx, frame, id, transform, Matrix::IDENTITY, Some(image))
     }
@@ -552,7 +625,7 @@ impl Plan {
             Instruction::End(index) => {
                 let is_own = self.sections.len() > walk.sections;
                 if let Some(closing) = self.sections.pop().filter(|_| is_own) {
-                    self.end_section(ctx, id, *index, closing);
+                    self.end_section(id, *index, closing);
                 }
             }
             _ => {}
@@ -598,7 +671,7 @@ impl Plan {
             .ok_or_else(|| missing(walk.group))?;
         while self.sections.len() > walk.sections {
             // Sections are always nested, so this only happens if an instruction set was built by hand.
-            if let Some(Closing::Composite { .. } | Closing::Filter) = self.sections.pop() {
+            if let Some(Closing::Composite { .. } | Closing::Filter(_)) = self.sections.pop() {
                 self.close_layer(true, true);
             }
         }
@@ -627,13 +700,14 @@ impl Plan {
             round_pixels: ctx.round_pixels,
         };
         let blend = Blend::new(blend, false);
-        self.push_quad(&quad, bind_group.clone(), blend, &transform, colors);
+        let image = QuadImage::Bound(bind_group.clone());
+        self.push_quad(&quad, image, blend, &transform, colors);
     }
 
     fn push_quad(
         &mut self,
         quad: &Quad,
-        image: wgpu::BindGroup,
+        image: QuadImage,
         blend: Blend,
         transform: &Matrix,
         (tint, alpha): ([u8; 3], f32),
@@ -695,7 +769,7 @@ impl Plan {
                 let (_, group_alpha) = walk.colors();
                 let alpha = node.map_or(1.0, |node| node.alpha) * group_alpha;
                 let transform = walk.content_transform();
-                if alpha <= 0.0 || !self.open_part(ctx, &section.bounds, 0.0, &transform)? {
+                if alpha <= 0.0 || !self.open_part(ctx, &section.bounds, &transform) {
                     if let Some(walk) = self.walks.last_mut() {
                         walk.skip = Some(end);
                     }
@@ -708,18 +782,22 @@ impl Plan {
                 })
             }
             SectionKind::Filter { filters } => {
-                let mut usable = filter::usable(ctx.extensions, filters).peekable();
-                if usable.peek().is_none() {
-                    self.report("filters");
+                let mut bounds = Bounds::default();
+                bounds.add_bounds(&section.bounds, Some(&walk.content_transform()));
+                let around = Surroundings {
+                    viewport: layer.space.viewport,
+                    resolution: layer.info.resolution,
+                    antialias: layer.info.sample_count > 1,
+                    max_size: ctx.gpu.max_texture_size(),
+                };
+                let usable = filter::usable(ctx.extensions, filters);
+                let usable = usable.map(|(_, filter, padding)| (filter, padding));
+                // PixiJS leaves out filters without an area, but not their content.
+                let Some(area) = filter::measure(usable, &bounds, &around) else {
                     return Ok(Closing::Nothing);
-                }
-                let padding: f32 = usable.map(|filter: &Filter| filter.padding).sum();
-                let transform = walk.content_transform();
-                // PixiJS leaves out such filters, but not their content.
-                if !self.open_part(ctx, &section.bounds, padding, &transform)? {
-                    return Ok(Closing::Nothing);
-                }
-                Ok(Closing::Filter)
+                };
+                self.open_filter(ctx, &area);
+                Ok(Closing::Filter(area))
             }
             SectionKind::Mask { .. } => {
                 walk.skip = Some(Instruction::MaskReady(index));
@@ -740,25 +818,54 @@ impl Plan {
         }
     }
 
+    /// Opens a layer for the input of filters.
+    fn open_filter(&mut self, ctx: &PlanContext<'_>, area: &Area) {
+        let Some(layer) = self.layers.last() else {
+            return;
+        };
+        let (gpu, rect, resolution) = (ctx.gpu, area.rect, area.resolution);
+        let max = gpu.max_texture_size();
+        let covering = |length: f32| (length * resolution - 1e-3).ceil().clamp(1.0, max as f32);
+        let covering = (covering(rect.width) as u32, covering(rect.height) as u32);
+        let mut size = ctx.store.scratch.optimal_size(gpu, covering, resolution);
+        if area.backdrop {
+            // The backdrop has the resolution of the target, but needs the same texture coordinates.
+            let factor = f64::from(layer.info.resolution / resolution);
+            let is_possible = |pixels: u32| f64::from(pixels) * factor <= f64::from(max);
+            if !is_possible(size.0) {
+                size.0 = covering.0;
+            }
+            if !is_possible(size.1) {
+                size.1 = covering.1;
+            }
+        }
+        let nearest = |length: f32, max: u32| ((length * resolution).round() as u32).clamp(1, max);
+        let format = filter::input_format(layer.info.format);
+        let part = Part {
+            size,
+            format,
+            samples: sample_count(gpu, format, area.antialias),
+            content: [nearest(rect.width, size.0), nearest(rect.height, size.1)],
+        };
+        let space = Space {
+            filter: Some((Point::new(rect.x, rect.y), resolution)),
+            ..layer.space
+        };
+        self.open_layer(ctx, PlanTarget::part(part), resolution, rect, space, None);
+    }
+
     /// Opens a layer for the visible part of `bounds`, which `transform` leads to the coordinates of the target. Returns
     /// `false` if nothing of it is visible.
-    fn open_part(
-        &mut self,
-        ctx: &mut PlanContext<'_>,
-        bounds: &Bounds,
-        padding: f32,
-        transform: &Matrix,
-    ) -> Result<bool, RenderError> {
+    fn open_part(&mut self, ctx: &PlanContext<'_>, bounds: &Bounds, transform: &Matrix) -> bool {
         let Some(layer) = self.layers.last() else {
-            return Ok(false);
+            return false;
         };
-        let info = layer.info;
+        let (info, space) = (layer.info, layer.space);
         let mut covered = Bounds::default();
         covered.add_bounds(bounds, Some(transform));
         if !covered.is_positive() {
-            return Ok(false);
+            return false;
         }
-        covered.pad(padding, padding);
         let visible = &layer.area;
         covered.fit_bounds(
             visible.left(),
@@ -774,8 +881,10 @@ impl Plan {
         );
         let width = (covered.max_x * resolution).ceil() - left;
         let height = (covered.max_y * resolution).ceil() - top;
-        if !(width >= 1.0 && height >= 1.0) {
-            return Ok(false);
+        let max = ctx.gpu.max_texture_size();
+        let fits = |length: f32| (1.0..=max as f32).contains(&length);
+        if !(fits(width) && fits(height)) {
+            return false;
         }
         let area = Rectangle::new(
             left / resolution,
@@ -783,30 +892,20 @@ impl Plan {
             width / resolution,
             height / resolution,
         );
-        let (gpu, format) = (ctx.gpu, info.format);
-        let (width, height) = (width as u32, height as u32);
-        let texture = ctx
-            .store
-            .scratch
-            .rounded(gpu, ctx.resources, width, height, format)?;
-        let size = (
-            texture.view.texture().width(),
-            texture.view.texture().height(),
-        );
-        let target = Attachments::new(texture.view, size, info.sample_count, true);
-        let origin = Point::new(area.x, area.y);
-        let clear = Some([0.0; 4]);
-        self.open_layer(ctx, target, origin, resolution, area, clear);
-        Ok(true)
+        let content = [width as u32, height as u32];
+        let scratch: &ScratchPool = &ctx.store.scratch;
+        let format = filter::input_format(info.format);
+        let part = Part {
+            size: scratch.optimal_size(ctx.gpu, content.into(), resolution),
+            format,
+            samples: sample_count(ctx.gpu, format, info.sample_count > 1),
+            content,
+        };
+        self.open_layer(ctx, PlanTarget::part(part), resolution, area, space, None);
+        true
     }
 
-    fn end_section(
-        &mut self,
-        ctx: &mut PlanContext<'_>,
-        group: RenderGroupId,
-        section: SectionIndex,
-        closing: Closing,
-    ) {
+    fn end_section(&mut self, group: RenderGroupId, section: SectionIndex, closing: Closing) {
         match closing {
             Closing::Nothing => {}
             Closing::WriteMask(mask) => {
@@ -819,23 +918,18 @@ impl Plan {
                 let Some(layer) = self.close_layer(true, true) else {
                     return;
                 };
-                let info = &layer.info;
+                let uv = |pixels: u32, size: u32| pixels as f32 / size as f32;
+                let (width, height) = self.targets[layer.target].size();
                 let quad = Quad {
                     rect: layer.area,
-                    uv: [
-                        layer.area.width * info.resolution / info.width as f32,
-                        layer.area.height * info.resolution / info.height as f32,
-                    ],
+                    uv: [uv(layer.info.width, width), uv(layer.info.height, height)],
                     round_pixels: false,
                 };
-                let style = SamplerStyle::new(WrapMode::ClampToEdge, ScaleMode::Nearest);
-                let (_, sampler) = ctx.store.sampler(ctx.gpu, &style);
-                let view = self.targets[layer.target].color();
-                let image = ctx.batcher.pipelines.bind_image(ctx.gpu, view, &sampler);
+                let image = QuadImage::Target(layer.target);
                 let blend = Blend::new(blend, false);
                 self.push_quad(&quad, image, blend, &Matrix::IDENTITY, ([255; 3], alpha));
             }
-            Closing::Filter => {
+            Closing::Filter(area) => {
                 let Some(layer) = self.close_layer(true, true) else {
                     return;
                 };
@@ -843,20 +937,35 @@ impl Plan {
                     .walks
                     .last()
                     .map_or(Matrix::IDENTITY, Walk::content_transform);
-                self.end_pass(true, false);
-                let Some(below) = self.layers.last() else {
+                self.end_pass(area.backdrop, false);
+                let ([width, height, resolution], frame_size) = (self.whole, self.frame_size);
+                let Some(below) = self.layers.last_mut() else {
                     return;
                 };
-                let pixels = |length: f32| (length * layer.info.resolution).round() as u32;
+                let (offset, resolution) = match below.space.filter {
+                    Some((Point { x, y }, resolution)) => {
+                        let Rectangle {
+                            x: left, y: top, ..
+                        } = below.space.viewport;
+                        ([x - left, y - top], resolution)
+                    }
+                    None => ([0.0; 2], resolution),
+                };
+                let [x, y] = offset;
+                below.last_job = Some(self.jobs.len());
                 self.jobs.push(Job::Filter(FilterJob {
                     group,
                     section,
                     input: layer.target,
-                    size: [pixels(layer.area.width), pixels(layer.area.height)],
-                    area: layer.area,
+                    size: [layer.info.width, layer.info.height],
+                    area,
                     transform,
                     output: below.target,
                     target: below.info,
+                    origin: below.origin,
+                    global_frame: [x, y, width, height].map(|length| length * resolution),
+                    frame_size,
+                    resolve: false,
                 }));
             }
         }
@@ -864,7 +973,10 @@ impl Plan {
 
     /// Returns the target of the call.
     pub fn take_target(&mut self) -> Option<Attachments> {
-        self.targets.drain(..).next()
+        self.targets
+            .drain(..)
+            .next()
+            .and_then(PlanTarget::into_attachments)
     }
 
     pub fn clear(&mut self) {

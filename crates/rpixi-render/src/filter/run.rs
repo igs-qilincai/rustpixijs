@@ -1,0 +1,357 @@
+//! Runs the filters of a section one after the other.
+
+use rpixi_core::interface::{
+    Filter, FilterProgram, Payload, RenderError, RenderFrame, SectionKind,
+};
+use rpixi_core::math::Matrix;
+use rpixi_core::shapes::Rectangle;
+
+use super::{FilterUniforms, Recording, usable};
+use crate::registry::{Extensions, FilterPass, PipeContext, ScratchTexture, TargetInfo};
+use crate::render_group::{FilterJob, PlanTarget};
+use crate::target::Attachments;
+use crate::texture::ScratchPool;
+
+/// Runs the filters of a job. The last one draws into the target around the section, which keeps its content, or leaves
+/// draw calls for it in `recording`. They are all that the next pass on this target has to begin with.
+///
+/// The other result says whether that pass has to clear the target.
+pub(crate) fn run(
+    ctx: &mut PipeContext<'_>,
+    extensions: &mut Extensions,
+    encoder: &mut wgpu::CommandEncoder,
+    frame: &RenderFrame<'_>,
+    job: &FilterJob,
+    targets: &mut [PlanTarget],
+    recording: &Recording,
+) -> (bool, Result<(), RenderError>) {
+    let nothing = (false, Ok(()));
+    recording.draws.borrow_mut().clear();
+    recording.begun.set(false);
+    let input = targets.get(job.input).and_then(PlanTarget::color).cloned();
+    let output = targets
+        .get_mut(job.output)
+        .and_then(|target| target.attach(ctx.gpu, ctx.resources, &mut ctx.store.scratch));
+    let group = frame.groups.get(job.group);
+    let section = group.and_then(|group| group.instructions.section(job.section));
+    let (Some(input), Some(output), Some(section)) = (input, output, section) else {
+        return nothing;
+    };
+    let SectionKind::Filter { filters } = &section.kind else {
+        return nothing;
+    };
+    let Some(last) = usable(extensions, filters)
+        .map(|(position, ..)| position)
+        .last()
+    else {
+        return nothing;
+    };
+
+    let backdrop = if job.area.backdrop {
+        backdrop(ctx, encoder, output, job, &input)
+    } else {
+        None
+    };
+    let depth_stencil = job.target.depth_stencil.is_some();
+    let clear = output.open(
+        ctx.gpu,
+        ctx.resources,
+        &mut ctx.store.scratch,
+        &mut ctx.store.blitter,
+        encoder,
+        depth_stencil,
+    );
+    let [width, height] = job.size;
+    let no_parameters = Payload::new(());
+    let final_pass = FilterPass {
+        filter: &filters[last],
+        parameters: &no_parameters,
+        input: &input,
+        input_area: [0, 0, width, height],
+        resolution: job.area.resolution,
+        uniforms: uniforms(job, input.texture()),
+        area: job.area.rect,
+        frame_size: job.frame_size,
+        followed: None,
+        backdrop: backdrop.as_ref().map(|texture| &texture.view),
+        output: output.output(),
+        target: job.target,
+        depth_stencil: output.depth_stencil().filter(|_| depth_stencil),
+        scissor: Some(pixels(&job.area.rect, &job.target)),
+        clear,
+        recording: Some(recording),
+    };
+
+    // At most two textures are needed, no matter how many filters there are.
+    let mut current: Option<ScratchTexture> = None;
+    let mut spare: Option<ScratchTexture> = None;
+    let mut result = Ok(());
+    for (position, filter) in filters.iter().enumerate().take(last + 1) {
+        let is_usable = usable(extensions, std::slice::from_ref(filter))
+            .next()
+            .is_some();
+        if !is_usable {
+            continue;
+        }
+        let input = current.as_ref().map_or(&input, |texture| &texture.view);
+        let followed = section.followed.get(position).copied().flatten();
+        let pass = FilterPass {
+            filter,
+            followed: followed.map(|followed| {
+                let mut transform = job.transform;
+                transform.append(&followed);
+                transform
+            }),
+            ..final_pass.with_input(input)
+        };
+        if position == last {
+            result = apply(ctx, extensions, encoder, &pass);
+            break;
+        }
+        let next = match spare.take() {
+            Some(texture) => texture,
+            None => ctx.filter_texture(&pass),
+        };
+        result = apply(ctx, extensions, encoder, &pass.between(input, &next));
+        if result.is_err() {
+            spare = Some(next);
+            break;
+        }
+        spare = current.replace(next);
+    }
+    for texture in [current, spare, backdrop].into_iter().flatten() {
+        ctx.recycle(texture);
+    }
+    if recording.begun.get() {
+        ctx.stats.passes += 1;
+    }
+    (clear && !recording.begun.get(), result)
+}
+
+/// Runs a single filter.
+fn apply(
+    ctx: &mut PipeContext<'_>,
+    extensions: &mut Extensions,
+    encoder: &mut wgpu::CommandEncoder,
+    pass: &FilterPass<'_>,
+) -> Result<(), RenderError> {
+    let Filter { program, blend, .. } = pass.filter;
+    match program {
+        FilterProgram::Shader(shader) => ctx.draw_filter(encoder, pass, shader, *blend, &[]),
+        FilterProgram::Pipe { pipe, parameters } => match extensions.filter(*pipe) {
+            Some(filter) => {
+                let pass = FilterPass {
+                    parameters,
+                    ..pass.clone()
+                };
+                filter.apply(ctx, encoder, &pass)
+            }
+            None => Ok(()),
+        },
+        _ => Ok(()),
+    }
+}
+
+fn uniforms(job: &FilterJob, input: &wgpu::Texture) -> FilterUniforms {
+    let Rectangle {
+        x,
+        y,
+        width,
+        height,
+    } = job.area.rect;
+    let [across, down] = [input.width() as f32, input.height() as f32];
+    let resolution = job.area.resolution;
+    let (input_width, input_height) = (across / resolution, down / resolution);
+    let length = |pixels: u32| pixels as f32 / job.target.resolution;
+    FilterUniforms {
+        input_size: [
+            input_width,
+            input_height,
+            1.0 / input_width,
+            1.0 / input_height,
+        ],
+        input_pixel: [across, down, 1.0 / across, 1.0 / down],
+        input_clamp: [
+            0.5 / across,
+            0.5 / down,
+            width / input_width - 0.5 / across,
+            height / input_height - 0.5 / down,
+        ],
+        output_frame: [x - job.origin.x, y - job.origin.y, width, height],
+        global_frame: job.global_frame,
+        output_texture: [
+            length(job.target.width),
+            length(job.target.height),
+            // All targets have y = 1 at the top, like those of PixiJS with WebGPU.
+            -1.0,
+            0.0,
+        ],
+    }
+}
+
+/// Where `area` is in a target, in pixels: left, top, width and height.
+fn pixels(area: &Rectangle, target: &TargetInfo) -> [u32; 4] {
+    let Matrix { a, d, tx, ty, .. } = target.projection;
+    let left = ((area.x * a + tx + 1.0) / 2.0 * target.width as f32).round();
+    let top = ((1.0 - area.y * d - ty) / 2.0 * target.height as f32).round();
+    let (right, bottom) = (
+        left + (area.width * target.resolution).round(),
+        top + (area.height * target.resolution).round(),
+    );
+    // Casting turns negative numbers into 0.
+    let side = |start: f32, end: f32, length: u32| {
+        let start = (start as u32).min(length);
+        (start, (end as u32).clamp(start, length) - start)
+    };
+    let (left, width) = side(left, right, target.width);
+    let (top, height) = side(top, bottom, target.height);
+    let [x, y] = target.origin;
+    [x + left, y + top, width, height]
+}
+
+/// Which pixels to copy in one direction: where they begin in the target and in the copy, and how many there are.
+fn overlap(start: f32, length: f32, resolution: f32, available: u32, max: u32) -> [u32; 3] {
+    // What is snapped to the pixels of a fractional resolution can end a little before or after a whole one.
+    let start = (start * resolution + 1e-3).floor() as i64;
+    let wanted = i64::from(((length * resolution - 1e-3).ceil() as u32).min(max));
+    let skipped = (-start).clamp(0, wanted);
+    let end = (start + wanted).min(i64::from(available));
+    let count = (end - start - skipped).max(0);
+    [start.max(0) as u32, skipped as u32, count as u32]
+}
+
+/// Copies what is behind the section, so that the texture coordinates of the input lead to the same place in the copy.
+/// `None` if the target cannot be read, as some windows cannot.
+fn backdrop(
+    ctx: &mut PipeContext<'_>,
+    encoder: &mut wgpu::CommandEncoder,
+    output: &Attachments,
+    job: &FilterJob,
+    input: &wgpu::TextureView,
+) -> Option<ScratchTexture> {
+    let source = output.copy_source();
+    if !source
+        .texture
+        .usage()
+        .contains(wgpu::TextureUsages::COPY_SRC)
+    {
+        return None;
+    }
+    let (target, area) = (&job.target, &job.area);
+    let input = input.texture();
+    let factor = target.resolution / area.resolution;
+    let (width, height) =
+        ScratchPool::aligned_size(ctx.gpu, (input.width(), input.height()), factor);
+    let format = source.texture.format();
+    let scratch = &mut ctx.store.scratch;
+    let copy = scratch.exact(ctx.gpu, ctx.resources, width, height, format, 1);
+
+    let Rectangle { x, y, .. } = area.rect;
+    let resolution = target.resolution;
+    let [left, to_x, columns] = overlap(
+        x - job.origin.x,
+        area.rect.width,
+        resolution,
+        target.width,
+        width,
+    );
+    let [top, to_y, rows] = overlap(
+        y - job.origin.y,
+        area.rect.height,
+        resolution,
+        target.height,
+        height,
+    );
+    let covers = |skipped: u32, count: u32, length: f32| {
+        skipped == 0 && count as f32 >= length * resolution - 1e-3
+    };
+    let is_complete =
+        covers(to_x, columns, area.rect.width) && covers(to_y, rows, area.rect.height);
+    let has_content = output.has_content() && columns > 0 && rows > 0;
+    if !is_complete || !has_content {
+        // Otherwise something else would be left in the rest.
+        let attachment = wgpu::RenderPassColorAttachment {
+            view: &copy.view,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                store: wgpu::StoreOp::Store,
+            },
+        };
+        encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("clear backdrop"),
+            color_attachments: &[Some(attachment)],
+            ..Default::default()
+        });
+        ctx.stats.passes += 1;
+    }
+    if has_content {
+        let [origin_x, origin_y] = target.origin;
+        encoder.copy_texture_to_texture(
+            wgpu::TexelCopyTextureInfo {
+                origin: wgpu::Origin3d {
+                    x: origin_x + left,
+                    y: origin_y + top,
+                    ..source.origin
+                },
+                ..source
+            },
+            wgpu::TexelCopyTextureInfo {
+                origin: wgpu::Origin3d {
+                    x: to_x,
+                    y: to_y,
+                    z: 0,
+                },
+                ..copy.view.texture().as_image_copy()
+            },
+            wgpu::Extent3d {
+                width: columns,
+                height: rows,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+    Some(copy)
+}
+
+#[cfg(test)]
+mod tests {
+    use rpixi_core::math::Point;
+
+    use super::*;
+
+    #[test]
+    fn backdrops_start_and_end_at_whole_pixels() {
+        assert_eq!(overlap(10.0, 20.0, 2.0, 100, 64), [20, 0, 40]);
+        // A hair under and over a whole pixel.
+        assert_eq!(overlap(5.714_285_4, 100.0, 2.625, 999, 512)[0], 15);
+        assert_eq!(overlap(28.8, 102.4, 1.25, 999, 128), [36, 0, 128]);
+        // Parts outside of the target are left out.
+        assert_eq!(overlap(-3.0, 10.0, 1.0, 5, 16), [0, 3, 5]);
+        assert_eq!(overlap(2.0, 10.0, 1.0, 5, 16), [2, 0, 3]);
+        assert_eq!(overlap(-30.0, 10.0, 1.0, 5, 16)[2], 0);
+        assert_eq!(overlap(30.0, 10.0, 1.0, 5, 16)[2], 0);
+    }
+
+    #[test]
+    fn scissors_stay_inside_of_the_target() {
+        let target = TargetInfo {
+            origin: [100, 200],
+            width: 20,
+            height: 10,
+            resolution: 2.0,
+            projection: TargetInfo::projection_at(Point::new(5.0, 5.0), 20, 10, 2.0),
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            depth_stencil: None,
+            sample_count: 1,
+            stencil_reference: 0,
+            write_mask: wgpu::ColorWrites::ALL,
+        };
+        let of = |x, y, width, height| pixels(&Rectangle::new(x, y, width, height), &target);
+        assert_eq!(of(6.0, 7.0, 3.0, 2.0), [102, 204, 6, 4]);
+        assert_eq!(of(0.0, 0.0, 8.0, 8.0), [100, 200, 6, 6]);
+        assert_eq!(of(0.0, 0.0, 99.0, 99.0), [100, 200, 20, 10]);
+        assert_eq!(of(50.0, 50.0, 5.0, 5.0)[2..], [0, 0]);
+    }
+}

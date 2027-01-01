@@ -22,6 +22,7 @@ use screen::ScreenSurface;
 use crate::batch::Batcher;
 use crate::buffer::Patches;
 use crate::extract::{Readback, Released, check_format};
+use crate::filter::FilterTools;
 use crate::gpu::{Gpu, GpuError, GpuOptions, Screen};
 use crate::graphics;
 use crate::registry::{Clock, Extensions, GpuResources, SystemClock};
@@ -144,6 +145,7 @@ pub struct WgpuRenderer {
     extensions: Extensions,
     store: TextureStore,
     shaders: Shaders,
+    filters: FilterTools,
     batcher: Batcher,
     patches: Patches,
     caches: Caches,
@@ -195,7 +197,7 @@ impl WgpuRenderer {
         let screen = surface.map(|surface| ScreenSurface::new(&gpu, surface, options.format, size));
         let mut resources = GpuResources::new(options.clock);
         let mut store = TextureStore::default();
-        store.scratch.set_screen(&mut resources, size);
+        store.scratch.set_screen(&mut resources, size, resolution);
         let mut extensions = Extensions::default();
         graphics::register(&mut extensions, options.round_pixels);
         Ok(Self {
@@ -218,6 +220,7 @@ impl WgpuRenderer {
             extensions,
             store,
             shaders: Shaders::default(),
+            filters: FilterTools::default(),
             batcher: Batcher::default(),
             patches: Patches::default(),
             caches: Caches::default(),
@@ -283,7 +286,7 @@ impl WgpuRenderer {
         }
         self.store
             .scratch
-            .set_screen(&mut self.resources, self.size);
+            .set_screen(&mut self.resources, self.size, self.resolution);
         let area = self.screen();
         for listener in &mut self.resize_listeners {
             listener(area.width, area.height, self.resolution);
@@ -608,6 +611,7 @@ impl Renderer for WgpuRenderer {
                     frame_pixels(&part, source.resolution, mip_level, size)
                 });
                 attachments.set_viewport(pixels);
+                attachments.set_place(mip_level, layer);
                 (Target::Texture(place), attachments)
             }
             _ => return Err(RenderError::NoScreen),
@@ -677,6 +681,7 @@ impl WgpuRenderer {
         self.caches.clear();
         self.store.clear();
         self.shaders.clear();
+        self.filters.clear();
         self.resources.clear();
     }
 

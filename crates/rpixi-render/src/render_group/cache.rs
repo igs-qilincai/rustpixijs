@@ -100,7 +100,7 @@ impl Caches {
         let pixels = |length: f32| ((length * resolution).ceil() as u32).clamp(1, max as u32);
         let content = (pixels(area.width), pixels(area.height));
         // The same size as in PixiJS, because the empty rest has an effect on the last row and column of pixels.
-        let size = store.scratch.optimal_size(gpu, content);
+        let size = store.scratch.optimal_size(gpu, content, resolution);
         cache.image.uv = [
             area.width * resolution / size.0 as f32,
             area.height * resolution / size.1 as f32,

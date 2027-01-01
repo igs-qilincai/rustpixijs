@@ -84,6 +84,8 @@ pub(crate) struct Attachments {
     height: u32,
     /// The part to draw into: left, top, width and height in pixels.
     viewport: [u32; 4],
+    /// The mipmap level and the layer of the texture.
+    place: (u32, u32),
     samples: u32,
     /// Whether the pixels are not premultiplied.
     straight: bool,
@@ -111,6 +113,7 @@ impl Attachments {
             width,
             height,
             viewport: [0, 0, width, height],
+            place: (0, 0),
             samples,
             straight: false,
             once,
@@ -135,6 +138,21 @@ impl Attachments {
     /// `None` for everything.
     pub fn set_viewport(&mut self, part: Option<[u32; 4]>) {
         self.viewport = part.unwrap_or([0, 0, self.width, self.height]);
+    }
+
+    /// Which mipmap level and layer of its texture the image is.
+    pub const fn set_place(&mut self, mip_level: u32, layer: u32) {
+        self.place = (mip_level, layer);
+    }
+
+    /// The whole image, to copy from.
+    pub fn copy_source(&self) -> wgpu::TexelCopyTextureInfo<'_> {
+        let (mip_level, z) = self.place;
+        wgpu::TexelCopyTextureInfo {
+            mip_level,
+            origin: wgpu::Origin3d { x: 0, y: 0, z },
+            ..self.color.texture().as_image_copy()
+        }
     }
 
     pub const fn set_straight(&mut self, straight: bool) {
@@ -195,7 +213,7 @@ impl Attachments {
         gpu: &Gpu,
         resources: &mut GpuResources,
         pool: &mut ScratchPool,
-        options: &PassOptions,
+        depth_stencil: bool,
     ) {
         let (width, height) = (self.width, self.height);
         let format = self.color.texture().format();
@@ -224,10 +242,49 @@ impl Attachments {
             self.multisampled = Some(create(format));
             self.samples_kept = false;
         }
-        if options.depth_stencil && self.depth_stencil.is_none() {
+        if depth_stencil && self.depth_stencil.is_none() {
             self.depth_stencil = Some(create(DEPTH_STENCIL));
             self.depth_kept = false;
             self.stencil_kept = false;
+        }
+    }
+
+    /// Prepares the target for somebody who begins passes without [`Attachments::begin`]. Returns whether the first one
+    /// has to clear it, because there is nothing in it yet.
+    pub fn open(
+        &mut self,
+        gpu: &Gpu,
+        resources: &mut GpuResources,
+        pool: &mut ScratchPool,
+        blitter: &mut Blitter,
+        encoder: &mut wgpu::CommandEncoder,
+        depth_stencil: bool,
+    ) -> bool {
+        self.complete(gpu, resources, pool, depth_stencil);
+        let is_empty = !std::mem::replace(&mut self.drawn, true);
+        if let Some(samples) = &self.multisampled {
+            if !is_empty && !self.samples_kept {
+                blitter.copy(gpu, encoder, &self.color, &samples.view);
+            }
+            self.samples_kept = true;
+        }
+        is_empty
+    }
+
+    /// Whether something was drawn that is still there.
+    pub const fn has_content(&self) -> bool {
+        self.drawn
+    }
+
+    /// Gives everything except for the image back to the pool, after the last pass.
+    pub fn recycle(&mut self, pool: &mut ScratchPool) {
+        if self.once {
+            for texture in [self.multisampled.take(), self.depth_stencil.take()]
+                .into_iter()
+                .flatten()
+            {
+                pool.recycle(&texture);
+            }
         }
     }
 
@@ -241,7 +298,7 @@ impl Attachments {
         encoder: &'e mut wgpu::CommandEncoder,
         options: &PassOptions,
     ) -> wgpu::RenderPass<'e> {
-        self.complete(gpu, resources, pool, options);
+        self.complete(gpu, resources, pool, options.depth_stencil);
         let transparent = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
         let load = match options.clear {
             Some(color) => wgpu::LoadOp::Clear(self.stored(color)),

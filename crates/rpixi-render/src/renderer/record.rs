@@ -2,7 +2,9 @@
 
 use std::collections::HashSet;
 
-use rpixi_core::interface::{RenderError, RenderFrame, RenderGroupId};
+use rpixi_core::interface::{
+    RenderError, RenderFrame, RenderGroupId, SamplerStyle, ScaleMode, WrapMode,
+};
 use rpixi_core::math::{Matrix, Point};
 
 use super::{WgpuRenderer, sample_count};
@@ -11,8 +13,15 @@ use crate::extract::Released;
 use crate::filter;
 use crate::gpu::Gpu;
 use crate::registry::{CustomItem, DrawPass, GpuResources, PipeContext, TargetInfo};
-use crate::render_group::{CustomStep, Job, PlanContext, Step};
+use crate::render_group::{
+    CustomStep, FilterJob, Job, Pass, PlanContext, PlanTarget, QuadImage, Step,
+};
+use crate::shader::PreparedShader;
+use crate::stats::RenderStats;
 use crate::target::{Attachments, DEPTH_STENCIL, PassOptions};
+
+/// For parts of the picture that are shown pixel by pixel.
+const NEAREST: SamplerStyle = SamplerStyle::new(WrapMode::ClampToEdge, ScaleMode::Nearest);
 
 /// Records something after everything was drawn.
 type Finish<'f> = dyn FnMut(
@@ -32,6 +41,7 @@ macro_rules! pipe_context {
             stats: &mut $renderer.stats,
             store: &mut $renderer.store,
             shaders: &mut $renderer.shaders,
+            filters: &mut $renderer.filters,
         }
     };
 }
@@ -119,20 +129,16 @@ impl WgpuRenderer {
         let mut encoder = gpu.device().create_command_encoder(&Default::default());
         let mut result = prepared;
         let jobs = std::mem::take(&mut self.plan.jobs);
-        for job in &jobs {
+        let mut waiting = jobs.iter().peekable();
+        while let Some(job) = waiting.next() {
             let done = match job {
-                Job::Pass(pass) => self.record_pass(frame, &mut encoder, pass),
+                Job::Pass(pass) => self.record_pass(frame, &mut encoder, pass, pass.clear, &[]),
                 Job::Filter(job) => {
-                    let mut ctx = pipe_context!(self, frame);
-                    let targets = &self.plan.targets;
-                    filter::run(
-                        &mut ctx,
-                        &mut self.extensions,
-                        &mut encoder,
-                        frame,
-                        job,
-                        targets,
-                    )
+                    let next = waiting.next_if(|next| {
+                        matches!(next, Job::Pass(pass) if pass.target == job.output
+                            && pass.info.depth_stencil == job.target.depth_stencil)
+                    });
+                    self.record_filters(frame, &mut encoder, job, next)
                 }
             };
             result = result.and(done);
@@ -281,19 +287,84 @@ impl WgpuRenderer {
         result
     }
 
+    /// Runs filters. `next` is the pass that goes on with their output, if it is the next thing to do.
+    fn record_filters(
+        &mut self,
+        frame: &RenderFrame<'_>,
+        encoder: &mut wgpu::CommandEncoder,
+        job: &FilterJob,
+        next: Option<&Job>,
+    ) -> Result<(), RenderError> {
+        let mut recording = std::mem::take(&mut self.plan.recording);
+        let (is_empty, result) = filter::run(
+            &mut pipe_context!(self, frame),
+            &mut self.extensions,
+            encoder,
+            frame,
+            job,
+            &mut self.plan.targets,
+            &recording,
+        );
+        let clear = is_empty.then_some([0.0; 4]);
+        let draws = recording.draws.get_mut();
+        let done = if let Some(Job::Pass(pass)) = next {
+            self.record_pass(frame, encoder, pass, pass.clear.or(clear), draws)
+        } else if !draws.is_empty() || is_empty || job.resolve {
+            let pass = Pass {
+                target: job.output,
+                info: job.target,
+                clear: None,
+                resolve: job.resolve,
+                last: false,
+                clears: false,
+                steps: Vec::new(),
+            };
+            self.record_pass(frame, encoder, &pass, clear, draws)
+        } else {
+            Ok(())
+        };
+        draws.clear();
+        self.plan.recording = recording;
+        if let Some(input) = self.plan.targets.get_mut(job.input) {
+            input.release(&mut self.store.scratch);
+        }
+        result.and(done)
+    }
+
+    /// Records a pass that begins with the `draws` of a filter.
     fn record_pass(
         &mut self,
         frame: &RenderFrame<'_>,
         encoder: &mut wgpu::CommandEncoder,
-        job: &crate::render_group::Pass,
+        job: &Pass,
+        clear: Option<[f32; 4]>,
+        draws: &[PreparedShader],
     ) -> Result<(), RenderError> {
-        let Some(target) = self.plan.targets.get_mut(job.target) else {
+        // What the quads show did not have a texture when they were planned.
+        let mut images = Vec::new();
+        for step in &job.steps {
+            if let Step::Quad {
+                image: QuadImage::Target(index),
+                ..
+            } = step
+                && let Some(view) = self.plan.targets.get(*index).and_then(PlanTarget::color)
+            {
+                let (_, sampler) = self.store.sampler(&self.gpu, &NEAREST);
+                let pipelines = &mut self.batcher.pipelines;
+                images.push((*index, pipelines.bind_image(&self.gpu, view, &sampler)));
+            }
+        }
+        let scratch = &mut self.store.scratch;
+        let target = self.plan.targets.get_mut(job.target);
+        let target =
+            target.and_then(|target| target.attach(&self.gpu, &mut self.resources, scratch));
+        let Some(target) = target else {
             return Ok(());
         };
         let options = PassOptions {
-            clear: job.clear,
-            clear_depth: job.clear.is_some(),
-            clear_stencil: job.clear.is_some(),
+            clear,
+            clear_depth: clear.is_some(),
+            clear_stencil: clear.is_some(),
             depth_stencil: job.info.depth_stencil.is_some(),
             resolve: job.resolve,
             last: job.last && !job.clears,
@@ -301,6 +372,13 @@ impl WgpuRenderer {
         let mut ctx = pipe_context!(self, frame);
         let stencil_reference = job.info.stencil_reference;
         let mut pass = DrawPass::begin(&mut ctx, encoder, target, options, stencil_reference);
+        for prepared in draws {
+            // They were counted already.
+            prepared.draw(&mut pass, &mut RenderStats::default());
+        }
+        if !draws.is_empty() {
+            pass.set_stencil_reference(stencil_reference);
+        }
         let mut info = job.info;
         let mut format = TargetFormat::new(&info);
         let globals = self.plan.globals.bind_group();
@@ -341,6 +419,16 @@ impl WgpuRenderer {
                     blend,
                     globals: offset,
                 } => {
+                    let image = match image {
+                        QuadImage::Bound(image) => image,
+                        QuadImage::Target(target) => {
+                            let image = images.iter().find(|(other, _)| other == target);
+                            let Some((_, image)) = image else {
+                                continue;
+                            };
+                            image
+                        }
+                    };
                     pass.set_bind_group(0, globals, &[*offset]);
                     self.batcher.draw_quad(
                         &self.gpu,
@@ -363,6 +451,15 @@ impl WgpuRenderer {
                         result = result.and(pipe.draw(&mut ctx, &mut pass, &item, &info));
                     }
                 }
+            }
+        }
+        drop(pass);
+        if job.last {
+            target.recycle(&mut self.store.scratch);
+        }
+        for (index, _) in images {
+            if let Some(target) = self.plan.targets.get_mut(index) {
+                target.release(&mut self.store.scratch);
             }
         }
         result

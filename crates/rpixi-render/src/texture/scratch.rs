@@ -7,6 +7,7 @@ use rpixi_core::interface::RenderError;
 use crate::gpu::Gpu;
 use crate::registry::{GpuResources, ScratchTexture};
 use crate::texture::ScreenSizes;
+use crate::texture::screens::covering;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct Key {
@@ -44,8 +45,13 @@ impl ScratchPool {
     }
 
     /// Lets textures be as large as the screen in pixels, instead of a power of two. Frees those that nobody uses.
-    pub fn set_screen(&mut self, resources: &mut GpuResources, (width, height): (u32, u32)) {
-        if self.screen.set(0, width, height, 1.0) {
+    pub fn set_screen(
+        &mut self,
+        resources: &mut GpuResources,
+        (width, height): (u32, u32),
+        resolution: f32,
+    ) {
+        if self.screen.set(0, width, height, resolution) {
             self.release_idle(resources, 0.0);
         }
     }
@@ -64,15 +70,29 @@ impl ScratchPool {
         if !(1..=max).contains(&width) || !(1..=max).contains(&height) {
             return Err(RenderError::Size { width, height });
         }
-        let (width, height) = self.optimal_size(gpu, (width, height));
+        let (width, height) = self.optimal_size(gpu, (width, height), 1.0);
         Ok(self.exact(gpu, resources, width, height, format, 1))
     }
 
-    /// The size of a texture for something that fits into one: powers of two, or the size of the screen.
-    pub fn optimal_size(&self, gpu: &Gpu, (width, height): (u32, u32)) -> (u32, u32) {
+    /// The size of a texture for so many pixels: powers of two, or the size of the screen. That also counts as it would
+    /// be with another resolution.
+    pub fn optimal_size(
+        &self,
+        gpu: &Gpu,
+        (width, height): (u32, u32),
+        resolution: f32,
+    ) -> (u32, u32) {
         let max = gpu.max_texture_size();
-        let (width, height) = self.screen.optimal_size(width, height, 1.0);
+        let (width, height) = self.screen.optimal_size(width, height, resolution);
         (width.min(max), height.min(max))
+    }
+
+    /// The size of a texture that covers the same area as one of `size`, but with `factor` times as many pixels in
+    /// each direction. The same texture coordinates then lead to the same place.
+    pub fn aligned_size(gpu: &Gpu, (width, height): (u32, u32), factor: f32) -> (u32, u32) {
+        let max = gpu.max_texture_size();
+        let scaled = |pixels: u32| covering(pixels as f32, factor).clamp(1, max);
+        (scaled(width), scaled(height))
     }
 
     /// The size has to be possible.

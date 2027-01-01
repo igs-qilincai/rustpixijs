@@ -15,6 +15,7 @@ use rpixi_core::interface::{
 use rpixi_core::math::{Matrix, Point};
 use rpixi_core::shapes::Rectangle;
 
+use crate::filter::{FilterTools, FilterUniforms, Recording};
 use crate::gpu::Gpu;
 use crate::shader::Shaders;
 use crate::stats::RenderStats;
@@ -390,6 +391,7 @@ pub struct PipeContext<'a> {
     pub store: &'a mut TextureStore,
     /// Compiled programs and what is bound to them.
     pub shaders: &'a mut Shaders,
+    pub(crate) filters: &'a mut FilterTools,
 }
 
 impl PipeContext<'_> {
@@ -546,12 +548,17 @@ pub trait CustomPipe {
 }
 
 /// Input and output of a filter.
+#[derive(Clone)]
 pub struct FilterPass<'a> {
     pub filter: &'a Filter,
     pub parameters: &'a Payload,
     pub input: &'a wgpu::TextureView,
     /// The used part of the input: x, y, width and height in pixels.
     pub input_area: [u32; 4],
+    /// Pixels per logical unit of the input.
+    pub resolution: f32,
+    /// What shaders get as `gfu`.
+    pub uniforms: FilterUniforms,
     /// Where that part belongs, in the coordinates in which [`TargetInfo::projection`] starts.
     pub area: Rectangle,
     /// Size of the target of the frame in logical units, for patterns that do not move with the content.
@@ -570,13 +577,18 @@ pub struct FilterPass<'a> {
     pub scissor: Option<[u32; 4]>,
     /// Whether the output has to be cleared before.
     pub clear: bool,
+    /// Only there if the output is not just for the next filter.
+    pub(crate) recording: Option<&'a Recording>,
 }
 
 impl FilterPass<'_> {
     /// Begins the pass that draws into the output. Filters use it for their last pass, because it takes care of
     /// clearing and of the masks around the filter. Depth and stencil cannot be written.
     pub fn begin<'e>(&self, encoder: &'e mut wgpu::CommandEncoder) -> wgpu::RenderPass<'e> {
-        let load = if self.clear {
+        let has_content = self
+            .recording
+            .is_some_and(|recording| recording.begun.replace(true));
+        let load = if self.clear && !has_content {
             wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
         } else {
             wgpu::LoadOp::Load
@@ -614,13 +626,26 @@ impl FilterPass<'_> {
         if let Some([x, y, width, height]) = self.scissor {
             pass.set_scissor_rect(x, y, width, height);
         }
+        if let Some(recording) = self.recording {
+            for prepared in recording.draws.borrow_mut().drain(..) {
+                // They were counted already.
+                prepared.draw(&mut pass, &mut RenderStats::default());
+            }
+        }
         pass
     }
 }
 
 /// Runs the filters with its id, which may take several passes. If the output is multisampled, the renderer resolves
 /// it later.
+///
+/// The simplest way to draw a pass is [`PipeContext::draw_filter`].
 pub trait FilterPipe {
+    /// Extra space around the content, in logical units. Useful if it depends on parameters that can change.
+    fn padding(&self, filter: &Filter) -> f32 {
+        filter.padding
+    }
+
     fn apply(
         &mut self,
         ctx: &mut PipeContext<'_>,
