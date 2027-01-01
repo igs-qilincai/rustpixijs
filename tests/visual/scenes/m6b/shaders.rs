@@ -15,7 +15,7 @@ pub const CUSTOM: Scene = Scene::new("custom-mesh", |cx| Box::pin(waves(cx, fals
 pub const INSTANCED: Scene = Scene::new("custom-mesh-instanced", |cx| Box::pin(waves(cx, true)));
 pub const FULLY_CUSTOM: Scene = Scene::new("fully-custom-mesh", |cx| Box::pin(fully_custom(cx)));
 
-fn attribute(name: &str, pairs: &[[f32; 2]], step: StepMode) -> Attribute {
+pub(super) fn attribute(name: &str, pairs: &[[f32; 2]], step: StepMode) -> Attribute {
     let bytes = pairs
         .as_flattened()
         .iter()
