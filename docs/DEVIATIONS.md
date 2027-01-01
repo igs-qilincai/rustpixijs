@@ -597,6 +597,17 @@ Every deviation is listed here and confirmed in review.
 - **rpixi:** draws them alike in every color, on every platform and a little thinner than Chrome draws black ones.
 - **Example:** in the website demos, dark texts have 84 % to 89 % of the ink that Chrome uses. For bright ones it is
   78 % in the median and 61 % at the least. `tests/demos/README.md` explains how ink is measured.
+- **White and other light texts** differ much more than black ones, above all small ones. This is the ink of rpixi compared
+  to PixiJS, both with the font of the tests, on `#1099bb`:
+
+  | | 8 px | 12 px | 16 px | 20 px | 24 px | 32 px |
+  |---|---|---|---|---|---|---|
+  | `Text` in white | 65 % | 70 % | 73 % | 76 % | 78 % | 78 % |
+  | `BitmapText` in white | 90 % | 89 % | 90 % | 89 % | 90 % | 90 % |
+
+  `Text` in black has 87 % to 88 % at 24 px. The color makes no difference for `BitmapText`, because PixiJS draws the
+  glyphs in one color and tints them: at 26 px, it is 89 % in black, red and white. The scenes are
+  `bitmap-text-dynamic-scaling`, `m4-text-alignment` and `bitmap-text-fill`.
 - **Ported test:** none covers this. The comparison of the demos gives all texts of PixiJS the glyphs of black ones, and
   lists for every text how much ink rpixi has compared to unchanged ones.
 
