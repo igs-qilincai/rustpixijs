@@ -29,7 +29,8 @@ The demos of the PixiJS website, written with rpixi. `tests/demos` compares them
    node tests/demos/run.mjs view                   # both sides next to each other
    ```
 
-   `compare` notices pictures of another build, so all three cells have to be drawn again after a change.
+   `compare` notices pictures of another build, so all three cells have to be drawn again after a change. The command
+   `ports` does everything between `pixi` and `view`, without `--demo` for all that are ported.
    `cargo test -p demos` checks the player and that the files agree with the list.
 
 ## Rules that are easy to miss

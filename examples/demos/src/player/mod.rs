@@ -109,6 +109,8 @@ pub struct Player {
     /// Of the grid of copies.
     columns: u32,
     last_step: u32,
+    /// Once is enough: the node stays there, and every step would say it again.
+    has_told_of_strays: bool,
 }
 
 impl Player {
@@ -163,6 +165,7 @@ impl Player {
             first_stage: root,
             columns: 1,
             last_step: 0,
+            has_told_of_strays: false,
         }
     }
 
@@ -350,7 +353,8 @@ impl Player {
 
     /// Logs what no call has returned.
     fn report_errors(&mut self) {
-        if self.has_strays() {
+        if !self.has_told_of_strays && self.has_strays() {
+            self.has_told_of_strays = true;
             log::error!("something is on no stage: use demo.stage() instead of cx.app.stage()");
         }
         let Some(renderer) = self.app.context().app.wgpu() else {

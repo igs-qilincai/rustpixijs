@@ -260,7 +260,8 @@ test('a run that went wrong fails, even with the right pictures', async () => {
         const backends = [{ r_gpu: 'webgpu', r_gl: 'webgl2', r_n: 'metal' }[cell]];
         const drawn = shots.map(({ nodes, ...shot }) => shot);
         await store(pathOf(cell), { ...right, build: 'b', backends, shots: drawn, ...change });
-        const { verdict, problems } = await judge(DEMO, cell, { builds: { pixi: 'a', rpixi: 'b' }, output });
+        const builds = { pixi: 'a', rpixi: 'b', desktop: 'b' };
+        const { verdict, problems } = await judge(DEMO, cell, { builds, output });
         assert.equal(verdict, problems.length > 0 ? 'failed' : 'passed');
         return problems.join('\n');
     };
@@ -277,6 +278,7 @@ test('a run that went wrong fails, even with the right pictures', async () => {
         assert.match(await problemsWith('r_gpu', { backends: [] }), /drawn with , not webgpu/);
         assert.match(await problemsWith('r_n', { backends: ['webgpu'] }), /drawn with webgpu, not metal/);
         assert.match(await problemsWith('r_gpu', { build: 'c' }), /drawn by another build/);
+        assert.match(await problemsWith('r_n', { build: 'c' }), /drawn by another build/);
         assert.match(await problemsWith('r_n', { build: undefined }), /does not name the build/);
         assert.match(await problemsWith('r_gpu', { shots: shots.slice(1) }), /step 1: \S+ is missing/);
         assert.match(await problemsWith('r_gpu', { shots: [...shots].reverse().map((shot, i) => ({ ...shot, step: i + 1 })) }), /pixels differ/);

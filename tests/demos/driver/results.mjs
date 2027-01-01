@@ -107,7 +107,7 @@ async function readShot(directory, step, { hasPage, hasNodes }) {
 /**
  * Compares the stored pictures of one cell of rpixi with those of PixiJS.
  *
- * @param options.builds - `{ pixi, rpixi }`: the builds that the pictures have to come from. The desktop has no `rpixi`
+ * @param options.builds - `{ pixi, rpixi, desktop }`: the builds that the pictures have to come from
  * @returns `{ verdict: 'passed' | 'failed' | 'not ported', problems, notes }`
  */
 export async function judge(demo, cell, { builds, output = OUTPUT }) {
@@ -118,7 +118,7 @@ export async function judge(demo, cell, { builds, output = OUTPUT }) {
         throw new Error(`there are no pictures of PixiJS for ${demo.id}; run the command pixi first`);
     }
     if (!existsSync(candidate)) return { verdict: 'not ported', problems: [], notes: [] };
-    const problems = await problemsOf(candidate, cell, cell === 'r_n' ? undefined : builds.rpixi);
+    const problems = await problemsOf(candidate, cell, cell === 'r_n' ? builds.desktop : builds.rpixi);
     for (const [i, name] of references.entries()) {
         const found = await problemsOf(directories[i], name, builds.pixi);
         problems.push(...found.map((text) => `PixiJS, ${name}: ${text}`));

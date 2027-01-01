@@ -21,10 +21,11 @@ use serde::Serialize;
 
 use svg::{Rasterized, UsedSvg};
 
-const USAGE: &str = "usage: cargo run -p demos -- [--demo <id>]...
+const USAGE: &str = "usage: cargo run -p demos -- [--demo <id>]... | --build
 
 Draws the demos on the desktop, all that are ported or those that are named, and writes the pictures to
-target/demos/rpixi/r_n. Exit codes: 0 everything was drawn, 1 something failed, 2 there is no verdict.";
+target/demos/rpixi/r_n. Exit codes: 0 everything was drawn, 1 something failed, 2 there is no verdict.
+With --build, it only prints what identifies this build in result.json.";
 
 /// The size of the page in the browser.
 const SIZE: [f32; 2] = [1280.0, 720.0];
@@ -79,6 +80,10 @@ pub fn main() -> ExitCode {
 }
 
 fn run() -> Result<bool, Box<dyn Error>> {
+    if std::env::args().skip(1).eq(["--build"]) {
+        println!("{}", build()?);
+        return Ok(true);
+    }
     let mut wanted = Vec::new();
     let mut arguments = std::env::args().skip(1);
     while let Some(argument) = arguments.next() {

@@ -2,7 +2,7 @@
 //
 //     node crates/rpixi/tests/compare-svg.mjs [SVG file[:width:height[:resolution]]]...
 //
-// Without arguments it draws pictures of PixiJS, some of them in two sizes. Fails if a picture has another size, or
+// Without arguments it draws pictures of PixiJS, some of them in several sizes. Fails if a picture has another size, or
 // if this does not hold for the means of its blocks of 8 x 8 pixels, premultiplied by alpha:
 //
 // - Blocks without edges differ by up to 4 of 255. An edge is where a pixel of Chrome differs by more than 16 from
@@ -45,6 +45,8 @@ function pictures(files) {
     };
     return [
         upstream('examples/assets/tiger.svg'),
+        // The demo sprite_svg_custom-data
+        upstream('examples/assets/tiger.svg', { width: 150, height: 150, resolution: 4 }),
         upstream('examples/assets/tiger.svg', { width: 900, height: 900 }),
         upstream('tests/visual/assets/logo.svg'),
         upstream('tests/utils/assets/spritesheet/svgSpritesheet.svg'),

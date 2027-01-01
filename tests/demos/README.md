@@ -25,6 +25,7 @@ node tests/demos/run.mjs build                          # build examples/demos f
 node tests/demos/run.mjs rpixi --demo events_click      # draw with that build
 cargo run -p demos -- --demo events_click               # draw on the desktop
 node tests/demos/run.mjs compare --demo events_click    # rpixi against PixiJS
+node tests/demos/run.mjs ports                          # the last four for everything that is ported, after a change
 node tests/demos/run.mjs view                           # both sides next to each other
 node --test "tests/demos/tests/*.test.mjs"              # does the harness catch mistakes?
 ```

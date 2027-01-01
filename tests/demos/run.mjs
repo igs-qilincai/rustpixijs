@@ -6,7 +6,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { buildRpixi } from './driver/build.mjs';
+import { buildRpixi, desktopBuild, runDesktop } from './driver/build.mjs';
 import { capture } from './driver/capture.mjs';
 import { compare, textShare } from './driver/compare.mjs';
 import { findCopies, recordCopies } from './driver/copies.mjs';
@@ -35,6 +35,7 @@ const USAGE = `usage: node tests/demos/run.mjs <command> [options]
   build      build examples/demos for the browser into target/demos/rpixi/pkg
   rpixi      draw the demos with that build
   compare    compare the pictures of rpixi with those of PixiJS
+  ports      build, draw and compare everything that is ported, or the named demos, on all three backends of rpixi
   view       show both sides next to each other, until Ctrl+C
 
 options:
@@ -43,7 +44,7 @@ options:
   --copies <n>       1, 4, 16, 64 or 256. pixi: enlarge the demos, and only check that they run and repeat;
                      copies: where to start
   --write            copies: write the result to tests/demos.toml
-  --release          build: with optimizations
+  --release          build, compare, ports: with optimizations. compare: what the desktop was drawn with
   --workers <n>      browsers at the same time, default 4
   --port <n>         view: default is any free port
 
@@ -178,11 +179,12 @@ async function rpixi(manifest, { demos, cells, workers }) {
     return failed > 0 ? 1 : 0;
 }
 
-async function compareRpixi(manifest, { demos, cells }) {
+async function compareRpixi(manifest, { demos, cells, release }) {
     const counts = { passed: 0, failed: 0, 'not ported': 0, 'n/a': 0 };
     const rpixi = existsSync(RPIXI) ? await rpixiBuild() : undefined;
+    const desktop = cells.includes('r_n') ? await desktopBuild({ release }) : undefined;
     for (const demo of manifest.demo.filter(({ id }) => demos.length === 0 || demos.includes(id))) {
-        const builds = { pixi: await pixiBuild(manifest, demo), rpixi };
+        const builds = { pixi: await pixiBuild(manifest, demo), rpixi, desktop };
         for (const cell of cells) {
             if (demo[cell] === 'n/a') {
                 counts['n/a']++;
@@ -195,6 +197,19 @@ async function compareRpixi(manifest, { demos, cells }) {
     }
     console.log(`\n${Object.entries(counts).map(([name, count]) => `${count} ${name}`).join(', ')}`);
     return counts.failed + counts['not ported'] > 0 ? 1 : 0;
+}
+
+/** Everything after a change of the engine in one go, so that no picture of an older build is left. */
+async function ports(manifest, { demos, release, workers }) {
+    const ported = await buildRpixi({ release });
+    const missing = demos.filter((id) => !ported.includes(id));
+    if (missing.length > 0) throw new Error(`not ported: ${missing.join(', ')}`);
+    const ids = demos.length > 0 ? demos : ported;
+    const web = await rpixi(manifest, { demos: ids, cells: CELLS.rpixi, workers });
+    const isOnDesktop = ({ id, r_n: state }) => ids.includes(id) && state !== 'n/a';
+    const args = manifest.demo.filter(isOnDesktop).flatMap(({ id }) => ['--demo', id]);
+    const { code: desktop } = args.length > 0 ? await runDesktop(args, { release }) : { code: 0 };
+    return Math.max(web, desktop, await compareRpixi(manifest, { demos: ids, cells: RPIXI_CELLS, release }));
 }
 
 /**
@@ -286,13 +301,14 @@ async function main() {
             port: { type: 'string', default: '0' },
         },
     });
-    const commands = { check, pixi, patches, copies, build, rpixi, compare: compareRpixi, view };
+    const commands = { check, pixi, patches, copies, build, rpixi, compare: compareRpixi, ports, view };
     if (!Object.hasOwn(commands, command ?? '')) throw new Error(USAGE);
     const known = CELLS[command] ?? PIXI_CELLS;
     const cells = values.cell ?? known;
     const unknown = cells.find((cell) => !known.includes(cell));
     if (unknown) throw new Error(`${command} knows no cell ${unknown}`);
     if (command === 'copies' && !values.copies) throw new Error('copies needs --copies, the number to start with');
+    if (values.copies && !['pixi', 'copies'].includes(command)) throw new Error(`${command} draws no copies`);
     const [level, workers, port] = [values.copies ?? 1, values.workers, values.port].map(Number);
     if (!COPIES.includes(level)) throw new Error(`--copies has to be one of ${COPIES.join(', ')}`);
     if (!(Number.isInteger(workers) && workers > 0)) throw new Error('--workers needs a number');
