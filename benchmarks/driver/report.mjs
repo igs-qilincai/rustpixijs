@@ -87,11 +87,14 @@ export function formatSummary(summary) {
  * @param rule.clockMs - see `compare`
  * @param rule.floor - of the calibration, for the time per frame. If both take less than twice as long, the verdict is
  *     `near`. If only one of them does, it is certain which is faster, but not how many times, so there is no ratio
- * @returns what `compare` does, and `isLonger`: whether ours takes longer, whatever the verdict is
+ * @param rule.waits - summaries of the share of waiting for this scene, only for the main thread
+ * @returns only the reason `waiting` if either time includes waiting. Otherwise what `compare` returns, and
+ *     `isLonger` to indicate whether ours takes longer
  */
-export function compareAll(byGroup, pair, repetitions, { clockMs, floor } = {}) {
+export function compareAll(byGroup, pair, repetitions, { clockMs, floor, waits } = {}) {
     const [ours, theirs] = pair.map((group) => byGroup[group]);
     if (![ours, theirs].every((summary) => summary?.count >= repetitions)) return undefined;
+    if (pair.some((group) => waits?.[group]?.median > 0)) return { verdict: 'waiting' };
     const result = { ...compare(ours, theirs, { clockMs }), isLonger: ours.median > theirs.median };
     // One limit for both. With a limit of its own, rpixi could hide what every frame costs it, whatever is drawn.
     const floors = pair.flatMap((group) => floor?.[group]?.frame ?? []);
@@ -102,6 +105,7 @@ export function compareAll(byGroup, pair, repetitions, { clockMs, floor } = {}) 
 
 export function formatVerdict(result) {
     if (!result) return '–';
+    if (result.verdict === 'waiting') return 'not compared (waiting)';
     if (result.verdict === 'near') {
         return `near the limit of measuring, ${result.difference.toFixed(3)} ms ${result.isLonger ? 'longer' : 'shorter'}`;
     }
@@ -177,7 +181,10 @@ export function renderReport(data, scenes) {
     const change = summaries('time', 'change');
     const held = summaries('time', 'held');
     const [page, gpuProcess, used, waits] = ['page', 'gpuProcess', 'used', 'waiting'].map((name) => summaries('time', name));
-    const ruleOf = (of) => (of === time ? { floor: calibration?.floor } : { clockMs: CLOCK_MS });
+    const ruleOf = (of, id) => {
+        if (of === time) return { floor: calibration?.floor };
+        return { clockMs: CLOCK_MS, waits: of === cpu ? waits(id) : undefined };
+    };
 
     for (const { name, title, measures, variants = {}, isCalibration } of isIn(scenes, cases)) {
         parts.push(`## ${title}`, '', measures, '');
@@ -188,7 +195,7 @@ export function renderReport(data, scenes) {
             parts.push(`### ${title}: ${variant}`, '');
             const rows = (of) => {
                 const measured = ids.filter((id) => Object.keys(of(id)).length > 0);
-                return measured.map((id) => pairRow(countOf(id), of(id), repetitions, ruleOf(of)));
+                return measured.map((id) => pairRow(countOf(id), of(id), repetitions, ruleOf(of, id)));
             };
             const hasChanges = ids.some((id) => Object.values(change(id)).some((summary) => summary.median > CLOCK_MS));
             const section = (heading, list, head = PAIR_HEAD) => {
@@ -198,7 +205,7 @@ export function renderReport(data, scenes) {
             section('Time of the main thread per frame in ms, with one frame at a time:', rows(cpu));
             const waitingHere = ids.flatMap((id) => describeWaiting(id, waits(id)));
             waiting.push(...waitingHere);
-            if (waitingHere.length > 0) parts.push(`${WAITING} ${waitingHere.join('; ')}.`, '');
+            if (waitingHere.length > 0) parts.push(WAITING, '', ...waitingHere.map((entry) => `- ${entry}`), '');
             if (hasChanges) section('Of this, for changing the scene, before it is drawn:', rows(change));
             section('95 and 99 % of these frames took the main thread less than, in ms:', percentileRows(cases, ids), ALL);
             section(HELD_HEADING, heldRows(ids, held), ALL);
@@ -216,7 +223,8 @@ export function renderReport(data, scenes) {
             for (const id of ids) {
                 for (const [what, of, list] of compared) {
                     for (const pair of PAIRS) {
-                        const verdict = compareAll(of(id), pair, repetitions, ruleOf(of));
+                        const verdict = compareAll(of(id), pair, repetitions, ruleOf(of, id));
+                        if (verdict?.verdict === 'waiting') continue;
                         if (verdict) list.push({ id, what, ours: pair[0], ...verdict });
                         else if (of === time && pair.some((group) => time(id)[group])) missing.push(`${id} with ${pair.join(' and ')}`);
                     }
@@ -362,7 +370,7 @@ function usedRows(ids, page, gpuProcess) {
 }
 
 const WAITING =
-    'The process of the page uses clearly less of the processor than this time, so the main thread waits in it, probably because a single frame has more commands than Chrome takes at once. At least so much of it is not work:';
+    'The page used less CPU time than the elapsed time on its main thread. Chrome may have waited for commands from the same frame to finish. The following groups show the estimated minimum share spent waiting.';
 
 /** @param byGroup - summaries of the share of waiting, which is 0 if there is nothing to tell */
 function describeWaiting(id, byGroup) {
@@ -460,7 +468,7 @@ function overview({ verdicts, apart, missing, waiting, usesMore, unknownUse }) {
         ...describeSlower(verdicts),
         ...describeSlower(apart, 'Not counted above, but slower as well'),
         ...(missing.length > 0 ? [`Not compared, because one side has no complete result: ${missing.join(', ')}.`, ''] : []),
-        ...(waiting.length > 0 ? [`Times of the main thread that have waiting in them, at least so much: ${waiting.join('; ')}.`, ''] : []),
+        ...(waiting.length > 0 ? ['The counts exclude main thread comparisons where either side waited.', '', ...waiting.map((entry) => `- ${entry}`), ''] : []),
         ...(usesMore.length > 0 ? ['Not compared, but the processes of Chrome together use more of the processor with rpixi here, per frame:', '', ...usesMore, ''] : []),
         ...(unknown ? [unknown, ''] : []),
         'Memory, downloads, draw calls, times of the GPU, and the slowest frames are only in the tables. Nothing here tells where rpixi needs more of them.',

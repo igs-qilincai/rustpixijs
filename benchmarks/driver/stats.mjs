@@ -55,8 +55,8 @@ export function meanOf(counted) {
  * @returns a share, or `undefined` if it is too small to tell
  */
 export function waitingShare(threadMs, processMs) {
-    const share = 1 - processMs / threadMs;
-    return threadMs >= SHORT_MS && share >= WAITING ? share : undefined;
+    // Compare times first. Subtracting 0.8 from 1 would put exactly 20 % just below the threshold.
+    return threadMs >= SHORT_MS && processMs <= (1 - WAITING) * threadMs ? (threadMs - processMs) / threadMs : undefined;
 }
 
 /** The frames of several runs together. */

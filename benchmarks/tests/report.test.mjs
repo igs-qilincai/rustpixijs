@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { exportData as exportAll, renderReport } from '../driver/report.mjs';
+import { compareAll, exportData as exportAll, renderReport } from '../driver/report.mjs';
 import { FULL } from '../driver/session.mjs';
 
 const OPTIONS = { ...FULL, headless: false, chrome: 'Chrome/1', pixi: '8.24.0' };
@@ -110,14 +110,42 @@ test('if nothing is known about the processes of a group, the report says why, a
     assert.doesNotMatch(renderReport(exportData(RUNS), SCENES), /is missing for|Not known for/);
 });
 
-test('the report marks times of the main thread that have waiting in them', () => {
+test('waiting on either side precludes even a verdict of no significant difference', () => {
+    const pair = ['R-GL', 'P-GL'];
+    const times = { 'R-GL': { median: 2, count: 5 }, 'P-GL': { median: 2, count: 5 } };
+    for (const group of pair) {
+        const waits = { [group]: { median: 0.3 } };
+        assert.deepEqual(compareAll(times, pair, 5, { waits }), { verdict: 'waiting' });
+        assert.equal(compareAll(times, pair, 6, { waits }), undefined);
+    }
+    const waits = { 'P-GL': { median: 0 }, 'R-GPU': { median: 0.5 } };
+    assert.equal(compareAll(times, pair, 5, { waits }).verdict, 'same');
+});
+
+test('waiting excludes only the affected main thread comparison from the table and counts', () => {
     // The mean of the main thread is 0.61 of the time per frame.
-    const using = (runs, page) => runs.map((run) => ({ ...run, result: { ...run.result, used: { page, gpu: 1 } } }));
-    const runs = [...using(runsOf(1000, 'P-GL', 10), 3.05), ...using(runsOf(1000, 'R-GL', 10), 6), ...using(runsOf(2000, 'P-GL', 20), 13)];
+    const runs = RUNS.map((run) => {
+        const waits = run.group === 'R-GL' || (run.group === 'P-GPU' && run.repetition <= 2);
+        const page = waits ? run.result.frameMs * 0.305 : 13;
+        return { ...run, result: { ...run.result, used: { page, gpu: 1 } } };
+    });
     const text = renderReport(exportData(runs), SCENES);
-    assert.match(text, /At least so much of it is not work: sprites\/moving\/1000, P-GL, 50 %\.\n/);
-    assert.match(text, /Times of the main thread that have waiting in them, at least so much: sprites\/moving\/1000, P-GL, 50 %\.\n/);
-    assert.doesNotMatch(renderReport(exportData(RUNS), SCENES), /waiting in them/);
+    assert.match(text, /\| 2\.00 \(2\.00–2\.00\) \| 4\.00 \(4\.00–4\.00\) \| not compared \(waiting\) \|/);
+    assert.match(text, /estimated minimum share spent waiting\.\n\n- sprites\/moving\/1000, R-GL, 50 %\n\n/);
+    assert.match(text, /The counts exclude main thread comparisons where either side waited\.\n\n- sprites\/moving\/1000, R-GL, 50 %\n\n/);
+    assert.match(text, /Of 5 comparisons, rpixi is faster in 4, slower in 1, and 0 show no significant difference/);
+    assert.doesNotMatch(text, /R-GL, main thread:|one side has no complete result/);
+    assert.match(text, /R-GL, time per frame: 2\.00×/);
+    assert.match(text, /R-GL, changing the scene: 2\.00×/);
+    assert.doesNotMatch(renderReport(exportData(RUNS), SCENES), /not compared \(waiting\)|either side waited/);
+});
+
+test('a wait on the PixiJS side also excludes an apparent tie', () => {
+    const pixi = runsOf(1000, 'P-GL', 10).map((run) => ({ ...run, result: { ...run.result, used: { page: 3.05, gpu: 1 } } }));
+    const text = renderReport(exportData([...pixi, ...runsOf(1000, 'R-GL', 10)]), SCENES);
+    assert.match(text, /P-GL, 50 %/);
+    assert.match(text, /\| not compared \(waiting\) \|/);
+    assert.match(text, /rpixi is faster in 0, slower in 0, and 1 show no significant difference/);
 });
 
 test('the step of the clock hides differences between single frames, but not between the means of many', () => {

@@ -52,10 +52,13 @@ desktop. So none disturbs another.
   - The report lists how long the calls take while there is another frame as well, but does not compare it.
   - It is no measure of all work. What the process for the GPU does is not in it, such as rasterizing the texts that
     PixiJS draws with a canvas. This is part of the time per frame.
-  - If a single frame is so large that the page has to wait for its own commands, that still counts. The report marks
-    it where it can tell: a thread that works uses as much of the processor as its time. So if the process of the page
-    uses at least 20 % less than the mean of this time, the rest is waiting. The reverse is not certain. The process
-    also does other things, and the processor is slower when it is asked, so there can be waiting without a mark.
+  - A large frame can make the page wait for its own commands. For each repetition of a fixed scene, the report
+    estimates a minimum share spent waiting when the main thread averages at least 0.05 ms per frame and the page
+    process uses at least 20 % less CPU time. Smaller differences count as zero. Other threads in that process and
+    changes in processor speed can hide some waiting.
+  - If either side has a positive median waiting share across the repetitions with process data, the report shows both
+    times and the reason for omitting the main thread comparison. This pair contributes no verdict to the overview.
+    Throughput, scene changes and the other backend keep their own comparisons.
 - **What the processes use** (`time`, only in browsers): how much of the processor the process of the page and the one
   for the GPU have used, as Chrome says itself, per frame. All their threads count, also those that collect garbage
   and compile. So it is not the time of the main thread with that of the process for the GPU added. At least 200 other
