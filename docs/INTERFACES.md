@@ -488,9 +488,14 @@ by itself, on the desktop as well as with WebGPU and WebGL2. `rpixi/src/app/devi
 - **Renderers of one's own:** `AppRenderer` has `watch`, `open_device` and `use_device` for this. `TestRenderer::devices`
   loses the device of an application without a GPU, and lets opening a new one work, fail or wait.
 
-On the desktop, wgpu only notices a loss while something is drawn or read back.
+On the desktop, wgpu only notices a loss while something is drawn or read back. If the ticker stands still, the window
+shows its last picture until then. The first call that draws returns `RenderError::Lost`, and the stage is drawn as soon
+as there is a new device.
 
-The tests are in `rpixi/tests/app/{device,canvas}.rs`, `rpixi-render/tests/gpu/{loss,webgl}.rs` and, with a real window,
+On macOS, wgpu adds a layer to the window for every surface and never removes it. Each new device of an application in a
+window therefore keeps the memory of about two images of that size until the window closes.
+
+The tests are in `rpixi/tests/app/{device,canvas}.rs`, `rpixi-render/tests/gpu/{loss,layers,webgl}.rs` and, with a real window,
 `rpixi/tests/window.rs`. `node crates/rpixi/tests/crash-gpu.mjs` ends the GPU process of Chrome under a running
 application and looks whether its picture comes back.
 

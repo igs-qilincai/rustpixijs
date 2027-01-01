@@ -233,10 +233,10 @@ Every deviation is listed here and confirmed in review.
 - **Upstream:** opens a new WebGPU device once. If that fails, there is a warning on the console and nothing is drawn any
   more. Only systems of the renderer hear of a new device or context. A device that was passed in with the option `gpu`
   is not replaced (`src/rendering/renderers/gpu/GpuDeviceSystem.ts`). If the ticker stands still, the canvas stays
-  empty.
+  empty. A container with `cacheAsTexture` is empty in any case, until `updateCacheTexture` is called.
 - **rpixi:** does the same once, but tells the application with `Services::on_device`, which can try again with
   `Services::recover`. An application that shared its device opens one of its own. The stage is drawn once on the new
-  device even if the ticker stands still.
+  device even if the ticker stands still. Cached groups are drawn again.
 - **Example:** the driver restarts and is not ready at once. Upstream needs a new page, rpixi can try again a second
   later.
 - **Ported test:** the cases about device loss in `src/rendering/renderers/gpu/__tests__/GpuDeviceSystem.test.ts` hold
