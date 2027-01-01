@@ -468,7 +468,7 @@ impl TextureStore {
         }
         let entry = self.copies.entries.get_mut(&id)?;
         entry.seen = source.revision();
-        entry.state.straight = descriptor.alpha_mode == AlphaMode::Straight;
+        entry.state.straight = is_straight(descriptor);
         if let TextureContent::Pixels(levels) = source.content() {
             upload_levels(
                 gpu,
@@ -550,7 +550,18 @@ impl TextureStore {
 }
 
 const fn generates_mipmaps(descriptor: &TextureDescriptor) -> bool {
-    descriptor.generate_mipmaps && descriptor.mip_level_count > 1
+    descriptor.generate_mipmaps
+        && descriptor.mip_level_count > 1
+        && descriptor.format.compression().is_none()
+}
+
+/// Whether the colors on the GPU are not multiplied by alpha. That cannot be done while compressed blocks are uploaded.
+const fn is_straight(descriptor: &TextureDescriptor) -> bool {
+    match descriptor.alpha_mode {
+        AlphaMode::Straight => true,
+        AlphaMode::Premultiplied => false,
+        AlphaMode::PremultiplyOnUpload => descriptor.format.compression().is_some(),
+    }
 }
 
 const fn view_dimension(shape: TextureShape) -> wgpu::TextureViewDimension {
@@ -618,6 +629,13 @@ fn allocation(
             other => other,
         };
     }
+    // Without a feature, WebGL2 would still name the usages of some formats.
+    if !gpu.features().contains(format.required_features()) {
+        return Err(format!(
+            "the GPU does not support textures in the format {:?}",
+            descriptor.format
+        ));
+    }
     let layers = descriptor.shape.layers(0);
     let limits = gpu.limits();
     let (dimension, max_size, max_layers) = match descriptor.shape {
@@ -632,6 +650,9 @@ fn allocation(
         ),
     };
     let (width, height) = (descriptor.width, descriptor.height);
+    if format.is_compressed() && dimension == wgpu::TextureDimension::D3 {
+        return Err(format!("a 3D texture cannot have the format {format:?}"));
+    }
     if width.max(height) > max_size || layers > max_layers {
         return Err(format!(
             "{width}x{height} pixels in {layers} layers are more than {max_size} and {max_layers}"
@@ -777,9 +798,10 @@ fn write(
             bytes_per_row: Some(region.width.div_ceil(block.width) * block.bytes as u32),
             rows_per_image: Some(region.height.div_ceil(block.height)),
         },
+        // Blocks are copied as a whole, even if a mipmap level ends within them.
         wgpu::Extent3d {
-            width: region.width,
-            height: region.height,
+            width: region.width.next_multiple_of(block.width),
+            height: region.height.next_multiple_of(block.height),
             depth_or_array_layers: layers,
         },
     );

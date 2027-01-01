@@ -21,6 +21,15 @@ pub enum TextureError {
         height: u32,
         shape: TextureShape,
     },
+    #[error(
+        "a texture in the format {format:?} consists of whole blocks of {}x{} pixels, {width}x{height} pixels do not",
+        format.block_size().width, format.block_size().height
+    )]
+    Blocks {
+        width: u32,
+        height: u32,
+        format: TextureFormat,
+    },
     #[error("a texture cannot have the resolution {0}")]
     Resolution(f32),
     #[error("{expected} bytes expected, got {actual}")]
@@ -47,7 +56,7 @@ pub struct TextureDescriptor {
     pub alpha_mode: AlphaMode,
     pub shape: TextureShape,
     pub mip_level_count: u32,
-    /// Lets the renderer compute the levels after the first one.
+    /// Lets the renderer compute the levels after the first one. Compressed textures have to bring them along.
     pub generate_mipmaps: bool,
     /// Lets the renderer draw into the texture with multisampling.
     pub antialias: bool,
@@ -108,6 +117,15 @@ impl TextureDescriptor {
                 shape,
             });
         }
+        // Graphics APIs want this of the first level only. The others are cut off.
+        let block = self.format.block_size();
+        if !(width.is_multiple_of(block.width) && height.is_multiple_of(block.height)) {
+            return Err(TextureError::Blocks {
+                width,
+                height,
+                format: self.format,
+            });
+        }
         if !(resolution.is_finite() && resolution > 0.0) {
             return Err(TextureError::Resolution(resolution));
         }
@@ -126,7 +144,9 @@ impl TextureDescriptor {
     }
 
     fn check_pixels(&self, levels: &[Vec<u8>]) -> Result<(), TextureError> {
-        let generated = self.generate_mipmaps && levels.len() == 1;
+        // Nobody can draw into compressed textures.
+        let generated =
+            self.generate_mipmaps && self.format.compression().is_none() && levels.len() == 1;
         if levels.len() != self.mip_level_count as usize && !generated {
             return Err(TextureError::MipLevels {
                 expected: self.mip_level_count,
@@ -600,6 +620,7 @@ impl TextureDescriptor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::interface::AstcBlock;
 
     #[cfg(target_arch = "wasm32")]
     use wasm_bindgen_test::wasm_bindgen_test as test;
@@ -714,6 +735,55 @@ mod tests {
         let id = library.create(generated, vec![0; 32]).unwrap();
         library.replace(id, 1, 1, vec![0; 4]).unwrap();
         assert_eq!(library.get(id).unwrap().descriptor().mip_level_count, 1);
+    }
+
+    #[test]
+    fn compressed_textures_consist_of_blocks() {
+        let mut library = TextureLibrary::default();
+        let compressed = |width, height, mip_level_count| TextureDescriptor {
+            format: TextureFormat::Astc {
+                block: AstcBlock::B5x4,
+                srgb: false,
+            },
+            mip_level_count,
+            ..descriptor(width, height)
+        };
+        // 10x8, 5x4, 2x2 and 1x1 pixels
+        let levels = [4, 1, 1, 1].map(|blocks| vec![0; blocks * 16]).to_vec();
+        let id = library
+            .create_with_mipmaps(compressed(10, 8, 4), levels)
+            .unwrap();
+        let block = [7; 16];
+        library.write(id, region(5, 4, 5, 4), &block).unwrap();
+        let source = library.get(id).unwrap();
+        let TextureContent::Pixels(levels) = source.content() else {
+            unreachable!();
+        };
+        assert_eq!(levels[0], [[0; 48].as_slice(), &block].concat());
+        assert!(library.write(id, region(4, 4, 5, 4), &block).is_err());
+        assert!(library.write(id, region(5, 4, 4, 4), &block).is_err());
+        let small = TextureRegion {
+            mip_level: 2,
+            ..region(0, 0, 2, 2)
+        };
+        library.write(id, small, &block).unwrap();
+
+        for (width, height) in [(9, 8), (10, 7), (1, 1)] {
+            let result = library.create(compressed(width, height, 1), vec![0; 64]);
+            assert!(matches!(result, Err(TextureError::Blocks { .. })));
+        }
+        // Nobody can compute the other levels.
+        let generated = TextureDescriptor {
+            generate_mipmaps: true,
+            ..compressed(10, 8, 4)
+        };
+        assert_eq!(
+            library.create(generated, vec![0; 64]),
+            Err(TextureError::MipLevels {
+                expected: 4,
+                actual: 1
+            })
+        );
     }
 
     #[test]

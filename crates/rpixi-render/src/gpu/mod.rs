@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
-use rpixi_core::interface::{Backend, RenderError, RendererInfo};
+use rpixi_core::interface::{Backend, RenderError, RendererInfo, TextureCompression};
 
 pub(crate) use parts::{MOST_PASSES, Parts};
 pub use timing::PassTimes;
@@ -71,8 +71,10 @@ pub enum GpuError {
 pub struct GpuOptions {
     /// Backends that may be used. The order of preference is fixed.
     pub backends: wgpu::Backends,
-    /// Features to enable if the adapter has them.
+    /// Features to enable if the adapter has them. Those for compressed textures always are.
     pub optional_features: wgpu::Features,
+    /// Features to leave out in any case, for example to try an application without compressed textures.
+    pub disabled_features: wgpu::Features,
     /// Which GPU to prefer if there are several. Like PixiJS, the default leaves it to the system.
     pub power_preference: wgpu::PowerPreference,
     /// Whether to drop WebGL2 calls that change nothing, of which wgpu makes many. Only turn this off to find out
@@ -86,11 +88,28 @@ impl Default for GpuOptions {
         Self {
             backends: wgpu::Backends::all(),
             optional_features: wgpu::Features::empty(),
+            disabled_features: wgpu::Features::empty(),
             power_preference: wgpu::PowerPreference::None,
             filter_webgl_calls: true,
         }
     }
 }
+
+/// The features that compressed textures need. They are enabled wherever they exist.
+const COMPRESSIONS: [(TextureCompression, wgpu::Features); 3] = [
+    (
+        TextureCompression::Bc,
+        wgpu::Features::TEXTURE_COMPRESSION_BC,
+    ),
+    (
+        TextureCompression::Etc2,
+        wgpu::Features::TEXTURE_COMPRESSION_ETC2,
+    ),
+    (
+        TextureCompression::Astc,
+        wgpu::Features::TEXTURE_COMPRESSION_ASTC,
+    ),
+];
 
 /// How long to wait for the GPU after an error, to learn whether the device is lost.
 const LOSS_TIMEOUT: Duration = Duration::from_secs(1);
@@ -332,12 +351,12 @@ impl Gpu {
         };
         let parts = [&info.name, &info.driver, &info.driver_info].map(|part| part.trim());
         let known: Vec<_> = parts.into_iter().filter(|part| !part.is_empty()).collect();
-        RendererInfo {
-            backend,
-            adapter: known.join(", "),
-            skipped: self.0.skipped.clone(),
-            max_texture_size: self.max_texture_size(),
-        }
+        let mut info = RendererInfo::new(backend, known.join(", "), self.max_texture_size());
+        info.skipped.clone_from(&self.0.skipped);
+        let compressions = COMPRESSIONS.iter();
+        let enabled = compressions.filter(|(_, feature)| self.0.features.contains(*feature));
+        info.texture_compressions = enabled.map(|(compression, _)| *compression).collect();
+        info
     }
 
     /// What textures of a format can be used for on this device.
@@ -643,7 +662,10 @@ async fn request_device(
         .await?;
     // Without the feature, float textures cannot be drawn by the batcher.
     let wanted = options.optional_features | wgpu::Features::FLOAT32_FILTERABLE;
-    let features = wanted & adapter.features();
+    let wanted = COMPRESSIONS
+        .iter()
+        .fold(wanted, |wanted, (_, feature)| wanted | *feature);
+    let features = (wanted - options.disabled_features) & adapter.features();
     let available = adapter.limits();
     let limits = wgpu::Limits {
         max_buffer_size: available.max_buffer_size,

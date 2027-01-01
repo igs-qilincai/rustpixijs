@@ -12,6 +12,7 @@ mod buffers;
 mod caches;
 mod calls;
 mod clears;
+mod compressed;
 mod filters;
 mod frames;
 mod graphics;

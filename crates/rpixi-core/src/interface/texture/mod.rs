@@ -5,8 +5,8 @@ mod frame;
 mod library;
 
 pub use format::{
-    AlphaMode, BlockSize, CompareFunction, SamplerStyle, ScaleMode, TextureFormat, TextureShape,
-    WrapMode,
+    AlphaMode, AstcBlock, BlockSize, CompareFunction, SamplerStyle, ScaleMode, TextureCompression,
+    TextureFormat, TextureShape, WrapMode,
 };
 pub use frame::{Texture, TextureBorders, TextureFrame, TextureLayout};
 pub use library::{

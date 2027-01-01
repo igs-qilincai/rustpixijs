@@ -325,12 +325,7 @@ pub struct RecordingRenderer {
 impl Default for RecordingRenderer {
     fn default() -> Self {
         Self {
-            info: RendererInfo {
-                backend: Backend::None,
-                adapter: "recording".to_owned(),
-                skipped: Vec::new(),
-                max_texture_size: 2048,
-            },
+            info: RendererInfo::new(Backend::None, "recording".to_owned(), 2048),
             condition: Rc::default(),
             groups: Copies::default(),
             caches: Copies::default(),

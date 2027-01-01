@@ -2,7 +2,9 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
 
-use super::{Counters, RenderGroupId, RenderGroups, Texture, TextureId, TextureLibrary};
+use super::{
+    Counters, RenderGroupId, RenderGroups, Texture, TextureCompression, TextureId, TextureLibrary,
+};
 use crate::math::Matrix;
 use crate::shapes::Rectangle;
 
@@ -20,8 +22,9 @@ pub enum Backend {
     None,
 }
 
-/// What a renderer actually runs on.
+/// What a renderer actually runs on. Changes with the device, which can be another one after a loss.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct RendererInfo {
     pub backend: Backend,
     /// Name of the GPU and its driver, as far as known.
@@ -30,6 +33,21 @@ pub struct RendererInfo {
     pub skipped: Vec<String>,
     /// Longest side of a texture in pixels.
     pub max_texture_size: u32,
+    /// The compressed textures that the device can show. Others are not drawn.
+    pub texture_compressions: Vec<TextureCompression>,
+}
+
+impl RendererInfo {
+    /// Nothing but what every renderer has to tell. No textures are compressed.
+    pub const fn new(backend: Backend, adapter: String, max_texture_size: u32) -> Self {
+        Self {
+            backend,
+            adapter,
+            skipped: Vec::new(),
+            max_texture_size,
+            texture_compressions: Vec::new(),
+        }
+    }
 }
 
 /// What a renderer draws: the state of a scene after [`Scene::update`](crate::scene::Scene::update).

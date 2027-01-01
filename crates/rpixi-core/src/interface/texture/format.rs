@@ -1,4 +1,7 @@
-/// How texels are stored. Compressed formats will be added with the loaders that need them.
+/// How texels are stored.
+///
+/// What an `Srgb` format holds is converted to linear colors when it is sampled. Blending happens on encoded values, as
+/// in PixiJS, so images in these formats look darker unless a shader encodes them again.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum TextureFormat {
@@ -15,6 +18,112 @@ pub enum TextureFormat {
     R32Float,
     Rg32Float,
     Rgba32Float,
+    Rgba8Snorm,
+    /// Red is in the lowest bits.
+    Rgb10a2Unorm,
+    Bc1RgbaUnorm,
+    Bc1RgbaUnormSrgb,
+    Bc2RgbaUnorm,
+    Bc2RgbaUnormSrgb,
+    Bc3RgbaUnorm,
+    Bc3RgbaUnormSrgb,
+    Bc4RUnorm,
+    Bc4RSnorm,
+    Bc5RgUnorm,
+    Bc5RgSnorm,
+    Bc6hRgbUfloat,
+    Bc6hRgbFloat,
+    Bc7RgbaUnorm,
+    Bc7RgbaUnormSrgb,
+    Etc2Rgb8Unorm,
+    Etc2Rgb8UnormSrgb,
+    Etc2Rgb8A1Unorm,
+    Etc2Rgb8A1UnormSrgb,
+    Etc2Rgba8Unorm,
+    Etc2Rgba8UnormSrgb,
+    EacR11Unorm,
+    EacR11Snorm,
+    EacRg11Unorm,
+    EacRg11Snorm,
+    Astc {
+        block: AstcBlock,
+        srgb: bool,
+    },
+}
+
+/// Compressed formats that a device supports either all or not at all.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum TextureCompression {
+    /// BC1 to BC7, which are also known as S3TC or DXT, RGTC and BPTC. Mostly on desktops.
+    Bc,
+    /// ETC2 and EAC. Mostly on phones.
+    Etc2,
+    /// ASTC without high dynamic range. Mostly on phones and on Apple GPUs.
+    Astc,
+}
+
+/// Width and height of the blocks of an ASTC texture, which take 16 bytes each.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum AstcBlock {
+    B4x4,
+    B5x4,
+    B5x5,
+    B6x5,
+    B6x6,
+    B8x5,
+    B8x6,
+    B8x8,
+    B10x5,
+    B10x6,
+    B10x8,
+    B10x10,
+    B12x10,
+    B12x12,
+}
+
+impl AstcBlock {
+    pub const ALL: [Self; 14] = [
+        Self::B4x4,
+        Self::B5x4,
+        Self::B5x5,
+        Self::B6x5,
+        Self::B6x6,
+        Self::B8x5,
+        Self::B8x6,
+        Self::B8x8,
+        Self::B10x5,
+        Self::B10x6,
+        Self::B10x8,
+        Self::B10x10,
+        Self::B12x10,
+        Self::B12x12,
+    ];
+
+    pub const fn size(self) -> (u32, u32) {
+        match self {
+            Self::B4x4 => (4, 4),
+            Self::B5x4 => (5, 4),
+            Self::B5x5 => (5, 5),
+            Self::B6x5 => (6, 5),
+            Self::B6x6 => (6, 6),
+            Self::B8x5 => (8, 5),
+            Self::B8x6 => (8, 6),
+            Self::B8x8 => (8, 8),
+            Self::B10x5 => (10, 5),
+            Self::B10x6 => (10, 6),
+            Self::B10x8 => (10, 8),
+            Self::B10x10 => (10, 10),
+            Self::B12x10 => (12, 10),
+            Self::B12x12 => (12, 12),
+        }
+    }
+
+    /// `None` if there are no such blocks.
+    pub fn from_size(width: u32, height: u32) -> Option<Self> {
+        let size = (width, height);
+        Self::ALL.into_iter().find(|block| block.size() == size)
+    }
 }
 
 /// The smallest unit of a format, a single texel unless the format is compressed.
@@ -36,22 +145,84 @@ impl BlockSize {
 
 impl TextureFormat {
     pub const fn block_size(self) -> BlockSize {
-        let bytes = match self {
-            Self::R8Unorm => 1,
-            Self::Rg8Unorm | Self::R16Float => 2,
+        let (width, height, bytes) = match self {
+            Self::R8Unorm => (1, 1, 1),
+            Self::Rg8Unorm | Self::R16Float => (1, 1, 2),
             Self::Rgba8Unorm
             | Self::Rgba8UnormSrgb
+            | Self::Rgba8Snorm
             | Self::Bgra8Unorm
             | Self::Bgra8UnormSrgb
+            | Self::Rgb10a2Unorm
             | Self::Rg16Float
-            | Self::R32Float => 4,
-            Self::Rgba16Float | Self::Rg32Float => 8,
-            Self::Rgba32Float => 16,
+            | Self::R32Float => (1, 1, 4),
+            Self::Rgba16Float | Self::Rg32Float => (1, 1, 8),
+            Self::Rgba32Float => (1, 1, 16),
+            Self::Bc1RgbaUnorm
+            | Self::Bc1RgbaUnormSrgb
+            | Self::Bc4RUnorm
+            | Self::Bc4RSnorm
+            | Self::Etc2Rgb8Unorm
+            | Self::Etc2Rgb8UnormSrgb
+            | Self::Etc2Rgb8A1Unorm
+            | Self::Etc2Rgb8A1UnormSrgb
+            | Self::EacR11Unorm
+            | Self::EacR11Snorm => (4, 4, 8),
+            Self::Bc2RgbaUnorm
+            | Self::Bc2RgbaUnormSrgb
+            | Self::Bc3RgbaUnorm
+            | Self::Bc3RgbaUnormSrgb
+            | Self::Bc5RgUnorm
+            | Self::Bc5RgSnorm
+            | Self::Bc6hRgbUfloat
+            | Self::Bc6hRgbFloat
+            | Self::Bc7RgbaUnorm
+            | Self::Bc7RgbaUnormSrgb
+            | Self::Etc2Rgba8Unorm
+            | Self::Etc2Rgba8UnormSrgb
+            | Self::EacRg11Unorm
+            | Self::EacRg11Snorm => (4, 4, 16),
+            Self::Astc { block, .. } => {
+                let (width, height) = block.size();
+                (width, height, 16)
+            }
         };
         BlockSize {
-            width: 1,
-            height: 1,
+            width,
+            height,
             bytes,
+        }
+    }
+
+    /// What a device has to support for this format. `None` if it is not compressed.
+    pub const fn compression(self) -> Option<TextureCompression> {
+        match self {
+            Self::Bc1RgbaUnorm
+            | Self::Bc1RgbaUnormSrgb
+            | Self::Bc2RgbaUnorm
+            | Self::Bc2RgbaUnormSrgb
+            | Self::Bc3RgbaUnorm
+            | Self::Bc3RgbaUnormSrgb
+            | Self::Bc4RUnorm
+            | Self::Bc4RSnorm
+            | Self::Bc5RgUnorm
+            | Self::Bc5RgSnorm
+            | Self::Bc6hRgbUfloat
+            | Self::Bc6hRgbFloat
+            | Self::Bc7RgbaUnorm
+            | Self::Bc7RgbaUnormSrgb => Some(TextureCompression::Bc),
+            Self::Etc2Rgb8Unorm
+            | Self::Etc2Rgb8UnormSrgb
+            | Self::Etc2Rgb8A1Unorm
+            | Self::Etc2Rgb8A1UnormSrgb
+            | Self::Etc2Rgba8Unorm
+            | Self::Etc2Rgba8UnormSrgb
+            | Self::EacR11Unorm
+            | Self::EacR11Snorm
+            | Self::EacRg11Unorm
+            | Self::EacRg11Snorm => Some(TextureCompression::Etc2),
+            Self::Astc { .. } => Some(TextureCompression::Astc),
+            _ => None,
         }
     }
 }

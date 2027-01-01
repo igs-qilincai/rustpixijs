@@ -1,6 +1,6 @@
 //! Texture formats and how their pixels are premultiplied.
 
-use rpixi_core::interface::TextureFormat;
+use rpixi_core::interface::{AstcBlock, TextureFormat};
 
 /// `None` for formats this renderer does not know.
 pub fn gpu_format(format: TextureFormat) -> Option<wgpu::TextureFormat> {
@@ -17,10 +17,64 @@ pub fn gpu_format(format: TextureFormat) -> Option<wgpu::TextureFormat> {
         TextureFormat::R32Float => wgpu::TextureFormat::R32Float,
         TextureFormat::Rg32Float => wgpu::TextureFormat::Rg32Float,
         TextureFormat::Rgba32Float => wgpu::TextureFormat::Rgba32Float,
+        TextureFormat::Rgba8Snorm => wgpu::TextureFormat::Rgba8Snorm,
+        TextureFormat::Rgb10a2Unorm => wgpu::TextureFormat::Rgb10a2Unorm,
+        TextureFormat::Bc1RgbaUnorm => wgpu::TextureFormat::Bc1RgbaUnorm,
+        TextureFormat::Bc1RgbaUnormSrgb => wgpu::TextureFormat::Bc1RgbaUnormSrgb,
+        TextureFormat::Bc2RgbaUnorm => wgpu::TextureFormat::Bc2RgbaUnorm,
+        TextureFormat::Bc2RgbaUnormSrgb => wgpu::TextureFormat::Bc2RgbaUnormSrgb,
+        TextureFormat::Bc3RgbaUnorm => wgpu::TextureFormat::Bc3RgbaUnorm,
+        TextureFormat::Bc3RgbaUnormSrgb => wgpu::TextureFormat::Bc3RgbaUnormSrgb,
+        TextureFormat::Bc4RUnorm => wgpu::TextureFormat::Bc4RUnorm,
+        TextureFormat::Bc4RSnorm => wgpu::TextureFormat::Bc4RSnorm,
+        TextureFormat::Bc5RgUnorm => wgpu::TextureFormat::Bc5RgUnorm,
+        TextureFormat::Bc5RgSnorm => wgpu::TextureFormat::Bc5RgSnorm,
+        TextureFormat::Bc6hRgbUfloat => wgpu::TextureFormat::Bc6hRgbUfloat,
+        TextureFormat::Bc6hRgbFloat => wgpu::TextureFormat::Bc6hRgbFloat,
+        TextureFormat::Bc7RgbaUnorm => wgpu::TextureFormat::Bc7RgbaUnorm,
+        TextureFormat::Bc7RgbaUnormSrgb => wgpu::TextureFormat::Bc7RgbaUnormSrgb,
+        TextureFormat::Etc2Rgb8Unorm => wgpu::TextureFormat::Etc2Rgb8Unorm,
+        TextureFormat::Etc2Rgb8UnormSrgb => wgpu::TextureFormat::Etc2Rgb8UnormSrgb,
+        TextureFormat::Etc2Rgb8A1Unorm => wgpu::TextureFormat::Etc2Rgb8A1Unorm,
+        TextureFormat::Etc2Rgb8A1UnormSrgb => wgpu::TextureFormat::Etc2Rgb8A1UnormSrgb,
+        TextureFormat::Etc2Rgba8Unorm => wgpu::TextureFormat::Etc2Rgba8Unorm,
+        TextureFormat::Etc2Rgba8UnormSrgb => wgpu::TextureFormat::Etc2Rgba8UnormSrgb,
+        TextureFormat::EacR11Unorm => wgpu::TextureFormat::EacR11Unorm,
+        TextureFormat::EacR11Snorm => wgpu::TextureFormat::EacR11Snorm,
+        TextureFormat::EacRg11Unorm => wgpu::TextureFormat::EacRg11Unorm,
+        TextureFormat::EacRg11Snorm => wgpu::TextureFormat::EacRg11Snorm,
+        TextureFormat::Astc { block, srgb } => wgpu::TextureFormat::Astc {
+            block: astc_block(block),
+            channel: if srgb {
+                wgpu::AstcChannel::UnormSrgb
+            } else {
+                wgpu::AstcChannel::Unorm
+            },
+        },
         _ => return None,
     })
 }
 
+const fn astc_block(block: AstcBlock) -> wgpu::AstcBlock {
+    match block {
+        AstcBlock::B4x4 => wgpu::AstcBlock::B4x4,
+        AstcBlock::B5x4 => wgpu::AstcBlock::B5x4,
+        AstcBlock::B5x5 => wgpu::AstcBlock::B5x5,
+        AstcBlock::B6x5 => wgpu::AstcBlock::B6x5,
+        AstcBlock::B6x6 => wgpu::AstcBlock::B6x6,
+        AstcBlock::B8x5 => wgpu::AstcBlock::B8x5,
+        AstcBlock::B8x6 => wgpu::AstcBlock::B8x6,
+        AstcBlock::B8x8 => wgpu::AstcBlock::B8x8,
+        AstcBlock::B10x5 => wgpu::AstcBlock::B10x5,
+        AstcBlock::B10x6 => wgpu::AstcBlock::B10x6,
+        AstcBlock::B10x8 => wgpu::AstcBlock::B10x8,
+        AstcBlock::B10x10 => wgpu::AstcBlock::B10x10,
+        AstcBlock::B12x10 => wgpu::AstcBlock::B12x10,
+        AstcBlock::B12x12 => wgpu::AstcBlock::B12x12,
+    }
+}
+
+/// Whether pixels have an alpha that [`premultiply`] can multiply in.
 pub(crate) const fn has_alpha(format: TextureFormat) -> bool {
     !matches!(
         format,
@@ -30,7 +84,7 @@ pub(crate) const fn has_alpha(format: TextureFormat) -> bool {
             | TextureFormat::Rg16Float
             | TextureFormat::R32Float
             | TextureFormat::Rg32Float
-    )
+    ) && format.compression().is_none()
 }
 
 /// Multiplies the colors of tightly packed pixels by their alpha.
@@ -52,6 +106,24 @@ pub(crate) fn premultiply(format: TextureFormat, pixels: &mut [u8]) {
                 let alpha = f32::from_ne_bytes(a);
                 let scale = |channel| (f32::from_ne_bytes(channel) * alpha).to_ne_bytes();
                 *pixel = bytemuck::cast([scale(r), scale(g), scale(b), a]);
+            }
+        }
+        TextureFormat::Rgba8Snorm => {
+            for [r, g, b, a] in pixels.as_chunks_mut::<4>().0 {
+                // -128 means -1 like -127, and a negative alpha does not exist.
+                let alpha = f32::from(a.cast_signed().max(0)) / 127.0;
+                for channel in [r, g, b] {
+                    let value = f32::from(channel.cast_signed().max(-127));
+                    *channel = ((value * alpha).round() as i8).cast_unsigned();
+                }
+            }
+        }
+        TextureFormat::Rgb10a2Unorm => {
+            for pixel in pixels.as_chunks_mut::<4>().0 {
+                let bits = u32::from_le_bytes(*pixel);
+                let alpha = bits >> 30;
+                let scale = |shift: u32| (((bits >> shift & 0x3ff) * alpha + 1) / 3) << shift;
+                *pixel = (alpha << 30 | scale(20) | scale(10) | scale(0)).to_le_bytes();
             }
         }
         _ if has_alpha(format) => {
@@ -98,6 +170,8 @@ fn f32_to_half(value: f32) -> u16 {
 
 #[cfg(test)]
 mod tests {
+    use rpixi_core::interface::TextureCompression;
+
     use super::*;
 
     #[test]
@@ -119,6 +193,74 @@ mod tests {
         let mut pixels = [200, 100];
         premultiply(TextureFormat::Rg8Unorm, &mut pixels);
         assert_eq!(pixels, [200, 100]);
+
+        let mut pixels = [127, -127, 3, 64, 9, 9, 9, -5].map(i8::cast_unsigned);
+        premultiply(TextureFormat::Rgba8Snorm, &mut pixels);
+        let expected = [64, -64, 2, 64, 0, 0, 0, -5].map(i8::cast_unsigned);
+        assert_eq!(pixels, expected);
+
+        for (alpha, expected) in [(0, [0, 0, 0]), (1, [341, 171, 1]), (3, [1023, 512, 3])] {
+            let pack = |[r, g, b]: [u32; 3]| (alpha << 30 | b << 20 | g << 10 | r).to_le_bytes();
+            let mut pixels = pack([1023, 512, 3]);
+            premultiply(TextureFormat::Rgb10a2Unorm, &mut pixels);
+            assert_eq!(pixels, pack(expected));
+        }
+    }
+
+    #[test]
+    fn compressed_formats_mean_the_same_for_the_gpu() {
+        use TextureFormat as F;
+        let astc = AstcBlock::ALL
+            .into_iter()
+            .flat_map(|block| [false, true].map(|srgb| F::Astc { block, srgb }));
+        let others = [
+            F::Bc1RgbaUnorm,
+            F::Bc1RgbaUnormSrgb,
+            F::Bc2RgbaUnorm,
+            F::Bc2RgbaUnormSrgb,
+            F::Bc3RgbaUnorm,
+            F::Bc3RgbaUnormSrgb,
+            F::Bc4RUnorm,
+            F::Bc4RSnorm,
+            F::Bc5RgUnorm,
+            F::Bc5RgSnorm,
+            F::Bc6hRgbUfloat,
+            F::Bc6hRgbFloat,
+            F::Bc7RgbaUnorm,
+            F::Bc7RgbaUnormSrgb,
+            F::Etc2Rgb8Unorm,
+            F::Etc2Rgb8UnormSrgb,
+            F::Etc2Rgb8A1Unorm,
+            F::Etc2Rgb8A1UnormSrgb,
+            F::Etc2Rgba8Unorm,
+            F::Etc2Rgba8UnormSrgb,
+            F::EacR11Unorm,
+            F::EacR11Snorm,
+            F::EacRg11Unorm,
+            F::EacRg11Snorm,
+            F::Rgba8Snorm,
+            F::Rgb10a2Unorm,
+        ];
+        for format in others.into_iter().chain(astc) {
+            let gpu = gpu_format(format).unwrap();
+            let block = format.block_size();
+            assert_eq!(gpu.block_dimensions(), (block.width, block.height));
+            assert_eq!(gpu.block_copy_size(None), Some(block.bytes as u32));
+            let feature = match format.compression() {
+                Some(TextureCompression::Bc) => wgpu::Features::TEXTURE_COMPRESSION_BC,
+                Some(TextureCompression::Etc2) => wgpu::Features::TEXTURE_COMPRESSION_ETC2,
+                Some(TextureCompression::Astc) => wgpu::Features::TEXTURE_COMPRESSION_ASTC,
+                _ => wgpu::Features::empty(),
+            };
+            assert_eq!(gpu.required_features(), feature);
+            match (format, gpu) {
+                (F::Astc { block, srgb }, wgpu::TextureFormat::Astc { channel, .. }) => {
+                    assert_eq!(channel == wgpu::AstcChannel::UnormSrgb, srgb, "{block:?}");
+                }
+                // `Bc1RgbaUnormSrgb` in both, for example.
+                _ => assert_eq!(format!("{gpu:?}"), format!("{format:?}")),
+            }
+        }
     }
 
     #[test]
