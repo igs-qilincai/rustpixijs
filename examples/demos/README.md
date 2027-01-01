@@ -31,7 +31,10 @@ The demos of the PixiJS website, written with rpixi. `tests/demos` compares them
 
    `compare` notices pictures of another build, so all three cells have to be drawn again after a change. The command
    `ports` does everything between `pixi` and `view`, without `--demo` for all that are ported.
-   `cargo test -p demos` checks the player and that the files agree with the list.
+   `cargo test -p demos --lib --test registry` checks the player and demo list.
+   `cargo test -p demos --test gsap` compares the shared animation code with values from GSAP.
+   The filter tests draw offscreen, with `cargo test -p demos --test filters` on macOS and
+   `node tests/visual/run.mjs test -p demos --test filters` for WebGPU and WebGL2.
 
 ## PixiJS and rpixi
 
@@ -49,6 +52,8 @@ In `rpixi_core::scene` and `rpixi_core::interface`; `Point` and `Matrix` are in 
 |---|---|
 | `new Container()` | `cx.scene.create(NodeKind::Container)` |
 | `new Sprite(texture)` | `cx.scene.create(Sprite::new(texture))` |
+| `AnimatedSprite.fromFrames(names)` | `cx.animated_sprite(cx.app.assets.animation_frames(names)?, Default::default())` creates and registers the sprite at high priority |
+| `animated.play()` | `if let Some(sprite) = cx.app.animations.get_mut(node) { sprite.play() }` |
 | `sprite.anchor.set(0.5)` | `sprite.set_anchor(Point::splat(0.5))` before `create`, or as in the next row |
 | `sprite.texture = texture` | `if let Some(sprite) = cx.scene.view_mut::<Sprite>(node) { sprite.set_texture(texture) }` |
 | `parent.addChild(node)`, `addChildAt(node, 0)` | `cx.scene.add_child(parent, node)`, `add_child_at(parent, node, 0)` |
@@ -181,8 +186,48 @@ In `rpixi_text`. The fonts that the list has for a demo are there from the start
 | `Assets.load('PixelifySans.ttf')` | `cx.app.assets.load::<Rc<FontAsset>>(url)`. Its name is found in any case, as in CSS |
 | `BitmapFont.install({ name, style, resolution: 2 })` | `let mut options = BitmapFontInstallOptions::new(name, style); options.drawing.resolution = 2.0; cx.install_bitmap_font(&options)?;` |
 
-There are no nodes yet for meshes, particles, and animated, tiling and nine-slice sprites. Whoever adds them adds their
-rows here.
+### Shared animation and scenery
+
+The helpers in [`src/common`](src/common) implement the parts of GSAP and the PixiJS examples that the demos use.
+Time is in seconds. Keep the animated values between steps. For example, to move a node horizontally over half a second
+and fade it at the same time, use the following in the demo's `start` callback after creating the node.
+
+```rust
+use crate::common::{At, Ease, PixiProperties, Timeline, Tween};
+use rpixi::app::UpdatePriority;
+
+type Motion = Tween<PixiProperties>;
+let mut state = PixiProperties::read(cx.scene, node);
+let mut timeline = Timeline::<PixiProperties>::default();
+timeline.defaults(0.5, Ease::Power2Out);
+timeline.add(At::End, Motion::to(|p| &mut p.x, 320.0));
+timeline.add(At::Together, Motion::to(|p| &mut p.alpha, 0.5));
+demo.on_tick_with(cx, UpdatePriority::HIGH, move |cx, tick| {
+    timeline.advance(&mut state, tick.delta_ms / 1000.0);
+    state.apply(cx.scene, node)?;
+    Ok(())
+});
+```
+
+| Original | Helper |
+|---|---|
+| `timeline.addLabel("fall")`, `"fall+=0.2"`, `"-=0.5"` | `timeline.label("fall", At::End)`, `At::Label("fall", 0.2)`, `At::After(-0.5)` |
+| `set`, `to`, function values | `Tween::set`, `Tween::to`, `Tween::to_with` evaluates the target when the tween starts |
+| `from`, `fromTo` | `Tween::from`, `Tween::from_to` with `Some(&mut state)` for an immediate start value or `None` for `immediateRender: false` |
+| `keyframes`, `stagger`, `repeatDelay`, `yoyo` | `Keyframes::value`, `Stagger::offset`, `timeline.repeat(Repeat::Times(count), yoyo, delay)` |
+| `gsap.utils.random` | Pass `demo.random()` to `random::range`, `random::integer` or `random::choose` |
+| `quickTo`, Physics2D and inertia | `QuickTo::target` and `advance`, `Physics2D::at`, `Inertia::return_to_origin` |
+
+For demos that import `shared/setup.ts`, use `Demo::new(id, start).with_setup(STANDARD_SETUP)` and return
+`setup(cx, demo, extra, ready)` from `start`. Pass an array of `UnresolvedAsset` for `extra`, or `[]` for just the
+background. `ready` receives the context, demo and loaded assets after the 1280 by 720 stage has been centered
+and scaled to fit the window. Use `get_asset_url("circle-blue-fill")` for standard assets. The background has a
+`DustMotesFilter` and a `DropShadowFilter`. Their antialiasing and resolution settings are local to those filters.
+When adding other filters, apply the original setup's antialiasing and resolution defaults to each filter unless
+the filter itself overrides them.
+
+For sprite sheets where the shared ticker advances after drawing, keep an `AnimatedSprite` and choose the priority
+of its update callback explicitly. See [the fighter](src/objects/animated_sprite_spritesheet.rs).
 
 ## Rules that are easy to miss
 
