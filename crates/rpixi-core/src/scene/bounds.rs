@@ -37,6 +37,8 @@ pub(super) struct Measure<'a> {
     pub seen: Vec<NodeId>,
     /// Whether the result depends on nodes that are elsewhere.
     pub is_volatile: bool,
+    /// Whether there is a layer, or a node that a layer draws.
+    pub has_layers: bool,
 }
 
 impl<'a> Measure<'a> {
@@ -47,6 +49,7 @@ impl<'a> Measure<'a> {
             masks: HashMap::new(),
             seen: Vec::new(),
             is_volatile: false,
+            has_layers: false,
         }
     }
 
@@ -116,6 +119,8 @@ impl<'a> Measure<'a> {
                 let Some(node) = scene.nodes.get(child) else {
                     continue;
                 };
+                // A layer that is hidden itself does not hide its nodes.
+                self.has_layers |= node.is_layer() || node.has(Flags::LAYERED);
                 if !self.is_measured(node) {
                     continue;
                 }
@@ -341,7 +346,7 @@ impl Scene {
 
     /// The fast bounds of a node, relative to the space that contains it. `layers` is `None` if they do not count,
     /// otherwise the one in which the node is.
-    fn fast_bounds(&self, top: NodeId, layers: Option<Option<NodeId>>) -> Bounds {
+    pub(super) fn fast_bounds(&self, top: NodeId, layers: Option<Option<NodeId>>) -> Bounds {
         enum Step {
             Begin,
             /// Everything below a node with effects or a render group was added.

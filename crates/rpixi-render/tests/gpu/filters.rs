@@ -10,7 +10,7 @@ use rpixi_core::interface::{
     TextureFrame, TextureId, UniformGroup, UniformValue,
 };
 use rpixi_core::math::Point;
-use rpixi_core::scene::Sprite;
+use rpixi_core::scene::{RenderLayer, Sprite};
 use rpixi_core::shapes::Rectangle;
 use rpixi_render::RendererOptions;
 use rpixi_render::filter::{
@@ -296,6 +296,38 @@ async fn filters_see_what_is_just_outside(backend: Backends) {
     assert_near(pixel(&inside, 63, 20), [255; 4], 0);
     // At the other edges it fades out.
     assert!(pixel(&inside, 0, 20)[3] < 200);
+}
+
+/// Like in PixiJS, nodes in a layer count where it is, and not where their parent is.
+async fn filters_cover_what_layers_draw(backend: Backends) {
+    let mut world = World::new(backend).await;
+    let seen = Probe::add_to(&mut world);
+    let frame = async |world: &mut World| {
+        seen.borrow_mut().clear();
+        world.capture(32, 8).await;
+        let seen = seen.borrow();
+        seen.iter()
+            .map(|seen| seen.output_frame)
+            .collect::<Vec<_>>()
+    };
+    let elsewhere = world.container(world.root, 8.0, 0.0);
+    let node = world.rect(elsewhere, [0.0, 0.0, 4.0, 4.0], 0xff0000);
+    let filtered = world.container(world.root, 0.0, 0.0);
+    let inner = world.container(filtered, 0.0, 0.0);
+    let [layer, outside] = [inner, world.root].map(|parent| world.add(parent, RenderLayer::new()));
+    world.filter(filtered, [Probe::filter()]);
+    assert!(frame(&mut world).await.is_empty());
+    world.scene.attach_to_layer(layer, node).unwrap();
+    assert_eq!(frame(&mut world).await, [[8.0, 0.0, 4.0, 4.0]]);
+
+    // Nothing happens below the node with the filter.
+    world.scene.set_position(elsewhere, [16.0, 0.0]).unwrap();
+    assert_eq!(frame(&mut world).await, [[16.0, 0.0, 4.0, 4.0]]);
+
+    let own = world.rect(filtered, [0.0, 0.0, 2.0, 2.0], 0x00ff00);
+    assert_eq!(frame(&mut world).await, [[0.0, 0.0, 20.0, 4.0]]);
+    world.scene.attach_to_layer(outside, own).unwrap();
+    assert_eq!(frame(&mut world).await, [[16.0, 0.0, 4.0, 4.0]]);
 }
 
 async fn empty_areas_leave_the_content_alone(backend: Backends) {
@@ -846,6 +878,7 @@ on_all_backends!(
     shaders_of_pixi_work_as_they_are,
     uniforms_of_filters_can_have_any_size,
     filters_see_what_is_just_outside,
+    filters_cover_what_layers_draw,
     empty_areas_leave_the_content_alone,
     blurs_do_not_read_what_others_left,
     blurs_can_repeat_the_edge,

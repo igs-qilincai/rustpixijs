@@ -202,7 +202,14 @@ impl Scene {
                 }
                 Kind::Filter => match area {
                     Some(area) => content.add_rect(&area, Some(&transform)),
-                    None => content = measure.measure(section.owner, transform, true),
+                    None => {
+                        content = measure.measure(section.owner, transform, true);
+                        // As in PixiJS, nodes in layers count where they are drawn. They can be anywhere.
+                        if measure.has_layers {
+                            content = self.fast_bounds(section.owner, Some(node.layer()));
+                            measure.is_volatile = true;
+                        }
+                    }
                 },
                 Kind::Mask => {
                     content = measure.measure(section.owner, transform, false);
