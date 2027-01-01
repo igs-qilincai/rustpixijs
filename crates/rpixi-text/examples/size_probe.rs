@@ -20,7 +20,7 @@ pub fn bitmap_font(data: &str) -> usize {
 mod text {
     use rpixi_text::font::{FontDescriptor, FontLibrary};
     use rpixi_text::layout::layout_text;
-    use rpixi_text::style::TextStyle;
+    use rpixi_text::style::{LineJoin, StrokeStyle, TextStyle};
     use wasm_bindgen::prelude::*;
 
     #[wasm_bindgen]
@@ -38,12 +38,12 @@ mod text {
         };
         #[cfg(any(probe = "raster", probe = "all"))]
         for glyph in &layout.glyphs {
-            let stroke = rpixi_text::style::StrokeShape {
+            let stroke = StrokeStyle {
                 width: 2.0,
-                join: rpixi_text::style::LineJoin::Round,
-                miter_limit: 10.0,
+                join: LineJoin::Round,
+                ..StrokeStyle::default()
             };
-            for stroke in [None, Some(stroke)] {
+            for stroke in [None, Some(&stroke)] {
                 let key = glyph.raster(style.font_size, 1.0, stroke).0;
                 if let Some(image) = rpixi_text::raster::rasterize(&mut fonts, &key) {
                     std::hint::black_box(image);

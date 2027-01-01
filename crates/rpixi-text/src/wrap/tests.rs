@@ -2,6 +2,7 @@
 // Widths are synthetic there and here, so line contents are asserted instead of font metrics.
 
 use super::*;
+use crate::style::WhiteSpace;
 
 /// East Asian wide characters and emoji are 1 em, everything else is half an em.
 fn measure(text: &str) -> f32 {
@@ -13,30 +14,38 @@ fn measure(text: &str) -> f32 {
         .sum()
 }
 
-fn options(width: f32) -> WrapOptions {
-    WrapOptions {
-        width,
-        letter_spacing: 0.0,
-        break_words: false,
-        white_space: WhiteSpace::Pre,
-        line_break: LineBreak::Pixi,
+fn options(width: f32) -> TextStyle {
+    TextStyle {
+        word_wrap_width: width,
+        ..TextStyle::default()
     }
 }
 
+fn wrap_lines(text: &str, style: &TextStyle, mut measure: impl FnMut(&str) -> f32) -> Vec<String> {
+    let mut lines = Lines::default();
+    let measure = |text: &str| {
+        let gaps = text.graphemes(true).count() - 1;
+        f64::from(measure(text)) + gaps as f64 * f64::from(style.letter_spacing)
+    };
+    word_wrap(text, style, measure, &mut lines);
+    let line_text = |line: &Line| lines.text[line.text.clone()].to_owned();
+    lines.lines.iter().map(line_text).collect()
+}
+
 fn unicode(text: &str, width: f32) -> Vec<String> {
-    let options = WrapOptions {
+    let options = TextStyle {
         line_break: LineBreak::Unicode,
         ..options(width)
     };
-    word_wrap(text, &options, measure)
+    wrap_lines(text, &options, measure)
 }
 
 fn pixi(text: &str, width: f32, break_words: bool) -> Vec<String> {
-    let options = WrapOptions {
+    let options = TextStyle {
         break_words,
         ..options(width)
     };
-    word_wrap(text, &options, measure)
+    wrap_lines(text, &options, measure)
 }
 
 const BREAKING_SPACES: &str = "\u{9}\u{20}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\
@@ -139,13 +148,13 @@ fn only_rounding_errors_may_exceed_the_width() {
         (LineBreak::Pixi, 0.001, 0.003),
         (LineBreak::Unicode, 0.015, 0.017),
     ] {
-        let options = WrapOptions {
+        let options = TextStyle {
             line_break,
             ..options(100.0)
         };
         let lines = |excess: f32| {
             let half = 50.0 + excess / 2.0;
-            word_wrap(
+            wrap_lines(
                 "a b",
                 &options,
                 |token| if token == " " { 0.0 } else { half },
@@ -160,12 +169,12 @@ fn only_rounding_errors_may_exceed_the_width() {
 fn white_space_modes() {
     for break_words in [false, true] {
         let wrap = |white_space| {
-            let options = WrapOptions {
+            let options = TextStyle {
                 break_words,
                 white_space,
                 ..options(10.0)
             };
-            word_wrap(SPACES_AND_NEWLINES, &options, measure)
+            wrap_lines(SPACES_AND_NEWLINES, &options, measure)
         };
 
         let pre = wrap(WhiteSpace::Pre);
@@ -193,19 +202,19 @@ fn white_space_modes() {
 fn empty_text_is_one_line() {
     assert_eq!(pixi("", 10.0, false), [""]);
     assert_eq!(pixi("  ", 10.0, false), [""]);
-    assert_eq!(split_lines(""), [""]);
-    assert_eq!(split_lines("a\r\n\rb\n"), ["a", "", "b", ""]);
+    assert!(split_lines("").eq([""]));
+    assert!(split_lines("a\r\n\rb\n").eq(["a", "", "b", ""]));
 }
 
 #[test]
 fn letter_spacing_counts_between_clusters() {
     let wrap = |letter_spacing| {
-        let options = WrapOptions {
+        let options = TextStyle {
             letter_spacing,
             break_words: true,
             ..options(3.0)
         };
-        word_wrap("中文字距離", &options, measure)
+        wrap_lines("中文字距離", &options, measure)
     };
     assert_eq!(wrap(0.0), ["中文字", "距離"]);
     // Three characters need two spaces: 3 + 2 * 0.5 > 3.
@@ -215,12 +224,12 @@ fn letter_spacing_counts_between_clusters() {
 #[test]
 fn rounding_errors_do_not_wrap_text_that_fits() {
     let text = "一二三四五六七八九十";
-    let options = WrapOptions {
+    let options = TextStyle {
         break_words: true,
         ..options(26.1 * 5.0)
     };
     // Slightly wider than 26.1, as sums of advances can be.
-    let lines = word_wrap(text, &options, |text| {
+    let lines = wrap_lines(text, &options, |text| {
         text.chars().count() as f32 * 26.10001
     });
     assert_eq!(lines, ["一二三四五", "六七八九十"]);
@@ -318,13 +327,13 @@ fn long_words_overflow_or_break() {
         unicode(text, 4.0),
         ["Supercalifragilistic", "是很長的", "單字"]
     );
-    let options = WrapOptions {
+    let options = TextStyle {
         break_words: true,
         line_break: LineBreak::Unicode,
         ..options(4.0)
     };
     assert_eq!(
-        word_wrap(text, &options, measure),
+        wrap_lines(text, &options, measure),
         ["Supercal", "ifragili", "stic是很", "長的單字"]
     );
     // The rest of a broken word is continued upstream too.
@@ -345,12 +354,12 @@ fn emoji_sequences_stay_whole() {
     let family = "👨\u{200D}👩\u{200D}👧";
     let text = format!("家庭{family}{family}國旗🇹🇼🇹🇼👍🏽");
     for line_break in [LineBreak::Pixi, LineBreak::Unicode] {
-        let options = WrapOptions {
+        let options = TextStyle {
             break_words: true,
             line_break,
             ..options(1.0)
         };
-        let lines = word_wrap(&text, &options, measure);
+        let lines = wrap_lines(&text, &options, measure);
         assert_eq!(
             lines,
             ["家", "庭", family, family, "國", "旗", "🇹🇼", "🇹🇼", "👍🏽"]
@@ -373,12 +382,12 @@ fn nothing_is_lost_for_any_width() {
     for width in [0.0, 0.1, 1.0, 2.5, 7.0, f32::MAX] {
         for line_break in [LineBreak::Pixi, LineBreak::Unicode] {
             for break_words in [false, true] {
-                let options = WrapOptions {
+                let options = TextStyle {
                     break_words,
                     line_break,
                     ..options(width)
                 };
-                let lines = word_wrap(text, &options, measure);
+                let lines = wrap_lines(text, &options, measure);
                 assert_eq!(visible(&lines.concat()), visible(text));
             }
         }

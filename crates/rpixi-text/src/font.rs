@@ -1,23 +1,35 @@
 //! Fonts loaded from bytes, font matching and shaping. System fonts are never consulted.
 
 use std::collections::{BTreeMap, HashMap};
+use std::ops::Range;
 use std::sync::Arc;
 
 use cosmic_text::{
     Align, Attrs, AttrsList, Ellipsize, Family, FeatureTag, Font, FontFeatures, FontSystem,
-    Hinting, ShapeBuffer, ShapeLine, Shaping, Wrap, fontdb,
+    Hinting, LayoutLine, ShapeBuffer, ShapeLine, Shaping, Wrap, fontdb,
 };
+use read_fonts::TableProvider;
 use rpixi_core::interface::SharedResource;
 use swash::scale::ScaleContext;
-use swash::zeno::Bounds;
+use swash::zeno::{Bounds, Vector, Verb};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::color_layers;
 use crate::error::TextError;
-use crate::style::{FontStyle, TextStyle};
+use crate::layout::PositionedGlyph;
+use crate::style::{FontStyle, FontVariant, TextBaseline, TextStyle, finite, unquote};
 
 /// Glyphs PixiJS measures to obtain the height of a font.
 const METRICS_STRING: &str = "|ÉqÅM";
+
+/// Size of small capitals without a feature of the font, as in Chrome.
+const SMALL_CAPS_SCALE: f32 = 0.7;
+
+/// Words that are kept for each font, twice: those used since the last clean-up, and those from before it.
+const CACHED_WORDS: usize = 2048;
+
+/// How many combinations of families, weight and style may be added until all words are dropped.
+const CACHED_CHAINS: usize = 128;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct FaceId(u32);
@@ -59,10 +71,13 @@ pub struct ResolvedFace {
     pub synthetic_bold: bool,
     pub synthetic_italic: bool,
     pub(crate) font: Arc<Font>,
+    /// Position in the font file.
+    index: u32,
     alias: Arc<str>,
     is_color: bool,
 }
 
+/// A glyph of a word, in ems.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ShapedGlyph {
     pub face: FaceId,
@@ -73,8 +88,87 @@ pub(crate) struct ShapedGlyph {
     pub x: f32,
     pub y: f32,
     pub advance: f32,
+    /// Size relative to that of the text.
+    pub scale: f32,
+    /// Bytes of the word.
     pub start: usize,
     pub end: usize,
+    /// How many clusters are to the left of it, for letter spacing.
+    pub cluster: usize,
+}
+
+/// A piece of text with its glyphs, in ems and therefore good for every size.
+#[derive(Debug, Default)]
+pub(crate) struct Word {
+    /// In visual order.
+    pub glyphs: Vec<ShapedGlyph>,
+    pub advance: f32,
+    pub clusters: usize,
+    /// Left and right edge of what is drawn.
+    pub ink: Option<(f32, f32)>,
+}
+
+/// Words by their text. Forgets those that were not used for a while, so that a counter cannot fill the memory.
+#[derive(Default)]
+struct WordCache {
+    recent: HashMap<Box<str>, Word>,
+    old: HashMap<Box<str>, Word>,
+}
+
+/// How the letters of a word are treated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Lettering {
+    /// Letter spacing prevents ligatures.
+    pub spaced: bool,
+    pub small_caps: bool,
+}
+
+impl Lettering {
+    pub fn new(style: &TextStyle) -> Self {
+        Self {
+            spaced: finite(style.letter_spacing) != 0.0,
+            small_caps: style.font_variant == FontVariant::SmallCaps,
+        }
+    }
+}
+
+/// The faces for a style with everything that is known about them.
+struct Chain {
+    families: Vec<String>,
+    weight: u16,
+    style: FontStyle,
+    faces: Vec<ResolvedFace>,
+    /// For a size of 1.
+    metrics: FontMetrics,
+    baselines: Baselines,
+    /// By [`Lettering`].
+    words: [WordCache; 4],
+}
+
+/// Number of a chain. Valid until the library changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ChainId(usize);
+
+/// Heights above the alphabetic baseline, in ems.
+#[derive(Debug, Clone, Copy, Default)]
+struct Baselines {
+    em_top: f32,
+    ascent: f32,
+    descent: f32,
+}
+
+/// How many bands [`GlyphProfile`] has, from half an em below the baseline to one and a half above.
+pub(crate) const BANDS: usize = 32;
+
+/// How far a glyph reaches to the left and right at different heights, in ems, y up.
+#[derive(Debug, Clone)]
+pub(crate) struct GlyphProfile {
+    pub left: f32,
+    pub right: f32,
+    pub top: f32,
+    pub bottom: f32,
+    /// What is further up or down counts towards the first and last band. Empty bands have no extent.
+    pub bands: [(f32, f32); BANDS],
 }
 
 /// Bounds of a glyph relative to its origin, in ems, y up.
@@ -90,9 +184,13 @@ pub struct FontLibrary {
     system: FontSystem,
     faces: BTreeMap<FaceId, Face>,
     next_id: u32,
+    shape_line: Option<ShapeLine>,
     shape_buffer: ShapeBuffer,
+    laid_out: Vec<LayoutLine>,
+    chains: Vec<Chain>,
     pub(crate) scale_context: ScaleContext,
     ink_bounds: HashMap<(FaceId, u16, u16), Option<InkBounds>>,
+    profiles: HashMap<(FaceId, u16, u16), Option<GlyphProfile>>,
     version: u64,
 }
 
@@ -116,9 +214,13 @@ impl FontLibrary {
             system: FontSystem::new_with_locale_and_db("en-US".to_owned(), fontdb::Database::new()),
             faces: BTreeMap::new(),
             next_id: 0,
+            shape_line: None,
             shape_buffer: ShapeBuffer::default(),
+            laid_out: Vec::new(),
+            chains: Vec::new(),
             scale_context: ScaleContext::new(),
             ink_bounds: HashMap::new(),
+            profiles: HashMap::new(),
             version: 0,
         }
     }
@@ -203,6 +305,7 @@ impl FontLibrary {
         if added.is_empty() {
             return Err(TextError::InvalidFont);
         }
+        self.chains.clear();
         self.version += 1;
         Ok(added)
     }
@@ -212,8 +315,10 @@ impl FontLibrary {
         let Some(face) = self.faces.remove(&id) else {
             return;
         };
+        self.chains.clear();
         self.version += 1;
         self.ink_bounds.retain(|key, _| key.0 != id);
+        self.profiles.retain(|key, _| key.0 != id);
         // cosmic-text never closes fonts, so it has to start again. Moving the database keeps its ids.
         let empty = FontSystem::new_with_locale_and_db(String::new(), fontdb::Database::new());
         let (locale, mut db) = std::mem::replace(&mut self.system, empty).into_locale_and_db();
@@ -245,6 +350,7 @@ impl FontLibrary {
                     (style_distance(style.font_style, face.style), weight, **id)
                 });
             let Some((&id, face)) = best else { continue };
+            let index = self.face_index(id).unwrap_or(0);
 
             let is_variable = face.min_weight != face.max_weight;
             let weight = style.font_weight.clamp(face.min_weight, face.max_weight);
@@ -267,6 +373,7 @@ impl FontLibrary {
                     && face.style == FontStyle::Normal
                     && !face.is_color,
                 font,
+                index,
                 alias: face.alias.clone(),
                 is_color: face.is_color,
             });
@@ -278,24 +385,201 @@ impl FontLibrary {
         Ok(chain)
     }
 
-    /// Shapes one line without wrapping. Returns glyphs in visual order and the total advance.
-    pub(crate) fn shape(
-        &mut self,
-        text: &str,
-        chain: &[ResolvedFace],
-        size: f32,
-        ligatures: bool,
-    ) -> (Vec<ShapedGlyph>, f32) {
-        let Some(first) = chain.first() else {
-            return (Vec::new(), 0.0);
-        };
-        if text.is_empty() {
-            return (Vec::new(), 0.0);
+    /// The faces for a style, ready to shape words with.
+    pub(crate) fn chain(&mut self, style: &TextStyle) -> Result<ChainId, TextError> {
+        let known = self.chains.iter().position(|chain| {
+            chain.weight == style.font_weight
+                && chain.style == style.font_style
+                && chain.families == style.font_family
+        });
+        if let Some(known) = known {
+            return Ok(ChainId(known));
         }
+
+        let faces = self.resolve(style)?;
+        if self.chains.len() % CACHED_CHAINS == CACHED_CHAINS - 1 {
+            // The words are what takes memory. Numbers must stay valid.
+            for chain in &mut self.chains {
+                chain.words = Default::default();
+            }
+        }
+        let baselines = faces.first().map(baselines).unwrap_or_default();
+        let id = ChainId(self.chains.len());
+        self.chains.push(Chain {
+            families: style.font_family.clone(),
+            weight: style.font_weight,
+            style: style.font_style,
+            faces,
+            metrics: FontMetrics::default(),
+            baselines,
+            words: Default::default(),
+        });
+        let metrics = self.measure_font(id);
+        self.chains[id.0].metrics = metrics;
+        Ok(id)
+    }
+
+    fn measure_font(&mut self, chain: ChainId) -> FontMetrics {
+        let faces = std::mem::take(&mut self.chains[chain.0].faces);
+        let word = self.shape(METRICS_STRING, &faces, false, 1.0);
+        self.chains[chain.0].faces = faces;
+        let mut metrics = FontMetrics::default();
+        for glyph in &word.glyphs {
+            if let Some(ink) = self.ink_bounds(glyph) {
+                metrics.ascent = metrics.ascent.max(ink.max_y);
+                metrics.descent = metrics.descent.max(-ink.min_y);
+            }
+        }
+        metrics.font_size = metrics.ascent + metrics.descent;
+        // PixiJS does the same for a font that draws nothing for the sample glyphs.
+        if metrics.font_size == 0.0 {
+            metrics.ascent = 1.0;
+            metrics.font_size = 1.0;
+        }
+        metrics
+    }
+
+    pub(crate) fn metrics(&self, chain: ChainId, size: f32) -> FontMetrics {
+        let Some(chain) = self.chains.get(chain.0) else {
+            return FontMetrics::default();
+        };
+        FontMetrics {
+            ascent: chain.metrics.ascent * size,
+            descent: chain.metrics.descent * size,
+            font_size: chain.metrics.font_size * size,
+        }
+    }
+
+    /// Distance from `baseline` down to the alphabetic baseline, as in Chrome.
+    pub(crate) fn baseline_offset(&self, chain: ChainId, baseline: TextBaseline, size: f32) -> f32 {
+        let Some(chain) = self.chains.get(chain.0) else {
+            return 0.0;
+        };
+        let lines = chain.baselines;
+        match baseline {
+            TextBaseline::Alphabetic => 0.0,
+            TextBaseline::Top => lines.em_top * size,
+            TextBaseline::Middle => (lines.em_top - 0.5) * size,
+            TextBaseline::Bottom => (lines.em_top - 1.0) * size,
+            TextBaseline::Hanging => (lines.ascent * size).round() * 0.8,
+            TextBaseline::Ideographic => -(lines.descent * size).round(),
+        }
+    }
+
+    /// Shapes text without line breaks in it, or returns what is known from the last time.
+    pub(crate) fn word(&mut self, chain: ChainId, lettering: Lettering, text: &str) -> &Word {
+        static NOTHING: Word = Word {
+            glyphs: Vec::new(),
+            advance: 0.0,
+            clusters: 0,
+            ink: None,
+        };
+        let cache = usize::from(lettering.spaced) + usize::from(lettering.small_caps) * 2;
+        let Some(known) = self.chains.get_mut(chain.0) else {
+            return &NOTHING;
+        };
+        let words = &mut known.words[cache];
+        if !words.recent.contains_key(text) {
+            let word = match words.old.remove_entry(text) {
+                Some(known) => known,
+                None => {
+                    let faces = std::mem::take(&mut known.faces);
+                    let word = self.shape_word(text, &faces, lettering);
+                    if let Some(known) = self.chains.get_mut(chain.0) {
+                        known.faces = faces;
+                    }
+                    (text.into(), word)
+                }
+            };
+            let words = &mut self.chains[chain.0].words[cache];
+            if words.recent.len() >= CACHED_WORDS {
+                std::mem::swap(&mut words.recent, &mut words.old);
+                words.recent.clear();
+            }
+            words.recent.insert(word.0, word.1);
+        }
+        let words = &self.chains[chain.0].words[cache];
+        words.recent.get(text).unwrap_or(&NOTHING)
+    }
+
+    fn shape_word(&mut self, text: &str, faces: &[ResolvedFace], lettering: Lettering) -> Word {
+        let mut word = if lettering.small_caps && text.contains(char::is_lowercase) {
+            self.shape_small_caps(text, faces, lettering.spaced)
+        } else {
+            self.shape(text, faces, lettering.spaced, 1.0)
+        };
+
+        let starts: Vec<usize> = text
+            .grapheme_indices(true)
+            .map(|cluster| cluster.0)
+            .collect();
+        let cluster_of = |byte: usize| starts.partition_point(|start| *start <= byte);
+        let mut previous = word.glyphs.first().map(|glyph| cluster_of(glyph.start));
+        let mut count = 0;
+        for glyph in &mut word.glyphs {
+            let cluster = Some(cluster_of(glyph.start));
+            if cluster != previous {
+                count += 1;
+                previous = cluster;
+            }
+            glyph.cluster = count;
+        }
+        word.clusters = starts.len();
+
+        for glyph in &word.glyphs {
+            if let Some(ink) = self.ink_bounds(glyph) {
+                let (left, right) = word.ink.unwrap_or((f32::INFINITY, f32::NEG_INFINITY));
+                let edge = |x: f32| glyph.x + x * glyph.scale;
+                word.ink = Some((left.min(edge(ink.min_x)), right.max(edge(ink.max_x))));
+            }
+        }
+        word
+    }
+
+    /// Draws lowercase letters as smaller capitals, which Chrome does for fonts without the feature for it.
+    fn shape_small_caps(&mut self, text: &str, faces: &[ResolvedFace], spaced: bool) -> Word {
+        let mut word = Word::default();
+        let mut start = 0;
+        while let Some(first) = text[start..].graphemes(true).next() {
+            let is_small = |cluster: &str| cluster.contains(char::is_lowercase);
+            let small = is_small(first);
+            let same = text[start..]
+                .graphemes(true)
+                .take_while(|next| is_small(next) == small);
+            let end = start + same.map(str::len).sum::<usize>();
+            let part = &text[start..end];
+            let mut shaped = if small {
+                self.shape(&part.to_uppercase(), faces, spaced, SMALL_CAPS_SCALE)
+            } else {
+                self.shape(part, faces, spaced, 1.0)
+            };
+            for glyph in &mut shaped.glyphs {
+                glyph.x += word.advance;
+                if small {
+                    let original = uppercase_origin(part, glyph.start);
+                    glyph.start = original.start;
+                    glyph.end = original.end;
+                }
+                glyph.start += start;
+                glyph.end += start;
+            }
+            word.advance += shaped.advance;
+            word.glyphs.append(&mut shaped.glyphs);
+            start = end;
+        }
+        word
+    }
+
+    /// Shapes one line without wrapping, in ems. `scale` is the size of the letters.
+    fn shape(&mut self, text: &str, chain: &[ResolvedFace], spaced: bool, scale: f32) -> Word {
+        let mut word = Word::default();
+        let Some(first) = chain.first().filter(|_| !text.is_empty()) else {
+            return word;
+        };
         let text = sanitize(text);
 
         let mut features = FontFeatures::new();
-        if !ligatures {
+        if spaced {
             features.disable(FeatureTag::STANDARD_LIGATURES);
             features.disable(FeatureTag::CONTEXTUAL_LIGATURES);
         }
@@ -319,23 +603,30 @@ impl FontLibrary {
             }
         }
 
-        let line = ShapeLine::new(&mut self.system, &text, &spans, Shaping::Advanced, 1);
-        let mut lines = Vec::with_capacity(1);
+        let line = match &mut self.shape_line {
+            Some(line) => {
+                line.build(&mut self.system, &text, &spans, Shaping::Advanced, 1);
+                line
+            }
+            none => {
+                let line = ShapeLine::new(&mut self.system, &text, &spans, Shaping::Advanced, 1);
+                none.insert(line)
+            }
+        };
+        self.laid_out.clear();
         line.layout_to_buffer(
             &mut self.shape_buffer,
-            size,
+            1.0,
             None,
             Wrap::None,
             Ellipsize::None,
             Some(Align::Left),
-            &mut lines,
+            &mut self.laid_out,
             None,
             Hinting::Disabled,
         );
 
-        let mut glyphs = Vec::new();
-        let mut width = 0.0;
-        for glyph in lines.iter().flat_map(|line| &line.glyphs) {
+        for glyph in self.laid_out.iter().flat_map(|line| &line.glyphs) {
             let resolved = chain.get(glyph.metadata).unwrap_or(first);
             // cosmic-text substitutes a face on its own when the chosen one lacks a glyph.
             let face = self
@@ -343,44 +634,23 @@ impl FontLibrary {
                 .iter()
                 .find(|(_, face)| face.db_id == glyph.font_id)
                 .map_or(resolved.id, |(id, _)| *id);
-            width += glyph.w;
-            glyphs.push(ShapedGlyph {
+            word.advance += glyph.w * scale;
+            word.glyphs.push(ShapedGlyph {
                 face,
                 weight: glyph.font_weight.0,
                 synthetic_bold: resolved.synthetic_bold,
                 synthetic_italic: resolved.synthetic_italic,
                 glyph_id: glyph.glyph_id,
-                x: glyph.x + glyph.x_offset * size,
-                y: glyph.y - glyph.y_offset * size,
-                advance: glyph.w,
+                x: (glyph.x + glyph.x_offset) * scale,
+                y: (glyph.y - glyph.y_offset) * scale,
+                advance: glyph.w * scale,
+                scale,
                 start: glyph.start,
                 end: glyph.end,
+                cluster: 0,
             });
         }
-        (glyphs, width)
-    }
-
-    /// Advance width of a string, without letter spacing.
-    pub fn measure(&mut self, text: &str, chain: &[ResolvedFace], size: f32) -> f32 {
-        self.shape(text, chain, size, true).1
-    }
-
-    pub fn metrics(&mut self, chain: &[ResolvedFace], size: f32) -> FontMetrics {
-        let (glyphs, _) = self.shape(METRICS_STRING, chain, size, true);
-        let mut metrics = FontMetrics::default();
-        for glyph in &glyphs {
-            if let Some(ink) = self.ink_bounds(glyph) {
-                metrics.ascent = metrics.ascent.max(ink.max_y * size);
-                metrics.descent = metrics.descent.max(-ink.min_y * size);
-            }
-        }
-        metrics.font_size = metrics.ascent + metrics.descent;
-        // PixiJS does the same for a font that draws nothing for the sample glyphs.
-        if metrics.font_size == 0.0 {
-            metrics.ascent = size;
-            metrics.font_size = size;
-        }
-        metrics
+        word
     }
 
     pub(crate) fn font(&mut self, id: FaceId, weight: u16) -> Option<Arc<Font>> {
@@ -395,25 +665,29 @@ impl FontLibrary {
     }
 
     pub(crate) fn ink_bounds(&mut self, glyph: &ShapedGlyph) -> Option<InkBounds> {
-        let key = (glyph.face, glyph.weight, glyph.glyph_id);
+        self.ink_bounds_of((glyph.face, glyph.weight, glyph.glyph_id))
+    }
+
+    fn ink_bounds_of(&mut self, key: (FaceId, u16, u16)) -> Option<InkBounds> {
         if let Some(bounds) = self.ink_bounds.get(&key) {
             return *bounds;
         }
-        let face_index = self.face_index(glyph.face);
-        let bounds = self.font(glyph.face, glyph.weight).and_then(|font| {
+        let (id, weight, glyph_id) = key;
+        let face_index = self.face_index(id);
+        let bounds = self.font(id, weight).and_then(|font| {
             let upem = f32::from(font.metrics().units_per_em);
             let mut scaler = self
                 .scale_context
                 .builder(font.as_swash())
                 .size(0.0)
-                .normalized_coords(weight_coords(&font, glyph.weight))
+                .normalized_coords(weight_coords(&font, weight))
                 .build();
-            let outline = scaler.scale_outline(glyph.glyph_id);
+            let outline = scaler.scale_outline(glyph_id);
             let bounds = match outline.filter(|outline| !outline.points().is_empty()) {
                 Some(outline) => outline.bounds(),
                 None => {
                     let layers =
-                        color_layers::scale(font.data(), face_index?, glyph.glyph_id, &mut scaler)
+                        color_layers::scale(font.data(), face_index?, glyph_id, &mut scaler)
                             .filter(|layers| !layers.is_empty())?;
                     Bounds::from_points(layers.iter().flat_map(|layer| layer.outline.points()))
                 }
@@ -430,6 +704,145 @@ impl FontLibrary {
         });
         self.ink_bounds.insert(key, bounds);
         bounds
+    }
+
+    /// `None` if nothing is drawn. Color glyphs fill their box.
+    pub(crate) fn profile(&mut self, glyph: &PositionedGlyph) -> Option<GlyphProfile> {
+        let key = (glyph.face, glyph.weight, glyph.glyph_id);
+        let known = match self.profiles.get(&key) {
+            Some(known) => known.clone(),
+            None => {
+                let profile = self.trace_profile(key);
+                self.profiles.insert(key, profile.clone());
+                profile
+            }
+        };
+        let mut profile = known?;
+        if glyph.synthetic_bold {
+            // The largest strength of `raster`, which makes the glyph wider on both sides.
+            const SPREAD: f32 = 1.0 / 24.0;
+            profile.left -= SPREAD;
+            profile.right += SPREAD;
+            for (left, right) in &mut profile.bands {
+                *left -= SPREAD;
+                *right += SPREAD;
+            }
+        }
+        Some(profile)
+    }
+
+    fn trace_profile(&mut self, key: (FaceId, u16, u16)) -> Option<GlyphProfile> {
+        let (id, weight, glyph_id) = key;
+        let ink = self.ink_bounds_of(key)?;
+        let mut profile = GlyphProfile {
+            left: ink.min_x,
+            right: ink.max_x,
+            top: ink.max_y,
+            bottom: ink.min_y,
+            bands: [(f32::INFINITY, f32::NEG_INFINITY); BANDS],
+        };
+        let font = self.font(id, weight)?;
+        let upem = f32::from(font.metrics().units_per_em);
+        let mut scaler = self
+            .scale_context
+            .builder(font.as_swash())
+            .size(0.0)
+            .normalized_coords(weight_coords(&font, weight))
+            .build();
+        let Some(outline) = scaler
+            .scale_outline(glyph_id)
+            .filter(|o| !o.points().is_empty())
+        else {
+            profile.bands = [(ink.min_x, ink.max_x); BANDS];
+            return Some(profile);
+        };
+
+        let band_of = |y: f32| ((y + 0.5) * 16.0).clamp(0.0, BANDS as f32 - 1.0) as usize;
+        let mut line = |from: Vector, to: Vector| {
+            let (low, high) = if from.y <= to.y {
+                (from, to)
+            } else {
+                (to, from)
+            };
+            let (first, last) = (band_of(low.y), band_of(high.y));
+            let bands = profile.bands.iter_mut().enumerate();
+            for (band, (left, right)) in bands.take(last + 1).skip(first) {
+                let edge = |band: usize| band as f32 / 16.0 - 0.5;
+                let at = |y: f32| {
+                    let height = high.y - low.y;
+                    let t = if height > 0.0 {
+                        ((y - low.y) / height).clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    low.x + (high.x - low.x) * t
+                };
+                let start = if band == first { low.x } else { at(edge(band)) };
+                let end = if band == last {
+                    high.x
+                } else {
+                    at(edge(band + 1))
+                };
+                *left = left.min(start).min(end);
+                *right = right.max(start).max(end);
+            }
+        };
+        for_each_line(outline.points(), outline.verbs(), |from, to| {
+            line(from * (1.0 / upem), to * (1.0 / upem));
+        });
+        Some(profile)
+    }
+}
+
+/// Visits the outline with its curves cut into lines.
+pub(crate) fn for_each_line(
+    points: &[Vector],
+    verbs: &[Verb],
+    mut line: impl FnMut(Vector, Vector),
+) {
+    const STEPS: usize = 8;
+    let mut points = points.iter().copied();
+    let (mut start, mut current) = (Vector::ZERO, Vector::ZERO);
+    for verb in verbs {
+        let mut next = || points.next().unwrap_or(current);
+        match verb {
+            Verb::MoveTo => {
+                current = next();
+                start = current;
+            }
+            Verb::LineTo => {
+                let end = next();
+                line(current, end);
+                current = end;
+            }
+            Verb::QuadTo | Verb::CurveTo => {
+                let first = next();
+                // A quadratic curve as a cubic one.
+                let (c1, c2, end) = if *verb == Verb::QuadTo {
+                    let end = next();
+                    let towards = |p: Vector| p + (first - p) * (2.0 / 3.0);
+                    (towards(current), towards(end), end)
+                } else {
+                    (first, next(), next())
+                };
+                let from = current;
+                for step in 1..=STEPS {
+                    let t = step as f32 / STEPS as f32;
+                    let u = 1.0 - t;
+                    let to = from * (u * u * u)
+                        + c1 * (3.0 * u * u * t)
+                        + c2 * (3.0 * u * t * t)
+                        + end * (t * t * t);
+                    line(current, to);
+                    current = to;
+                }
+                current = end;
+            }
+            Verb::Close => {
+                line(current, start);
+                current = start;
+            }
+        }
     }
 }
 
@@ -473,8 +886,42 @@ pub(crate) fn weight_coords(font: &Font, weight: u16) -> Vec<swash::NormalizedCo
         .collect()
 }
 
-fn unquote(name: &str) -> &str {
-    name.trim().trim_matches(['"', '\''])
+/// Lines of the font that `textBaseline` refers to. Chrome scales the typographic ascent and descent so that they make
+/// up one em.
+fn baselines(face: &ResolvedFace) -> Baselines {
+    let metrics = face.font.metrics();
+    let upem = f32::from(metrics.units_per_em).max(1.0);
+    let (ascent, descent) = (metrics.ascent / upem, -metrics.descent / upem);
+    let from_file = read_fonts::FontRef::from_index(face.font.data(), face.index)
+        .and_then(|font| font.os2())
+        .map(|os2| {
+            let descender = -f32::from(os2.s_typo_descender());
+            (f32::from(os2.s_typo_ascender()), descender)
+        });
+    let usable =
+        |(above, below): &(f32, f32)| above + below > 0.0 && *above >= 0.0 && *below >= 0.0;
+    let (above, below) = from_file
+        .ok()
+        .filter(usable)
+        .or_else(|| Some((ascent, descent)).filter(usable))
+        .unwrap_or((1.0, 0.0));
+    Baselines {
+        em_top: above / (above + below),
+        ascent,
+        descent,
+    }
+}
+
+/// The character that byte `at` of the uppercase text comes from.
+fn uppercase_origin(text: &str, at: usize) -> Range<usize> {
+    let mut length = 0;
+    for (start, c) in text.char_indices() {
+        length += c.to_uppercase().map(char::len_utf8).sum::<usize>();
+        if length > at {
+            return start..start + c.len_utf8();
+        }
+    }
+    text.len()..text.len()
 }
 
 fn style_distance(wanted: FontStyle, actual: FontStyle) -> u8 {
@@ -533,7 +980,7 @@ fn wants_color(cluster: &str) -> bool {
 }
 
 /// Assigns every grapheme cluster to the first face that has all of its characters.
-fn itemize(text: &str, chain: &[ResolvedFace]) -> Vec<(std::ops::Range<usize>, usize)> {
+fn itemize(text: &str, chain: &[ResolvedFace]) -> Vec<(Range<usize>, usize)> {
     let charmaps: Vec<_> = chain.iter().map(|f| f.font.as_swash().charmap()).collect();
     let covers = |index: usize, cluster: &str| {
         cluster
@@ -541,7 +988,7 @@ fn itemize(text: &str, chain: &[ResolvedFace]) -> Vec<(std::ops::Range<usize>, u
             .all(|c| is_ignorable(c) || charmaps[index].map(c) != 0)
     };
 
-    let mut items: Vec<(std::ops::Range<usize>, usize)> = Vec::new();
+    let mut items: Vec<(Range<usize>, usize)> = Vec::new();
     for (start, cluster) in text.grapheme_indices(true) {
         let color = wants_color(cluster)
             .then(|| (0..chain.len()).find(|&i| chain[i].is_color && covers(i, cluster)))

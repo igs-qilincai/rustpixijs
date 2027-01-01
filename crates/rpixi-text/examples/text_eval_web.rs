@@ -5,9 +5,9 @@
 mod cases;
 
 use rpixi_text::font::FontLibrary;
-use rpixi_text::layout::layout_text;
+use rpixi_text::layout::{layout_text, measure_advance};
 use rpixi_text::raster::rasterize;
-use rpixi_text::style::{LineBreak, LineJoin, StrokeShape, TextStyle};
+use rpixi_text::style::{LineBreak, LineJoin, StrokeStyle, TextStyle};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
@@ -62,8 +62,7 @@ impl Engine {
     /// Advance width, line width, ascent and descent of one line.
     pub fn measure(&mut self, text: &str, family: &str, size: f32) -> Vec<f32> {
         let style = style(family, size);
-        let chain = self.fonts.resolve(&style).unwrap();
-        let advance = self.fonts.measure(text, &chain, size);
+        let advance = measure_advance(&mut self.fonts, text, &style).unwrap();
         let layout = layout_text(&mut self.fonts, text, &style).unwrap();
         let metrics = layout.font_metrics;
         vec![advance, layout.width, metrics.ascent, metrics.descent]
@@ -95,7 +94,8 @@ impl Engine {
             width < size || layout.glyphs.iter().all(|glyph| glyph.glyph_id != 0),
             "{text}"
         );
-        layout.lines.into_iter().map(|line| line.text).collect()
+        let line_text = |line| layout.line_text(line).to_owned();
+        layout.lines.iter().map(line_text).collect()
     }
 
     /// Coverage of one line drawn into a `width` by `height` image with its baseline at `y`. A
@@ -113,16 +113,16 @@ impl Engine {
         y: f32,
     ) -> Vec<u8> {
         let layout = layout_text(&mut self.fonts, text, &style(family, size)).unwrap();
-        let stroke = (stroke_width > 0.0).then_some(StrokeShape {
+        let stroke = (stroke_width > 0.0).then_some(StrokeStyle {
             width: stroke_width,
             join: LineJoin::Round,
-            miter_limit: 10.0,
+            ..StrokeStyle::default()
         });
         let mut canvas = vec![0u8; width * height];
         for mut glyph in layout.glyphs {
             glyph.x += x;
             glyph.y += y - layout.lines[0].baseline;
-            let (key, left, top) = glyph.raster(size, 1.0, stroke);
+            let (key, left, top) = glyph.raster(size, 1.0, stroke.as_ref());
             let Some(image) = rasterize(&mut self.fonts, &key) else {
                 continue;
             };

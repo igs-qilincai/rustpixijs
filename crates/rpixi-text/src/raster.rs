@@ -10,7 +10,7 @@ use crate::color_bitmap;
 use crate::color_layers::{self, ColorLayer};
 use crate::font::{FaceId, FontLibrary, weight_coords};
 use crate::layout::PositionedGlyph;
-use crate::style::{LineJoin, StrokeShape};
+use crate::style::{LineJoin, StrokeStyle, non_negative};
 
 /// Larger glyphs are not rasterized; they would not fit an atlas page.
 pub const MAX_GLYPH_SIZE: u32 = 2048;
@@ -50,7 +50,7 @@ impl GlyphKey {
         glyph: &PositionedGlyph,
         font_size: f32,
         resolution: f32,
-        stroke: Option<StrokeShape>,
+        stroke: Option<&StrokeStyle>,
     ) -> (Self, i32, i32) {
         let steps = f32::from(SUBPIXEL_STEPS);
         let quantized = (glyph.x * resolution * steps).round();
@@ -59,12 +59,12 @@ impl GlyphKey {
             face: glyph.face,
             weight: glyph.weight,
             glyph_id: glyph.glyph_id,
-            size: (font_size * resolution).to_bits(),
+            size: (non_negative(font_size) * glyph.scale * resolution).to_bits(),
             subpixel: (quantized - x * steps) as u8,
             synthetic_bold: glyph.synthetic_bold,
             synthetic_italic: glyph.synthetic_italic,
             stroke: stroke.map(|stroke| StrokeKey {
-                width: (stroke.width * resolution).to_bits(),
+                width: (non_negative(stroke.width) * resolution).to_bits(),
                 miter_limit: stroke.miter_limit.to_bits(),
                 join: stroke.join,
             }),

@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use rpixi_text::font::FontLibrary;
 use rpixi_text::layout::layout_text;
 use rpixi_text::raster::rasterize;
-use rpixi_text::style::{LineJoin, StrokeShape, TextStyle};
+use rpixi_text::style::{LineJoin, StrokeStyle, TextStyle};
 
 use crate::cases::{PARAGRAPH, default_style};
 
@@ -48,17 +48,17 @@ pub fn report(fonts: &mut FontLibrary) {
             break_words: true,
             ..style.clone()
         };
-        let outline = StrokeShape {
+        let outline = StrokeStyle {
             width: size / 8.0,
             join: LineJoin::Round,
-            miter_limit: 10.0,
+            ..StrokeStyle::default()
         };
         for (name, text, style) in [
             ("all listed characters", characters.as_str(), &style),
             ("mixed paragraph", PARAGRAPH, &paragraph),
         ] {
             let layout = layout_text(fonts, text, style).expect("layout");
-            for stroke in [None, Some(outline)] {
+            for stroke in [None, Some(&outline)] {
                 let keys: HashSet<_> = layout
                     .glyphs
                     .iter()

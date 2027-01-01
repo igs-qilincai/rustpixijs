@@ -7,7 +7,7 @@ use rpixi_text::font::{FontDescriptor, FontLibrary};
 use rpixi_text::layout::{TextLayout, layout_text};
 use rpixi_text::raster::rasterize;
 use rpixi_text::style::{
-    FontStyle, LineBreak, LineJoin, StrokeShape, TextAlign, TextStyle, WhiteSpace,
+    FontStyle, LineBreak, LineJoin, StrokeStyle, TextAlign, TextStyle, WhiteSpace,
 };
 
 /// In this order, so that both programs assign the same face ids.
@@ -136,10 +136,10 @@ pub fn cases() -> Vec<Case> {
             &format!("stroke-{join:?}"),
             "Stroke 描邊鬱龍",
             TextStyle {
-                stroke: Some(StrokeShape {
+                stroke: Some(StrokeStyle {
                     width: 4.0,
                     join,
-                    miter_limit: 10.0,
+                    ..StrokeStyle::default()
                 }),
                 ..base()
             },
@@ -229,7 +229,10 @@ pub fn report(fonts: &mut FontLibrary) -> String {
             writeln!(
                 out,
                 " line {} {} {} {:?}",
-                line.x, line.baseline, line.width, line.text
+                line.x,
+                line.baseline,
+                line.width,
+                layout.line_text(line)
             )
             .unwrap();
         }
@@ -257,7 +260,7 @@ fn write_images(
     let mut seen = HashSet::new();
     for resolution in [1.0, 2.0] {
         for glyph in &layout.glyphs {
-            for stroke in [None, style.stroke] {
+            for stroke in [None, style.stroke.as_ref()] {
                 let key = glyph.raster(style.font_size, resolution, stroke).0;
                 if !seen.insert(key) {
                     continue;
@@ -389,10 +392,10 @@ pub fn bench(fonts: &mut FontLibrary, now: impl Fn() -> f64) -> String {
         );
     }
 
-    let stroke = StrokeShape {
+    let stroke = StrokeStyle {
         width: 4.0,
         join: LineJoin::Round,
-        miter_limit: 10.0,
+        ..StrokeStyle::default()
     };
     let latin = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
     let chinese = "玩家完成每日任務後即可獲得黃金寶箱一個限領三次活動期間登入再送若遇到問題請聯絡客服中心鑰匙龍";
@@ -401,7 +404,7 @@ pub fn bench(fonts: &mut FontLibrary, now: impl Fn() -> f64) -> String {
         for (name, size, stroke) in [
             ("fill 26 px", 26.0, None),
             ("fill 100 px", 100.0, None),
-            ("stroke 26 px", 26.0, Some(stroke)),
+            ("stroke 26 px", 26.0, Some(&stroke)),
         ] {
             time(
                 &format!("rasterize, {} {script} glyphs, {name}", glyphs.len()),

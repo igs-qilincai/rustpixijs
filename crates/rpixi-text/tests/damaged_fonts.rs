@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use rpixi_text::font::{FontDescriptor, FontLibrary};
 use rpixi_text::layout::layout_text;
 use rpixi_text::raster::{GlyphImage, rasterize};
-use rpixi_text::style::{LineJoin, StrokeShape, TextStyle};
+use rpixi_text::style::{LineJoin, StrokeStyle, TextStyle};
 
 /// For one font, including the text drawn with it. Usual are a few megabytes and milliseconds.
 const MAX_BYTES: usize = 128 << 20;
@@ -103,17 +103,17 @@ fn draw(data: Vec<u8>, other_size: f32) {
     if fonts.add(data, &FontDescriptor::default()).is_err() {
         return;
     }
-    let stroke = StrokeShape {
+    let stroke = StrokeStyle {
         width: 3.0,
         join: LineJoin::Miter,
-        miter_limit: 10.0,
+        ..StrokeStyle::default()
     };
     for text in ["AVA fi é", "中文，龘", "😀👍🏽", "\u{5D0}\u{5D1}"] {
         let Ok(layout) = layout_text(&mut fonts, text, &TextStyle::default()) else {
             continue;
         };
         for glyph in &layout.glyphs {
-            for (size, stroke) in [(20.0, None), (20.0, Some(stroke)), (other_size, None)] {
+            for (size, stroke) in [(20.0, None), (20.0, Some(&stroke)), (other_size, None)] {
                 rasterize(&mut fonts, &glyph.raster(size, 1.0, stroke).0);
             }
         }

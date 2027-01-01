@@ -6,7 +6,7 @@ use rpixi_text::TextError;
 use rpixi_text::font::{FontDescriptor, FontLibrary};
 use rpixi_text::layout::{TextLayout, layout_text};
 use rpixi_text::raster::{GlyphContent, GlyphImage, MAX_GLYPH_SIZE, rasterize};
-use rpixi_text::style::{FontStyle, LineBreak, LineJoin, StrokeShape, TextAlign, TextStyle};
+use rpixi_text::style::{FontStyle, LineBreak, LineJoin, StrokeStyle, TextAlign, TextStyle};
 
 fn font_file(name: &str) -> Vec<u8> {
     let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fonts");
@@ -45,7 +45,19 @@ fn wrapped(families: &[&str], width: f32) -> TextStyle {
 }
 
 fn lines(layout: &TextLayout) -> Vec<&str> {
-    layout.lines.iter().map(|line| line.text.as_str()).collect()
+    layout
+        .lines
+        .iter()
+        .map(|line| layout.line_text(line))
+        .collect()
+}
+
+fn stroke(width: f32, join: LineJoin) -> StrokeStyle {
+    StrokeStyle {
+        width,
+        join,
+        ..StrokeStyle::default()
+    }
 }
 
 fn near(a: f32, b: f32) -> bool {
@@ -58,7 +70,7 @@ fn images(fonts: &mut FontLibrary, text: &str, style: &TextStyle) -> Vec<Option<
         .glyphs
         .iter()
         .map(|glyph| {
-            let key = glyph.raster(style.font_size, 1.0, style.stroke).0;
+            let key = glyph.raster(style.font_size, 1.0, style.stroke.as_ref()).0;
             rasterize(fonts, &key)
         })
         .collect()
@@ -143,7 +155,7 @@ fn removing_a_font_changes_nothing_for_the_others() {
     assert_eq!(emoji.glyphs[0].face, removed);
     let draw = |fonts: &mut FontLibrary, layout: &TextLayout| {
         let glyphs = layout.glyphs.iter();
-        let keys = glyphs.map(|glyph| glyph.raster(style.font_size, 1.0, style.stroke).0);
+        let keys = glyphs.map(|glyph| glyph.raster(style.font_size, 1.0, style.stroke.as_ref()).0);
         keys.map(|key| rasterize(fonts, &key)).collect::<Vec<_>>()
     };
     // Only one of them is drawn before, so that the other one comes from the font and not from a cache.
@@ -156,7 +168,11 @@ fn removing_a_font_changes_nothing_for_the_others() {
     let expected = layout_text(&mut fresh, texts[1], &style).unwrap();
     assert_eq!(draw(&mut fonts, &before[1]), draw(&mut fresh, &expected));
     for (text, before) in texts.iter().zip(&before) {
-        assert_eq!(&layout_text(&mut fonts, text, &style).unwrap(), before);
+        let after = layout_text(&mut fonts, text, &style).unwrap();
+        assert_eq!(
+            (&after.lines, &after.glyphs),
+            (&before.lines, &before.glyphs)
+        );
     }
     assert_eq!(draw(&mut fonts, &emoji), [None]);
 }
@@ -203,11 +219,7 @@ fn sizes_follow_the_pixi_formulas() {
     let styled = TextStyle {
         line_height: 50.0,
         leading: 6.0,
-        stroke: Some(StrokeShape {
-            width: 4.0,
-            join: LineJoin::Miter,
-            miter_limit: 10.0,
-        }),
+        stroke: Some(stroke(4.0, LineJoin::Miter)),
         ..base
     };
     let layout = layout_text(&mut fonts, "one\ntwo", &styled).unwrap();
@@ -283,7 +295,11 @@ fn the_chinese_font_has_every_listed_character() {
     let layout = layout_text(&mut fonts, listed, &style(&["TC"])).unwrap();
     for line in &layout.lines {
         for glyph in &layout.glyphs[line.glyphs.clone()] {
-            assert!(glyph.glyph_id != 0, "{}", &line.text[glyph.cluster.clone()]);
+            assert!(
+                glyph.glyph_id != 0,
+                "{}",
+                &layout.text[glyph.cluster.clone()]
+            );
         }
     }
 }
@@ -357,11 +373,7 @@ fn stroke_surrounds_the_fill() {
         .remove(0)
         .unwrap();
     let stroked = TextStyle {
-        stroke: Some(StrokeShape {
-            width: 4.0,
-            join: LineJoin::Miter,
-            miter_limit: 10.0,
-        }),
+        stroke: Some(stroke(4.0, LineJoin::Miter)),
         ..style(&["Sans"])
     };
     let stroke = images(&mut fonts, "H", &stroked).remove(0).unwrap();
@@ -383,11 +395,7 @@ fn stroke_covers_the_edge_of_every_contour() {
         ..style(&["Sans", "TC"])
     };
     let stroked = TextStyle {
-        stroke: Some(StrokeShape {
-            width: 4.0,
-            join: LineJoin::Round,
-            miter_limit: 10.0,
-        }),
+        stroke: Some(stroke(4.0, LineJoin::Round)),
         ..plain.clone()
     };
     for text in ["B", "8", "國", "龍"] {
@@ -426,11 +434,7 @@ fn color_glyphs_are_premultiplied_images_without_stroke() {
         // Half of the glyph is translucent in the bitmap font.
         assert!(opaque > 40, "{family} {opaque}");
 
-        style.stroke = Some(StrokeShape {
-            width: 2.0,
-            join: LineJoin::Round,
-            miter_limit: 10.0,
-        });
+        style.stroke = Some(stroke(2.0, LineJoin::Round));
         assert_eq!(images(&mut fonts, "😀", &style), [None]);
     }
 }
@@ -489,12 +493,9 @@ fn extreme_sizes_are_not_rasterized() {
     ] {
         for glyph in &glyphs {
             for width in [None, Some(0.0), Some(1.0), Some(1e9), Some(f32::NAN)] {
-                let stroke = width.map(|width| StrokeShape {
-                    width,
-                    join: LineJoin::Round,
-                    miter_limit: 10.0,
-                });
-                if let Some(image) = rasterize(&mut fonts, &glyph.raster(size, 1.0, stroke).0) {
+                let stroke = width.map(|width| stroke(width, LineJoin::Round));
+                let key = glyph.raster(size, 1.0, stroke.as_ref()).0;
+                if let Some(image) = rasterize(&mut fonts, &key) {
                     assert!(
                         image.width <= MAX_GLYPH_SIZE + 2 && image.height <= MAX_GLYPH_SIZE + 2
                     );
@@ -536,12 +537,11 @@ fn long_miters_count_towards_the_size_limit() {
         .glyphs
         .remove(0);
     let mut drawn = |size, width, miter_limit| {
-        let stroke = StrokeShape {
-            width,
-            join: LineJoin::Miter,
+        let stroke = StrokeStyle {
             miter_limit,
+            ..stroke(width, LineJoin::Miter)
         };
-        let key = glyph.raster(size, 1.0, Some(stroke)).0;
+        let key = glyph.raster(size, 1.0, Some(&stroke)).0;
         rasterize(&mut fonts, &key).map(|image| image.width.max(image.height))
     };
     assert!(drawn(500.0, 1000.0, 1.0).is_some());
@@ -608,7 +608,9 @@ fn random_text_does_not_panic() {
         let layout = layout_text(&mut fonts, &text, &style).unwrap();
         for line in &layout.lines {
             for glyph in &layout.glyphs[line.glyphs.clone()] {
-                assert!(line.text.get(glyph.cluster.clone()).is_some(), "{text:?}");
+                let (start, end) = (glyph.cluster.start, glyph.cluster.end);
+                assert!(line.text.start <= start && end <= line.text.end);
+                assert!(layout.text.get(start..end).is_some(), "{text:?}");
                 assert!(glyph.x.is_finite() && glyph.y.is_finite());
             }
         }
