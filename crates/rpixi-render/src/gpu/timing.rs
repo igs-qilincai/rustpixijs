@@ -35,8 +35,9 @@ impl PassTimes {
 }
 
 impl Gpu {
-    /// Passes after that many are not timed. Metal only allows 32 sets of queries, and the device is lost when there
-    /// are more. So some are left for others.
+    /// Passes after that many are not timed. Metal only allows 32 sets of queries for all devices of a process together,
+    /// and a device is lost when it asks for more. So some are left for others, but not enough to time two devices for
+    /// that long at once.
     pub const MOST_TIMED_PASSES: usize = 24 * QUERIES as usize / 2;
 
     /// Lets the GPU note when every pass begins and ends, from now on until [`Gpu::take_pass_times`], but not for more
@@ -45,6 +46,9 @@ impl Gpu {
     /// Returns whether it can do this at all. It needs [`wgpu::Features::TIMESTAMP_QUERY`], which has to be asked for
     /// with [`GpuOptions::optional_features`](super::GpuOptions::optional_features). Never in browsers, where a page
     /// can add timestamps to all passes by itself.
+    ///
+    /// Renderers that [share](Gpu::share) a device are timed together. One that opens another device after a loss is
+    /// not timed any more.
     pub fn time_passes(&self) -> bool {
         let can_time = !cfg!(target_arch = "wasm32")
             && self.features().contains(wgpu::Features::TIMESTAMP_QUERY);
@@ -87,7 +91,7 @@ impl Gpu {
     /// Waits for the GPU, and returns when each pass began and ended, in nanoseconds since the first one began, and in
     /// the order in which they were recorded. Passes can overlap. No more are noted until [`Gpu::time_passes`].
     ///
-    /// What was recorded has to be submitted before.
+    /// Fails if the device is lost, or if something that was recorded has not been submitted.
     pub fn take_pass_times(&self) -> Result<Vec<[f64; 2]>, RenderError> {
         let Some(Timing { sets, passes }) = self.0.timing.take() else {
             return Ok(Vec::new());
@@ -95,7 +99,16 @@ impl Gpu {
         if passes == 0 {
             return Ok(Vec::new());
         }
+        let failed = |error: &dyn std::fmt::Display| {
+            self.explain(RenderError::Gpu(format!("no times of passes: {error}")))
+        };
         let device = self.device();
+        let wait = || {
+            let waited = device.poll(wgpu::PollType::wait_indefinitely());
+            waited.map_err(|error| failed(&error))
+        };
+        // Metal does not wait for the last passes before it copies what they write.
+        wait()?;
         let buffer = |usage| {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("pass times"),
@@ -116,21 +129,21 @@ impl Gpu {
         encoder.copy_buffer_to_buffer(&resolved, 0, &readable, 0, None);
         self.submit([encoder.finish()]);
 
-        let failed = |error: &dyn std::fmt::Display| {
-            self.explain(RenderError::Gpu(format!("no times of passes: {error}")))
-        };
         let (sender, receiver) = mpsc::channel();
         readable.map_async(wgpu::MapMode::Read, .., move |mapped| {
             _ = sender.send(mapped);
         });
-        let waited = device.poll(wgpu::PollType::wait_indefinitely());
-        waited.map_err(|error| failed(&error))?;
+        wait()?;
         let mapped = receiver.try_recv().map_err(|error| failed(&error))?;
         mapped.map_err(|error| failed(&error))?;
         let bytes = readable.get_mapped_range(..);
         let bytes = bytes.map_err(|error| failed(&error))?;
         let ticks = bytes.as_chunks().0.iter().copied().map(u64::from_le_bytes);
         let first = ticks.clone().min().unwrap_or_default();
+        // wgpu sets everything to zero that was never written.
+        if first == 0 {
+            return Err(failed(&"some were not submitted"));
+        }
         let period = f64::from(self.queue().get_timestamp_period());
         let times: Vec<f64> = ticks.map(|tick| (tick - first) as f64 * period).collect();
         Ok(times.as_chunks().0.to_vec())
