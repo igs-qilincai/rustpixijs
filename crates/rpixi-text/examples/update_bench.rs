@@ -294,7 +294,7 @@ impl<T: View> Crowd<T> {
         })
     }
 
-    /// Whole frames without a renderer, per text.
+    /// Whole frames without a renderer, per text: the median of 200 frames, and the allocations of the last one.
     fn measure(&mut self, name: &str, mut change: impl FnMut(&mut T, usize)) {
         self.measure_nodes(name, |scene, node, step| {
             if let Some(text) = scene.view_mut::<T>(node) {
@@ -304,20 +304,26 @@ impl<T: View> Crowd<T> {
     }
 
     fn measure_nodes(&mut self, name: &str, mut change: impl FnMut(&mut Scene, NodeId, usize)) {
-        let (mut fastest, mut allocations) = (f64::INFINITY, 0);
+        // A number that another text had in the frame before would not be shaped again. One step less, and sizes and short
+        // numbers would stay the same.
+        let steps = Self::TEXTS + 1;
+        let mut times = Vec::new();
+        let mut allocations = 0;
         // The first change may be none.
         for frame in 1..=200 {
             let (before, start) = (COUNT.load(Relaxed), Instant::now());
             for (index, node) in self.nodes.iter().enumerate() {
-                change(&mut self.scene, *node, index + frame);
+                change(&mut self.scene, *node, index + frame * steps);
             }
             black_box(self.scene.update(&self.input));
-            fastest = fastest.min(start.elapsed().as_secs_f64());
+            let time = start.elapsed().as_secs_f64();
             allocations = COUNT.load(Relaxed) - before;
+            times.push(time);
         }
+        times.sort_by(f64::total_cmp);
         println!(
             "{name:<46} {:>8.2} µs {:>8.3} allocations",
-            fastest * 1e6 / Self::TEXTS as f64,
+            times[times.len() / 2] * 1e6 / Self::TEXTS as f64,
             allocations as f64 / Self::TEXTS as f64
         );
     }
@@ -327,7 +333,7 @@ impl<T: View> Crowd<T> {
     }
 }
 
-/// A number with five digits, which is hardly ever the same.
+/// A number with five digits, which comes again after 90,000 steps.
 const fn number(step: usize) -> usize {
     10_000 + step * 31 % 90_000
 }
