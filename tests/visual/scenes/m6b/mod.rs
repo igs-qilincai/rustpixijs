@@ -7,12 +7,14 @@ use crate::scene::{Scene, SceneContext};
 
 mod shaders;
 mod surfaces;
+mod textures;
 
 pub const SCENES: &[Scene] = &[
     shaders::INSTANCED,
     shaders::CUSTOM,
     shaders::FULLY_CUSTOM,
     surfaces::PATH,
+    textures::TEXTURES,
     surfaces::PLANE,
     surfaces::ROPE,
     surfaces::PERSPECTIVE,
