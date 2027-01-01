@@ -164,6 +164,18 @@ Every deviation is listed here and confirmed in review.
 - **Ported test:** "should dispatch contextmenu when pointer events are not supported" in
   `src/events/__tests__/EventSystem.test.ts` is left out.
 
+## Clicks in a closed shadow tree
+
+- **Upstream:** compares the target element with the first node of `composedPath()`, as a listener of the window sees
+  it. If the canvas is in a closed shadow tree, that is the host, so every release counts as one outside of the canvas,
+  and there are never clicks (`_onPointerUp` in `src/events/EventSystem.ts`).
+- **rpixi:** asks whether the canvas itself was told that this pointer is there, if the window finds the host.
+- **Example:** a custom element with a closed shadow tree shows a button. Upstream sends `pointerdown` and
+  `pointerupoutside`, rpixi sends `pointerdown`, `pointerup` and `pointertap`.
+- **Ported test:** none covers this. The shadow tree in `src/events/__tests__/EventSystem.test.ts` is closed, but it
+  only sees releases outside. `releases_are_told_apart_in_a_closed_shadow_tree` and the same for an open one in
+  `crates/rpixi/tests/app/events/web.rs` do.
+
 ## Repeated movements of a resting pointer
 
 - **Upstream:** `EventsTicker` repeats the last movement every 10 frames if there are dynamic nodes, in case one of them

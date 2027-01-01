@@ -165,7 +165,7 @@ mod platform {
         pub clock: ManualClock,
         pub canvas: HtmlCanvasElement,
         /// What was added to the page.
-        outside: HtmlElement,
+        pub outside: HtmlElement,
     }
 
     impl Drop for Desk {
@@ -186,10 +186,10 @@ mod platform {
             Self::on(canvas.clone().unchecked_into(), canvas)
         }
 
-        /// The page does not see the canvas itself.
-        pub fn in_shadow() -> Self {
+        /// If the mode is closed, the page does not see the canvas itself.
+        pub fn in_shadow(mode: ShadowRootMode) -> Self {
             let host = element("div");
-            let options = ShadowRootInit::new(ShadowRootMode::Closed);
+            let options = ShadowRootInit::new(mode);
             let root = host.attach_shadow(&options).unwrap();
             let canvas = element("canvas");
             root.append_child(&canvas).unwrap();

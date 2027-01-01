@@ -255,9 +255,6 @@ impl Runner {
             app.services.queue_resize();
             return;
         }
-        let target = app.services.page.input.as_ref();
-        if let Some(target) = target.map(|input| input.target.clone()) {
-            app.with(|cx| input::deliver(cx, &target, event));
-        }
+        app.with(|cx| input::deliver(cx, event));
     }
 }

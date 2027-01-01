@@ -76,7 +76,7 @@ fn every_kind_of_event_arrives() {
 #[cfg(target_arch = "wasm32")]
 #[test]
 fn every_kind_of_event_arrives_in_a_shadow_tree() {
-    every_kind_arrives(Desk::in_shadow);
+    every_kind_arrives(|| Desk::in_shadow(web_sys::ShadowRootMode::Closed));
 }
 
 #[test]

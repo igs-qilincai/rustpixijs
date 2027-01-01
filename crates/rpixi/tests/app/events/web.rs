@@ -1,13 +1,13 @@
 //! Real input of the browser, sent by the driver through the DevTools protocol.
 
-use rpixi::app::{App, WebApp};
+use rpixi::app::{App, Context, WebApp};
 use rpixi::events::{EventType, FederatedEvent, SceneEvents, WheelMode};
 use rpixi_core::interface::EventMode;
 use rpixi_core::math::Point;
 use serde_json::{Value, json};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_test::wasm_bindgen_test;
-use web_sys::{HtmlCanvasElement, HtmlElement};
+use web_sys::{HtmlCanvasElement, HtmlElement, ShadowRootMode};
 
 use super::desk::Desk;
 use super::{Count, rect, set_modes};
@@ -178,6 +178,65 @@ async fn another_element_can_take_the_input() {
     cover.remove();
 }
 
+/// Presses the mouse and a finger on a node, and releases them at several places.
+async fn releases_are_told_apart(mode: ShadowRootMode) {
+    use EventType::{PointerTap, PointerUp, PointerUpOutside};
+    set_viewport(1000, 800, 1.0).await;
+    let mut desk = Desk::in_shadow(mode);
+    desk.outside
+        .style()
+        .set_property("position", "fixed")
+        .unwrap();
+    // Larger than the canvas.
+    place(&desk.outside, [0.0, 0.0, 900.0, 700.0]);
+    let (_, square) = desk.add_square();
+    let log = Log::default();
+    desk.with(|cx| {
+        for kind in [PointerUp, PointerTap, PointerUpOutside] {
+            let log = log.clone();
+            let listener = move |_: &mut Context<'_>, _: &mut FederatedEvent| log.add(kind);
+            cx.scene.on(square, kind, listener).unwrap();
+        }
+    });
+    let (inside, outside) = (vec![PointerUp, PointerTap], vec![PointerUpOutside]);
+    let cases = [
+        ([30.0, 30.0], &inside),
+        // Next to the node, next to the canvas, and next to everything.
+        ([400.0, 400.0], &outside),
+        ([850.0, 650.0], &outside),
+        ([950.0, 750.0], &outside),
+        ([20.0, 20.0], &inside),
+    ];
+    for (to, expected) in cases {
+        mouse("mouseMove", [20.0, 20.0]).await;
+        mouse("mouseDown", [20.0, 20.0]).await;
+        mouse("mouseMove", to).await;
+        mouse("mouseUp", to).await;
+        assert_eq!(log.take(), *expected, "the mouse at {to:?}");
+    }
+    for (to, expected) in cases {
+        for (kind, [x, y]) in [
+            ("touchStart", [20.0, 20.0]),
+            ("touchMove", to),
+            ("touchEnd", to),
+        ] {
+            drive(&json!({"kind": kind, "points": [{"id": 3, "x": x, "y": y}]})).await;
+        }
+        assert_eq!(log.take(), *expected, "a finger at {to:?}");
+    }
+}
+
+#[wasm_bindgen_test]
+async fn releases_are_told_apart_in_an_open_shadow_tree() {
+    releases_are_told_apart(ShadowRootMode::Open).await;
+}
+
+/// In PixiJS, all of them are outside.
+#[wasm_bindgen_test]
+async fn releases_are_told_apart_in_a_closed_shadow_tree() {
+    releases_are_told_apart(ShadowRootMode::Closed).await;
+}
+
 fn value_of(element: &HtmlElement, property: &str) -> String {
     element.style().get_property_value(property).unwrap()
 }
@@ -257,16 +316,24 @@ fn events_that_arrive_during_another_one_wait_for_its_end() {
                 order.add("down begins");
                 let menu = web_sys::MouseEvent::new("contextmenu").unwrap();
                 canvas.dispatch_event(&menu).unwrap();
+                let options = web_sys::PointerEventInit::new();
+                options.set_bubbles(true);
+                let up = web_sys::PointerEvent::new_with_event_init_dict("pointerup", &options);
+                canvas.dispatch_event(&up.unwrap()).unwrap();
                 order.add("down ends");
             })
             .unwrap();
-        let order = log.clone();
-        cx.scene
-            .on(square, EventType::ContextMenu, move |_, _| {
-                order.add("menu")
-            })
-            .unwrap();
+        for (kind, entry) in [
+            (EventType::ContextMenu, "menu"),
+            (EventType::PointerUp, "up"),
+            (EventType::PointerUpOutside, "up outside"),
+        ] {
+            let order = log.clone();
+            let listener = move |_: &mut Context<'_>, _: &mut FederatedEvent| order.add(entry);
+            cx.scene.on(square, kind, listener).unwrap();
+        }
     });
     desk.press(20.0, 20.0);
-    assert_eq!(log.take(), ["down begins", "down ends", "menu"]);
+    let expected = ["down begins", "down ends", "menu", "up"];
+    assert_eq!(log.take(), expected);
 }

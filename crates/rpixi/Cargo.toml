@@ -109,6 +109,8 @@ web-sys = { workspace = true, features = [
     "PointerEvent",
     "PremultiplyAlpha",
     "Response",
+    "ShadowRoot",
+    "ShadowRootMode",
     "WebGl2RenderingContext",
     "WebGlFramebuffer",
     "WebGlTexture",
@@ -121,8 +123,6 @@ wasm-bindgen-test.workspace = true
 web-sys = { workspace = true, features = [
     "MouseEventInit",
     "PointerEventInit",
-    "ShadowRoot",
     "ShadowRootInit",
-    "ShadowRootMode",
     "WebglLoseContext",
 ] }

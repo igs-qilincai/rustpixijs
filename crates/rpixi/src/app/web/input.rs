@@ -4,7 +4,10 @@
 use js_sys::Function;
 use rpixi_core::math::Point;
 use wasm_bindgen::prelude::*;
-use web_sys::{AddEventListenerOptions, Event, EventTarget, HtmlElement, PointerEvent, WheelEvent};
+use web_sys::{
+    AddEventListenerOptions, Element, Event, EventTarget, HtmlElement, PointerEvent, ShadowRoot,
+    ShadowRootMode, WheelEvent,
+};
 
 use crate::app::Context;
 use crate::events::{
@@ -62,11 +65,26 @@ impl Target {
     }
 }
 
+/// The element that listeners of the window see instead of one in a closed shadow tree.
+fn closed_host(element: &Element) -> Option<Element> {
+    let mut seen = None;
+    let mut host = element.clone();
+    while let Ok(root) = host.get_root_node().dyn_into::<ShadowRoot>() {
+        host = root.host();
+        if root.mode() == ShadowRootMode::Closed {
+            seen = Some(host.clone());
+        }
+    }
+    seen
+}
+
 /// Calls `sink` for everything that happens on the page, until it is dropped.
 pub(super) struct Listeners {
     pub target: Target,
     sink: Function,
     targets: Vec<(EventTarget, &'static str)>,
+    /// The ids of the pointers that the element has said to be there.
+    over: Vec<i32>,
 }
 
 impl Listeners {
@@ -75,6 +93,7 @@ impl Listeners {
             target,
             sink,
             targets: Vec::new(),
+            over: Vec::new(),
         };
         let window = web_sys::window();
         let document = window.as_ref().and_then(web_sys::Window::document);
@@ -113,6 +132,50 @@ impl Listeners {
             self.targets.push((target, kind));
         }
     }
+
+    /// Takes note of an event, and says what it is for the nodes.
+    fn classify(&mut self, event: &Event) -> Option<EventType> {
+        let id = event.dyn_ref().map(PointerEvent::pointer_id);
+        Some(match event.type_().as_str() {
+            kind @ ("pointerdown" | "pointerover") => {
+                if let Some(id) = id.filter(|id| !self.over.contains(id)) {
+                    self.over.push(id);
+                }
+                if kind == "pointerdown" {
+                    EventType::PointerDown
+                } else {
+                    EventType::PointerOver
+                }
+            }
+            "pointerleave" => {
+                self.over.retain(|over| Some(*over) != id);
+                EventType::PointerOut
+            }
+            "pointermove" => EventType::PointerMove,
+            "pointerup" if self.is_released_inside(event, id) => EventType::PointerUp,
+            "pointerup" => EventType::PointerUpOutside,
+            "wheel" => EventType::Wheel,
+            "contextmenu" => EventType::ContextMenu,
+            _ => return None,
+        })
+    }
+
+    /// The window gets this event, wherever the pointer is. PixiJS compares the element with the start of the path, where
+    /// the window finds the host instead if the shadow tree is closed.
+    fn is_released_inside(&self, event: &Event, id: Option<i32>) -> bool {
+        let Target::Element(element) = &self.target else {
+            return false;
+        };
+        // The path is empty if the event was sent by a handler, and had to wait for its end.
+        let first = event.composed_path().iter().next();
+        let Some(first) = first.or_else(|| event.target().map(Into::into)) else {
+            return id.is_some_and(|id| self.over.contains(&id));
+        };
+        let is_first = |element: &Element| first == *AsRef::<JsValue>::as_ref(element);
+        is_first(element)
+            || id.is_some_and(|id| self.over.contains(&id))
+                && closed_host(element).is_some_and(|host| is_first(&host))
+    }
 }
 
 impl Drop for Listeners {
@@ -127,23 +190,14 @@ impl Drop for Listeners {
 }
 
 /// Passes an event of the page on to the nodes.
-pub(super) fn deliver(cx: &mut Context<'_>, target: &Target, event: &Event) {
-    let kind = match event.type_().as_str() {
-        "pointerdown" => EventType::PointerDown,
-        "pointermove" => EventType::PointerMove,
-        // Also for an element in a shadow tree.
-        "pointerup" => match target {
-            Target::Element(element) if event.composed_path().get(0).dyn_ref() == Some(element) => {
-                EventType::PointerUp
-            }
-            _ => EventType::PointerUpOutside,
-        },
-        "pointerover" => EventType::PointerOver,
-        "pointerleave" => EventType::PointerOut,
-        "wheel" => EventType::Wheel,
-        "contextmenu" => EventType::ContextMenu,
-        _ => return,
+pub(super) fn deliver(cx: &mut Context<'_>, event: &Event) {
+    let Some(listeners) = &mut cx.app.page.input else {
+        return;
     };
+    let Some(kind) = listeners.classify(event) else {
+        return;
+    };
+    let target = listeners.target.clone();
     if !cx.app.events.features.allow(kind) {
         return;
     }
