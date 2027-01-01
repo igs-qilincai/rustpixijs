@@ -3212,7 +3212,7 @@ milestone = "M4"
 handling = "partial"
 platform = "native"
 cases = 54
-note = "Unlike the port suggested by PLAN 4.1 some cases only pass wrong types; widths and line starts are recomputed with the fixed test font, and the overridable split and break functions become a trait object in the style. Tested in part: 'text is wrapped in a platform-specific way' and the line numbers of the pre-line cases name lines of Arial, so the letters after each newline are checked instead; 'width should be within a character width' allows the width of the next character instead of 4 px; the split callback returns parts of the word, because text that is not in the source cannot be laid out."
+note = "Unlike the port suggested by PLAN 4.1 some cases only pass wrong types; widths and line starts are recomputed with the fixed test font, and the overridable split and break functions become a trait object in the style. Tested in part: 'text is wrapped in a platform-specific way' and the line numbers of the pre-line cases name lines of Arial, so the letters after each newline are checked instead; 'width should be within a character width' allows the width of the next character instead of 4 px; the split callback returns parts of the word, because text that is not in the source cannot be laid out; the long text wraps at 242 and 204 px instead of 200, because the imitated italics of the test font reach out of their lines, in PixiJS as well."
 
 [[test.drop]]
 cases = [
