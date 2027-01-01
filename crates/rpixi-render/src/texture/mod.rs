@@ -1,5 +1,6 @@
 //! The textures of the library on the GPU, and textures for intermediate results.
 
+mod bind_groups;
 mod blit;
 mod format;
 mod pool;
@@ -15,6 +16,7 @@ use rpixi_core::interface::{
     TextureFormat, TextureId, TextureLibrary, TextureRegion, TextureShape, TextureSource,
 };
 
+pub(crate) use bind_groups::TextureBindGroups;
 pub(crate) use blit::Blitter;
 use blit::{MIPMAP_USAGES, subresource};
 pub use format::gpu_format;

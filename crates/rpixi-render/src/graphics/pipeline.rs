@@ -12,7 +12,7 @@ use crate::hash::IdMap;
 use crate::registry::{GpuResources, TextureBinding};
 use crate::shader::{Blend, GlobalUniforms, batch_module, default_batch_shader, needs_slot};
 use crate::stats::RenderStats;
-use crate::texture::BindingKey;
+use crate::texture::{BindingKey, TextureBindGroups};
 
 /// What the vertices of a drawing contain.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -135,20 +135,13 @@ impl Layouts {
     }
 }
 
-struct CachedBindGroup {
-    bind_group: wgpu::BindGroup,
-    last_asked: u32,
-}
-
 #[derive(Default)]
 pub(super) struct Pipelines {
     layouts: Option<Layouts>,
     /// By program, class and [`needs_slot`].
     modules: HashMap<(Program, u8, bool), wgpu::ShaderModule>,
     pipelines: IdMap<PipelineKey, wgpu::RenderPipeline>,
-    bind_groups: IdMap<Vec<BindingKey>, CachedBindGroup>,
-    /// Counts the calls of [`Pipelines::release_bind_groups`].
-    round: u32,
+    pub bind_groups: TextureBindGroups,
 }
 
 impl Pipelines {
@@ -252,48 +245,31 @@ impl Pipelines {
         binding: impl Fn(usize) -> Option<&'a TextureBinding>,
         white: &'a TextureBinding,
     ) -> wgpu::BindGroup {
-        let round = self.round;
-        if let Some(cached) = self.bind_groups.get_mut(keys) {
-            cached.last_asked = round;
-            return cached.bind_group.clone();
-        }
-        let class = usize::from(texture_class(keys.len()));
-        let entries: Vec<_> = (0..TEXTURE_CLASSES[class])
-            .flat_map(|slot| {
-                let bound = binding(slot).unwrap_or(white);
-                let (view, sampler) = (&bound.view, &bound.sampler);
-                [
-                    wgpu::BindGroupEntry {
-                        binding: slot as u32 * 2,
-                        resource: wgpu::BindingResource::TextureView(view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: slot as u32 * 2 + 1,
-                        resource: wgpu::BindingResource::Sampler(sampler),
-                    },
-                ]
+        let layouts = &mut self.layouts;
+        self.bind_groups.get(keys, || {
+            let class = usize::from(texture_class(keys.len()));
+            let entries: Vec<_> = (0..TEXTURE_CLASSES[class])
+                .flat_map(|slot| {
+                    let bound = binding(slot).unwrap_or(white);
+                    let (view, sampler) = (&bound.view, &bound.sampler);
+                    [
+                        wgpu::BindGroupEntry {
+                            binding: slot as u32 * 2,
+                            resource: wgpu::BindingResource::TextureView(view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: slot as u32 * 2 + 1,
+                            resource: wgpu::BindingResource::Sampler(sampler),
+                        },
+                    ]
+                })
+                .collect();
+            gpu.device().create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("graphics textures"),
+                layout: &Self::layouts(layouts, gpu).textures[class],
+                entries: &entries,
             })
-            .collect();
-        let layout = &Self::layouts(&mut self.layouts, gpu).textures[class];
-        let bind_group = gpu.device().create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("graphics textures"),
-            layout,
-            entries: &entries,
-        });
-        let cached = CachedBindGroup {
-            bind_group: bind_group.clone(),
-            last_asked: round,
-        };
-        self.bind_groups.insert(keys.to_vec(), cached);
-        bind_group
-    }
-
-    /// Forgets bind groups that nobody asked for since the last call but one.
-    pub fn release_bind_groups(&mut self) {
-        let round = self.round;
-        self.bind_groups
-            .retain(|_, cached| round.wrapping_sub(cached.last_asked) < 2);
-        self.round = round.wrapping_add(1);
+        })
     }
 }
 

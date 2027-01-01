@@ -1,6 +1,5 @@
 //! Pipelines and bind groups of the batcher.
 
-use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
 use rpixi_core::interface::Topology;
@@ -11,7 +10,7 @@ use crate::gpu::Gpu;
 use crate::hash::IdMap;
 use crate::registry::{TargetInfo, TextureBinding};
 use crate::shader::{Blend, GlobalUniforms};
-use crate::texture::BindingKey;
+use crate::texture::{BindingKey, TextureBindGroups};
 
 /// What drawing does to the stencil, and what it demands of it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -106,19 +105,11 @@ struct Layouts {
     pipelines: [wgpu::PipelineLayout; TEXTURE_CLASSES.len()],
 }
 
-struct CachedBindGroup {
-    bind_group: wgpu::BindGroup,
-    last_asked: u32,
-}
-
 #[derive(Default)]
 pub(crate) struct Pipelines {
     layouts: Option<Layouts>,
     pipelines: IdMap<(BatchFormat, TargetFormat), wgpu::RenderPipeline>,
-    /// Batches with the same textures share a bind group.
-    bind_groups: HashMap<Vec<BindingKey>, CachedBindGroup>,
-    /// Counts the calls of [`Pipelines::release_bind_groups`].
-    round: u32,
+    pub bind_groups: TextureBindGroups,
 }
 
 pub(crate) const fn primitive_topology(topology: Topology) -> wgpu::PrimitiveTopology {
@@ -280,39 +271,31 @@ impl Pipelines {
         textures: &[&TextureBinding],
         white: &TextureBinding,
     ) -> wgpu::BindGroup {
-        let round = self.round;
-        if let Some(cached) = self.bind_groups.get_mut(keys) {
-            cached.last_asked = round;
-            return cached.bind_group.clone();
-        }
-        let class = usize::from(texture_class(keys.len()));
-        let entries: Vec<_> = (0..TEXTURE_CLASSES[class])
-            .flat_map(|slot| {
-                let bound = textures.get(slot).copied().unwrap_or(white);
-                [
-                    wgpu::BindGroupEntry {
-                        binding: slot as u32 * 2,
-                        resource: wgpu::BindingResource::TextureView(&bound.view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: slot as u32 * 2 + 1,
-                        resource: wgpu::BindingResource::Sampler(&bound.sampler),
-                    },
-                ]
+        let layouts = &mut self.layouts;
+        self.bind_groups.get(keys, || {
+            let class = usize::from(texture_class(keys.len()));
+            let entries: Vec<_> = (0..TEXTURE_CLASSES[class])
+                .flat_map(|slot| {
+                    let bound = textures.get(slot).copied().unwrap_or(white);
+                    [
+                        wgpu::BindGroupEntry {
+                            binding: slot as u32 * 2,
+                            resource: wgpu::BindingResource::TextureView(&bound.view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: slot as u32 * 2 + 1,
+                            resource: wgpu::BindingResource::Sampler(&bound.sampler),
+                        },
+                    ]
+                })
+                .collect();
+            let layouts = layouts.get_or_insert_with(|| Layouts::new(gpu));
+            gpu.device().create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("batch textures"),
+                layout: &layouts.textures[class],
+                entries: &entries,
             })
-            .collect();
-        let layout = &self.layouts(gpu).textures[class];
-        let bind_group = gpu.device().create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("batch textures"),
-            layout,
-            entries: &entries,
-        });
-        let cached = CachedBindGroup {
-            bind_group: bind_group.clone(),
-            last_asked: round,
-        };
-        self.bind_groups.insert(keys.to_vec(), cached);
-        bind_group
+        })
     }
 
     /// Binds a single image that is not in the library.
@@ -336,14 +319,6 @@ impl Pipelines {
                 },
             ],
         })
-    }
-
-    /// Forgets bind groups that nobody asked for since the last call but one. Batches keep their own.
-    pub fn release_bind_groups(&mut self) {
-        let round = self.round;
-        self.bind_groups
-            .retain(|_, cached| round.wrapping_sub(cached.last_asked) < 2);
-        self.round = round.wrapping_add(1);
     }
 }
 

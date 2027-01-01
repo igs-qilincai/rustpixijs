@@ -620,7 +620,7 @@ impl WgpuRenderer {
             return;
         }
         self.last_idle_check_ms = now;
-        self.batcher.pipelines.release_bind_groups();
+        self.batcher.pipelines.bind_groups.release_idle();
         let max = self.settings.max_idle_ms;
         self.shaders.release_idle(&mut self.resources, max);
         self.extensions.release_idle(&mut self.resources, max);
@@ -822,6 +822,7 @@ impl WgpuRenderer {
     fn end(&mut self) {
         self.store.scratch.end_frame();
         self.extensions.end(&mut self.resources);
+        self.batcher.pipelines.bind_groups.end_call();
         self.release_idle();
         self.stats.finish(&self.resources);
     }

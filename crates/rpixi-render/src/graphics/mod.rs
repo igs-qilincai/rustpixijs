@@ -262,10 +262,11 @@ impl CustomPipe for GraphicsPipe {
         }
         self.used = 0;
         self.call += 1;
+        self.pipelines.bind_groups.end_call();
     }
 
     fn release_idle(&mut self, resources: &mut GpuResources, max_idle_ms: Option<f64>) {
-        self.pipelines.release_bind_groups();
+        self.pipelines.bind_groups.release_idle();
         if let Some(max) = max_idle_ms {
             let limit = resources.time().now_ms() - max;
             self.release_if(resources, |drawing| drawing.last_used_ms < limit);
