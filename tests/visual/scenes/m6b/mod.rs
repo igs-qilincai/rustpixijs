@@ -7,6 +7,7 @@ use crate::scene::{Scene, SceneContext};
 
 mod faces;
 mod groups;
+mod levels;
 mod shaders;
 mod surfaces;
 mod textures;
@@ -28,6 +29,8 @@ pub const SCENES: &[Scene] = &[
     groups::LAYOUTS,
     surfaces::SHEET,
     shaders::TRIANGLE,
+    levels::FRAMED,
+    levels::MIP,
 ];
 
 fn add(cx: &mut SceneContext, view: impl View) -> Result<NodeId, SceneError> {
