@@ -168,8 +168,9 @@ Within the bounds of a text, and the padding of its filters around them, the ras
 are compared:
 
 - The string, font (family, weight and style), size, number of lines, fill, stroke, shadow, styles of tags, alpha and
-  tint have to be the same. For gradients that means the place and color of every stop, for patterns the transform. The
-  position has to be the same within 2 pixels, width and height within 5 %.
+  tint have to be the same. For gradients that means the place and color of every stop, for patterns the transform. Font
+  weights may have the names that CSS has for them, such as `lighter`, which is 100 on a canvas. The position has to be
+  the same within 2 pixels, width and height within 5 %.
 - The ink of a pixel is the largest change of a channel between the pictures with and without texts. The sum has to be
   within 25 %. The average color of the tenth of the pixels with the most ink, at least 20, may be off by 40 per channel.
 - Texts of one color on one color: what these pixels change by, brought to the same strength, may be off by 5 per

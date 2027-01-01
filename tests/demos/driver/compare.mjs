@@ -40,6 +40,8 @@ const TEXT = {
 };
 /** What `describeTexts` in page/pixi.js says about a text, apart from its bounds. */
 const PROPERTIES = ['text', 'font', 'size', 'lines', 'fill', 'stroke', 'shadow', 'tags', 'alpha', 'tint'];
+/** What CSS defines the names of font weights as. The last two are relative to the weight of a canvas, which is 400. */
+const WEIGHTS = { normal: 400, bold: 700, lighter: 100, bolder: 700 };
 /** Between numbers that are equal, but come from other types. */
 const ROUNDING = 1e-3;
 
@@ -170,7 +172,8 @@ function compareTexts({ reference, candidate, isText, failures }) {
         const fail = (problem) => failures.push(`text ${i} (${JSON.stringify(expected.text.slice(0, 30))}): ${problem}`);
         for (const key of PROPERTIES) {
             const [is, isNot] = [found[key], expected[key]].map((value) => JSON.stringify(value ?? null));
-            if (!isSame(found[key], expected[key])) fail(`${key} is ${is}, not ${isNot}`);
+            const same = key === 'font' ? isSameFont(found.font, expected.font) : isSame(found[key], expected[key]);
+            if (!same) fail(`${key} is ${is}, not ${isNot}`);
         }
         const [a, b] = [expected.bounds, found.bounds];
         for (const axis of [0, 1]) {
@@ -191,6 +194,14 @@ function compareTexts({ reference, candidate, isText, failures }) {
             for (const j of pixelsOf({ bounds, padding: expected.padding }, reference)) isText[j] = 1;
         }
     }
+}
+
+/** Fonts are written like `Arial, sans-serif 700 italic`. Only the weight has several spellings. */
+function isSameFont(a, b) {
+    const [first, second] = [a, b].map((font) => {
+        return font?.replace(/\S+(?= \S+$)/, (weight) => WEIGHTS[weight] ?? weight);
+    });
+    return isSame(first, second);
 }
 
 /** Whether two values from JSON are the same. What is missing is null. */

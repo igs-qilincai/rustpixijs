@@ -155,6 +155,36 @@ test('texts are compared by their properties', () => {
     assert.equal(wrong({ alpha: 1.0000001, stroke: undefined, padding: undefined }), '');
 });
 
+test('font weights may have the names that CSS has for them', () => {
+    const wrong = (expected, font) => failuresOf(drawText({ font: expected }), drawText({ font }));
+    const same = [['normal', '400'], ['bold', '700'], ['lighter', '100'], ['bolder', '700'], ['bold', 'bolder']];
+    for (const [a, b] of same) {
+        assert.equal(wrong(`Arial, sans-serif ${a} italic`, `Arial, sans-serif ${b} italic`), '');
+        assert.equal(wrong(`Arial ${b} normal`, `Arial ${a} normal`), '');
+    }
+    const different = [
+        ['Arial lighter normal', 'Arial 400 normal'],
+        ['Arial lighter normal', 'Arial normal normal'],
+        ['Arial lighter normal', 'Arial 300 normal'],
+        ['Arial bold normal', 'Arial 600 normal'],
+        ['Arial bold normal', 'Arial 800 normal'],
+        ['Arial normal normal', 'Arial 500 normal'],
+        // Only the weight has other names.
+        ['Arial 400 normal', 'Arial 400 400'],
+        ['Arial lighter normal', 'Arial 100 italic'],
+        ['Arial bold 400 normal', 'Arial 700 400 normal'],
+        ['bold 400 normal', '700 400 normal'],
+    ];
+    for (const [a, b] of different) {
+        assert.ok(wrong(a, b).includes(`font is "${b}", not "${a}"`), `${b} passes for ${a}`);
+        assert.ok(wrong(b, a).includes(`font is "${a}", not "${b}"`), `${a} passes for ${b}`);
+    }
+    // The styles of tags are written alike by both sides.
+    const tags = (fontWeight) => drawText({ tags: { b: { fontWeight } } });
+    assert.match(failuresOf(tags('bold'), tags('700')), /tags is /);
+    assert.match(failuresOf(drawText({ text: 'bold 400' }), drawText({ text: '700 400' })), /text is /);
+});
+
 test('gradients and patterns are compared as a whole', () => {
     const gradient = {
         gradient: 'linear',
