@@ -665,6 +665,16 @@ are in between. 100,000 such characters take up to 26 seconds. Most other lines 
 - **Example:** "Hg" with `textBaseline: 'top'` only shows its upper part upstream.
 - **Ported test:** none covers this.
 
+## Trimmed texts
+
+- **Upstream:** `trim` cuts the canvas down to what is drawn, and `padding` is added again in pixels of the canvas, but taken
+  away in units of the text (`src/scene/text/shared/AbstractTextSystem.ts`, `src/scene/text/utils/updateTextBounds.ts`).
+  At another resolution than 1, this moves the text.
+- **rpixi:** `padding` does not move trimmed texts. What is drawn goes as far as the blur of a shadow can reach, also where
+  nothing is left of it after rounding, which is up to 2 px more on each side.
+- **Example:** with `trim`, a padding of 6 and a resolution of 2, upstream draws a text 3 px further to the left and the top.
+- **Ported test:** none covers this.
+
 ## Splitting texts with collapsed spaces
 
 - **Upstream:** `SplitText` counts the characters of the original text to find out where the measured lines end
