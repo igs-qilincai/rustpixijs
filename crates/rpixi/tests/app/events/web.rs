@@ -189,32 +189,37 @@ async fn releases_are_told_apart(mode: ShadowRootMode) {
         .unwrap();
     // Larger than the canvas.
     place(&desk.outside, [0.0, 0.0, 900.0, 700.0]);
-    let (_, square) = desk.add_square();
     let log = Log::default();
     desk.with(|cx| {
+        // It would go on below the canvas.
+        let stage = cx.app.stage();
+        let column = rect(cx, stage, [0.0, 0.0, 50.0, 1000.0]);
+        set_modes(cx, EventMode::Static, [column]);
         for kind in [PointerUp, PointerTap, PointerUpOutside] {
             let log = log.clone();
             let listener = move |_: &mut Context<'_>, _: &mut FederatedEvent| log.add(kind);
-            cx.scene.on(square, kind, listener).unwrap();
+            cx.scene.on(column, kind, listener).unwrap();
         }
+        cx.render_stage().unwrap();
     });
     let (inside, outside) = (vec![PointerUp, PointerTap], vec![PointerUpOutside]);
+    // The last column is for fingers, which belong to the canvas wherever they go.
     let cases = [
-        ([30.0, 30.0], &inside),
-        // Next to the node, next to the canvas, and next to everything.
-        ([400.0, 400.0], &outside),
-        ([850.0, 650.0], &outside),
-        ([950.0, 750.0], &outside),
-        ([20.0, 20.0], &inside),
+        ([30.0, 30.0], &inside, &inside),
+        // Next to the node, below the canvas, and below the element around it.
+        ([400.0, 400.0], &outside, &outside),
+        ([20.0, 650.0], &outside, &inside),
+        ([20.0, 750.0], &outside, &inside),
+        ([20.0, 20.0], &inside, &inside),
     ];
-    for (to, expected) in cases {
+    for (to, expected, _) in cases {
         mouse("mouseMove", [20.0, 20.0]).await;
         mouse("mouseDown", [20.0, 20.0]).await;
         mouse("mouseMove", to).await;
         mouse("mouseUp", to).await;
         assert_eq!(log.take(), *expected, "the mouse at {to:?}");
     }
-    for (to, expected) in cases {
+    for (to, _, expected) in cases {
         for (kind, [x, y]) in [
             ("touchStart", [20.0, 20.0]),
             ("touchMove", to),
