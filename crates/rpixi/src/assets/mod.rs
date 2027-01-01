@@ -908,6 +908,7 @@ impl Shared {
         self: &Rc<Self>,
         assets: IndexMap<String, Rc<ResolvedAsset>>,
     ) -> Result<(), AssetError> {
+        let assets = self.files_to_unload(assets.into_values());
         let mut unloading = Vec::with_capacity(assets.len());
         for asset in assets.values() {
             self.cache.borrow_mut().remove(&asset.src);

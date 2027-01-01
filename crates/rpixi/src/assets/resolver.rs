@@ -429,6 +429,15 @@ impl Resolver {
         asset
     }
 
+    /// All choices for this asset. A bundle's short alias may now refer to a different bundle.
+    pub(super) fn choices(&self, asset: &Rc<ResolvedAsset>) -> Option<&[Rc<ResolvedAsset>]> {
+        asset.alias.iter().find_map(|alias| {
+            let files = self.assets.get(alias)?;
+            (files.len() > 1 && files.iter().any(|file| Rc::ptr_eq(file, asset)))
+                .then_some(files.as_ref())
+        })
+    }
+
     fn choose(&self, files: &[Rc<ResolvedAsset>]) -> Option<Rc<ResolvedAsset>> {
         let known = files.iter().find_map(|file| {
             let format = file.format.as_deref()?;

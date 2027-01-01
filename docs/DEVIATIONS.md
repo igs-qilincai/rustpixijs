@@ -1054,8 +1054,9 @@ The tests are in `crates/rpixi/tests/assets/compressed.rs`.
   ASTC.
 - **BC formats with WebGL2** need all four extensions, `s3tc`, `s3tc_srgb`, `rgtc` and `bptc`, because wgpu knows them only
   together. Without one of them, PixiJS still uses the others, and rpixi uses another file or reports an error.
-- **Another GPU** after a [lost device](INTERFACES.md#lost-devices) changes which files are preferred. PixiJS only looks
-  once.
+- **Another GPU** after a [lost device](INTERFACES.md#lost-devices) changes which files are preferred. Unloading an alias
+  or a bundle releases the versions actually loaded through it, including those from the old GPU. PixiJS only checks
+  preferences once.
 
 sRGB formats are the same in both: the GPU converts the colors to linear ones and nothing converts them back, so that a
 gray of 128 is drawn as 55.

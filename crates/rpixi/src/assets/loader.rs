@@ -1,7 +1,7 @@
 // Ported from PixiJS v8.24.0 src/assets/loader/Loader.ts (MIT, see THIRD_PARTY_NOTICES.md).
 
 use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::time::Duration;
 
 use indexmap::IndexMap;
@@ -149,6 +149,25 @@ pub(super) struct Entry {
     pub promise: Promise<Option<Asset>>,
     /// Who unloads the asset.
     parser: RefCell<Option<Rc<dyn LoaderParser>>>,
+    /// The resolver choices that requested this URL. Loading it directly is a separate request.
+    choices: RefCell<Vec<Weak<ResolvedAsset>>>,
+}
+
+impl Entry {
+    fn requested_by(&self, asset: &Rc<ResolvedAsset>) -> bool {
+        self.choices
+            .borrow()
+            .iter()
+            .any(|choice| choice.as_ptr() == Rc::as_ptr(asset))
+    }
+
+    fn remember(&self, asset: &Rc<ResolvedAsset>) {
+        if !self.requested_by(asset) {
+            let mut choices = self.choices.borrow_mut();
+            choices.retain(|choice| choice.strong_count() != 0);
+            choices.push(Rc::downgrade(asset));
+        }
+    }
 }
 
 /// Files by URL, in any state. `undefined` in PixiJS is `None` here.
@@ -212,6 +231,9 @@ impl Shared {
         let mut has_waited = options.on_progress.is_none() && options.on_error.is_none();
         loop {
             let entry = self.entry(&url, &asset);
+            if self.resolver.borrow().choices(&asset).is_some() {
+                entry.remember(&asset);
+            }
             let was_loaded = entry.promise.is_finished();
             if !std::mem::replace(&mut has_waited, true) {
                 yield_now().await;
@@ -265,6 +287,7 @@ impl Shared {
         let entry = Rc::new(Entry {
             promise,
             parser: RefCell::new(None),
+            choices: RefCell::default(),
         });
         // The entry has to be there before anything runs, so that files which refer to each other meet.
         self.entries
@@ -403,6 +426,32 @@ impl Shared {
             }
             Ok(())
         });
+    }
+
+    /// Preferences can change while a file is loading or after it has been cached. Unload all
+    /// versions requested through these aliases, without unloading an unrelated choice of URL.
+    pub(super) fn files_to_unload(
+        &self,
+        assets: impl Iterator<Item = Rc<ResolvedAsset>>,
+    ) -> IndexMap<String, Rc<ResolvedAsset>> {
+        let resolver = self.resolver.borrow();
+        let entries = self.entries.borrow();
+        let mut files = IndexMap::new();
+        for asset in assets {
+            let Some(choices) = resolver.choices(&asset) else {
+                files.insert(asset.src.clone(), asset);
+                continue;
+            };
+            for choice in choices {
+                let Some(entry) = entries.get(&self.absolute(&choice.src)) else {
+                    continue;
+                };
+                if entry.requested_by(choice) {
+                    files.insert(choice.src.clone(), choice.clone());
+                }
+            }
+        }
+        files
     }
 
     /// Waits until the file is loaded, forgets it and frees what it holds. Unknown files are ignored.

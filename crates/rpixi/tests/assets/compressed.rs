@@ -872,6 +872,89 @@ async fn another_gpu_changes_which_files_are_preferred() {
 }
 
 #[async_test]
+async fn unloading_uses_the_file_chosen_before_the_gpu_changed() {
+    for bundle in [false, true] {
+        let mut world = ready(&[TextureCompression::Bc]).await;
+        world.site.add("b.bc3.dds", dds(*b"DXT5", (4, 4), &[16]));
+        world.site.add("b.astc", astc((4, 4), (4, 4)));
+        let files = ("b", ["b.astc", "b.bc3.dds"]);
+        let texture: Texture = if bundle {
+            world.assets.add_bundle("pack", [files]);
+            let loading = world.assets.load_bundle("pack", Default::default());
+            world.wait(loading).await.unwrap().get("b").unwrap()
+        } else {
+            world.assets.add(files);
+            world.load("b").await
+        };
+        let old_src = world.origin(&texture);
+        assert!(old_src.ends_with("b.bc3.dds"));
+        world
+            .assets
+            .set_texture_compressions(&[TextureCompression::Astc]);
+        world.update();
+        assert!(world.assets.resolve("b").src.ends_with("b.astc"));
+        // The new choice has been loaded independently, so it must stay alive.
+        let other: Texture = world.load("b.astc").await;
+        if bundle {
+            let unloading = world.assets.unload_bundle("pack");
+            world.wait(unloading).await.unwrap();
+        } else {
+            world.unload("b").await;
+        }
+        assert!(!world.is_alive(&texture));
+        assert!(!world.assets.has(&old_src));
+        assert!(!world.assets.has("b"));
+        assert!(!world.assets.has("pack-b"));
+        assert!(world.is_alive(&other));
+        assert!(world.assets.has("b.astc"));
+        assert!(world.load::<Texture>("b").await.same_as(&other));
+        assert_eq!(take_warnings(), [""; 0]);
+    }
+}
+
+#[async_test]
+async fn unloading_waits_for_the_file_chosen_by_the_old_gpu() {
+    let mut world = ready(&[TextureCompression::Bc]).await;
+    world.site.add("b.bc3.dds", dds(*b"DXT5", (4, 4), &[16]));
+    world.assets.add(("b", ["b.astc", "b.bc3.dds"]));
+    world.site.pause();
+    let loading = world.assets.load::<Texture>("b");
+    world.update();
+    // The new GPU prefers ASTC but can still finish decoding the pending BC file.
+    world.assets.set_texture_compressions(&ALL);
+    let unloading = world.assets.unload("b");
+    world.update();
+    assert!(world.assets.resolve("b").src.ends_with("b.astc"));
+    assert!(!unloading.is_finished());
+    world.site.resume();
+    world.wait(unloading).await.unwrap();
+    let texture = world.wait(loading).await.unwrap();
+    assert!(!world.is_alive(&texture));
+    assert!(!world.assets.has("b"));
+    take_warnings();
+}
+
+#[async_test]
+async fn unloading_releases_both_versions_if_the_alias_was_loaded_again() {
+    let mut world = ready(&[TextureCompression::Bc]).await;
+    world.site.add("b.bc3.dds", dds(*b"DXT5", (4, 4), &[16]));
+    world.site.add("b.astc", astc((4, 4), (4, 4)));
+    world.assets.add(("b", ["b.astc", "b.bc3.dds"]));
+    let old: Texture = world.load("b").await;
+    world
+        .assets
+        .set_texture_compressions(&[TextureCompression::Astc]);
+    let new: Texture = world.load("b").await;
+    assert_ne!(old.source(), new.source());
+    world.unload("b").await;
+    assert!(!world.is_alive(&old));
+    assert!(!world.is_alive(&new));
+    assert!(!world.assets.has("b"));
+    assert!(world.textures.is_empty());
+    take_warnings();
+}
+
+#[async_test]
 async fn formats_that_the_gpu_lacks_are_errors() {
     let mut world = ready(&[TextureCompression::Bc]).await;
     for (name, bytes, format) in [
