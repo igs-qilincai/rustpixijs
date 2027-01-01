@@ -4,7 +4,8 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { extname, join, posix, sep } from 'node:path';
 
-import { HERE, PIXI } from './paths.mjs';
+import { pathOf, readScenes } from './cases.mjs';
+import { HERE, PIXI, REFERENCE } from './paths.mjs';
 
 const TYPES = {
     '.html': 'text/html; charset=utf-8',
@@ -19,7 +20,19 @@ const TYPES = {
  * @returns `url`, `uploads`: what was sent last to each path below `/upload/`, and `close()`
  */
 export async function serve(rpixi) {
-    const mounts = { '/page/': join(HERE, 'page'), '/scenes/': join(HERE, 'scenes'), '/pixi/': PIXI, '/rpixi/': rpixi };
+    const mounts = {
+        '/page/': join(HERE, 'page'),
+        '/scenes/': join(HERE, 'scenes'),
+        '/pixi/': PIXI,
+        '/npm/': join(REFERENCE, 'npm'),
+        '/rpixi/': rpixi,
+    };
+    // Only what the scenes name, as /files/<scene>/<name>.
+    const files = new Map(
+        readScenes().flatMap(({ name: scene, files = {} }) =>
+            Object.entries(files).map(([name, file]) => [`/files/${scene}/${name}`, pathOf(file)]),
+        ),
+    );
     const uploads = new Map();
     const server = createServer(async (request, response) => {
         const path = posix.normalize(decodeURIComponent(new URL(request.url, 'http://localhost').pathname));
@@ -36,8 +49,9 @@ export async function serve(rpixi) {
                 return;
             }
             const mount = Object.keys(mounts).find((prefix) => path.startsWith(prefix));
-            const file = mount && join(mounts[mount], path.slice(mount.length));
-            if (!file?.startsWith(mounts[mount] + sep)) throw new Error('not served');
+            const mounted = mount && join(mounts[mount], path.slice(mount.length));
+            const file = mounted?.startsWith(mounts[mount] + sep) ? mounted : files.get(path);
+            if (!file) throw new Error('not served');
             const body = await readFile(file);
             response.setHeader('Content-Type', TYPES[extname(file)] ?? 'application/octet-stream');
             response.writeHead(200).end(body);

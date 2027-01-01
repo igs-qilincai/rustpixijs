@@ -42,6 +42,7 @@ export function create({ PIXI, renderer, stage }, { count, params: { setup } }) 
     return () => {
         // Shows where the pointer was last, and by its size how often a listener was called.
         marker.position.set(place.x, place.y);
-        marker.scale.set(10 + (calls % 16));
+        // 10,000 calls, and twice as many, must not look like none. 17 does not divide that number.
+        marker.scale.set(10 + (calls % 17));
     };
 }

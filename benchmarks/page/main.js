@@ -2,17 +2,18 @@
 //
 //   engine    pixi or rpixi
 //   backend   webgpu or webgl2
-//   scene, count, params, antialias    see scene.json
+//   scene, count, params, antialias, files    see scene.json
 //   metric    time      how long frames take, on this thread and as a whole
 //             draws     what reaches the browser, and what rpixi says about it
 //             gpu       how long the GPU takes
 //             picture   the last of `steps` frames, which goes to the server
 //             memory    `steps` frames, and then the driver finds out what the processes use
 //             start     when the first frame is there, from the beginning of the navigation
-//   frames, warmUp      see measure.js
+//   frames, minMs, warmUp    see measure.js
 //   delayMs   makes every change take so much longer. Shows that a difference is measured as large as it is
 //   extraArrayMb, extraWasmMb          more memory, to show that it is found
 
+import { watchDisplay } from './clock.js';
 import { Gpu, watchDevices } from './gpu.js';
 import { countDraws } from './draws.js';
 import { timePasses } from './gpu-time.js';
@@ -22,10 +23,10 @@ import { SIZE } from './size.js';
 const job = JSON.parse(decodeURIComponent(location.hash.slice(1)));
 
 /** The same for both sides: what an application does before a frame, and then drawing it. */
-async function open(canvas) {
+async function open(canvas, files) {
     const { engine, scene } = job;
     const { open } = await import(`./${engine}.js`);
-    const bench = await open(canvas, job);
+    const bench = await open(canvas, job, files);
     // Input that arrives as DOM events is the same for both.
     const input = job.params?.input && (await import(`/scenes/${scene}/input.js`)).create(canvas, job);
     const delayMs = job.delayMs ?? 0;
@@ -41,25 +42,6 @@ async function open(canvas) {
     };
 }
 
-/** How often the display is refreshed, and the longest pause. `null` if it is not refreshed at all. */
-async function watchDisplay() {
-    const nextFrame = () =>
-        new Promise((resolve) => {
-            requestAnimationFrame(resolve);
-            setTimeout(resolve, 2000);
-        });
-    let before = await nextFrame();
-    const times = [];
-    for (let i = 0; i < 30; i++) {
-        const now = await nextFrame();
-        if (now === undefined) return null;
-        times.push(now - before);
-        before = now;
-    }
-    times.sort((a, b) => a - b);
-    return { hz: 1000 / times[15], longestMs: times[29] };
-}
-
 async function run() {
     const draws = job.metric === 'draws' && countDraws();
     const passes = job.metric === 'gpu' && timePasses();
@@ -68,7 +50,13 @@ async function run() {
     [canvas.width, canvas.height] = SIZE;
     document.body.append(canvas);
 
-    const bench = await open(canvas);
+    const files = {};
+    for (const name of job.files ?? []) {
+        const response = await fetch(`/files/${job.scene}/${name}`);
+        if (!response.ok) throw new Error(`there is no file ${name}`);
+        files[name] = new Uint8Array(await response.arrayBuffer());
+    }
+    const bench = await open(canvas, files);
     const gpu = new Gpu(canvas, job.backend);
     const measurement = new Measurement(bench, gpu);
     const metrics = {
@@ -88,7 +76,7 @@ async function run() {
             const pixels = await bench.read();
             const { ok } = await fetch('/upload/picture', { method: 'POST', body: pixels });
             if (!ok) throw new Error('the picture was not uploaded');
-            return { width: SIZE[0], height: SIZE[1] };
+            return { width: SIZE[0], height: SIZE[1], blocks: bench.blocks() };
         },
         memory: async () => {
             await measurement.frames(job.steps);

@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { SMOKE, Session, pausesOf, rotate } from '../driver/session.mjs';
+import { Recorder, inTurn, pausesOf } from '../driver/recorder.mjs';
+import { SMOKE, Session, sourcesOf } from '../driver/session.mjs';
 import { Store } from '../driver/store.mjs';
 
 const OPTIONS = { ...SMOKE, headless: true, chrome: 'test', pixi: 'test' };
@@ -31,7 +32,7 @@ class FakeBench {
         if (job.metric === 'picture') return { pixels: picture(this.pictures[group] ?? 50) };
         if (job.metric === 'draws') return { counts: [{ all: 1, stats: this.stats ?? 1 }] };
         const frameMs = this.frameMs[job.count]?.[group] ?? 1;
-        return { frameMs, longestMs: this.longestMs ?? frameMs, cpuUs: [500], changeMs: 0.1 };
+        return { frameMs, longestMs: this.longestMs ?? frameMs, cpuUs: [[500, 1]], changeMs: 0.1 };
     }
 
     async close() {}
@@ -41,17 +42,19 @@ class FakeBench {
     }
 }
 
-async function measure(bench, { options = OPTIONS, cases = [CASE], isStrict = false, file, metrics = ['time'] } = {}) {
+/** A machine on which nothing else happens. */
+const QUIET = {
+    conditions: async () => ({ load: 1 }),
+    quiet: async () => {},
+    since: async () => ({ mostOthers: 0, isBusy: false }),
+};
+
+async function measure(bench, { options = OPTIONS, cases = [CASE], file, metrics = ['time'], watcher = QUIET, ...rest } = {}) {
     const directory = file ? undefined : mkdtempSync(join(tmpdir(), 'rpixi-session-'));
-    const watcher = {
-        conditions: async () => ({ load: 1 }),
-        quiet: async () => {},
-        since: async () => ({ mostOthers: 0, isBusy: false }),
-    };
     const store = new Store(file ?? join(directory, 'runs.jsonl'));
-    const session = new Session({ bench, store, watcher, options, isStrict, log: () => {} });
+    const session = new Session({ bench, store, watcher, options, isStrict: false, log: () => {}, ...rest });
     // Builds are not needed to find out what is measured.
-    session.fingerprintOf = async (group) => `build of ${group}`;
+    session.fingerprintOf = async () => 'build';
     try {
         await session.scenes(cases, GROUPS, metrics);
     } finally {
@@ -120,7 +123,9 @@ test('a pause that is there every time belongs to the result', async () => {
     assert.equal(session.failures.length, 0);
     const runs = store.runs.filter((run) => run.metric === 'time');
     assert.equal(runs.length, GROUPS.length * 3);
-    assert.equal(runs.filter((run) => !run.problem).length, GROUPS.length);
+    const counted = runs.filter((run) => !run.problem);
+    assert.equal(counted.length, GROUPS.length);
+    assert.ok(counted.every((run) => run.attempt === 3 && run.pause));
 });
 
 test('more objects are only drawn until a frame takes longer than the display', async () => {
@@ -133,17 +138,108 @@ test('more objects are only drawn until a frame takes longer than the display', 
     assert.deepEqual(bench.times().sort(), expected.sort());
 });
 
-test('every repetition starts with another group', () => {
-    const firsts = [0, 1, 2, 3].map((by) => rotate(GROUPS, by)[0]);
-    assert.deepEqual(firsts, GROUPS);
-    assert.deepEqual(rotate(GROUPS, 5), ['P-GL', 'R-GPU', 'R-GL', 'P-GPU']);
+test('all repetitions decide together whether more objects are needed', async () => {
+    const cases = [10, 20].map((count) => ({ ...CASE, id: `sprites/moving/${count}`, count, isBracket: count > 10 }));
+    const bench = new FakeBench();
+    const times = [16, 16, 17, 16, 17];
+    const run = bench.run.bind(bench);
+    bench.run = async (group, job) => {
+        const result = await run(group, job);
+        if (job.metric !== 'time' || job.count !== 10) return result;
+        return { ...result, frameMs: group === 'P-GL' ? 17 : times[bench.times().length % 5] };
+    };
+    await measure(bench, { cases, options: { ...OPTIONS, repetitions: 5 } });
+    const more = Map.groupBy(bench.times().filter((name) => name.endsWith(' 20')), (name) => name.split(' ')[0]);
+    assert.equal(more.get('P-GL'), undefined);
+    assert.ok(more.size > 0);
+    for (const [group, list] of more) assert.equal(list.length, 5, group);
+});
+
+test('every repetition starts with another group, and none always comes after the same one', () => {
+    const all = [...GROUPS, 'R-N'];
+    for (const list of [all, GROUPS, ['P-GPU', 'R-GPU'], ['R-GL'], []]) {
+        const orders = [1, 2, 3, 4, 5].map((repetition) => inTurn(list, 0, repetition));
+        for (const order of orders) assert.deepEqual(order.toSorted(), list.toSorted());
+        assert.equal(new Set(orders.map(([first]) => first)).size, list.length || 1);
+    }
+    const before = (repetition) => {
+        const order = inTurn(all, 0, repetition);
+        return order[(order.indexOf('R-GPU') + 4) % 5];
+    };
+    assert.equal(new Set([1, 2, 3, 4].map(before)).size, 4);
+});
+
+test('the groups of a session take turns', async () => {
+    const bench = new FakeBench();
+    await measure(bench, { options: { ...OPTIONS, repetitions: 4 } });
+    assert.equal(new Set([0, 4, 8, 12].map((i) => bench.times()[i])).size, 4);
+});
+
+test('what the calibration has found wrong is not measured', async () => {
+    const bench = new FakeBench();
+    const problemOf = (metric, group) => (metric === 'time' && group === 'R-GL' ? 'the calibration has failed' : undefined);
+    const { session } = await measure(bench, { problemOf });
+    assert.deepEqual(bench.times().sort(), ['P-GL 10', 'P-GPU 10', 'R-GPU 10']);
+    assert.deepEqual(session.failures.map(({ group, metric }) => [group, metric]), [['R-GL', 'time']]);
+});
+
+/** One measurement with a machine that says these things after each attempt. */
+async function attempt(afterwards, result = { frameMs: 1, longestMs: 1, cpuUs: [[500, 1]] }) {
+    const directory = mkdtempSync(join(tmpdir(), 'rpixi-recorder-'));
+    const store = new Store(join(directory, 'runs.jsonl'));
+    let [attempts, isOver] = [0, false];
+    const now = () => (isOver && afterwards[attempts - 1]) || {};
+    const watcher = {
+        quiet: async () => (isOver = false),
+        conditions: async () => ({ thermal: 'nominal', ...now().conditions }),
+        since: async () => ({ isBusy: false, ...now().others }),
+    };
+    const recorder = new Recorder({ store, watcher, options: { headless: true }, isStrict: true, log: () => {} });
+    const start = async () => {
+        attempts++;
+        isOver = true;
+        return result;
+    };
+    const run = { id: 'some/case/1', group: 'R-GPU', metric: 'time', repetition: 1, fingerprint: 'build' };
+    try {
+        return { done: await recorder.measure(run, start, { isTimed: true }), store, recorder, attempts: () => attempts };
+    } finally {
+        rmSync(directory, { recursive: true });
+    }
+}
+
+test('times do not count while other programs are busy or the machine is hot', async () => {
+    const busy = { others: { isBusy: true, mostOthers: 400 } };
+    const hot = { conditions: { thermal: 'serious' } };
+    const { done, store, attempts } = await attempt([busy, hot]);
+    assert.equal(attempts(), 3);
+    assert.equal(done.attempt, 3);
+    assert.deepEqual(store.runs.map(({ problem }) => problem), ['other programs were busy', 'the machine is hot (serious)', undefined]);
+});
+
+test('the third attempt only counts if nothing but a long frame was wrong', async () => {
+    const busy = { others: { isBusy: true, mostOthers: 400 } };
+    const never = await attempt([busy, busy, busy]);
+    assert.equal(never.done, undefined);
+    assert.equal(never.recorder.failures.length, 1);
+    const slow = { frameMs: 1, longestMs: 500, cpuUs: [[500, 1]] };
+    assert.ok((await attempt([], slow)).done.pause);
+    assert.equal((await attempt([{}, {}, busy], slow)).done, undefined);
+});
+
+test('what runs in the page decides whether something is measured again', () => {
+    const files = sourcesOf('hit-test').map((file) => file.split('/').slice(-2).join('/'));
+    for (const name of ['page/main.js', 'page/measure.js', 'page/gpu.js', 'page/index.html', 'hit-test/pixi.js', 'hit-test/input.js']) {
+        assert.ok(files.includes(name), name);
+    }
+    assert.ok(files.includes('driver/chrome.mjs') && files.includes('dist/pixi.min.mjs'));
 });
 
 test('pauses are found', () => {
     const display = { hz: 60, longestMs: 17 };
     assert.deepEqual(pausesOf({ frameMs: 1, longestMs: 30, display: [display, display] }), []);
     assert.deepEqual(pausesOf({ frameMs: 50, longestMs: 900, display: [display] }), []);
-    assert.equal(pausesOf({ frameMs: 1, longestMs: 300 }).length, 1);
+    assert.equal(pausesOf({ frameMs: 1, longestMs: 101 }).length, 1);
     assert.equal(pausesOf({ frameMs: 1, display: [display, null] }).length, 1);
     assert.equal(pausesOf({ frameMs: 1, display: [{ hz: 120, longestMs: 9 }] }).length, 1);
     assert.equal(pausesOf({ frameMs: 1, display: [{ hz: 60, longestMs: 400 }] }).length, 1);

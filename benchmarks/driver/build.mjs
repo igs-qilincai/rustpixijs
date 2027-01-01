@@ -1,18 +1,19 @@
 // Builds this crate for browsers and the desktop, as applications should be built.
 
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, rename, rm } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { brotliCompressSync, gzipSync } from 'node:zlib';
 
 import { findWasmBindgen, runOrThrow, targetDirectory } from '../../tests/visual/driver/tools.mjs';
-import { OUTPUT, PIXI, ROOT } from './paths.mjs';
+import { HERE, OUTPUT, PIXI, ROOT } from './paths.mjs';
 
 const TOOLS = process.env.RPIXI_TOOLS_DIR ?? join(ROOT, '.tools');
 const WASM = 'wasm32-unknown-unknown';
-/** Written into the report. The levels of each crate are in the profile in Cargo.toml. */
-export const WASM_OPT = [
+/** With `--enable-simd`, it would also accept code that uses SIMD. The compiler is not told to make any. */
+const WASM_OPT = [
     '-Oz',
     '--enable-bulk-memory',
     '--enable-multivalue',
@@ -25,9 +26,41 @@ export const WASM_OPT = [
 /** A debug build is only good for tests, which do not look at times. */
 export const webDirectory = (isDebug) => join(OUTPUT, isDebug ? 'web-debug' : 'web');
 
+const BUILD = join(OUTPUT, 'build.json');
+
+/** What decides how something is measured, besides the page. */
+export const DRIVERS = ['chrome.mjs', 'measure.mjs', 'recorder.mjs'].map((name) => join(HERE, 'driver', name));
+
+/** Builds everything that is measured, and notes what it is made from. Sources can change before it is used. */
+export async function buildAll(log = console.log) {
+    await rm(BUILD, { force: true });
+    const git = (...args) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' }).trim();
+    const manifest = await readFile(join(ROOT, 'Cargo.toml'), 'utf8');
+    const build = {
+        commit: git('rev-parse', 'HEAD'),
+        hasChanges: git('status', '--porcelain') !== '',
+        rustc: (await runOrThrow('rustc', ['--version'], { capture: true })).trim(),
+        profile: manifest.match(/\[profile\.wasm-size\][\s\S]*?\n\n(?=# Dep|\[workspace|$)/)?.[0].trim(),
+        wasmOpt: WASM_OPT.join(' '),
+        hasSimd: WASM_OPT.includes('--enable-simd'),
+    };
+    log('Building the scenes for browsers');
+    await buildWeb({ directory: webDirectory(false) });
+    log('Building for the desktop');
+    await buildNative();
+    await writeFile(BUILD, JSON.stringify(build));
+}
+
+/** What `buildAll` has noted. */
+export async function readBuild() {
+    if (!existsSync(BUILD)) throw new Error('there is no complete build; run the command build first');
+    return JSON.parse(await readFile(BUILD, 'utf8'));
+}
+
 export async function buildWeb({ crate = 'benchmarks', directory, isDebug = false }) {
     const profile = isDebug ? 'dev' : 'wasm-release';
-    await runOrThrow('cargo', ['build', '--locked', '--quiet', '-p', crate, '--bin', crate, '--target', WASM, '--profile', profile]);
+    const args = ['build', '--locked', '--quiet', '-p', crate, '--target', WASM, '--profile', profile];
+    await runOrThrow('cargo', args);
     const built = join(await targetDirectory(), WASM, isDebug ? 'debug' : profile, `${crate}.wasm`);
     // Scripts of crates are stored under names that can change.
     await rm(directory, { recursive: true, force: true });
@@ -46,16 +79,22 @@ function wasmOpt() {
     return path;
 }
 
-export async function buildNative({ crate = 'benchmarks' } = {}) {
-    await runOrThrow('cargo', ['build', '--locked', '--quiet', '--release', '-p', crate]);
-    return nativeProgram(crate);
+export async function buildNative({ crate = 'benchmarks', isDebug = false } = {}) {
+    await runOrThrow('cargo', ['build', '--locked', '--quiet', ...(isDebug ? [] : ['--release']), '-p', crate]);
+    return nativeProgram({ crate, isDebug });
 }
 
-export const nativeProgram = async (crate = 'benchmarks') => join(await targetDirectory(), 'release', crate);
+export async function nativeProgram({ crate = 'benchmarks', isDebug = false } = {}) {
+    return join(await targetDirectory(), isDebug ? 'debug' : 'release', crate);
+}
 
-/** Changes with the content of files, so that results of different builds are never mixed. */
-export async function fingerprint(files) {
-    const hash = createHash('sha256');
+/**
+ * Changes with the content of files, so that results of different builds are never mixed.
+ *
+ * @param more - what else the result depends on
+ */
+export async function fingerprint(files, more = '') {
+    const hash = createHash('sha256').update(more);
     for (const file of files) hash.update(await readFile(file));
     return hash.digest('hex').slice(0, 16);
 }

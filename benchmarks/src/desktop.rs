@@ -1,6 +1,6 @@
 //! The same measurements as those of the page, without a window.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::{Write, stdin, stdout};
 use std::time::Instant;
 
@@ -20,11 +20,17 @@ struct Job {
     #[serde(flatten)]
     options: Options,
     metric: Metric,
+    /// Where the files of the scene are, by name.
+    #[serde(default)]
+    files: HashMap<String, String>,
     /// The steps before the picture is taken, or before memory is measured.
     #[serde(default)]
     steps: u32,
     #[serde(default)]
     frames: usize,
+    /// How long `time` takes at least.
+    #[serde(default, rename = "minMs")]
+    min_ms: f64,
     #[serde(default, rename = "warmUp")]
     warm_up: WarmUp,
     /// Where to write the picture.
@@ -56,8 +62,6 @@ struct WarmUp {
     tolerance: f64,
 }
 
-/// No more frames than these are with the GPU at any time.
-const UNDER_WAY: usize = 2;
 /// Medians that differ by less than this are the same, whatever their ratio is.
 const SAME_MS: f64 = 0.01;
 
@@ -77,22 +81,26 @@ pub fn main() -> Result<(), Error> {
     Ok(())
 }
 
-async fn run(job: Job, start: Instant) -> Result<Value, Error> {
+async fn run(mut job: Job, start: Instant) -> Result<Value, Error> {
     if job.metric == Metric::Gpu {
         return Err(
             "the GPU time of the desktop has to wait for timestamps in rpixi-render".into(),
         );
     }
     let mut app = App::open(app_options(wgpu::Backends::METAL | wgpu::Backends::VULKAN)).await?;
+    for (name, path) in &job.files {
+        job.options.files.insert(name.clone(), std::fs::read(path)?);
+    }
     let run = Run::new(&mut app.context(), &job.options)?;
     let info = app.context().app.renderer().info();
     let (backend, adapter) = (format!("{:?}", info.backend), info.adapter.clone());
+    let under_way = UnderWay::new(&mut app)?;
     let mut bench = Bench {
         app,
         run,
         step: 0,
         delay_ms: job.delay_ms,
-        under_way: VecDeque::new(),
+        under_way,
     };
     let mut result = match job.metric {
         Metric::Time => bench.time(&job)?,
@@ -107,7 +115,8 @@ async fn run(job: Job, start: Instant) -> Result<Value, Error> {
             bench.frames(job.steps)?;
             let picture = bench.run.read(&mut bench.app.context())?.await?;
             std::fs::write(&job.file, picture.pixels)?;
-            json!({ "width": picture.width, "height": picture.height })
+            let blocks = bench.run.blocks(&mut bench.app.context());
+            json!({ "width": picture.width, "height": picture.height, "blocks": blocks })
         }
         Metric::Memory => {
             bench.frames(job.steps)?;
@@ -128,15 +137,17 @@ async fn run(job: Job, start: Instant) -> Result<Value, Error> {
     Ok(result)
 }
 
-fn milliseconds(since: Instant) -> f64 {
+pub fn milliseconds(since: Instant) -> f64 {
     since.elapsed().as_secs_f64() * 1000.0
 }
 
-fn micros(times: &[f64]) -> Vec<u64> {
-    times
-        .iter()
-        .map(|time| (time * 1000.0).round() as u64)
-        .collect()
+/// Pairs of microseconds and how many frames took so long, as in `page/measure.js`.
+pub fn count_times(times: &[f64]) -> Vec<(u64, usize)> {
+    let mut counts = BTreeMap::new();
+    for time in times {
+        *counts.entry((time * 1000.0).round() as u64).or_insert(0) += 1;
+    }
+    counts.into_iter().collect()
 }
 
 fn median(times: &[f64]) -> f64 {
@@ -150,21 +161,65 @@ fn median(times: &[f64]) -> f64 {
     }
 }
 
+/// The frames that the GPU has not finished.
+pub struct UnderWay {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    /// `None` stands for everything that was submitted.
+    frames: VecDeque<Option<wgpu::SubmissionIndex>>,
+}
+
+impl UnderWay {
+    /// No more frames than these are with the GPU at any time.
+    const MOST: usize = 2;
+
+    pub fn new(app: &mut App) -> Result<Self, Error> {
+        let cx = app.context();
+        let gpu = cx.app.wgpu().ok_or("there is no renderer")?.gpu();
+        Ok(Self {
+            device: gpu.device().clone(),
+            queue: gpu.queue().clone(),
+            frames: VecDeque::new(),
+        })
+    }
+
+    /// Waits until another frame can be drawn.
+    pub fn make_room(&mut self) -> Result<(), Error> {
+        self.wait(Self::MOST - 1)
+    }
+
+    pub fn finish(&mut self) -> Result<(), Error> {
+        self.wait(0)
+    }
+
+    /// Everything that was submitted so far belongs to frames that are under way.
+    pub fn add(&mut self) {
+        self.frames.push_back(self.queue.submit([]));
+    }
+
+    fn wait(&mut self, left: usize) -> Result<(), Error> {
+        while self.frames.len() > left {
+            self.device.poll(wgpu::PollType::Wait {
+                submission_index: self.frames.pop_front().flatten(),
+                timeout: None,
+            })?;
+        }
+        Ok(())
+    }
+}
+
 struct Bench {
     app: App,
     run: Run,
     step: u32,
     delay_ms: f64,
-    /// `None` stands for everything that was submitted.
-    under_way: VecDeque<Option<wgpu::SubmissionIndex>>,
+    under_way: UnderWay,
 }
 
 impl Bench {
     /// Draws one frame, and returns how long the change and all of it took on this thread.
     fn frame(&mut self) -> Result<[f64; 2], Error> {
-        while self.under_way.len() >= UNDER_WAY {
-            self.wait()?;
-        }
+        self.under_way.make_room()?;
         self.step += 1;
         let start = Instant::now();
         self.run.change(&mut self.app.context(), self.step)?;
@@ -175,13 +230,7 @@ impl Bench {
         let changed = milliseconds(start);
         self.run.draw(&mut self.app.context())?;
         let all = milliseconds(start);
-        let renderer = self
-            .app
-            .context()
-            .app
-            .wgpu()
-            .ok_or("there is no renderer")?;
-        self.under_way.push_back(renderer.gpu().queue().submit([]));
+        self.under_way.add();
         Ok([changed, all])
     }
 
@@ -192,29 +241,8 @@ impl Bench {
         self.finish()
     }
 
-    /// Waits for the oldest frame that is under way.
-    fn wait(&mut self) -> Result<(), Error> {
-        let Some(submission) = self.under_way.pop_front() else {
-            return Ok(());
-        };
-        let renderer = self
-            .app
-            .context()
-            .app
-            .wgpu()
-            .ok_or("there is no renderer")?;
-        renderer.gpu().device().poll(wgpu::PollType::Wait {
-            submission_index: submission,
-            timeout: None,
-        })?;
-        Ok(())
-    }
-
     fn finish(&mut self) -> Result<(), Error> {
-        while !self.under_way.is_empty() {
-            self.wait()?;
-        }
-        Ok(())
+        self.under_way.finish()
     }
 
     fn time(&mut self, job: &Job) -> Result<Value, Error> {
@@ -222,7 +250,7 @@ impl Bench {
         let (mut change, mut cpu) = (Vec::new(), Vec::new());
         let start = Instant::now();
         let (mut before, mut longest) = (start, 0.0);
-        for _ in 0..job.frames {
+        while cpu.len() < job.frames || milliseconds(start) < job.min_ms {
             let [changed, all] = self.frame()?;
             change.push(changed);
             cpu.push(all);
@@ -231,9 +259,10 @@ impl Bench {
         }
         self.finish()?;
         Ok(json!({
-            "frameMs": milliseconds(start) / job.frames as f64,
+            "frames": cpu.len(),
+            "frameMs": milliseconds(start) / cpu.len() as f64,
             "longestMs": longest,
-            "cpuUs": micros(&cpu),
+            "cpuUs": count_times(&cpu),
             "changeMs": median(&change),
             "warmUp": warm_up,
         }))

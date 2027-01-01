@@ -1,7 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { compare, geometricMean, median, objectsWithin, quantile, summarize } from '../driver/stats.mjs';
+import {
+    CLOCK_MS,
+    compare,
+    geometricMean,
+    median,
+    medianOf,
+    merge,
+    objectsWithin,
+    quantile,
+    quantileOf,
+    summarize,
+} from '../driver/stats.mjs';
 
 const around = (middle, spread = 0) => summarize([middle - spread, middle, middle + spread]);
 
@@ -26,11 +37,27 @@ test('a comparison needs a gap of 5 % and ranges that do not overlap', () => {
 });
 
 test('the clock of browsers is too coarse for the ratio of very short times', () => {
-    assert.equal(compare(around(0.005), around(0.015)).verdict, 'same');
-    const result = compare(around(0.005), around(0.04));
+    const clock = { clockMs: CLOCK_MS };
+    assert.equal(compare(around(0.005), around(0.015), clock).verdict, 'same');
+    assert.equal(compare(around(0.1), around(0.12), clock).verdict, 'same');
+    const result = compare(around(0.005), around(0.04), clock);
     assert.equal(result.verdict, 'faster');
     assert.equal(result.ratio, undefined);
     assert.ok(Math.abs(result.difference - 0.035) < 1e-9);
+    assert.ok(compare(around(0.06), around(0.1), clock).ratio);
+});
+
+test('the mean of many frames is more precise than the clock', () => {
+    assert.equal(compare(around(0.1), around(0.12)).verdict, 'faster');
+    assert.equal(compare(around(0.005), around(0.04)).ratio, 8);
+});
+
+test('quantiles of counted times are those of all of them', () => {
+    const counted = [[5, 3], [10, 1], [20, 4], [90, 1]];
+    const all = counted.flatMap(([time, count]) => new Array(count).fill(time));
+    for (const share of [0, 0.1, 0.4, 0.5, 0.95, 0.99, 1]) assert.equal(quantileOf(counted, share), quantile(all, share));
+    assert.equal(medianOf([]), undefined);
+    assert.equal(quantileOf(merge([counted, [[7, 2], [90, 9]]]), 0.5), median([...all, 7, 7, ...new Array(9).fill(90)]));
 });
 
 test('the number of objects at 60 frames per second is between two measured ones', () => {

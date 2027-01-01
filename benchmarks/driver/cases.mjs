@@ -3,7 +3,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { HERE } from './paths.mjs';
+import { HERE, REFERENCE, ROOT } from './paths.mjs';
 
 const SCENES = join(HERE, 'scenes');
 
@@ -15,14 +15,17 @@ export function readScenes() {
         .sort((a, b) => (a.name < b.name ? -1 : 1));
 }
 
+/** The names of those that can be measured, with the one for calibration. */
+export const writtenScenes = (scenes) => scenes.filter(({ missing }) => !missing).map(({ name }) => name);
+
 /**
  * Every variant with every number of objects.
  *
  * @param only - beginnings of names, such as `sprites`, `sprites/moving` or `sprites/moving/1000`
  */
 export function casesOf(scenes, only = []) {
-    const cases = scenes.flatMap(({ name, variants = {}, counts = [], bracket = [], isCalibration = false }) =>
-        Object.entries(variants).flatMap(([variant, { params, steps, ...own }]) => {
+    const cases = scenes.flatMap(({ name, variants = {}, counts = [], bracket = [], ...scene }) =>
+        Object.entries(variants).flatMap(([variant, { params, steps, antialias, ...own }]) => {
             const [regular, more] = [own.counts ?? counts, own.bracket ?? bracket];
             const every = [...regular.map((count) => [count, false]), ...more.map((count) => [count, true])];
             return every.map(([count, isBracket]) => ({
@@ -32,8 +35,11 @@ export function casesOf(scenes, only = []) {
                 count,
                 params,
                 steps,
+                antialias: antialias ?? scene.antialias,
+                files: scene.files,
+                compares: scene.compares,
                 isBracket,
-                isCalibration,
+                isCalibration: Boolean(scene.isCalibration),
             }));
         }),
     );
@@ -41,4 +47,10 @@ export function casesOf(scenes, only = []) {
     const chosen = only.length > 0 ? cases.filter(({ id }) => isMeant(id)) : cases.filter((one) => !one.isCalibration);
     if (chosen.length === 0) throw new Error(`no written scene is called ${only.join(' or ')}`);
     return chosen;
+}
+
+/** Where a file is that scene.json names, such as `reference/some/file`. */
+export function pathOf(file) {
+    const inReference = file.match(/^reference\/(.*)$/)?.[1];
+    return inReference ? join(REFERENCE, inReference) : join(ROOT, file);
 }

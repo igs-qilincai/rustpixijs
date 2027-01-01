@@ -2,8 +2,11 @@
 
 /** Results that are closer than this are not told apart. */
 export const SAME = 0.05;
-/** Two steps up and two down of the clock that browsers have. Differences up to this are not told apart either. */
-const CLOCK_MS = 0.02;
+/**
+ * Two steps up and two down of the clock that browsers have. Medians of single frames that differ by up to this are not
+ * told apart either.
+ */
+export const CLOCK_MS = 0.02;
 /** Times below this are only a few steps of the clock, so their ratio says nothing. */
 const SHORT_MS = 0.05;
 export const FRAME_60_FPS_MS = 1000 / 60;
@@ -18,6 +21,25 @@ export function quantile(values, share) {
 
 export const median = (values) => quantile(values, 0.5);
 
+/**
+ * The quantile of the times of single frames, which the page and the desktop count by microseconds.
+ *
+ * @param counted - pairs of a time and how often it was measured, from the shortest time to the longest
+ */
+export function quantileOf(counted, share) {
+    const total = counted.reduce((sum, [, count]) => sum + count, 0);
+    if (total === 0) return undefined;
+    const valueAt = (index) => counted.find(([, count]) => (index -= count) < 0)[0];
+    const at = (total - 1) * share;
+    const [low, high] = [valueAt(Math.floor(at)), valueAt(Math.ceil(at))];
+    return low + (high - low) * (at % 1);
+}
+
+export const medianOf = (counted) => quantileOf(counted, 0.5);
+
+/** The frames of several runs together. */
+export const merge = (lists) => lists.flat().sort(([a], [b]) => a - b);
+
 /** The repetitions are the samples, and not the frames. */
 export function summarize(values) {
     return { median: median(values), min: Math.min(...values), max: Math.max(...values), count: values.length };
@@ -26,16 +48,18 @@ export function summarize(values) {
 /**
  * Compares two results of `summarize`, where less is better.
  *
+ * @param options.clockMs - `CLOCK_MS` if every sample is the time of one frame, which the clock of the browser has rounded.
+ *     The mean of many frames and the times of the GPU are more precise
  * @returns `ratio`: how many times as long theirs takes, or `undefined` if one of them is too short to tell.
  *     `difference` in milliseconds. `verdict`: `faster`, `slower` or `same`, for ours
  */
-export function compare(ours, theirs) {
+export function compare(ours, theirs, { clockMs = 0 } = {}) {
     const ratio = theirs.median / ours.median;
     const overlaps = ours.min <= theirs.max && theirs.min <= ours.max;
     const difference = Math.abs(theirs.median - ours.median);
-    const isClose = Math.max(ratio, 1 / ratio) - 1 < SAME || difference <= CLOCK_MS;
+    const isClose = Math.max(ratio, 1 / ratio) - 1 < SAME || difference <= clockMs;
     const verdict = overlaps || isClose ? 'same' : ratio > 1 ? 'faster' : 'slower';
-    const isShort = Math.min(theirs.median, ours.median) < SHORT_MS;
+    const isShort = clockMs > 0 && Math.min(theirs.median, ours.median) < SHORT_MS;
     return { ratio: isShort ? undefined : ratio, difference, overlaps, verdict };
 }
 

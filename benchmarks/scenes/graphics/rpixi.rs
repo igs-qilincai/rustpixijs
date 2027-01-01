@@ -13,7 +13,12 @@ pub const CREATE: Option<Create> = Some(create);
 #[derive(Deserialize)]
 struct Params {
     redraws: bool,
+    #[serde(default)]
+    shared: bool,
 }
+
+/// After so many, the shapes, sizes and colors are the same again.
+const DIFFERENT: usize = 192;
 
 struct Shapes {
     contexts: Vec<GraphicsContext>,
@@ -48,18 +53,21 @@ fn create(
     stage: NodeId,
     options: &Options,
 ) -> Result<Box<dyn Content>, Error> {
-    let Params { redraws } = options.params()?;
+    let Params { redraws, shared } = options.params()?;
     let mut random = Random::new(4);
-    let mut contexts = Vec::with_capacity(options.count);
+    let mut contexts: Vec<GraphicsContext> = Vec::new();
     for index in 0..options.count {
-        let context = GraphicsContext::new();
-        draw(&context, index, 0);
-        let node = cx.scene.create(Graphics::from_context(context.clone()));
+        if !shared || index < DIFFERENT {
+            let context = GraphicsContext::new();
+            draw(&context, index, 0);
+            contexts.push(context);
+        }
+        let context = contexts[index % contexts.len()].clone();
+        let node = cx.scene.create(Graphics::from_context(context));
         let x = random.between(0.0, f64::from(SIZE[0]));
         let y = random.between(0.0, f64::from(SIZE[1]));
         cx.scene.set_position(node, [x as f32, y as f32])?;
         cx.scene.add_child(stage, node)?;
-        contexts.push(context);
     }
     Ok(Box::new(Shapes { contexts, redraws }))
 }

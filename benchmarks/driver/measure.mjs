@@ -5,6 +5,7 @@ import { readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { Chrome, GPU_TIMES } from './chrome.mjs';
+import { pathOf } from './cases.mjs';
 import { memoryOf } from './conditions.mjs';
 import { GROUPS, isNative } from './groups.mjs';
 import { OUTPUT } from './paths.mjs';
@@ -34,9 +35,11 @@ export class Bench {
         this.#headless = headless;
     }
 
-    /** @param job - see page/main.js, without the group */
-    run(group, job) {
-        return isNative(group) ? this.#runNative(job) : this.#runWeb({ ...job, ...GROUPS[group] });
+    /** @param job - see page/main.js, without the group. `files` are those of scene.json */
+    run(group, { files = {}, ...job }) {
+        if (!isNative(group)) return this.#runWeb({ ...job, files: Object.keys(files), ...GROUPS[group] });
+        const paths = Object.entries(files).map(([name, file]) => [name, pathOf(file)]);
+        return this.#runNative({ ...job, files: Object.fromEntries(paths) });
     }
 
     async #runWeb(job) {
@@ -81,24 +84,7 @@ export class Bench {
 
     async #runNative(job) {
         if (job.metric === 'picture') job = { ...job, file: join(OUTPUT, 'native.rgba') };
-        const child = spawn(this.#native, [JSON.stringify(job)], { stdio: ['pipe', 'pipe', 'pipe'] });
-        const timer = setTimeout(() => child.kill('SIGKILL'), TIMEOUT);
-        let [output, errors, used] = ['', '', undefined];
-        child.stderr.setEncoding('utf8').on('data', (text) => (errors = (errors + text).slice(-4000)));
-        child.stdout.setEncoding('utf8').on('data', (text) => {
-            output += text;
-            if (used || !output.startsWith('ready\n')) return;
-            used = memoryOf(child.pid).finally(() => child.stdin.end('\n'));
-        });
-        child.stdin.on('error', () => {}); // The exit below reports a broken pipe.
-        const code = await new Promise((resolve, reject) => {
-            child.on('error', reject);
-            child.on('close', resolve);
-        });
-        clearTimeout(timer);
-        if (code !== 0) throw new Error(`the desktop program failed: ${errors.trim()}`);
-        const result = JSON.parse(output.trim().split('\n').at(-1));
-        if (used) result.processes = { desktop: await used };
+        const result = await runNative(this.#native, [JSON.stringify(job)]);
         if (job.file) {
             result.pixels = await readFile(job.file);
             await rm(job.file);
@@ -111,6 +97,34 @@ export class Bench {
         this.#shared = undefined;
         await shared?.close();
     }
+}
+
+/** Runs the desktop program, which prints its result last. If it says that it is ready, its memory is measured first. */
+export async function runNative(program, args, { timeout = TIMEOUT } = {}) {
+    const child = spawn(program, args, { stdio: ['pipe', 'pipe', 'pipe'] });
+    let [output, errors, used, isLate] = ['', '', undefined, false];
+    const timer = setTimeout(() => {
+        isLate = true;
+        child.kill('SIGKILL');
+    }, timeout);
+    child.stderr.setEncoding('utf8').on('data', (text) => (errors = (errors + text).slice(-4000)));
+    child.stdout.setEncoding('utf8').on('data', (text) => {
+        output += text;
+        if (used || !output.startsWith('ready\n')) return;
+        used = memoryOf(child.pid).finally(() => child.stdin.end('\n'));
+    });
+    child.stdin.on('error', () => {}); // The exit below reports a broken pipe.
+    const code = await new Promise((resolve, reject) => {
+        child.on('error', reject);
+        child.on('close', resolve);
+    }).finally(() => clearTimeout(timer));
+    if (isLate) throw new Error(`no result after ${timeout / 1000} s; ${errors.trim()}`);
+    if (code !== 0) throw new Error(`the desktop program failed: ${errors.trim()}`);
+    const result = JSON.parse(output.trim().split('\n').at(-1));
+    if (used) result.processes = { desktop: await used };
+    // What it logs is a warning or an error.
+    if (errors.trim()) result.messages = [errors.trim()];
+    return result;
 }
 
 /**

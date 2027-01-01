@@ -28,18 +28,23 @@ function draw(shape, index, step) {
     }
 }
 
-export function create({ PIXI, stage }, { count, params: { redraws } }) {
+/** After so many, the shapes, sizes and colors are the same again. */
+const DIFFERENT = 192;
+
+export function create({ PIXI, stage }, { count, params: { redraws, shared } }) {
     const random = new Random(4);
     const contexts = [];
     for (let index = 0; index < count; index++) {
-        const context = new PIXI.GraphicsContext();
-        draw(context, index, 0);
-        const node = new PIXI.Graphics(context);
+        if (!shared || index < DIFFERENT) {
+            const context = new PIXI.GraphicsContext();
+            draw(context, index, 0);
+            contexts.push(context);
+        }
+        const node = new PIXI.Graphics(contexts[index % contexts.length]);
         const x = random.between(0, SIZE[0]);
         const y = random.between(0, SIZE[1]);
         node.position.set(x, y);
         stage.addChild(node);
-        contexts.push(context);
     }
     return (step) => {
         if (!redraws) return;

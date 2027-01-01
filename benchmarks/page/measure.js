@@ -3,7 +3,7 @@
 import { timesOfFrames } from './gpu-time.js';
 
 /** No more frames than these are with the GPU at any time. */
-const UNDER_WAY = 2;
+export const UNDER_WAY = 2;
 /** Medians that differ by less than this are the same, whatever their ratio is. The clock has steps of 0.005 ms. */
 const SAME_MS = 0.01;
 
@@ -13,7 +13,18 @@ function median(times) {
     return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
 }
 
-const micros = (times) => times.map((time) => Math.round(time * 1000));
+/**
+ * Pairs of microseconds and how many frames took so long, from the shortest time to the longest. There are thousands of
+ * short frames, but they only have a few different times.
+ */
+export function countTimes(times) {
+    const counts = new Map();
+    for (const time of times) {
+        const micros = Math.round(time * 1000);
+        counts.set(micros, (counts.get(micros) ?? 0) + 1);
+    }
+    return [...counts].sort(([a], [b]) => a - b);
+}
 
 export class Measurement {
     #bench;
@@ -70,12 +81,13 @@ export class Measurement {
         return { frames, ms: Math.round(ms), isSteady };
     }
 
-    async time({ frames, warmUp }) {
+    /** At least `frames`, and for at least `minMs`, so that one short pause is only a small part of it. */
+    async time({ frames, minMs = 0, warmUp }) {
         const warmedUp = await this.#warmUp(warmUp);
         const [change, cpu] = [[], []];
         const start = performance.now();
         let [before, longestMs] = [start, 0];
-        for (let i = 0; i < frames; i++) {
+        while (cpu.length < frames || before - start < minMs) {
             const [changed, all] = await this.frame();
             change.push(changed);
             cpu.push(all);
@@ -84,13 +96,14 @@ export class Measurement {
             before = now;
         }
         await this.finish();
-        const frameMs = (performance.now() - start) / frames;
-        return { frameMs, longestMs, cpuUs: micros(cpu), changeMs: median(change), warmUp: warmedUp };
+        const frameMs = (performance.now() - start) / cpu.length;
+        const changeMs = median(change);
+        return { frames: cpu.length, frameMs, longestMs, cpuUs: countTimes(cpu), changeMs, warmUp: warmedUp };
     }
 
     async gpuTime({ frames, warmUp }, passes) {
         const warmedUp = await this.#warmUp(warmUp);
-        await passes.take(this.#gpu.device);
+        passes.start();
         const times = [];
         // In parts, because there cannot be any number of queries.
         while (times.length < frames) {
@@ -102,6 +115,6 @@ export class Measurement {
             await this.finish();
             times.push(...timesOfFrames(await passes.take(this.#gpu.device), count));
         }
-        return { gpuUs: micros(times), warmUp: warmedUp };
+        return { gpuUs: countTimes(times), warmUp: warmedUp };
     }
 }

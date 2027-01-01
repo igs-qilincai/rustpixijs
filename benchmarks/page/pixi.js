@@ -4,7 +4,7 @@ import { SIZE } from './size.js';
 
 const BLACK = [0, 0, 0, 1];
 
-export async function open(canvas, { backend, scene, count, params, antialias = false }) {
+export async function open(canvas, { backend, scene, count, params, antialias = false }, files) {
     const PIXI = await import('/pixi/pixi.min.mjs');
     // Nothing runs on a clock of its own between the frames, as with rpixi.
     PIXI.Ticker.system.autoStart = false;
@@ -26,9 +26,10 @@ export async function open(canvas, { backend, scene, count, params, antialias = 
     const target = PIXI.RenderTexture.create({ width: SIZE[0], height: SIZE[1], antialias, format: 'rgba8unorm' });
     const stage = new PIXI.Container();
     const { create } = await import(`/scenes/${scene}/pixi.js`);
-    const change = await create({ PIXI, renderer, stage }, { count, params });
+    const content = await create({ PIXI, renderer, stage }, { count, params, files });
     return {
-        change,
+        change: typeof content === 'function' ? content : content.change,
+        blocks: () => content.blocks?.() ?? [],
         draw: () => renderer.render({ container: stage, target, clearColor: BLACK }),
         read: () => renderer.extract.pixels({ target }).pixels,
         info: {

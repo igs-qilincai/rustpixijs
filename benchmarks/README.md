@@ -1,17 +1,19 @@
 # Benchmarks
 
 Compares the speed of rpixi and PixiJS 8.24.0. `PLAN.md`, section 8, says what is measured and when a result counts.
-This file says how it is done. There are no conclusions here; they will be in `REPORT.md` and `DEMOS.md`.
+This file says how it is done. There are no conclusions here; they will be in `REPORT.md`.
 
     node benchmarks/run.mjs all                                 everything; go on with the same command after a stop
+    node benchmarks/run.mjs build                               what is measured. Needed once before each of these:
+    node benchmarks/run.mjs calibrate                           known differences have to be found
     node benchmarks/run.mjs scenes --scene sprites/moving       some scenes
     node benchmarks/run.mjs scenes --group P-GL,R-GL --metric time
-    node benchmarks/run.mjs calibrate                           known differences have to be found
+    node benchmarks/run.mjs report                              tables of what is there
     node benchmarks/run.mjs scenes --smoke --headless           seconds instead of hours, only to try things out
 
 It needs the tools and the reference directory that `scripts/fetch-reference.sh` and the visual tests use, and
-`wasm-opt`. Everything is written to `target/benchmarks/runs/<name>/`: `runs.jsonl` has every run, also those that did
-not count, `data.json` the ones that count, and `REPORT.md` what follows from them.
+`wasm-opt`. Everything is written to `target/benchmarks/runs/<name>/`: `runs.jsonl` has every run, also those
+that did not count, `data.json` those of the present build, and `REPORT.md` what follows from them.
 
 | Group | What runs |
 | --- | --- |
@@ -22,26 +24,33 @@ not count, `data.json` the ones that count, and `REPORT.md` what follows from th
 ## What both sides do
 
 The same page opens either of them, with a canvas of 1280 by 720 pixels at a resolution of 1 and the options that both
-have by default. Both draw into a texture of that size in the format `rgba8unorm`, without antialiasing, so neither the
-display nor the compositor limits the rate. Positions are computed with the same formulas from the same random numbers,
-and every directory in `scenes` explains line by line what corresponds to what. No clock of either side runs between the
-frames.
+have by default. Both draw into a texture of that size in the format `rgba8unorm`, without antialiasing unless the scene
+asks for it, so neither the display nor the compositor limits the rate. Positions are computed with the same formulas
+from the same random numbers, and every directory in `scenes` explains line by line what corresponds to what.
+
+No clock of either side runs between the frames. So PixiJS does not look for resources that were not used for a while,
+which it would do every 30 s, and neither does rpixi.
 
 Before anything is measured, both draw 30 frames and the last one is compared: at most 0.6 % of the pixels may differ by
-more than 4 in any channel. Otherwise the group is not measured, and the report says so.
+more than 4 in any channel. Otherwise the group is not measured, and the report says so. Scenes whose texts cannot be
+the same pixel for pixel compare what the texts say and how large they are instead (`"compares": "text"`).
 
 ## Metrics
 
-Each one has runs of its own, in a new Chrome with a new profile, so none disturbs another.
+Each one has runs of its own, and each run that is timed has a new Chrome with a new profile, or a new process on the
+desktop. So none disturbs another.
 
 - **Time of the processor** (`time`): `performance.now()` around changing the scene and drawing it, up to the
-  submission. The median of 600 frames is the result of a repetition.
-- **Time per frame** (`time`): how long all 600 frames take, until the GPU is done with the last one, divided by 600. A
-  frame only starts when less than two are with the GPU. `page/gpu.js` waits for the GPU in the same way for both sides:
-  `onSubmittedWorkDone()`, or a fence that is asked between tasks. `src/desktop.rs` waits for the submission.
+  submission. The median of all frames is the result of a repetition. The report also shows how much of it was spent
+  before drawing.
+- **Time per frame** (`time`): how long all frames take, until the GPU is done with the last one, divided by their
+  number. A frame only starts when less than two are with the GPU. `page/gpu.js` waits for the GPU in the same way for
+  both sides: `onSubmittedWorkDone()`, or a fence that is asked between tasks. `src/desktop.rs` waits for the
+  submission.
 - **Time of the GPU** (`gpu`): timestamps around every pass, which `page/gpu-time.js` adds to whatever passes either
   side begins. Passes can overlap, so the time counts in which at least one was running. Only with WebGPU. The desktop
-  has to wait until `rpixi-render` can write timestamps.
+  has to wait until `rpixi-render` can write timestamps. The feature `timestamp-query` is added to the request for the
+  device. Apart from it, both sides get the same features and limits as without measuring, which a test confirms.
 - **Draw calls** (`draws`): `page/draws.js` counts what reaches the browser, with render bundles as often as they are
   used. rpixi says how many it made, and both numbers have to be the same.
 - **Memory** (`memory`): what the system says about the process of the page and that of the GPU, after 30 frames and a
@@ -55,30 +64,49 @@ and take several times as long for the same work.
 
 ## When a result counts
 
-- Warming up takes at least 5 s, until the medians of two sequences of 60 frames differ by at most 5 %, or 30 s.
-- There are 5 repetitions. Each goes through all scenes and groups, starting with another group each time.
+- Before, `calibrate` has to find known differences: twice as many pixels, 2 ms more in every frame, and 64 MB more
+  memory. What it does not find with a group is not measured with it. It is valid for 12 hours and for this build. It
+  also measures a frame without any content, which shows how much of a short time is not the scene.
+- Warming up takes at least 5 s, until the medians of two sequences of 60 frames differ by at most 5 %, or 30 s. Then at
+  least 600 frames are measured, and at least 2 s.
+- There are 5 repetitions. Each goes through all scenes and groups, in another order each time.
 - A run only starts when no compiler is running, other programs use less than two and a half cores, the machine is on
   power and not hot, and the screen is not locked. It is repeated if that changes meanwhile, if the display is not
-  refreshed 60 times per second before and after, or if a single frame takes very long. If that happens three times in a
-  row, the long frame belongs to the result.
+  refreshed 60 times per second before and after, or if a single frame takes longer than 100 ms and 20 times the mean.
+  If only such a frame is wrong three times in a row, it belongs to the result. These rules are the same for all groups.
+  The report lists how often each group was measured again, why, and the times that did not count.
+- Nothing is concluded from less than all repetitions, and the report says what is missing.
 - Two results are only told apart if the ranges of their repetitions do not overlap and the medians differ by at least 5
-  %. The clock of browsers has steps of 0.005 ms. So differences up to 0.02 ms are not told apart either, and there is
-  no ratio if a time is below 0.05 ms.
-- What was measured is only used again with the same builds, options and Chrome.
+  %. The clock of browsers has steps of 0.005 ms. So medians of the processor that differ by up to 0.02 ms are not told
+  apart either, and there is no ratio if one is below 0.05 ms. This is not used for other times, which are more precise.
+- If anything changes on either side or in how it is measured, all groups of a scene are measured again. The report only
+  uses the files that are there when it is written. `build` notes the commit that they are made from.
 
 Objects at 60 frames per second are interpolated between the two measured numbers around 16.7 ms. The numbers in
-`bracket` are only measured for groups that have not reached this time before.
+`bracket` are only measured for groups whose median has not reached this time with the number before.
 
 ## Another scene
 
 A scene is a directory in `scenes`. Those of later milestones are there already, and their README says what to write:
 
-- `scene.json`: `title`, `measures`, and `variants` with their `params`. `counts` and `bracket` can be given for all
-  variants or for one. Remove `missing`.
-- `pixi.js`: exports `create({ PIXI, renderer, stage }, { count, params })`, which returns what is called with the
-  number of each frame before it is drawn.
+- `scene.json`: `title`, `measures`, and `variants` with their `params`. `counts`, `bracket` and `antialias` can be
+  given for all variants or for one. `files` gives names to files that the scene loads, such as `{ "font":
+  "reference/some/font.ttf" }`. Remove `missing`.
+- `pixi.js`: exports `create({ PIXI, renderer, stage }, { count, params, files })`. It returns what is called with the
+  number of each frame before it is drawn, or an object with this as `change`. `files` has the content by name. Plugins
+  that import `pixi.js` get the same one. For `"compares": "text"`, the object also has `blocks()`, which returns `{
+  text, size, lines, width, height }` of every text.
 - `rpixi.rs`: has `CREATE` with the same, see `src/scene.rs`.
 - `README.md`: what corresponds to what, and what differs and why.
 
 PixiJS is used as its performance tips say. Neither side may do less than the other, or something that an application
-would not do. `node --test 'benchmarks/tests/**/*.test.mjs'` draws every scene once with both.
+would not do. Files and programs that may not be published stay in the reference directory.
+
+## Tests
+
+    node --test 'benchmarks/tests/*.test.mjs'
+    node --test --test-concurrency=1 'benchmarks/tests/browser/*.test.mjs'
+
+The first ones need nothing. The others draw every scene with both sides, with builds for debugging: all groups have to
+look the same and make the draw calls that are known, and a side that draws less has to be refused. None looks at how
+long anything takes.

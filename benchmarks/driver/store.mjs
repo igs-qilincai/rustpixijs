@@ -18,6 +18,15 @@ export function assertPublic(text, secrets = ownSecrets()) {
     }
 }
 
+/** Messages of programs can contain paths. */
+export function withoutSecrets(text, secrets = ownSecrets()) {
+    // The longest first, because paths contain names.
+    const list = Object.values(secrets).filter((secret) => secret.length >= 3);
+    list.sort((a, b) => b.length - a.length);
+    for (const secret of list) text = text.replaceAll(new RegExp(RegExp.escape(secret), 'gi'), '…');
+    return text;
+}
+
 function ownSecrets() {
     return {
         'the name of the machine': hostname().replace(/\.(local|lan)$/, ''),
@@ -28,8 +37,8 @@ function ownSecrets() {
 }
 
 /** What has to be the same for a run not to be repeated. */
-const keyOf = ({ id, group, metric, repetition, fingerprint, model, options }) =>
-    JSON.stringify([id, group, metric, repetition, fingerprint, model, options]);
+const keyOf = ({ id, group, metric, repetition, fingerprint, options }) =>
+    JSON.stringify([id, group, metric, repetition, fingerprint, options]);
 
 export class Store {
     #file;

@@ -1,5 +1,6 @@
 //! What all scenes have in common.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use rpixi::app::{AppOptions, Context};
@@ -9,8 +10,8 @@ use rpixi_core::interface::{
 };
 use rpixi_render::gpu::GpuOptions;
 use rpixi_render::{RendererOptions, wgpu};
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 
 use crate::scenes;
 
@@ -23,6 +24,22 @@ pub const SIZE: [u32; 2] = [1280, 720];
 pub trait Content {
     /// What an application does before frame `step`, which starts with 1. Time never matters, only the number.
     fn change(&mut self, cx: &mut Context<'_>, step: u32) -> Result<(), Error>;
+
+    /// All texts, if `scene.json` says that these are compared instead of pixels.
+    fn blocks(&self, _cx: &mut Context<'_>) -> Vec<Block> {
+        Vec::new()
+    }
+}
+
+/// A text as it was laid out.
+#[derive(Serialize)]
+pub struct Block {
+    pub text: String,
+    /// Of the font.
+    pub size: f32,
+    pub lines: usize,
+    pub width: f32,
+    pub height: f32,
 }
 
 /// Fills the stage. `pixi.js` in the directory of the scene exports the same as `create`.
@@ -39,9 +56,19 @@ pub struct Options {
     params: serde_json::Value,
     #[serde(default)]
     pub antialias: bool,
+    /// What `scene.json` names in `files`.
+    #[serde(skip)]
+    pub files: HashMap<String, Vec<u8>>,
 }
 
 impl Options {
+    /// The content of one of the files.
+    #[allow(dead_code, reason = "for scenes of later milestones")]
+    pub fn file(&self, name: &str) -> Result<&[u8], Error> {
+        let content = self.files.get(name);
+        Ok(content.ok_or_else(|| format!("scene.json has no file {name}"))?)
+    }
+
     /// The parameters of the variant.
     pub fn params<T: DeserializeOwned>(&self) -> Result<T, Error> {
         Ok(T::deserialize(&self.params)?)
@@ -104,6 +131,10 @@ impl Run {
             return Ok(());
         }
         Err(format!("{:?}", report.errors).into())
+    }
+
+    pub fn blocks(&self, cx: &mut Context<'_>) -> Vec<Block> {
+        self.content.blocks(cx)
     }
 
     /// What was drawn last.

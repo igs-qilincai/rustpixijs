@@ -64,9 +64,20 @@ export function countDraws() {
     watch(gl, 'drawArraysInstanced', ([, , , instances]) => add(draws.counts, one(false, instances)));
     watch(gl, 'drawElementsInstanced', ([, , , , instances]) => add(draws.counts, one(true, instances)));
     watch(gl, 'bindFramebuffer', () => draws.counts.passes++);
-    // Several draw calls in one. Neither side has used it so far, and it would have to be counted.
-    watch(gl, 'getExtension', ([name]) => {
-        if (/multi_draw/i.test(name)) throw new Error(`${name} is not counted`);
+    const extended = new WeakSet();
+    watch(gl, 'getExtension', (_, extension) => {
+        if (!extension || extended.has(extension)) return;
+        extended.add(extension);
+        for (const name in extension) {
+            const original = extension[name];
+            if (typeof original !== 'function' || !/^(multiD|d)raw(Arrays|Elements)/.test(name)) continue;
+            extension[name] = function (...args) {
+                // The last argument of these says how many there are in one.
+                const all = name.startsWith('multi') ? args.at(-1) : 1;
+                add(draws.counts, { all, indexed: name.includes('Elements') ? all : 0, instanced: name.includes('Instanced') ? all : 0 });
+                return original.apply(this, args);
+            };
+        }
     });
     return draws;
 }

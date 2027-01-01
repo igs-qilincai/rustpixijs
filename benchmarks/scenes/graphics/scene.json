@@ -1,10 +1,24 @@
 {
     "title": "Graphics",
-    "measures": "Static: shapes that are triangles already. Rebuilt: every shape is cleared and drawn with another size in every frame.",
+    "measures": "Static: shapes that are triangles already, each with a context of its own. Shared: the same shapes, but those that look the same share a context. Rebuilt: every shape is cleared and drawn with another size in every frame.",
     "variants": {
         "static": {
             "params": {
                 "redraws": false
+            },
+            "counts": [
+                1000,
+                10000,
+                50000
+            ],
+            "bracket": [
+                200000
+            ]
+        },
+        "shared": {
+            "params": {
+                "redraws": false,
+                "shared": true
             },
             "counts": [
                 1000,

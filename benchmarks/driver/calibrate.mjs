@@ -1,63 +1,113 @@
 // Shows that what is measured can be trusted: known differences have to be found, and as large as they are.
 
-import { GROUPS, isNative } from './groups.mjs';
-import { median } from './stats.mjs';
+import { fingerprint } from './build.mjs';
+import { isNative } from './groups.mjs';
+import { filesOf } from './session.mjs';
+import { median, medianOf } from './stats.mjs';
 
 const DELAY_MS = 2;
 const EXTRA_MB = 64;
 const PASSES = 3;
+/** Jobs never have different numbers of steps before memory is measured. */
+const STEPS = 30;
 
-const WEB = Object.keys(GROUPS).filter((group) => !isNative(group));
+const VALUES = {
+    frame: (result) => result.frameMs,
+    cpu: (result) => medianOf(result.cpuUs) / 1000,
+    gpu: (result) => medianOf(result.gpuUs) / 1000,
+    memory: (result) => result.processes.renderer / 1024 ** 2,
+};
 
-/** @returns the checks, each with `isRight` */
-export async function calibrate({ bench, groups, options, log = console.log }) {
+/** What was right in the evening does not have to be right in the morning. */
+const VALID_MS = 12 * 3_600_000;
+
+/** Changes with everything that a calibration runs. */
+export async function calibrationFingerprint() {
+    const files = await Promise.all(['fill', 'sprites'].map(filesOf));
+    return fingerprint([...new Set(files.flat())]);
+}
+
+/**
+ * Why a metric cannot be measured with a group, or `undefined`.
+ *
+ * @param calibration - the last one, or `undefined`
+ * @param fingerprint - of what would be measured now
+ */
+export function problemOf(calibration, fingerprint, metric, group, now = Date.now()) {
+    if (calibration?.fingerprint !== fingerprint) return 'this build is not calibrated; run the command calibrate first';
+    if (now - Date.parse(calibration.time) > VALID_MS) return 'the calibration is too old; run the command calibrate again';
+    const checks = calibration.checks.filter((one) => one.group === group && one.metric === metric);
+    const wrong = checks.find((one) => !one.isRight);
+    if (wrong) return `the calibration has failed: ${wrong.name}, ${wrong.value.toFixed(2)} instead of ${wrong.expected}`;
+    // Nothing is known about how the memory of the desktop is counted, and it is not compared with anything.
+    return checks.length > 0 || metric === 'memory' ? undefined : 'this group is not calibrated';
+}
+
+/**
+ * @param recorder - see recorder.mjs. What is measured counts by the same rules as everything else
+ * @returns `checks`, each with `isRight`, `floor`: what a frame without any content takes in each group, and `medians` of
+ *     all jobs
+ */
+export async function calibrate({ recorder, bench, groups, options, log = console.log }) {
+    const { frames, minMs, warmUp } = options;
+    const own = await calibrationFingerprint();
+    const time = new Date().toISOString();
     const checks = [];
-    const check = (name, group, value, expected, tolerance) => {
+    const medians = {};
+    const check = (metric, name, group, value, expected, tolerance) => {
         const isRight = Math.abs(value - expected) <= expected * tolerance;
-        checks.push({ name, group, value, expected, isRight });
-        const text = `${value.toFixed(2)} instead of ${expected}`;
-        log(`  ${isRight ? 'right' : 'WRONG'}: ${name}, ${group}: ${text}`);
+        checks.push({ metric, name, group, value, expected, tolerance, isRight });
+        log(`  ${isRight ? 'right' : 'WRONG'}: ${name}, ${group}: ${value.toFixed(2)} instead of ${expected}`);
     };
-    const { frames, warmUp } = options;
-    /** The median of some passes, in turn for the jobs, so that both see the same conditions. */
-    const inTurn = async (group, jobs, valueOf) => {
-        const values = jobs.map(() => []);
-        for (let pass = 0; pass < PASSES; pass++) {
-            for (const [i, job] of jobs.entries()) {
-                values[i].push(valueOf(await bench.run(group, { frames, warmUp, steps: 30, ...job })));
+    /** The medians of some passes, in turn for the jobs, so that all see the same conditions. */
+    const measure = async (group, metric, jobs) => {
+        const results = Object.fromEntries(Object.keys(jobs).map((name) => [name, []]));
+        for (let pass = 1; pass <= PASSES; pass++) {
+            for (const [name, job] of Object.entries(jobs)) {
+                const start = () => bench.run(group, { frames, minMs, warmUp, steps: STEPS, ...job, metric });
+                const run = { id: `calibration/${name}`, group, metric, repetition: pass, fingerprint: `${own} ${time}` };
+                const done = await recorder.measure(run, start, { isTimed: metric !== 'memory' });
+                if (!done) throw new Error(`${name} cannot be measured with ${group}`);
+                results[name].push(done.result);
             }
         }
-        return values.map(median);
+        const names = { time: ['frame', 'cpu'], gpu: ['gpu'], memory: ['memory'] }[metric];
+        return Object.keys(jobs).map((name) => {
+            const values = Object.fromEntries(names.map((value) => [value, median(results[name].map(VALUES[value]))]));
+            Object.assign(((medians[group] ??= {})[name] ??= {}), values);
+            return values;
+        });
     };
 
-    const fill = { scene: 'fill', params: {}, metric: 'time' };
+    const fill = (count) => ({ scene: 'fill', params: {}, count });
     // Enough for the GPU to always wait for the processor.
     const sprites = { scene: 'sprites', params: { moves: true }, count: 10_000 };
-    const time = { ...sprites, metric: 'time' };
+    const floor = {};
     for (const group of groups) {
-        const layers = [200, 400].map((count) => ({ ...fill, count }));
-        const [once, twice] = await inTurn(group, layers, (result) => result.frameMs);
-        check('twice as many pixels take x times as long', group, twice / once, 2, 0.1);
-
-        const delays = [time, { ...time, delayMs: DELAY_MS }];
-        const [cpu, laterCpu] = await inTurn(group, delays, (result) => median(result.cpuUs) / 1000);
-        check('a delay of 2 ms is x ms of the processor', group, laterCpu - cpu, DELAY_MS, 0.1);
-        const [frame, laterFrame] = await inTurn(group, delays, (result) => result.frameMs);
-        check('a delay of 2 ms makes frames x ms longer', group, laterFrame - frame, DELAY_MS, 0.1);
+        const [empty, once, twice, plain, delayed] = await measure(group, 'time', {
+            empty: { scene: 'sprites', params: { moves: false }, count: 0 },
+            'fill/200': fill(200),
+            'fill/400': fill(400),
+            sprites,
+            'sprites, later': { ...sprites, delayMs: DELAY_MS },
+        });
+        floor[group] = empty;
+        log(`  ${group}: an empty frame takes ${empty.frame.toFixed(3)} ms, and ${empty.cpu.toFixed(3)} ms of the processor`);
+        check('time', 'twice as many pixels take x times as long', group, twice.frame / once.frame, 2, 0.1);
+        check('time', 'a delay of 2 ms is x ms of the processor', group, delayed.cpu - plain.cpu, DELAY_MS, 0.1);
+        check('time', 'a delay of 2 ms makes frames x ms longer', group, delayed.frame - plain.frame, DELAY_MS, 0.1);
     }
     for (const group of groups.filter((group) => ['P-GPU', 'R-GPU'].includes(group))) {
-        const layers = [200, 400].map((count) => ({ ...fill, count, metric: 'gpu' }));
-        const [once, twice] = await inTurn(group, layers, (result) => median(result.gpuUs));
-        check('twice as many pixels take the GPU x times as long', group, twice / once, 2, 0.1);
+        const [once, twice] = await measure(group, 'gpu', { 'fill/200': fill(200), 'fill/400': fill(400) });
+        check('gpu', 'twice as many pixels take the GPU x times as long', group, twice.gpu / once.gpu, 2, 0.1);
     }
-    for (const group of groups.filter((group) => WEB.includes(group))) {
-        for (const kind of ['extraArrayMb', 'extraWasmMb']) {
-            const memory = { ...sprites, metric: 'memory' };
-            const jobs = [memory, { ...memory, [kind]: EXTRA_MB }];
-            const [without, including] = await inTurn(group, jobs, (result) => result.processes.renderer);
+    for (const group of groups.filter((group) => !isNative(group))) {
+        const extra = ['extraArrayMb', 'extraWasmMb'].map((kind) => [kind, { ...sprites, [kind]: EXTRA_MB }]);
+        const [without, ...including] = await measure(group, 'memory', { sprites, ...Object.fromEntries(extra) });
+        for (const [i, [kind]] of extra.entries()) {
             const name = `${EXTRA_MB} MB more are x MB more, ${kind}`;
-            check(name, group, (including - without) / 1024 ** 2, EXTRA_MB, 0.15);
+            check('memory', name, group, including[i].memory - without.memory, EXTRA_MB, 0.15);
         }
     }
-    return checks;
+    return { fingerprint: own, time, options, checks, floor, medians };
 }

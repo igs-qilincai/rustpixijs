@@ -109,7 +109,7 @@ impl Content for Marker {
         #[cfg(target_arch = "wasm32")]
         let _ = step;
         cx.scene.set_position(self.node, self.place.get())?;
-        let size = 10 + self.calls.get() % 16;
+        let size = 10 + self.calls.get() % 17;
         cx.scene.set_scale(self.node, [size as f32, size as f32])?;
         Ok(())
     }

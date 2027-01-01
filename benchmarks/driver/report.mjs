@@ -1,23 +1,29 @@
 // Turns raw data into tables. Everything that is concluded here follows from the rules in stats.mjs.
 
 import { GROUPS, PAIRS } from './groups.mjs';
-import { compare, median, objectsWithin, quantile, summarize } from './stats.mjs';
+import { CLOCK_MS, compare, median, medianOf, merge, objectsWithin, quantileOf, summarize } from './stats.mjs';
 
 const ALL = Object.keys(GROUPS);
 
-/** What is published: the runs that count, all with the latest builds and options, and why others do not. */
-export function exportData(runs, environment) {
-    const options = JSON.stringify(runs.at(-1)?.options);
-    const isCurrent = (run) => JSON.stringify(run.options) === options;
-    const sideOf = ({ id, group }) => `${group} ${id.split('/')[0]}`;
-    const latest = new Map(runs.filter(isCurrent).map((run) => [sideOf(run), run.fingerprint]));
-    const current = runs.filter((run) => isCurrent(run) && latest.get(sideOf(run)) === run.fingerprint);
+/**
+ * What is published: the runs that count, and why others do not.
+ *
+ * @param fingerprints - of everything as it is now, by the id of a case. Results of anything else are left out, and so are
+ *     those with other options than the last ones
+ * @param calibration - from calibrate.mjs. Left out if it was not the same build
+ */
+export function exportData({ runs, environment, fingerprints, calibration }) {
+    const made = runs.filter(({ id, fingerprint }) => fingerprints.get(id) === fingerprint);
+    const options = JSON.stringify(made.at(-1)?.options);
+    const current = made.filter((run) => JSON.stringify(run.options) === options);
     const plain = ({ options, ...run }) => run;
     return {
         environment,
+        calibration,
         options: options && JSON.parse(options),
         runs: current.filter((run) => !run.problem).map(plain),
-        disturbed: current.filter((run) => run.problem).map(({ result, ...run }) => plain(run)),
+        // With their times, so that everybody can see what the rules have left out.
+        disturbed: current.filter((run) => run.problem).map(plain),
     };
 }
 
@@ -34,8 +40,9 @@ function sort(runs) {
 
 const VALUES = {
     time: (result) => result.frameMs,
-    cpu: (result) => median(result.cpuUs) / 1000,
-    gpu: (result) => median(result.gpuUs) / 1000,
+    cpu: (result) => medianOf(result.cpuUs) / 1000,
+    change: (result) => result.changeMs,
+    gpu: (result) => medianOf(result.gpuUs) / 1000,
     start: (result) => result.firstFrameMs,
 };
 
@@ -43,13 +50,19 @@ export function formatMs(ms) {
     return ms >= 100 ? ms.toFixed(0) : ms >= 10 ? ms.toFixed(1) : ms >= 1 ? ms.toFixed(2) : ms.toFixed(3);
 }
 
-function formatSummary(summary) {
+export function formatSummary(summary) {
     if (!summary) return '–';
     if (summary.count === 1) return formatMs(summary.median);
     return `${formatMs(summary.median)} (${formatMs(summary.min)}–${formatMs(summary.max)})`;
 }
 
-function formatVerdict(result) {
+/** `undefined` unless both sides have all repetitions: what did not fail is not a sample of what was asked for. */
+export function compareAll(ours, theirs, repetitions, clock) {
+    const isComplete = [ours, theirs].every((summary) => summary?.count >= repetitions);
+    return isComplete ? compare(ours, theirs, clock) : undefined;
+}
+
+export function formatVerdict(result) {
     if (!result) return '–';
     if (result.verdict === 'same') return 'no significant difference';
     if (!result.ratio) return `**${result.difference.toFixed(3)} ms ${result.verdict}**`;
@@ -57,17 +70,17 @@ function formatVerdict(result) {
     return `**${times.toFixed(times < 10 ? 2 : 0)}× ${result.verdict}**`;
 }
 
-const table = (head, rows) =>
+export const table = (head, rows) =>
     [head, head.map((_, i) => (i === 0 ? '---' : '---:')), ...rows].map((row) => `| ${row.join(' | ')} |`).join('\n');
 
-const isNumber = (value) => value !== undefined && Number.isFinite(value);
+export const isNumber = (value) => value !== undefined && Number.isFinite(value);
 
 /** One row with both pairs and the desktop. */
-function pairRow(name, byGroup) {
+function pairRow(name, byGroup, repetitions, clock) {
     const row = [name];
     for (const [ours, theirs] of PAIRS) {
         const [left, right] = [byGroup[theirs], byGroup[ours]];
-        row.push(formatSummary(left), formatSummary(right), formatVerdict(left && right && compare(right, left)));
+        row.push(formatSummary(left), formatSummary(right), formatVerdict(compareAll(right, left, repetitions, clock)));
     }
     return [...row, formatSummary(byGroup['R-N'])];
 }
@@ -79,14 +92,22 @@ const PAIR_HEAD = ['P-GPU', 'R-GPU', 'R-GPU is', 'P-GL', 'R-GL', 'R-GL is', 'R-N
  * @param scenes - from cases.mjs
  */
 export function renderReport(data, scenes) {
-    const { environment, options, runs, disturbed } = data;
+    const { environment, options, runs, calibration } = data;
+    const { repetitions } = options;
     const cases = sort(runs);
     const verdicts = [];
-    const parts = ['# Performance of rpixi and PixiJS', ''];
-    if (options.repetitions < 5 || options.headless) {
-        parts.push('> **Only a trial.** It was too short, or without a window, so nothing can be concluded from it.', '');
-    }
-    parts.push(...describeEnvironment(environment, options, disturbed.length), '');
+    const { frames, minMs, warmUp } = options;
+    const parts = [
+        '# Performance of rpixi and PixiJS',
+        '',
+        ...trial(data, 5),
+        ...describeEnvironment(data),
+        `- ${repetitions} repetitions of at least ${frames} frames and ${minMs / 1000} s, after ${warmUp.minMs / 1000} to ${warmUp.maxMs / 1000} s of warming up`,
+        '- Each value is the median of the repetitions, with the lowest and highest. If one is missing, nothing is compared',
+        ...NOTES,
+        '',
+        ...describeCalibration(calibration),
+    ];
 
     const summaries = (metric, name = metric) => (id) => {
         const groups = Object.entries(cases.get(id)?.[metric] ?? {});
@@ -94,6 +115,8 @@ export function renderReport(data, scenes) {
         return Object.fromEntries(entries.filter(([, values]) => values.length > 0).map(([g, v]) => [g, summarize(v)]));
     };
     const [time, cpu, gpu] = [summaries('time'), summaries('time', 'cpu'), summaries('gpu')];
+    const change = summaries('time', 'change');
+    const clockOf = (of) => ([cpu, change].includes(of) ? { clockMs: CLOCK_MS } : undefined);
 
     for (const { name, title, measures, variants = {}, isCalibration } of isIn(scenes, cases)) {
         parts.push(`## ${title}`, '', measures, '');
@@ -102,52 +125,98 @@ export function renderReport(data, scenes) {
             ids.sort((a, b) => countOf(a) - countOf(b));
             if (ids.length === 0) continue;
             parts.push(`### ${title}: ${variant}`, '');
-            const rows = (of) => ids.filter((id) => Object.keys(of(id)).length > 0).map((id) => pairRow(countOf(id), of(id)));
+            const rows = (of) => {
+                const measured = ids.filter((id) => Object.keys(of(id)).length > 0);
+                return measured.map((id) => pairRow(countOf(id), of(id), repetitions, clockOf(of)));
+            };
+            const hasChanges = ids.some((id) => Object.values(change(id)).some((summary) => summary.median > CLOCK_MS));
             const section = (heading, list, head = PAIR_HEAD) => {
                 if (list.length > 0) parts.push(heading, '', table(['Objects', ...head], list), '');
             };
             section('Time per frame in ms, drawn as fast as possible:', rows(time));
             section('Time of the processor per frame in ms:', rows(cpu));
+            if (hasChanges) section('Of this, for changing the scene, before it is drawn:', rows(change));
             section('95 and 99 % of all frames took the processor less than, in ms:', percentileRows(cases, ids), ALL);
             section('Time of the GPU per frame in ms:', rows(gpu));
             section('Draw calls per frame:', drawRows(cases, ids), ALL);
             section('Memory in MB, of the page and of the GPU process:', memoryRows(cases, ids), ALL);
-            const most = mostObjects(ids, time);
+            const most = mostObjects(ids, time, repetitions);
             if (most) parts.push(`Objects at 60 frames per second: ${most}.`, '');
             for (const id of isCalibration ? [] : ids) {
                 for (const [what, of] of [['time per frame', time], ['processor', cpu]]) {
                     for (const [ours, theirs] of PAIRS) {
                         const groups = of(id);
-                        if (!groups[ours] || !groups[theirs]) continue;
-                        verdicts.push({ id, what, ours, theirs, ...compare(groups[ours], groups[theirs]) });
+                        const verdict = compareAll(groups[ours], groups[theirs], repetitions, clockOf(of));
+                        if (verdict) verdicts.push({ id, what, ours, theirs, ...verdict });
                     }
                 }
             }
         }
     }
-    parts.push(...startAndSize(cases), ...overview(verdicts), ...refusedPictures(runs));
+    parts.push(...startAndSize(cases, repetitions), ...overview(verdicts));
+    parts.push(...incomplete(data), ...refusedPictures(runs), ...disturbedRuns(data));
     return `${parts.join('\n').trimEnd()}\n`;
 }
 
 const countOf = (id) => Number(id.split('/').at(-1));
 const isIn = (scenes, cases) => scenes.filter(({ name }) => [...cases.keys()].some((id) => id.startsWith(`${name}/`)));
 
-function describeEnvironment(environment, options, disturbed) {
-    const { processor, cores, gpuCores, memoryGb, system, displays = [], build = {} } = environment;
-    const { repetitions, frames, warmUp } = options;
+/** Says so if nothing can be concluded. */
+export function trial({ options, calibration }, repetitions) {
+    const reasons = [];
+    if (options.repetitions < repetitions) reasons.push('it was too short');
+    if (options.headless) reasons.push('there was no window');
+    if (!calibration) reasons.push('this build was not calibrated');
+    else if (!calibration.checks.every((check) => check.isRight)) reasons.push('the calibration has found something wrong');
+    return reasons.length > 0 ? [`> **Only a trial**, because ${reasons.join(', and ')}. Nothing can be concluded from it.`, ''] : [];
+}
+
+export const NOTES = [
+    '- No clock of either side runs between the frames. So PixiJS never looks for resources that were not used for a while, which it would do every 30 s, and neither does rpixi',
+    '- R-N is another platform. It is not comparable with PixiJS',
+];
+
+export function describeEnvironment({ environment, options }) {
+    const { processor, cores, gpuCores, memoryGb, system, displays = [], build } = environment;
+    const changes = build.hasChanges ? ' with changes that are not committed' : '';
     return [
         `- ${processor}, ${cores} cores, ${gpuCores ?? '?'} GPU cores, ${memoryGb} GB, ${system}, ${displays[0] ?? 'no display'}`,
-        `- ${options.chrome}, PixiJS ${options.pixi}, rpixi at ${environment.commit}${environment.hasChanges ? ' with changes' : ''}`,
-        `- ${environment.rustc}, wasm-opt ${build.wasmOpt}, profile \`wasm-release\``,
-        `- ${repetitions} repetitions of ${frames} frames after ${warmUp.minMs / 1000} to ${warmUp.maxMs / 1000} s of warming up`,
-        `- Each value is the median of the repetitions, with the lowest and highest. ${disturbed} measurements were disturbed and repeated`,
+        `- ${options.chrome}, PixiJS ${options.pixi}, rpixi at ${build.commit}${changes}`,
+        `- ${build.rustc}, ${build.hasSimd ? 'with' : 'without'} SIMD, \`wasm-opt ${build.wasmOpt}\`, and this profile: \`${settingsOf(build.profile)}\``,
+    ];
+}
+
+/** The levels of optimization and so on, as Cargo.toml has them, in one line. */
+function settingsOf(profile = '') {
+    const lines = profile.split('\n').filter((line) => line && !line.startsWith('#'));
+    return lines.join(', ').replaceAll('],', ']');
+}
+
+/** What was found out before, so that everybody can see how far the times can be trusted. */
+function describeCalibration(calibration) {
+    if (!calibration) return [];
+    const { checks, floor } = calibration;
+    const rows = checks.map(({ name, group, value, expected, isRight }) => [name, group, expected, value.toFixed(2), isRight ? 'yes' : '**no**']);
+    const floors = ALL.filter((group) => floor[group]);
+    return [
+        '## Calibration',
+        '',
+        table(['Known difference', 'Group', 'x is', 'Measured', 'Right'], rows),
+        '',
+        'What a frame without any content takes, in ms. Times that are not much longer say little about a scene.',
+        '',
+        table(['', ...floors], [
+            ['Time per frame', ...floors.map((group) => formatMs(floor[group].frame))],
+            ['Time of the processor', ...floors.map((group) => formatMs(floor[group].cpu))],
+        ]),
+        '',
     ];
 }
 
 function percentileRows(cases, ids) {
     const cell = (results) => {
-        const times = results?.flatMap(({ cpuUs }) => cpuUs) ?? [];
-        return times.length > 0 ? [0.95, 0.99].map((share) => formatMs(quantile(times, share) / 1000)).join(' / ') : '–';
+        const times = merge((results ?? []).map(({ cpuUs }) => cpuUs));
+        return times.length > 0 ? [0.95, 0.99].map((share) => formatMs(quantileOf(times, share) / 1000)).join(' / ') : '–';
     };
     return ids.filter((id) => cases.get(id).time).map((id) => [countOf(id), ...ALL.map((group) => cell(cases.get(id).time[group]))]);
 }
@@ -174,9 +243,9 @@ function memoryRows(cases, ids) {
     return ids.filter((id) => cases.get(id).memory).map((id) => [countOf(id), ...ALL.map((group) => cell(cases.get(id).memory[group]))]);
 }
 
-function mostObjects(ids, time) {
+function mostObjects(ids, time, repetitions) {
     const texts = ALL.flatMap((group) => {
-        const points = ids.filter((id) => time(id)[group]).map((id) => [countOf(id), time(id)[group].median]);
+        const points = ids.filter((id) => time(id)[group]?.count >= repetitions).map((id) => [countOf(id), time(id)[group].median]);
         const most = objectsWithin(points);
         if (!most) return [];
         if (most.count) return [`${group} ${most.count.toLocaleString('en')}`];
@@ -185,14 +254,14 @@ function mostObjects(ids, time) {
     return texts.join(', ');
 }
 
-function startAndSize(cases) {
+function startAndSize(cases, repetitions) {
     const parts = [];
     const start = cases.get('start')?.start;
     if (start) {
         const groups = Object.entries(start).map(([group, results]) => [group, summarize(results.map(VALUES.start))]);
         const head = ['', ...PAIR_HEAD];
         parts.push('## First frame', '', 'Milliseconds from the start of the navigation, in a new Chrome. R-N starts a program instead.', '');
-        parts.push(table(head, [pairRow('First frame', Object.fromEntries(groups))]), '');
+        parts.push(table(head, [pairRow('First frame', Object.fromEntries(groups), repetitions)]), '');
     }
     const size = cases.get('size')?.size;
     if (size) {
@@ -222,9 +291,45 @@ function overview(verdicts) {
     ];
 }
 
+/** What failed or was always disturbed, and why. Nothing is concluded from the repetitions that are there. */
+function incomplete({ options, runs, disturbed }) {
+    const keyOf = ({ id, group, metric }) => `${id} ${group} ${metric}`;
+    const counts = Map.groupBy(runs, keyOf);
+    const last = new Map(disturbed.map((run) => [keyOf(run), run]));
+    const list = [...last].flatMap(([key, { metric, problem }]) => {
+        const wanted = metric === 'draws' ? 1 : options.repetitions;
+        const count = counts.get(key)?.length ?? 0;
+        return count < wanted ? [`- ${key}: ${count} of ${wanted} repetitions, ${problem.split('\n')[0]}`] : [];
+    });
+    return list.length > 0 ? ['## Not measured completely', '', ...list, ''] : [];
+}
+
 function refusedPictures(runs) {
     const refused = runs.filter(({ metric, result }) => metric === 'picture' && result.problem);
     if (refused.length === 0) return [];
     const list = refused.map(({ id, group, result }) => `- ${id} ${group}: ${result.problem}`);
     return ['## Not measured, because the pictures differ', '', ...list, ''];
+}
+
+/** How often each group had to be measured again and why, and what came out when it did not count. */
+export function disturbedRuns({ runs, disturbed }) {
+    const isTimed = ({ metric }) => ['time', 'gpu', 'start'].includes(metric);
+    const counted = runs.filter(isTimed);
+    if (counted.length === 0) return [];
+    const rows = ALL.map((group) => {
+        const again = disturbed.filter((run) => isTimed(run) && run.group === group);
+        const own = counted.filter((run) => run.group === group);
+        const pauses = again.filter((run) => run.problem.includes('a frame took'));
+        return [group, own.length, again.length, pauses.length, own.filter((run) => run.pause).length];
+    });
+    const head = ['Group', 'Runs that count', 'Did not count', 'of these, for a long frame', 'Counted with a long frame'];
+    const parts = ['## Disturbed runs', '', 'The same rules hold for all groups. The data has the times of these runs as well.', ''];
+    parts.push(table(head, rows), '');
+    const list = disturbed.filter(isTimed).map(({ id, group, metric, repetition, attempt, problem, result }) => {
+        const value = result && VALUES[metric](result);
+        const time = isNumber(value) ? `${formatMs(value)} ms, ` : '';
+        return `- ${id} ${group} ${metric} #${repetition}, attempt ${attempt}: ${time}${problem.split('\n')[0]}`;
+    });
+    if (list.length > 0) parts.push(...list, '');
+    return parts;
 }

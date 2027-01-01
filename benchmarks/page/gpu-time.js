@@ -3,8 +3,9 @@
 /** As many as a set can have. */
 const QUERIES = 4096;
 
-/** Has to be called before a renderer is opened. */
+/** Has to be called before a renderer is opened. Nothing is noted until `start()`. */
 export function timePasses() {
+    let isNoting = false;
     let sets = [];
     /** Two queries for each pass since the last `take()`, and the frame that it belongs to. */
     let passes = [];
@@ -25,12 +26,15 @@ export function timePasses() {
     for (const name of ['beginRenderPass', 'beginComputePass']) {
         const begin = GPUCommandEncoder.prototype[name];
         GPUCommandEncoder.prototype[name] = function (descriptor) {
+            if (!isNoting) return begin.call(this, descriptor);
             if (descriptor?.timestampWrites) throw new Error('the pass already has timestamps');
             return begin.call(this, { ...descriptor, timestampWrites: nextQueries(owners.get(this)) });
         };
     }
 
     return {
+        /** Not before the warm-up is over, which would need more sets of queries than a device can have. */
+        start: () => (isNoting = true),
         nextFrame: () => frame++,
         /** What was noted since the last time. Only called when the GPU has done all of it. */
         async take(device) {

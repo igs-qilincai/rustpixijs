@@ -1,5 +1,7 @@
 //! What `page/rpixi.js` calls. The page measures, because it does the same with PixiJS.
 
+use std::collections::HashMap;
+
 use rpixi::app::{Context, WebApp};
 use rpixi_render::wgpu;
 use wasm_bindgen::prelude::*;
@@ -25,6 +27,23 @@ pub fn written_scenes() -> Vec<String> {
     written.map(|(name, _)| (*name).to_owned()).collect()
 }
 
+/// The files of a scene by name.
+#[wasm_bindgen]
+#[derive(Default)]
+pub struct Files(HashMap<String, Vec<u8>>);
+
+#[wasm_bindgen]
+impl Files {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn add(&mut self, name: String, content: Vec<u8>) {
+        self.0.insert(name, content);
+    }
+}
+
 #[wasm_bindgen]
 pub struct Bench {
     app: WebApp,
@@ -38,13 +57,15 @@ impl Bench {
         canvas: HtmlCanvasElement,
         backend: String,
         options: String,
+        files: Files,
     ) -> Result<Bench, JsError> {
         let backends = match backend.as_str() {
             "webgpu" => wgpu::Backends::BROWSER_WEBGPU,
             "webgl2" => wgpu::Backends::GL,
             _ => return Err(JsError::new("unknown backend")),
         };
-        let options: Options = serde_json::from_str(&options)?;
+        let mut options: Options = serde_json::from_str(&options)?;
+        options.files = files.0;
         let app = WebApp::open(canvas, app_options(backends), |_| {}).await?;
         let run = app.with(|cx| Run::new(cx, &options));
         let run = run.ok_or_else(ended)?.map_err(to_js)?;
@@ -71,6 +92,11 @@ impl Bench {
     pub async fn read(&self) -> Result<Vec<u8>, JsError> {
         let picture = self.with(Run::read)?.map_err(to_js)?;
         Ok(picture.await?.pixels)
+    }
+
+    /// JSON of the texts, see `Content::blocks`.
+    pub fn blocks(&self) -> Result<String, JsError> {
+        Ok(serde_json::to_string(&self.with(Run::blocks)?)?)
     }
 
     pub fn errors(&self) -> Result<Vec<String>, JsError> {

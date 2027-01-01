@@ -3,148 +3,122 @@
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { fingerprint, nativeProgram, sizes, webDirectory } from './build.mjs';
-import { problemsOf } from './conditions.mjs';
-import { GROUPS, PICTURE_OF, isNative } from './groups.mjs';
+import { DRIVERS, fingerprint, nativeProgram, sizes, webDirectory } from './build.mjs';
+import { casesOf, pathOf, writtenScenes } from './cases.mjs';
+import { GROUPS, PICTURE_OF } from './groups.mjs';
 import { HERE, PIXI } from './paths.mjs';
-import { comparePictures } from './pictures.mjs';
-import { FRAME_60_FPS_MS, median } from './stats.mjs';
+import { comparePictures, compareTexts } from './pictures.mjs';
+import { Recorder, inTurn } from './recorder.mjs';
+import { FRAME_60_FPS_MS, median, medianOf } from './stats.mjs';
+import { withoutSecrets } from './store.mjs';
 
 /** What PLAN.md asks for. */
 export const FULL = {
     repetitions: 5,
     frames: 600,
+    minMs: 2000,
     warmUp: { minMs: 5000, maxMs: 30_000, segment: 60, tolerance: 0.05 },
 };
 /** Only shows that everything works. */
 export const SMOKE = {
     repetitions: 1,
     frames: 60,
+    minMs: 0,
     warmUp: { minMs: 200, maxMs: 3000, segment: 30, tolerance: 0.05 },
 };
 /** Frames before the picture is taken and before memory is measured. */
 const STEPS = 30;
-const ATTEMPTS = 3;
 
 /** The smallest content there is, so that it does not matter what it is. */
 const START = { id: 'start', scene: 'sprites', count: 1, params: { moves: false } };
+/** What is downloaded does not depend on the scene either. */
+const SIZE = { ...START, id: 'size' };
 
 export const METRICS = ['picture', 'draws', 'time', 'gpu', 'memory'];
 
-/** Why times cannot count, from what the page noticed itself. */
-export function pausesOf({ display = [], longestMs = 0, frameMs, isVisible = true }) {
-    const problems = [];
-    if (!isVisible) problems.push('the page was hidden');
-    if (display.includes(null)) problems.push('the display was not refreshed');
-    const seen = display.filter(Boolean);
-    const wrong = seen.find(({ hz }) => Math.abs(hz - 60) > 2);
-    if (wrong) problems.push(`the display was refreshed ${wrong.hz.toFixed(0)} times per second instead of 60`);
-    if (seen.some((one) => one.longestMs > 100)) problems.push('the display stood still');
-    if (longestMs > Math.max(250, 20 * frameMs)) problems.push(`a frame took ${longestMs.toFixed(0)} ms`);
-    return problems;
+/** What the results of today are made with. Everything else in the store is out of date. */
+export async function currentFingerprints(scenes) {
+    const files = new Map();
+    const cases = [...casesOf(scenes, writtenScenes(scenes)), START, SIZE];
+    return new Map(await Promise.all(cases.map(async (one) => [one.id, await fingerprintOf(one, files)])));
 }
 
-/** Repetitions start with another group every time, so that none is always measured after the same one. */
-export function rotate(list, by) {
-    const start = by % list.length;
-    return [...list.slice(start), ...list.slice(0, start)];
+/**
+ * The same for all groups, so that both sides are measured again when one of them changes. Otherwise the results of a
+ * comparison could be from different days.
+ *
+ * @param known - fingerprints of the files of scenes, so that they are only read once
+ */
+async function fingerprintOf({ scene, count, params, antialias, steps, files = {} }, known) {
+    const key = JSON.stringify([scene, files]);
+    if (!known.has(key)) known.set(key, filesOf(scene).then((list) => fingerprint([...list, ...Object.values(files).map(pathOf)])));
+    return fingerprint([], JSON.stringify([await known.get(key), count, params, antialias, steps]));
+}
+
+/** Everything that runs for a scene, on both sides. */
+export async function filesOf(scene) {
+    return [...sourcesOf(scene), ...list(webDirectory(false), /\.(js|wasm)$/), await nativeProgram()];
+}
+
+/** What is not built before. */
+export function sourcesOf(scene) {
+    return [
+        join(PIXI, 'pixi.min.mjs'),
+        ...DRIVERS,
+        ...list(join(HERE, 'page'), /\.(js|html)$/),
+        ...list(join(HERE, 'scenes', scene), /\.js$/),
+    ];
+}
+
+function list(directory, pattern) {
+    const names = readdirSync(directory).filter((name) => pattern.test(name));
+    return names.sort().map((name) => join(directory, name));
 }
 
 export class Session {
     #bench;
     #store;
-    #watcher;
+    #recorder;
+    #problemOf;
     #options;
-    #isStrict;
     #log;
     #fingerprints = new Map();
-    /** What could not be measured at all. */
-    failures = [];
 
     /**
      * @param options - `FULL` or something like it, with `headless` and `chrome`, the version. Part of what decides
      *     whether something is done already
      * @param isStrict - times only count if nothing disturbed them
+     * @param problemOf - why a metric cannot be measured with a group, if the calibration has shown it
      */
-    constructor({ bench, store, watcher, options, isStrict, log = console.log }) {
+    constructor({ bench, store, watcher, options, isStrict, problemOf = () => undefined, log = console.log }) {
         this.#bench = bench;
         this.#store = store;
-        this.#watcher = watcher;
+        this.#recorder = new Recorder({ store, watcher, options, isStrict, log });
         this.#options = options;
-        this.#isStrict = isStrict;
+        this.#problemOf = problemOf;
         this.#log = log;
     }
 
-    /** Changes with everything that a group runs. */
-    async fingerprintOf(group, scene) {
-        const key = `${group} ${scene}`;
-        if (!this.#fingerprints.has(key)) this.#fingerprints.set(key, await fingerprint(await filesOf(group, scene)));
-        return this.#fingerprints.get(key);
+    /** What could not be measured at all. */
+    get failures() {
+        return this.#recorder.failures;
     }
 
-    /** Measures unless that is done already, and resolves to the run. `undefined` if it cannot be measured. */
+    async fingerprintOf(one) {
+        return fingerprintOf(one, this.#fingerprints);
+    }
+
+    /** See `Recorder.measure`. */
     async #measure(one, group, metric, repetition, job) {
-        const run = {
-            id: one.id,
-            group,
-            metric,
-            repetition,
-            fingerprint: await this.fingerprintOf(group, one.scene),
-            options: this.#options,
-        };
-        const earlier = this.#store.find(run);
-        if (earlier) return earlier;
+        const fingerprint = await this.fingerprintOf(one);
+        const start = () => this.#bench.run(group, { ...this.#jobOf(one), metric, ...job });
         const isTimed = ['time', 'gpu', 'start'].includes(metric);
-        const isStrict = isTimed && this.#isStrict;
-        for (let attempt = 1; ; attempt++) {
-            if (isStrict) await this.#waitForQuiet();
-            const before = isTimed ? await this.#watcher.conditions() : undefined;
-            const since = Date.now();
-            let result;
-            const problems = [];
-            try {
-                result = await this.#bench.run(group, { ...this.#jobOf(one), metric, ...job });
-            } catch (error) {
-                problems.push(error.message);
-            }
-            const conditions = isTimed
-                ? { before, after: await this.#watcher.conditions(), others: await this.#watcher.since(since) }
-                : undefined;
-            if (isStrict && result) {
-                problems.push(...problemsOf(conditions.after, this.#options), ...pausesOf(result));
-                if (conditions.others?.isBusy) problems.push('other programs were busy');
-            }
-            const isLast = attempt === ATTEMPTS;
-            // A pause that is there every time belongs to what is measured.
-            const isOwnPause = isLast && result && problems.every((problem) => problem.startsWith('a frame took'));
-            const problem = problems.length > 0 && !isOwnPause ? problems.join('; ') : undefined;
-            const done = { ...run, time: new Date().toISOString(), attempt, conditions, result, problem };
-            this.#store.add(done);
-            if (!problem) return done;
-            this.#log(`  ${one.id} ${group} ${metric}: ${problem}`);
-            if (isLast || !isStrict) {
-                this.failures.push({ id: one.id, group, metric, problem });
-                return undefined;
-            }
-        }
+        return this.#recorder.measure({ id: one.id, group, metric, repetition, fingerprint }, start, { isTimed });
     }
 
-    #jobOf({ scene, count, params, steps = STEPS }) {
-        const { frames, warmUp } = this.#options;
-        return { scene, count, params, steps, frames, warmUp };
-    }
-
-    async #waitForQuiet() {
-        for (let hasWaited = false; ; hasWaited = true) {
-            await this.#watcher.quiet(() => this.#log('  waiting for other programs'));
-            const problems = problemsOf(await this.#watcher.conditions(), this.#options);
-            if (problems.length === 0) return;
-            if (!problems.every((problem) => problem.includes('hot'))) {
-                throw new Error(`${problems.join('; ')}. What is done so far is kept`);
-            }
-            if (!hasWaited) this.#log('  waiting for the machine to cool down');
-            await new Promise((resolve) => setTimeout(resolve, 10_000));
-        }
+    #jobOf({ scene, count, params, antialias, files, steps = STEPS }) {
+        const { frames, minMs, warmUp } = this.#options;
+        return { scene, count, params, antialias, files, steps, frames, minMs, warmUp };
     }
 
     /**
@@ -166,36 +140,52 @@ export class Session {
         }
         // Nothing else may run while times are measured.
         await this.#bench.close();
-        const passes = {
-            time: [cases, all],
-            gpu: [regular, ['P-GPU', 'R-GPU']],
-            memory: [regular, all],
-        };
-        for (const [metric, [chosen, possible]] of Object.entries(passes)) {
-            if (!metrics.includes(metric)) continue;
+        const repeat = async (chosen, groupsOf, metric) => {
             for (let repetition = 1; repetition <= this.#options.repetitions; repetition++) {
                 for (const [i, one] of chosen.entries()) {
-                    const list = allowed(one, possible);
-                    for (const group of list.length > 0 ? rotate(list, i + repetition) : []) {
-                        if (one.isBracket && !(await this.#isBelow60Fps(cases, one, group, repetition))) continue;
+                    for (const group of inTurn(groupsOf(one), i, repetition)) {
                         const run = await this.#measure(one, group, metric, repetition);
                         if (run) this.#log(`  ${describe(run)}`);
                     }
                 }
             }
+        };
+        const passes = { time: all, gpu: ['P-GPU', 'R-GPU'], memory: all };
+        for (const [metric, possible] of Object.entries(passes)) {
+            if (!metrics.includes(metric)) continue;
+            const trusted = possible.filter((group) => this.#isTrusted(metric, group, groups));
+            await repeat(regular, (one) => allowed(one, trusted), metric);
+            if (metric !== 'time') continue;
+            // All repetitions decide together, so that either all or none of them are there.
+            const brackets = cases.filter((one) => one.isBracket).sort((a, b) => a.count - b.count);
+            for (const one of brackets) {
+                const needed = [];
+                for (const group of allowed(one, trusted)) if (await this.#isBelow60Fps(cases, one, group)) needed.push(group);
+                await repeat([one], () => needed, metric);
+            }
         }
     }
 
+    #isTrusted(metric, group, groups) {
+        const problem = groups.includes(group) && this.#problemOf(metric, group);
+        if (problem) this.failures.push({ id: 'everything', group, metric, problem });
+        return !problem;
+    }
+
     /** Larger numbers of objects are only needed until a group takes longer than a frame of the display. */
-    async #isBelow60Fps(cases, one, group, repetition) {
+    async #isBelow60Fps(cases, one, group) {
         const isSmaller = (other) =>
             other.scene === one.scene && other.variant === one.variant && other.count < one.count;
         const before = cases.filter(isSmaller).sort((a, b) => b.count - a.count)[0];
         if (!before) return true;
-        const fingerprint = await this.fingerprintOf(group, one.scene);
+        const fingerprint = await this.fingerprintOf(before);
         const options = this.#options;
-        const run = this.#store.find({ id: before.id, group, metric: 'time', repetition, fingerprint, options });
-        return run !== undefined && run.result.frameMs <= FRAME_60_FPS_MS;
+        const times = [];
+        for (let repetition = 1; repetition <= options.repetitions; repetition++) {
+            const run = this.#store.find({ id: before.id, group, metric: 'time', repetition, fingerprint, options });
+            if (run) times.push(run.result.frameMs);
+        }
+        return times.length === options.repetitions && median(times) <= FRAME_60_FPS_MS;
     }
 
     /** The groups that do not draw what PixiJS draws, which are not measured. */
@@ -205,7 +195,7 @@ export class Session {
         const pictureOf = async (group) => {
             if (!pictures.has(group)) {
                 const job = { ...this.#jobOf(one), metric: 'picture' };
-                pictures.set(group, (await this.#bench.run(group, job)).pixels);
+                pictures.set(group, await this.#bench.run(group, job));
             }
             return pictures.get(group);
         };
@@ -216,16 +206,19 @@ export class Session {
                 group,
                 metric: 'picture',
                 repetition: 1,
-                fingerprint: await this.fingerprintOf(group, one.scene),
-                model: await this.fingerprintOf(model, one.scene),
+                fingerprint: await this.fingerprintOf(one),
                 options: this.#options,
             };
             let result = this.#store.find(run)?.result;
             if (!result) {
                 try {
-                    result = comparePictures(await pictureOf(group), await pictureOf(model));
+                    const [own, other] = [await pictureOf(group), await pictureOf(model)];
+                    result =
+                        one.compares === 'text'
+                            ? compareTexts(own.blocks, other.blocks)
+                            : comparePictures(own.pixels, other.pixels);
                 } catch (error) {
-                    result = { problem: error.message };
+                    result = { problem: withoutSecrets(error.message) };
                 }
                 this.#store.add({ ...run, time: new Date().toISOString(), result });
             }
@@ -250,7 +243,7 @@ export class Session {
     /** How long it takes until something is there, each time in a new Chrome. */
     async start(groups) {
         for (let repetition = 1; repetition <= this.#options.repetitions; repetition++) {
-            for (const group of rotate(groups, repetition)) {
+            for (const group of inTurn(groups, 0, repetition)) {
                 const run = await this.#measure(START, group, 'start', repetition);
                 if (run) this.#log(`  ${describe(run)}`);
             }
@@ -258,39 +251,22 @@ export class Session {
     }
 
     async size() {
-        const files = ['benchmarks_bg.wasm', 'benchmarks.js'].map((name) => join(webDirectory(false), name));
-        const run = {
-            id: 'size',
-            metric: 'size',
-            repetition: 1,
-            fingerprint: await fingerprint(files),
-            options: this.#options,
-        };
+        const fingerprint = await this.fingerprintOf(SIZE);
+        const run = { id: SIZE.id, metric: 'size', repetition: 1, fingerprint, options: this.#options };
         if (this.#store.find(run)) return;
         this.#store.add({ ...run, time: new Date().toISOString(), result: await sizes() });
     }
-}
-
-async function filesOf(group, scene) {
-    if (isNative(group)) return [await nativeProgram()];
-    const list = (directory, pattern) => {
-        const names = readdirSync(directory).filter((name) => pattern.test(name));
-        return names.sort().map((name) => join(directory, name));
-    };
-    const page = list(join(HERE, 'page'), /\.(js|html)$/);
-    const directory = join(HERE, 'scenes', scene);
-    if (GROUPS[group].engine === 'pixi') return [join(PIXI, 'pixi.min.mjs'), ...page, ...list(directory, /\.js$/)];
-    return [...list(webDirectory(false), /\.(js|wasm)$/), ...page, ...list(directory, /^input\.js$/)];
 }
 
 /** One line for whoever watches. */
 function describe({ id, group, metric, repetition, result }) {
     const texts = {
         time: () => {
-            const cpu = (median(result.cpuUs) / 1000).toFixed(3);
-            return `${result.frameMs.toFixed(3)} ms per frame, ${cpu} ms of the processor`;
+            const cpu = (medianOf(result.cpuUs) / 1000).toFixed(3);
+            const change = result.changeMs.toFixed(3);
+            return `${result.frameMs.toFixed(3)} ms per frame, ${cpu} ms of the processor, ${change} ms for changes`;
         },
-        gpu: () => `${(median(result.gpuUs) / 1000).toFixed(3)} ms of the GPU`,
+        gpu: () => `${(medianOf(result.gpuUs) / 1000).toFixed(3)} ms of the GPU`,
         memory: () => {
             const sizes = Object.entries(result.processes);
             return sizes.map(([name, bytes]) => `${name} ${(bytes / 1024 ** 2).toFixed(0)} MB`).join(', ');

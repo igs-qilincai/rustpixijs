@@ -3,6 +3,8 @@
 /** The strict limits of section 4 in PLAN.md. */
 export const TOLERANCE = 4;
 export const MAX_SHARE = 0.006;
+/** How much the sizes of texts may differ, because browsers draw letters in their own way. */
+const TEXT_TOLERANCE = 0.05;
 
 /**
  * Compares two pictures as RGBA.
@@ -33,4 +35,18 @@ export function comparePictures(left, right) {
 function isPlain(picture) {
     const words = new Uint32Array(picture.buffer, picture.byteOffset, picture.length / 4);
     return words.every((word) => word === words[0]);
+}
+
+/** Compares lists of `{ text, size, lines, width, height }`, like `comparePictures`. */
+export function compareTexts(left, right) {
+    if (left.length !== right.length || left.length === 0) return { problem: 'there are not as many texts' };
+    let worst = 0;
+    for (const [i, one] of left.entries()) {
+        const other = right[i];
+        const different = ['text', 'size', 'lines'].find((key) => one[key] !== other[key]);
+        if (different) return { problem: `the ${different} of text ${i} differs` };
+        for (const key of ['width', 'height']) worst = Math.max(worst, Math.abs(one[key] / other[key] - 1));
+    }
+    const problem = worst > TEXT_TOLERANCE ? `sizes differ by ${(worst * 100).toFixed(1)} %` : undefined;
+    return { worst, problem };
 }
