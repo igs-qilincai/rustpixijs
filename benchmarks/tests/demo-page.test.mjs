@@ -88,10 +88,10 @@ test('both pages let other tasks run equally often, and the GPU only works for f
     assert.ok(isAbout(slow.ms, 10) && isAbout(time - start, 40), `${slow.ms} of ${time - start}`);
 });
 
-test('of a demo, only what frame() does is time of the processor, and input and loading are no time at all', async () => {
+test('of a demo, only what frame() does is time of the main thread, and input and loading are no time at all', async () => {
     // With a GPU that needs 40 ms for each frame.
-    let [done, most] = [0, 0];
-    const fences = [];
+    let done = 0;
+    const [fences, underWay] = [[], []];
     const gl = {
         SIGNALED: 1,
         fenceSync() {
@@ -118,28 +118,31 @@ test('of a demo, only what frame() does is time of the processor, and input and 
             return Promise.resolve();
         },
         frame() {
-            most = Math.max(most, fences.filter((fence) => fence > time).length);
-            // Warming up takes longer.
-            work(calls.length < 4 ? 15 : 1);
+            const count = fences.filter((fence) => fence > time).length;
+            underWay.push(count);
+            // Warming up takes longer. Like browsers, this one waits while drawing if it still has another frame.
+            work(calls.length < 4 ? 15 : count > 0 ? 4 : 1);
         },
         settled() {
             work(6);
             return Promise.resolve();
         },
     };
-    const job = { metric: 'time', engine: 'rpixi', backend: 'webgl2', first: 4, last: 9 };
+    const job = { metric: 'time', engine: 'rpixi', backend: 'webgl2', first: 4, last: 15 };
     clock.posted = 0;
     const result = await watchDemo(job)();
     // One for `prepare` and two for the event, and three for `settled`.
-    assert.equal(clock.posted, 9 * (1 + 3) + 2);
-    assert.deepEqual(calls, [1, 2, 3, 4, 5, 6, 7, 8, 9]);
-    assert.equal(most, 1);
-    assert.equal(result.frames, 6);
+    assert.equal(clock.posted, 15 * (1 + 3) + 2);
+    assert.deepEqual(calls, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+    // Every second part has one frame at a time.
+    assert.deepEqual(underWay.slice(3), [0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0]);
+    assert.equal(result.frames, 12);
     assert.deepEqual(result.cpuUs, [[1000, 6]]);
-    // All frames have to be finished, and what is subtracted is done while the GPU works.
+    assert.equal(result.heldMs, 2.5);
     const text = JSON.stringify(result);
     assert.ok(isAbout(result.waitedMs, 12), text);
-    assert.ok(isAbout(6 * (result.frameMs + result.waitedMs), 7 + 6 * 40), text);
+    // All frames of a part have to be finished, and what is subtracted is done while the GPU works.
+    assert.ok(isAbout(6 * (result.frameMs + result.waitedMs), 3 * (7 + 2 * 40)), text);
     errors.push('something is wrong');
     calls.length = 0;
     await assert.rejects(watchDemo(job)(), /something is wrong/);

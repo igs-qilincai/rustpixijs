@@ -35,6 +35,8 @@ struct Job {
     /// How long `time` takes at least.
     #[serde(default, rename = "minMs")]
     min_ms: f64,
+    #[serde(default)]
+    alone: Alone,
     #[serde(default, rename = "warmUp")]
     warm_up: WarmUp,
     /// Where to write the picture.
@@ -54,6 +56,14 @@ enum Metric {
     Memory,
     Start,
     Gpu,
+}
+
+/// Frames that are drawn one at a time, see `page/measure.js`.
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Alone {
+    frames: usize,
+    min_ms: f64,
 }
 
 /// See `page/measure.js`.
@@ -158,7 +168,7 @@ pub fn count_times(times: &[f64]) -> Vec<(u64, usize)> {
 }
 
 /// Not a number if there are none, as in `page/measure.js`.
-fn median(times: &[f64]) -> f64 {
+pub fn median(times: &[f64]) -> f64 {
     if times.is_empty() {
         return f64::NAN;
     }
@@ -196,6 +206,15 @@ fn times_of_frames(passes: &[[f64; 2]], ends: &[usize]) -> Result<Vec<f64>, Erro
     Ok(times)
 }
 
+/// How many frames can be with the GPU, see `page/measure.js`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Pace {
+    /// One while the next one is drawn.
+    Together,
+    /// None while another one is drawn.
+    Alone,
+}
+
 /// The frames that the GPU has not finished.
 pub struct UnderWay {
     device: wgpu::Device,
@@ -205,9 +224,6 @@ pub struct UnderWay {
 }
 
 impl UnderWay {
-    /// No more frames than these are with the GPU at any time.
-    const MOST: usize = 2;
-
     pub fn new(app: &mut App) -> Result<Self, Error> {
         let cx = app.context();
         let gpu = cx.app.wgpu().ok_or("there is no renderer")?.gpu();
@@ -219,8 +235,16 @@ impl UnderWay {
     }
 
     /// Waits until another frame can be drawn.
-    pub fn make_room(&mut self) -> Result<(), Error> {
-        self.wait(Self::MOST - 1)
+    pub fn make_room(&mut self, pace: Pace) -> Result<(), Error> {
+        if pace == Pace::Together {
+            return self.wait(1);
+        }
+        // Without letting this thread sleep, because a processor that has slept is slower afterwards.
+        while !self.device.poll(wgpu::PollType::Poll)?.is_queue_empty() {
+            std::hint::spin_loop();
+        }
+        self.frames.clear();
+        Ok(())
     }
 
     pub fn finish(&mut self) -> Result<(), Error> {
@@ -243,6 +267,18 @@ impl UnderWay {
     }
 }
 
+/// Milliseconds.
+#[derive(Default)]
+struct Measured {
+    /// For changing the scene in each frame.
+    change: Vec<f64>,
+    /// For all that this thread did in each frame.
+    all: Vec<f64>,
+    longest: f64,
+    /// Until the GPU was done with the last frame.
+    ms: f64,
+}
+
 struct Bench {
     app: App,
     run: Run,
@@ -252,9 +288,13 @@ struct Bench {
 }
 
 impl Bench {
-    /// Draws one frame, and returns how long the change and all of it took on this thread.
     fn frame(&mut self) -> Result<[f64; 2], Error> {
-        self.under_way.make_room()?;
+        self.frame_at(Pace::Together)
+    }
+
+    /// Draws one frame, and returns how long the change and all of it took on this thread.
+    fn frame_at(&mut self, pace: Pace) -> Result<[f64; 2], Error> {
+        self.under_way.make_room(pace)?;
         self.step += 1;
         let start = Instant::now();
         self.run.change(&mut self.app.context(), self.step)?;
@@ -280,25 +320,34 @@ impl Bench {
         self.under_way.finish()
     }
 
-    fn time(&mut self, job: &Job) -> Result<Value, Error> {
-        let warm_up = self.warm_up(&job.warm_up)?;
-        let (mut change, mut cpu) = (Vec::new(), Vec::new());
+    /// At least as many `frames`, and for at least so long.
+    fn measure(&mut self, frames: usize, min_ms: f64, pace: Pace) -> Result<Measured, Error> {
+        let mut measured = Measured::default();
         let start = Instant::now();
-        let (mut before, mut longest) = (start, 0.0);
-        while cpu.len() < job.frames || milliseconds(start) < job.min_ms {
-            let [changed, all] = self.frame()?;
-            change.push(changed);
-            cpu.push(all);
-            longest = f64::max(longest, milliseconds(before));
+        let mut before = start;
+        while measured.all.len() < frames || milliseconds(start) < min_ms {
+            let [changed, all] = self.frame_at(pace)?;
+            measured.change.push(changed);
+            measured.all.push(all);
+            measured.longest = f64::max(measured.longest, milliseconds(before));
             before = Instant::now();
         }
         self.finish()?;
+        measured.ms = milliseconds(start);
+        Ok(measured)
+    }
+
+    fn time(&mut self, job: &Job) -> Result<Value, Error> {
+        let warm_up = self.warm_up(&job.warm_up)?;
+        let together = self.measure(job.frames, job.min_ms, Pace::Together)?;
+        let alone = self.measure(job.alone.frames, job.alone.min_ms, Pace::Alone)?;
         Ok(json!({
-            "frames": cpu.len(),
-            "frameMs": milliseconds(start) / cpu.len() as f64,
-            "longestMs": longest,
-            "cpuUs": count_times(&cpu),
-            "changeMs": median(&change),
+            "frames": together.all.len(),
+            "frameMs": together.ms / together.all.len() as f64,
+            "heldMs": median(&together.all),
+            "longestMs": f64::max(together.longest, alone.longest),
+            "cpuUs": count_times(&alone.all),
+            "changeMs": median(&alone.change),
             "warmUp": warm_up,
         }))
     }

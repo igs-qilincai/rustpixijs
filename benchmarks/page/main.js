@@ -9,7 +9,7 @@
 //             picture   the last of `steps` frames, which goes to the server
 //             memory    `steps` frames, and then the driver finds out what the processes use
 //             start     when the first frame is there, from the beginning of the navigation
-//   frames, minMs, warmUp    see measure.js
+//   frames, minMs, alone, warmUp    see measure.js
 //   delayMs   makes every change take so much longer. Shows that a difference is measured as large as it is
 //   extraArrayMb, extraWasmMb          more memory, to show that it is found
 

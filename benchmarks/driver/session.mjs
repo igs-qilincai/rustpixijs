@@ -17,6 +17,8 @@ export const FULL = {
     repetitions: 5,
     frames: 600,
     minMs: 2000,
+    /** One at a time, for the time of the main thread. */
+    alone: { frames: 200, minMs: 500 },
     warmUp: { minMs: 5000, maxMs: 30_000, segment: 60, tolerance: 0.05 },
 };
 /** Only shows that everything works. */
@@ -24,6 +26,7 @@ export const SMOKE = {
     repetitions: 1,
     frames: 60,
     minMs: 0,
+    alone: { frames: 30, minMs: 0 },
     warmUp: { minMs: 200, maxMs: 3000, segment: 30, tolerance: 0.05 },
 };
 /** Frames before the picture is taken and before memory is measured. */
@@ -126,8 +129,8 @@ export class Session {
     }
 
     #jobOf({ scene, count, params, antialias, files, steps = STEPS }) {
-        const { frames, minMs, warmUp } = this.#options;
-        return { scene, count, params, antialias, files, steps, frames, minMs, warmUp };
+        const { frames, minMs, alone, warmUp } = this.#options;
+        return { scene, count, params, antialias, files, steps, frames, minMs, alone, warmUp };
     }
 
     /**
@@ -274,7 +277,7 @@ function describe({ id, group, metric, repetition, result }) {
         time: () => {
             const cpu = (medianOf(result.cpuUs) / 1000).toFixed(3);
             const change = result.changeMs.toFixed(3);
-            return `${result.frameMs.toFixed(3)} ms per frame, ${cpu} ms of the processor, ${change} ms for changes`;
+            return `${result.frameMs.toFixed(3)} ms per frame, ${cpu} ms of the main thread, ${change} ms for changes`;
         },
         gpu: () => `${(medianOf(result.gpuUs) / 1000).toFixed(3)} ms of the GPU`,
         memory: () => {

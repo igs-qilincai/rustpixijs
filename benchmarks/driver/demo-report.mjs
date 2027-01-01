@@ -20,7 +20,7 @@ import { CLOCK_MS, geometricMean, summarize } from './stats.mjs';
 
 const ALL = Object.keys(GROUPS);
 const PAIR_HEAD = ['P-GPU', 'R-GPU', 'R-GPU is', 'P-GL', 'R-GL', 'R-GL is', 'R-N'];
-const METRICS = { time: 'Time per frame', cpu: 'Time of the processor' };
+const METRICS = { time: 'Time per frame', cpu: 'Time of the main thread' };
 
 /** The times of one demo with one number of copies. */
 class Results {
@@ -77,7 +77,7 @@ class Results {
         return compareAll(byGroup, pair, wanted, metric === 'cpu' ? { clockMs: CLOCK_MS } : { floor: this.#floor });
     }
 
-    /** Whether the processor waits for the GPU most of the time. */
+    /** Whether the main thread has nothing to do most of the time. In browsers, the process of the GPU can be busy then. */
     isLimitedByGpu(group) {
         const [time, cpu] = ['time', 'cpu'].map((metric) => this.summary(group, metric)?.median);
         return time !== undefined && cpu < time / 2;
@@ -124,7 +124,7 @@ export function renderDemos(data, demos, ported) {
         const list = rows.map((row) => [row.demo.id, row.copies ?? '–', ...pairCells(row.enlarged, metric), notesOf(data, row)]);
         parts.push(table(['Demo', 'Copies', ...PAIR_HEAD, 'Notes'], list), '');
     }
-    parts.push('## As they are: time of the processor in ms', '');
+    parts.push('## As they are: time of the main thread in ms', '');
     const asTheyAre = rows.map((row) => [row.demo.id, ...pairCells(row.asIs, 'cpu'), cellOf(gapsOf(data, row.demo, 1, row.asIs))]);
     parts.push(table(['Demo', ...PAIR_HEAD, 'Notes'], asTheyAre), '');
     parts.push('## As they are: draw calls in the last step', '');
@@ -223,7 +223,7 @@ function notesOf(data, { demo, copies, enlarged, notPorted }) {
     for (const { copies, reason } of demo.copies_failed ?? []) notes.push(`PixiJS fails with ${copies} copies: ${reason}`);
     if (demo.light) notes.push('P-GL needs less than 4 ms even so, and it is counted apart');
     const limited = ALL.filter((group) => enlarged.isLimitedByGpu(group));
-    if (limited.length > 0) notes.push(`GPU limited: ${limited.join(', ')}`);
+    if (limited.length > 0) notes.push(`limited by the GPU or its process: ${limited.join(', ')}`);
     return cellOf(notes);
 }
 

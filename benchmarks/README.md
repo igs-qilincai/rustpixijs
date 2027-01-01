@@ -43,9 +43,16 @@ texts say and how large they are instead (`"compares": "text"`).
 Each one has runs of its own, and each run that is timed has a new Chrome with a new profile, or a new process on the
 desktop. So none disturbs another.
 
-- **Time of the processor** (`time`): `performance.now()` around changing the scene and drawing it, up to the
+- **Time of the main thread** (`time`): `performance.now()` around changing the scene and drawing it, up to the
   submission. The median of all frames is the result of a repetition. The report also shows how much of it was spent
-  before drawing.
+  before drawing. These frames are drawn one at a time: at least 200, after those for the time per frame, each when the
+  GPU is done with the one before.
+  - Chrome hands everything to a process for the GPU. If that one has not finished the frame before, it can make the page
+    wait in the middle of drawing, and the clock cannot tell that from work. Times can be several times as long then.
+  - The report lists how long the calls take while there is another frame as well, but does not compare it.
+  - It is no measure of all work. What the process for the GPU does is not in it, such as rasterizing the texts that
+    PixiJS draws with a canvas. This is part of the time per frame.
+  - If a single frame is so large that the page has to wait for its own commands, that still counts.
 - **Time per frame** (`time`): how long all frames take, until the GPU is done with the last one, divided by their
   number. A frame only starts when less than two are with the GPU. `page/gpu.js` waits for the GPU in the same way for
   both sides: `onSubmittedWorkDone()`, or a fence that is asked between tasks. `src/desktop.rs` waits for the
@@ -66,8 +73,9 @@ desktop. So none disturbs another.
 - **First frame** and **download** (`start`): from the start of the navigation until the first frame is submitted, and
   the sizes of the files that the other runs use.
 
-Both times come from one loop without pauses. At 60 frames per second, the processor would slow down between the frames,
-and take several times as long for the same work.
+No frame waits for the display. At 60 frames per second, the processor would slow down between the frames, and take
+several times as long for the same work. For the same reason, the page keeps its thread busy while it waits for the GPU
+with one frame at a time.
 
 ## When a result counts
 
@@ -77,7 +85,7 @@ and take several times as long for the same work.
   earlier calibration found still counts for it, which the report marks as kept. One that was only tried out does not
   count. It also measures frames with a single sprite.
 - Warming up takes at least 5 s, until the medians of two sequences of 60 frames differ by at most 5 %, or 30 s. Then at
-  least 600 frames are measured, and at least 2 s.
+  least 600 frames are measured, and at least 2 s. Another 200 and at least 0.5 s are for the time of the main thread.
 - There are 5 repetitions. Each goes through all scenes and groups, in another order each time.
 - A run only starts when no compiler is running, other programs use less than 250 % of a core and 5 % of the GPU, the
   machine is on power and not hot, and the screen is not locked. It is repeated if that changes meanwhile, if the
@@ -92,14 +100,14 @@ and take several times as long for the same work.
   when there is no window of ours, it counts like any other program.
 - Nothing is concluded from less than all repetitions, and the report says what is missing.
 - Two results are only told apart if the ranges of their repetitions do not overlap and the medians differ by at least
-  5 %. The clock of browsers has steps of 0.005 ms. So medians of the processor that differ by up to 0.02 ms are not
+  5 %. The clock of browsers has steps of 0.005 ms. So medians of the main thread that differ by up to 0.02 ms are not
   told apart either, and there is no ratio if one is below 0.05 ms. This is not used for other times, which are more
   precise.
 - A frame with a single sprite is the limit of measuring, because most of its time is not the scene. What it takes the
   faster one of PixiJS and rpixi counts for both, or rpixi could hide what every frame costs it. If the time per frame
   is less than twice as long with both sides, the report has the difference, but does not say which is faster. The
   overview tells how many there are, and how many of them take rpixi longer. If that is so with only one side, the other
-  one is slower for certain, and the report has the difference instead of a ratio. This is not used for the processor.
+  one is slower for certain, and the report has the difference instead of a ratio. This is not used for the main thread.
 - What the overviews do not count, they still list where rpixi is slower: changing the scene, the first frame, the scene
   for calibration, and demos as they are. They also name what could not be compared, because rpixi may be slower there.
 - If anything changes on either side or in how it is measured, all groups of a scene are measured again. The report only
@@ -138,7 +146,9 @@ on the desktop.
 
 - Each is measured **as it is**, and **enlarged**: as many copies at once as `demos.toml` says, or a larger canvas. Only
   the enlarged ones lead to conclusions.
-- Steps 1 to 300 are for warming up, and 301 to 600 are measured, unless `demos.toml` has other numbers.
+- Steps 1 to 300 are for warming up, and 301 to 600 are measured, unless `demos.toml` has other numbers. They are
+  divided into six parts. The first, third and fifth are for the time per frame, and the others for the time of the main
+  thread, with one frame at a time. They take turns because a demo does not do the same all the time.
 - There are 3 repetitions. If enlarged demos overlap or are apart by 5 to 15 %, 5 others decide.
 - If the calibration gets too old meanwhile, it is repeated before the next demo, and once more for the groups with
   which something was wrong. A group that is wrong again is left out of all demos that follow. The report says from

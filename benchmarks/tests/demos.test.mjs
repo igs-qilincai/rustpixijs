@@ -286,7 +286,7 @@ test('the overview only counts enlarged demos, and leaves times without a ratio 
         'c 16 R-GPU': three(8, 4),
     });
     assert.match(text, /\| Time per frame, R-GPU and P-GPU \| 4 ms or more \| 2 \| 2 \| 0 \| 0 \| 0 \| 4\.00× as fast \|/);
-    assert.match(text, /\| Time of the processor, R-GPU and P-GPU \| 4 ms or more \| 2 \| 2 \| 0 \| 0 \| 0 \| 4\.00× as fast, without 1 that is too short for a ratio \|/);
+    assert.match(text, /\| Time of the main thread, R-GPU and P-GPU \| 4 ms or more \| 2 \| 2 \| 0 \| 0 \| 0 \| 4\.00× as fast, without 1 that is too short for a ratio \|/);
     assert.match(text, /\| Time per frame, R-GL and P-GL \| 4 ms or more \| 0 \| 0 \| 0 \| 0 \| 0 \| – \|/);
     assert.match(text, /Where rpixi is slower: nowhere\./);
     // None is left out, whatever the reason is.
@@ -347,8 +347,8 @@ test('a demo that hardly takes longer than a single sprite is not compared', () 
     assert.match(rowOf(text, 'Enlarged: time per frame', 'c'), /\*\*5\.500 ms slower\*\*/);
     assert.match(text, /\| Time per frame, R-GPU and P-GPU \| 4 ms or more \| 4 \| 1 \| 0 \| 1 \| 2, of which rpixi takes longer for 1 \| 1\.43× as fast, without 1 that is too short for a ratio \|/);
     assert.match(text, /Where rpixi is slower:\n\n- c, R-GPU, time per frame: 5\.500 ms more\n- a, R-GPU, time per frame: 0\.400 ms more, near the limit of measuring\n\n/);
-    // The processor is compared as usual.
-    assert.match(text, /\| Time of the processor, R-GPU and P-GPU \| 4 ms or more \| 4 \| 0 \| 4 \| 0 \| 0 \|/);
+    // The main thread is compared as usual.
+    assert.match(text, /\| Time of the main thread, R-GPU and P-GPU \| 4 ms or more \| 4 \| 0 \| 4 \| 0 \| 0 \|/);
 });
 
 test('the overview tells which demos are not in its numbers, and which are slower as they are', () => {
@@ -364,8 +364,8 @@ test('the overview tells which demos are not in its numbers, and which are slowe
     });
     assert.match(text, /\n- R-GPU and P-GPU, 1 of 3: b\n- R-GL and P-GL, 1 of 4: c\n\nWhere rpixi is slower:/);
     assert.match(text, /\| Time per frame, R-GL and P-GL \| 4 ms or more \| 3 \| 2 \| 1 \(rpixi takes longer for 1\) \| 0 \|/);
-    assert.match(text, /Where rpixi is slower:\n\n- d, R-GPU, time of the processor: 3\.00×\n- d, R-GPU, time per frame: 2\.00×\n\n/);
-    assert.match(text, /with the demos as they are:\n\n- a, R-GPU, time of the processor: 3\.00×\n\n## /);
+    assert.match(text, /Where rpixi is slower:\n\n- d, R-GPU, time of the main thread: 3\.00×\n- d, R-GPU, time per frame: 2\.00×\n\n/);
+    assert.match(text, /with the demos as they are:\n\n- a, R-GPU, time of the main thread: 3\.00×\n\n## /);
 });
 
 test('if a comparison was close, only the later repetitions decide', () => {
@@ -399,7 +399,7 @@ test('the notes also tell why a demo was not measured as it is', () => {
         'a 16 P-GL': three(9, 2), 'a 16 R-GL': three(5, 2),
         'a 1 P-GL': three(9, 2), 'a 1 R-GL': crashed, 'a 1 R-GPU': [[5, 2], [5, 2, 'other programs were busy'], [5, 2]],
     });
-    assert.match(rowOf(text, 'As they are: time of the processor', 'a'), /\| R-GPU: only 2 of 3 repetitions, other programs were busy; R-GL: not measured, the page crashed \|$/);
+    assert.match(rowOf(text, 'As they are: time of the main thread', 'a'), /\| R-GPU: only 2 of 3 repetitions, other programs were busy; R-GL: not measured, the page crashed \|$/);
     assert.doesNotMatch(rowOf(text, 'Enlarged: time per frame', 'a'), /crashed|busy/);
 });
 
@@ -435,7 +435,7 @@ test('the notes tell what was wrong, and when the GPU decides', () => {
     const picture = { id: 'a', group: 'R-GL', metric: 'picture', result: { problem: 'step 1: differs' } };
     const text = reportOf(demos, { 'a 16 P-GL': three(3, 1), 'a 16 R-GPU': three(3, 2) }, { more: [picture] });
     const row = rowOf(text, 'Enlarged: time per frame', 'a');
-    for (const note of ['R-GL: not measured, step 1: differs', 'R-N: n/a, no HTML', 'adapted: a \\| b', 'PixiJS fails with 64 copies: ubo batch got too big', 'GPU limited: P-GL']) {
+    for (const note of ['R-GL: not measured, step 1: differs', 'R-N: n/a, no HTML', 'adapted: a \\| b', 'PixiJS fails with 64 copies: ubo batch got too big', 'limited by the GPU or its process: P-GL']) {
         assert.ok(row.includes(note), note);
     }
     assert.ok(!row.includes('P-GL, R-GPU'));

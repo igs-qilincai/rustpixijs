@@ -5,23 +5,33 @@ import { test } from 'node:test';
 
 import { medianOf } from '../driver/stats.mjs';
 import { countDraws } from '../page/draws.js';
-import { Gpu } from '../page/gpu.js';
+import { Gpu, awake } from '../page/gpu.js';
 import { timePasses, timesOfFrames } from '../page/gpu-time.js';
-import { Measurement, countTimes } from '../page/measure.js';
+import { ALONE, Measurement, countTimes } from '../page/measure.js';
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Needs `gpuMs` for each frame, one after the other, and remembers how many were waiting when the next one started. */
-function pretend({ gpuMs = 2, changeMs = 0 } = {}) {
+const busy = (ms) => {
+    for (const start = performance.now(); performance.now() - start < ms; );
+};
+
+/**
+ * Needs `gpuMs` for each frame, one after the other, and remembers how many were waiting when each one started. Like
+ * browsers, it makes the page wait `blockedMs` while drawing if there are others.
+ */
+function pretend({ gpuMs = 2, changeMs = 0, blockedMs = 0 } = {}) {
     let [waiting, last] = [0, Promise.resolve()];
-    const seen = { most: 0, steps: [], drawn: 0, done: 0 };
+    const seen = { waiting: [], steps: [], drawn: 0, done: 0 };
     const bench = {
         change(step) {
-            seen.most = Math.max(seen.most, waiting);
+            seen.waiting.push(waiting);
             seen.steps.push(step);
-            for (const start = performance.now(); performance.now() - start < changeMs; );
+            busy(changeMs);
         },
-        draw: () => seen.drawn++,
+        draw() {
+            seen.drawn++;
+            if (waiting > 0) busy(blockedMs);
+        },
     };
     const finished = () => {
         waiting++;
@@ -36,37 +46,58 @@ function pretend({ gpuMs = 2, changeMs = 0 } = {}) {
 
 const framesOf = (counted) => counted.reduce((sum, [, count]) => sum + count, 0);
 const NO_WARM_UP = { minMs: 0, maxMs: 0, segment: 0, tolerance: 0 };
+const ONCE = { alone: { frames: 1 }, warmUp: NO_WARM_UP };
 
 test('a frame starts when less than two are with the GPU, and the time includes all of them', async () => {
     const { seen, measurement } = pretend({ gpuMs: 5 });
-    const { frameMs, cpuUs } = await measurement.time({ frames: 20, warmUp: NO_WARM_UP });
-    assert.equal(seen.most, 1);
-    assert.equal(seen.done, 20);
-    assert.equal(framesOf(cpuUs), 20);
+    const { frames, frameMs } = await measurement.time({ ...ONCE, frames: 20 });
+    assert.deepEqual(seen.waiting, [0, ...Array(19).fill(1), 0]);
+    assert.equal(seen.done, 21);
+    assert.equal(frames, 20);
     assert.ok(frameMs >= 5, `${frameMs}`);
 });
 
-test('changes and drawing belong to the time of the processor, and waiting does not', async () => {
-    const { seen, measurement } = pretend({ gpuMs: 10, changeMs: 2 });
-    const { changeMs, cpuUs } = await measurement.time({ frames: 10, warmUp: NO_WARM_UP });
+test('changes and drawing belong to the time of the main thread, and waiting does not', async () => {
+    const { seen, measurement } = pretend({ gpuMs: 10, changeMs: 2, blockedMs: 20 });
+    const result = await measurement.time({ ...ONCE, frames: 4, alone: { frames: 10 } });
+    const { changeMs, cpuUs, heldMs } = result;
     assert.ok(changeMs >= 2 && changeMs < 5, `${changeMs}`);
     assert.ok(cpuUs.every(([time]) => time >= 2000) && medianOf(cpuUs) < 8000, `${cpuUs}`);
-    assert.equal(seen.drawn, 10);
-    assert.deepEqual(seen.steps, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    // With another frame, nobody can tell them apart.
+    assert.ok(heldMs >= 22, `${heldMs}`);
+    assert.equal(framesOf(cpuUs), 10);
+    assert.deepEqual(seen.waiting, [0, 1, 1, 1, ...Array(10).fill(0)]);
+    assert.equal(seen.drawn, 14);
+    assert.deepEqual(seen.steps, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
+});
+
+test('the thread does not sleep while it waits for a single frame', async () => {
+    const { measurement } = pretend({ gpuMs: 50 });
+    const before = performance.eventLoopUtilization();
+    await measurement.frame();
+    await measurement.frame(ALONE);
+    const { utilization } = performance.eventLoopUtilization(before);
+    assert.ok(utilization > 0.8, `${utilization}`);
+    await measurement.finish();
+});
+
+test('what the GPU reports as an error ends the waiting', async () => {
+    await assert.rejects(awake(pause(5).then(() => Promise.reject(new Error('lost')))), /lost/);
+    assert.equal(await awake(Promise.resolve(3)), 3);
 });
 
 test('short frames are measured for long enough', async () => {
     const { measurement } = pretend({ gpuMs: 0 });
     const start = performance.now();
-    const { frames, cpuUs, frameMs } = await measurement.time({ frames: 2, minMs: 100, warmUp: NO_WARM_UP });
-    assert.ok(performance.now() - start >= 100);
-    assert.equal(framesOf(cpuUs), frames);
+    const { frames, cpuUs, frameMs } = await measurement.time({ ...ONCE, frames: 2, minMs: 100, alone: { frames: 2, minMs: 50 } });
+    assert.ok(performance.now() - start >= 150);
+    assert.ok(framesOf(cpuUs) > 2);
     assert.ok(frames > 2 && frameMs * frames >= 99);
 });
 
 test('warming up takes as long as it says', async () => {
     const warmUp = { minMs: 60, maxMs: 1000, segment: 3, tolerance: 10 };
-    const steady = await pretend({ changeMs: 1 }).measurement.time({ frames: 1, warmUp });
+    const steady = await pretend({ changeMs: 1 }).measurement.time({ ...ONCE, frames: 1, warmUp });
     assert.ok(steady.warmUp.isSteady && steady.warmUp.ms >= 60 && steady.warmUp.ms < 500, JSON.stringify(steady.warmUp));
 });
 

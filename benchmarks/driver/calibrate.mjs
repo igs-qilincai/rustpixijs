@@ -106,7 +106,7 @@ export function withOthers(calibration, last, now = Date.now()) {
  *     the GPU takes for the same when it has to wait, and `medians` of all jobs. What could not be measured is missing
  */
 export async function calibrate({ recorder, bench, groups, options, log = console.log }) {
-    const { frames, minMs, warmUp } = options;
+    const { frames, minMs, alone, warmUp } = options;
     const own = await calibrationFingerprint();
     const time = new Date().toISOString();
     const checks = [];
@@ -121,7 +121,7 @@ export async function calibrate({ recorder, bench, groups, options, log = consol
         const results = Object.fromEntries(Object.keys(jobs).map((name) => [name, []]));
         for (let pass = 1; pass <= PASSES; pass++) {
             for (const [name, job] of Object.entries(jobs)) {
-                const start = () => bench.run(group, { frames, minMs, warmUp, steps: STEPS, ...job, metric });
+                const start = () => bench.run(group, { frames, minMs, alone, warmUp, steps: STEPS, ...job, metric });
                 const run = { id: `calibration/${name}`, group, metric, repetition: pass, fingerprint: `${own} ${time}` };
                 const done = await recorder.measure(run, start, { isTimed: metric !== 'memory' });
                 if (!done) return [];
@@ -150,9 +150,9 @@ export async function calibrate({ recorder, bench, groups, options, log = consol
         });
         if (!least) continue;
         floor[group] = least;
-        log(`  ${group}: one sprite takes ${least.frame.toFixed(3)} ms per frame, and ${least.cpu.toFixed(3)} ms of the processor`);
+        log(`  ${group}: one sprite takes ${least.frame.toFixed(3)} ms per frame, and ${least.cpu.toFixed(3)} ms of the main thread`);
         check('time', 'twice as many pixels take x times as long', group, twice.frame / once.frame, 2, 0.1);
-        check('time', 'a delay of 2 ms is x ms of the processor', group, delayed.cpu - plain.cpu, DELAY_MS, 0.1);
+        check('time', 'a delay of 2 ms is x ms of the main thread', group, delayed.cpu - plain.cpu, DELAY_MS, 0.1);
         check('time', 'a delay of 2 ms makes frames x ms longer', group, delayed.frame - plain.frame, DELAY_MS, 0.1);
     }
     // Not a check, because it only tells how far the times of the GPU depend on something else than its work.

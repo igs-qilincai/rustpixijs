@@ -36,6 +36,18 @@ function task() {
     return nextTask;
 }
 
+/**
+ * Waits without letting this thread sleep, because a processor that has slept is slower afterwards. Fences are waited for
+ * like this anyway.
+ */
+export async function awake(promise) {
+    let isDone = false;
+    const end = () => (isDone = true);
+    promise.then(end, end);
+    while (!isDone) await task();
+    return promise;
+}
+
 export class Gpu {
     /** The one that the canvas is drawn with. PixiJS opens another one before, to find out whether it can. */
     device;

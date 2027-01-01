@@ -14,8 +14,11 @@ use rpixi_render::wgpu;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::desktop::{UnderWay, count_times, milliseconds};
+use crate::desktop::{Pace, UnderWay, count_times, median, milliseconds};
 use crate::scene::{Error, draw_calls, gpu_errors};
+
+/// Frames are drawn one at a time in every second part, as in `page/demo.js`.
+const PARTS: u32 = 6;
 
 /// What stands for the directory `reference` in addresses. Nothing is ever sent there.
 const REFERENCE: &str = "https://reference.invalid/";
@@ -75,17 +78,32 @@ pub async fn run(job: Job) -> Result<Value, Error> {
     .await?;
 
     let mut under_way = UnderWay::new(player.app())?;
-    let (mut cpu, mut draws) = (Vec::new(), Vec::new());
-    let (mut start, mut waited, mut longest) = (Instant::now(), 0.0, 0.0);
+    let (mut held, mut cpu, mut draws) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut waited, mut longest) = (0.0, 0.0);
+    let frames = (job.last + 1).saturating_sub(job.first);
+    // `None` while warming up.
+    let part_of = |step: u32| Some(step.checked_sub(job.first)? * PARTS / frames);
+    let mut together = Together::default();
     for step in 1..=job.last {
-        if step == job.first {
+        let part = part_of(step);
+        let pace = match part {
+            Some(part) if part % 2 == 1 => Pace::Alone,
+            _ => Pace::Together,
+        };
+        if part.is_some() && part != part_of(step - 1) {
             under_way.finish()?;
-            (start, waited, longest) = (Instant::now(), 0.0, 0.0);
+            together.end(waited);
+            if step == job.first {
+                (waited, longest) = (0.0, 0.0);
+            }
+            if pace == Pace::Together {
+                together.part = Some((Instant::now(), waited));
+            }
         }
         let before = Instant::now();
         let (prepared, mut idle) = wait_for(player.prepare(step), &mut under_way).await?;
         prepared?;
-        under_way.make_room()?;
+        under_way.make_room(pace)?;
         if !job.is_timed {
             // What was drawn before, such as textures while loading, does not count.
             draw_calls(&mut player.app().context());
@@ -94,8 +112,12 @@ pub async fn run(job: Job) -> Result<Value, Error> {
         player.frame()?;
         let drawn = milliseconds(drawing);
         under_way.add();
-        if step >= job.first {
-            cpu.push(drawn);
+        if part.is_some() {
+            let times = match pace {
+                Pace::Together => &mut held,
+                Pace::Alone => &mut cpu,
+            };
+            times.push(drawn);
             if !job.is_timed {
                 draws.push(draw_calls(&mut player.app().context()));
             }
@@ -105,8 +127,7 @@ pub async fn run(job: Job) -> Result<Value, Error> {
         longest = f64::max(longest, milliseconds(before) - idle);
     }
     under_way.finish()?;
-    let frames = cpu.len();
-    let frame_ms = (milliseconds(start) - waited) / frames as f64;
+    together.end(waited);
     let errors = gpu_errors(&mut player.app().context());
     if !errors.is_empty() {
         return Err(errors.join("; ").into());
@@ -116,12 +137,30 @@ pub async fn run(job: Job) -> Result<Value, Error> {
     }
     Ok(json!({
         "frames": frames,
-        "frameMs": frame_ms,
-        "waitedMs": waited / frames as f64,
+        "frameMs": together.ms / held.len() as f64,
+        "heldMs": median(&held),
+        "waitedMs": waited / f64::from(frames),
         "longestMs": longest,
         "cpuUs": count_times(&cpu),
         "backend": "metal",
     }))
+}
+
+/// The parts in which a frame starts while another one is with the GPU.
+#[derive(Default)]
+struct Together {
+    /// How long all of them took, without waiting.
+    ms: f64,
+    /// When the current one began, and how long everything had waited before.
+    part: Option<(Instant, f64)>,
+}
+
+impl Together {
+    fn end(&mut self, waited: f64) {
+        if let Some((start, before)) = self.part.take() {
+            self.ms += milliseconds(start) - (waited - before);
+        }
+    }
 }
 
 /// Waits for what does not belong to the time: input, loading, and seeking in videos. Returns how long it took without the

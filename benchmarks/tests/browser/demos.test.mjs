@@ -109,8 +109,8 @@ test('the times of a demo are there', async () => {
         const result = await bench.run(group, { demo, copies: 4, metric: 'time', steps: [11, 40] });
         const text = `${group}: ${JSON.stringify(result)}`;
         assert.equal(result.frames, 30);
-        assert.equal(result.cpuUs.reduce((sum, [, count]) => sum + count, 0), 30);
-        assert.ok(result.frameMs > 0 && result.waitedMs >= 0 && result.longestMs > 0, text);
+        assert.equal(result.cpuUs.reduce((sum, [, count]) => sum + count, 0), 15);
+        assert.ok(result.frameMs > 0 && result.heldMs > 0 && result.waitedMs >= 0 && result.longestMs > 0, text);
     }
 });
 

@@ -407,5 +407,5 @@ export class DemoSession {
 
 function describe({ id, group, repetition, result }) {
     const cpu = DEMO_VALUES.cpu(result).toFixed(3);
-    return `${id} ${group} #${repetition}: ${result.frameMs.toFixed(3)} ms per frame, ${cpu} ms of the processor`;
+    return `${id} ${group} #${repetition}: ${result.frameMs.toFixed(3)} ms per frame, ${cpu} ms of the main thread`;
 }

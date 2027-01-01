@@ -1,13 +1,19 @@
 // How frames are measured. src/desktop.rs does the same.
 
+import { awake } from './gpu.js';
 import { timesOfFrames } from './gpu-time.js';
 
 /** No more frames than these are with the GPU at any time. */
 export const UNDER_WAY = 2;
+/**
+ * For the time of the main thread. As long as the browser has something to do for the frame before, it can let this thread
+ * wait in the middle of drawing, which would look like work.
+ */
+export const ALONE = 1;
 /** Medians that differ by less than this are the same, whatever their ratio is. The clock has steps of 0.005 ms. */
 const SAME_MS = 0.01;
 
-function median(times) {
+export function median(times) {
     const sorted = times.toSorted((a, b) => a - b);
     const middle = sorted.length >> 1;
     return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
@@ -38,13 +44,17 @@ export class Measurement {
     }
 
     /**
-     * Draws one frame, as soon as the GPU has less than two to do. Waiting for the display instead would let the
+     * Draws one frame, as soon as the GPU has less than `most` to do. Waiting for the display instead would let the
      * processor slow down, and times would be several times as long.
      *
+     * @param most - `UNDER_WAY` or `ALONE`
      * @returns how long the change and all of it took on this thread
      */
-    async frame() {
-        while (this.#underWay.length >= UNDER_WAY) await this.#underWay.shift();
+    async frame(most = UNDER_WAY) {
+        while (this.#underWay.length >= most) {
+            const last = this.#underWay.shift();
+            await (most === ALONE ? awake(last) : last);
+        }
         const step = ++this.#step;
         const start = performance.now();
         this.#bench.change(step);
@@ -82,23 +92,40 @@ export class Measurement {
     }
 
     /** At least `frames`, and for at least `minMs`, so that one short pause is only a small part of it. */
-    async time({ frames, minMs = 0, warmUp }) {
-        const warmedUp = await this.#warmUp(warmUp);
-        const [change, cpu] = [[], []];
+    async #measure({ frames, minMs = 0 }, most) {
+        const [change, all] = [[], []];
         const start = performance.now();
         let [before, longestMs] = [start, 0];
-        while (cpu.length < frames || before - start < minMs) {
-            const [changed, all] = await this.frame();
-            change.push(changed);
-            cpu.push(all);
+        while (all.length < frames || before - start < minMs) {
+            const times = await this.frame(most);
+            change.push(times[0]);
+            all.push(times[1]);
             const now = performance.now();
             longestMs = Math.max(longestMs, now - before);
             before = now;
         }
         await this.finish();
-        const frameMs = (performance.now() - start) / cpu.length;
-        const changeMs = median(change);
-        return { frames: cpu.length, frameMs, longestMs, cpuUs: countTimes(cpu), changeMs, warmUp: warmedUp };
+        return { change, all, longestMs, ms: performance.now() - start };
+    }
+
+    /**
+     * @param alone - `frames` and `minMs` of the frames that are drawn one at a time afterwards
+     * @returns `frameMs`, and `heldMs`: how long the calls take meanwhile, whether they work or wait. `cpuUs` and
+     *     `changeMs` are from the frames that were alone
+     */
+    async time({ frames, minMs, alone, warmUp }) {
+        const warmedUp = await this.#warmUp(warmUp);
+        const together = await this.#measure({ frames, minMs }, UNDER_WAY);
+        const apart = await this.#measure(alone, ALONE);
+        return {
+            frames: together.all.length,
+            frameMs: together.ms / together.all.length,
+            heldMs: median(together.all),
+            longestMs: Math.max(together.longestMs, apart.longestMs),
+            cpuUs: countTimes(apart.all),
+            changeMs: median(apart.change),
+            warmUp: warmedUp,
+        };
     }
 
     async gpuTime({ frames, warmUp }, passes) {

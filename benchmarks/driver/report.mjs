@@ -46,6 +46,7 @@ const VALUES = {
     time: (result) => result.frameMs,
     cpu: (result) => medianOf(result.cpuUs) / 1000,
     change: (result) => result.changeMs,
+    held: (result) => result.heldMs,
     gpu: (result) => medianOf(result.gpuUs) / 1000,
     start: (result) => result.firstFrameMs,
 };
@@ -112,6 +113,9 @@ function pairRow(name, byGroup, repetitions, rule) {
 const GPU_HEADING =
     'Time of the GPU per frame in ms, and the number of passes. It also depends on the pauses between the frames, so it does not tell which side is faster:';
 
+const HELD_HEADING =
+    'How long the same takes on the main thread while the GPU still has the frame before, in ms. The browser can let the thread wait then, and nothing tells waiting from work, so this is not compared:';
+
 const PAIR_HEAD = ['P-GPU', 'R-GPU', 'R-GPU is', 'P-GL', 'R-GL', 'R-GL is', 'R-N'];
 
 /**
@@ -147,6 +151,7 @@ export function renderReport(data, scenes) {
     };
     const [time, cpu, gpu] = [summaries('time'), summaries('time', 'cpu'), summaries('gpu')];
     const change = summaries('time', 'change');
+    const held = summaries('time', 'held');
     const ruleOf = (of) => (of === time ? { floor: calibration?.floor } : { clockMs: CLOCK_MS });
 
     for (const { name, title, measures, variants = {}, isCalibration } of isIn(scenes, cases)) {
@@ -165,16 +170,17 @@ export function renderReport(data, scenes) {
                 if (list.length > 0) parts.push(heading, '', table(['Objects', ...head], list), '');
             };
             section('Time per frame in ms, drawn as fast as possible:', rows(time));
-            section('Time of the processor per frame in ms:', rows(cpu));
+            section('Time of the main thread per frame in ms, with one frame at a time:', rows(cpu));
             if (hasChanges) section('Of this, for changing the scene, before it is drawn:', rows(change));
-            section('95 and 99 % of all frames took the processor less than, in ms:', percentileRows(cases, ids), ALL);
+            section('95 and 99 % of these frames took the main thread less than, in ms:', percentileRows(cases, ids), ALL);
+            section(HELD_HEADING, heldRows(ids, held), ALL);
             section(GPU_HEADING, gpuRows(cases, ids, gpu), WITH_GPU_TIMES);
             section('Draw calls per frame:', drawRows(cases, ids), ALL);
             section('Memory in MB, of the page and of the GPU process:', memoryRows(cases, ids), ALL);
             const most = mostObjects(ids, time, repetitions);
             if (most) parts.push(`Objects at 60 frames per second: ${most}.`, '');
             const counted = isCalibration ? apart : verdicts;
-            const compared = [['time per frame', time, counted], ['processor', cpu, counted]];
+            const compared = [['time per frame', time, counted], ['main thread', cpu, counted]];
             if (hasChanges) compared.push(['changing the scene', change, apart]);
             for (const id of ids) {
                 for (const [what, of, list] of compared) {
@@ -260,7 +266,7 @@ function describeCalibration(calibration) {
         '',
         table(['', ...floors], [
             ['Time per frame', ...floors.map((group) => formatMs(floor[group].frame))],
-            ['Time of the processor', ...floors.map((group) => formatMs(floor[group].cpu))],
+            ['Time of the main thread', ...floors.map((group) => formatMs(floor[group].cpu))],
         ]),
         '',
         ...describeIdle(calibration),
@@ -294,6 +300,11 @@ function gpuRows(cases, ids, gpu) {
         return `${formatSummary(gpu(id)[group])}${passes ? `, ${passes} ${passes === 1 ? 'pass' : 'passes'}` : ''}`;
     };
     return ids.filter((id) => cases.get(id).gpu).map((id) => [countOf(id), ...WITH_GPU_TIMES.map((group) => cell(id, group))]);
+}
+
+function heldRows(ids, held) {
+    const measured = ids.filter((id) => Object.keys(held(id)).length > 0);
+    return measured.map((id) => [countOf(id), ...ALL.map((group) => formatSummary(held(id)[group]))]);
 }
 
 function percentileRows(cases, ids) {

@@ -30,7 +30,7 @@ function runsOf(count, group, frameMs, { fingerprint = 'new', more = {} } = {}) 
         repetition: i + 1,
         fingerprint,
         options: OPTIONS,
-        result: { frameMs: frameMs + i / 1000, cpuUs: CPU(frameMs), changeMs: frameMs / 4 },
+        result: { frameMs: frameMs + i / 1000, heldMs: frameMs * 0.9, cpuUs: CPU(frameMs), changeMs: frameMs / 4 },
         ...more,
     }));
 }
@@ -65,19 +65,22 @@ test('only what was measured with the present build is used, also if another one
     }
 });
 
-test('the time of the processor is not the time per frame, and has quantiles of its own', () => {
+test('the time of the main thread is not the time per frame, and has quantiles of its own', () => {
     const text = renderReport(exportData(RUNS), SCENES);
-    const [, cpu] = text.split('Time of the processor per frame in ms:');
+    const [, cpu] = text.split('Time of the main thread per frame in ms, with one frame at a time:');
     assert.match(cpu, /\| 1000 \| 5\.00 \(5\.00–5\.00\) \| 2\.50 \(2\.50–2\.50\) \|/);
     const [, changes] = text.split('Of this, for changing the scene');
     assert.match(changes, /\| 1000 \| 2\.50 \(2\.50–2\.50\) \| 1\.25/);
-    const [, quantiles] = text.split('95 and 99 % of all frames');
+    const [, quantiles] = text.split('95 and 99 % of these frames');
     assert.match(quantiles, /\| 1000 \| 20\.0 \/ 30\.0 \| 8\.00 \/ 12\.0 \|/);
+    // How long the calls take together with waiting is only told.
+    const [, held] = text.split('so this is not compared:');
+    assert.match(held, /^\n\n\| Objects \| P-GPU \| P-GL \| R-GPU \| R-GL \| R-N \|\n.*\n\| 1000 \| 9\.00 \(9\.00–9\.00\) \| 3\.60 /);
 });
 
 test('the step of the clock hides differences between single frames, but not between the means of many', () => {
     const text = renderReport(exportData([...runsOf(1000, 'P-GPU', 0.11), ...runsOf(1000, 'R-GPU', 0.1)]), SCENES);
-    const [, time, cpu] = text.split(/(?=Time (?:per frame|of the processor per frame) in ms)/);
+    const [, time, cpu] = text.split(/(?=Time (?:per frame|of the main thread per frame) in ms)/);
     assert.match(time, /\| 1000 \| .* \| \*\*1\.10× faster\*\* \|/);
     assert.match(cpu, /\| 1000 \| .* \| no significant difference \|/);
 });
@@ -181,7 +184,7 @@ test('the overview has what is slower without being counted, and for how many th
     assert.deepEqual(listed.split('\n\n')[0].split('\n'), [
         '- sprites/moving/1000, R-GPU, changing the scene: 3.00×',
         '- First frame, R-GPU, from the start of the navigation: 2.96×',
-        '- fill/layers/200, R-GL, processor: 2.00×',
+        '- fill/layers/200, R-GL, main thread: 2.00×',
         '- fill/layers/200, R-GL, changing the scene: 2.00×',
         '- fill/layers/200, R-GL, time per frame: 2.00×',
     ]);
