@@ -376,6 +376,27 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn the_last_node_releases_its_shared_skeleton_and_atlas() {
+        use rpixi_core::scene::Scene;
+
+        let mut scene = Scene::new();
+        let atlas = crate::SpineAtlas::parse("page.png\n\tsize: 8, 8\n").unwrap();
+        let source = r#"{"skeleton":{"spine":"4.3.00"},"bones":[{"name":"root"}]}"#;
+        let data = SpineData::from_json(source, &atlas).unwrap();
+        let skeleton = Arc::downgrade(&data.skeleton);
+        let pages = Arc::downgrade(&atlas.inner);
+        let [first, second] = [(); 2].map(|()| scene.create_view(Spine::new(&data)));
+        drop(data);
+        drop(atlas);
+        scene.destroy(first).unwrap();
+        assert!(skeleton.upgrade().is_some());
+        assert!(pages.upgrade().is_some());
+        scene.destroy(second).unwrap();
+        assert!(skeleton.upgrade().is_none());
+        assert!(pages.upgrade().is_none());
+    }
+
     struct Warnings(AtomicUsize);
 
     impl log::Log for Warnings {

@@ -5,6 +5,7 @@ wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
 
 #[path = "../common/mod.rs"]
 mod common;
+mod loss;
 mod slots;
 mod two_color;
 
@@ -15,7 +16,7 @@ use rpixi_core::interface::{
     TextureDescriptor, TextureId, WrapMode,
 };
 use rpixi_core::scene::Scene;
-use rpixi_render::gpu::GpuOptions;
+use rpixi_render::gpu::{GpuOptions, Screen};
 use rpixi_render::wgpu::Backends;
 use rpixi_render::{RendererOptions, WgpuRenderer};
 
@@ -63,7 +64,14 @@ struct Stage {
 
 impl Stage {
     async fn new(backends: Backends) -> Self {
+        Self::on(backends, None).await
+    }
+
+    async fn on(backends: Backends, screen: Option<Screen<'static>>) -> Self {
         let mut renderer = WgpuRenderer::new(RendererOptions {
+            screen,
+            width: 32.0,
+            height: 40.0,
             gpu: GpuOptions {
                 backends,
                 ..GpuOptions::default()
