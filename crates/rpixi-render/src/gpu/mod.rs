@@ -263,6 +263,19 @@ impl Gpu {
         &self.0.queue
     }
 
+    /// [`wgpu::Queue::submit`]. With WebGL2, this is faster than submitting to the queue if there are several passes.
+    pub fn submit(
+        &self,
+        commands: impl IntoIterator<Item = wgpu::CommandBuffer>,
+    ) -> Option<wgpu::SubmissionIndex> {
+        let submit = || self.0.queue.submit(commands);
+        #[cfg(all(target_arch = "wasm32", feature = "webgl"))]
+        if let Some(context) = &self.0.context {
+            return context.submitting(submit);
+        }
+        submit()
+    }
+
     pub fn adapter(&self) -> &wgpu::Adapter {
         &self.0.adapter
     }

@@ -359,7 +359,7 @@ impl WgpuRenderer {
         self.store.select(&mut self.resources, library);
         self.store
             .prepare(&self.gpu, &mut self.resources, library, &mut self.stats, id)?;
-        self.gpu.queue().submit(self.store.take_commands());
+        self.gpu.submit(self.store.take_commands());
         self.store.texture(id).cloned()
     }
 
@@ -541,7 +541,7 @@ impl WgpuRenderer {
             (texture.width(), texture.height()),
             true,
         )?;
-        self.gpu.queue().submit([encoder.finish()]);
+        self.gpu.submit([encoder.finish()]);
         self.gpu.check_errors()?;
         Ok(readback)
     }
@@ -607,7 +607,7 @@ impl WgpuRenderer {
             !straight,
         )?;
         let commands = self.store.take_commands();
-        self.gpu.queue().submit(commands.chain([encoder.finish()]));
+        self.gpu.submit(commands.chain([encoder.finish()]));
         self.gpu.check_errors()?;
         Ok(readback)
     }
@@ -711,7 +711,7 @@ impl Renderer for WgpuRenderer {
     fn upload(&mut self, frame: &mut RenderFrame<'_>) -> Result<(), RenderError> {
         self.begin(frame)?;
         let result = self.upload_groups(frame);
-        self.gpu.queue().submit(self.store.take_commands());
+        self.gpu.submit(self.store.take_commands());
         self.end();
         result?;
         self.gpu.check_errors()

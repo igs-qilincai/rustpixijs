@@ -4,6 +4,18 @@ const GL = WebGL2RenderingContext;
 const { getContext } = OffscreenCanvas.prototype;
 const DRAWS = ['drawArrays', 'drawArraysInstanced', 'drawElements', 'drawElementsInstanced'];
 const UPLOADS = ['texSubImage2D', 'texStorage2D', 'copyTexSubImage2D'];
+/** They only depend on framebuffers. */
+const CLEARS = ['clear', 'clearBufferfv', 'clearBufferiv', 'clearBufferuiv', 'clearBufferfi', 'blitFramebuffer'];
+const COLORS = [0, 1, 2].map((index) => GL.COLOR_ATTACHMENT0 + index);
+
+/** What is attached to a point of a bound framebuffer. */
+function attachmentOf(gl, target, point) {
+    const get = (name) => gl.getFramebufferAttachmentParameter(target, point, name);
+    const type = get(gl.FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE);
+    const object = type === gl.NONE ? null : get(gl.FRAMEBUFFER_ATTACHMENT_OBJECT_NAME);
+    if (type !== gl.TEXTURE) return [object, 0, 0];
+    return [object, get(gl.FRAMEBUFFER_ATTACHMENT_TEXTURE_LEVEL), get(gl.FRAMEBUFFER_ATTACHMENT_TEXTURE_LAYER)];
+}
 
 /** What a program does, apart from its identity. */
 function describe(gl, program) {
@@ -40,10 +52,12 @@ export function check(gl) {
     // Only holds what is known.
     let unit;
     const state = new Map(), textures = new Map(), samplers = new Map(), attributes = new Map(), ranges = new Map();
+    /** The points of each framebuffer, with an object, a level and a layer. */
+    const attachments = new Map();
     let levels = new WeakMap();
     gl.canvas.addEventListener('webglcontextrestored', () => {
         unit = undefined;
-        for (const map of [state, textures, samplers, attributes, ranges]) map.clear();
+        for (const map of [state, textures, samplers, attributes, ranges, attachments]) map.clear();
         levels = new WeakMap();
     });
     const attribute = (index) => {
@@ -60,7 +74,44 @@ export function check(gl) {
         values.set(gl.VERTEX_ATTRIB_ARRAY_STRIDE, stride).set(gl.VERTEX_ATTRIB_ARRAY_POINTER, offset);
     };
 
+    const bindingOf = (target) =>
+        target === gl.READ_FRAMEBUFFER ? gl.READ_FRAMEBUFFER_BINDING : gl.DRAW_FRAMEBUFFER_BINDING;
+    const attach = (target, point, object = null, level = 0, layer = 0) => {
+        const framebuffer = state.get(bindingOf(target));
+        if (framebuffer === undefined) return attachments.clear();
+        if (framebuffer === null) return;
+        if (!attachments.has(framebuffer)) attachments.set(framebuffer, new Map());
+        const points = point === gl.DEPTH_STENCIL_ATTACHMENT ? [gl.DEPTH_ATTACHMENT, gl.STENCIL_ATTACHMENT] : [point];
+        const value = object === null ? [null, 0, 0] : [object, level, layer];
+        for (const point of points) attachments.get(framebuffer).set(point, value);
+    };
+    /** Deleting an object only takes it away from the framebuffers that are bound. */
+    const detach = (object) => {
+        const bound = [gl.DRAW_FRAMEBUFFER_BINDING, gl.READ_FRAMEBUFFER_BINDING].map((name) => state.get(name));
+        for (const [framebuffer, points] of attachments) {
+            for (const [point, [other]] of points) {
+                if (other !== object) continue;
+                if (bound.includes(framebuffer)) points.set(point, [null, 0, 0]);
+                else points.delete(point);
+            }
+        }
+    };
+
     const watched = {
+        bindFramebuffer(target, framebuffer) {
+            if (target !== gl.READ_FRAMEBUFFER) state.set(gl.DRAW_FRAMEBUFFER_BINDING, framebuffer ?? null);
+            if (target !== gl.DRAW_FRAMEBUFFER) state.set(gl.READ_FRAMEBUFFER_BINDING, framebuffer ?? null);
+        },
+        framebufferTexture2D: (target, point, _, texture, level) => attach(target, point, texture, level),
+        framebufferTextureLayer: (target, point, texture, level, layer) => attach(target, point, texture, level, layer),
+        framebufferRenderbuffer: (target, point, _, buffer) => attach(target, point, buffer),
+        deleteRenderbuffer: detach,
+        deleteFramebuffer(framebuffer) {
+            attachments.delete(framebuffer);
+            for (const name of [gl.DRAW_FRAMEBUFFER_BINDING, gl.READ_FRAMEBUFFER_BINDING]) {
+                if (state.get(name) === framebuffer) state.set(name, null);
+            }
+        },
         useProgram: (program) => state.set(gl.CURRENT_PROGRAM, program ?? null),
         activeTexture: (texture) => (unit = texture),
         bindTexture: (target, texture) => target === gl.TEXTURE_2D && unit && textures.set(unit, texture ?? null),
@@ -105,7 +156,10 @@ export function check(gl) {
             state.set(gl.BLEND_DST_RGB, target).set(gl.BLEND_DST_ALPHA, targetAlpha);
         },
         colorMask: (...values) => state.set(gl.COLOR_WRITEMASK, values.join()),
-        deleteTexture: (texture) => forgetValue(textures, texture),
+        deleteTexture(texture) {
+            forgetValue(textures, texture);
+            detach(texture);
+        },
         deleteSampler: (sampler) => forgetValue(samplers, sampler),
         deleteProgram: () => state.delete(gl.CURRENT_PROGRAM),
         deleteBuffer(buffer) {
@@ -122,6 +176,17 @@ export function check(gl) {
                 throw new Error(`${call}: ${what} is ${actual} instead of ${expected}`);
             }
         };
+        for (const target of [gl.DRAW_FRAMEBUFFER, gl.READ_FRAMEBUFFER]) {
+            const framebuffer = state.get(bindingOf(target));
+            if (framebuffer === undefined) continue;
+            expect('a framebuffer', real.getParameter(bindingOf(target)), framebuffer);
+            for (const [point, expected] of (framebuffer && attachments.get(framebuffer)) ?? []) {
+                const actual = attachmentOf(real, target, point);
+                ['object', 'level', 'layer'].forEach((what, index) =>
+                    expect(`the ${what} attached to ${point}`, actual[index], expected[index]));
+            }
+        }
+        if (CLEARS.includes(call)) return;
         for (const [name, expected] of state) {
             if (name === gl.CURRENT_PROGRAM) {
                 const program = real.getParameter(name);
@@ -156,6 +221,8 @@ export function check(gl) {
             expect(`the size of uniform buffer ${index}`, get(gl.UNIFORM_BUFFER_SIZE), size);
         }
         for (const [index, values] of attributes) {
+            // Uploads do not depend on them.
+            if (UPLOADS.includes(call)) break;
             for (const [name, value] of values) {
                 const actual =
                     name === gl.VERTEX_ATTRIB_ARRAY_POINTER
@@ -166,7 +233,7 @@ export function check(gl) {
         }
     };
 
-    for (const name of new Set([...Object.keys(watched), ...DRAWS, ...UPLOADS])) {
+    for (const name of new Set([...Object.keys(watched), ...DRAWS, ...UPLOADS, ...CLEARS])) {
         gl[name] = (...values) => {
             watched[name]?.(...values);
             const result = Object.getPrototypeOf(gl)[name].apply(gl, values);
@@ -282,7 +349,20 @@ class Subject {
         this.arrays.push(null);
         this.programs = [];
         this.firsts = [];
-        this.framebuffer = gl.createFramebuffer();
+        this.framebuffers = times(3, () => gl.createFramebuffer());
+        // Everything fits together, so that many framebuffers are complete.
+        this.renderbuffers = times(3, (index) => {
+            const buffer = gl.createRenderbuffer();
+            gl.bindRenderbuffer(gl.RENDERBUFFER, buffer);
+            gl.renderbufferStorage(gl.RENDERBUFFER, index === 2 ? gl.DEPTH24_STENCIL8 : gl.RGBA8, 4, 4);
+            return buffer;
+        });
+        this.layers = times(1, () => {
+            const texture = gl.createTexture();
+            gl.bindTexture(gl.TEXTURE_2D_ARRAY, texture);
+            gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RGBA8, 4, 4, 2);
+            return texture;
+        });
     }
 
     /**
@@ -323,15 +403,33 @@ class Subject {
     plain(value) {
         if (value === null || typeof value !== 'object') return value;
         if (ArrayBuffer.isView(value) || Array.isArray(value)) return [...value].join();
-        const lists = ['textures', 'samplers', 'buffers', 'indices', 'uniforms', 'arrays', 'programs', 'firsts'];
+        const lists = [
+            'textures', 'samplers', 'buffers', 'indices', 'uniforms', 'arrays', 'programs', 'firsts', 'framebuffers',
+            'renderbuffers', 'layers',
+        ];
         const list = lists.find((list) => this[list].includes(value));
         return list ? `${list}[${this[list].indexOf(value)}]` : 'unknown';
     }
 
+    /** What is bound to draw and to read, and what is attached to all framebuffers. */
+    attachments() {
+        const { gl } = this;
+        const read = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
+        const bound = [gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING), read].map((value) => this.plain(value));
+        const attached = this.framebuffers.map((framebuffer) => {
+            gl.bindFramebuffer(gl.READ_FRAMEBUFFER, framebuffer);
+            return [...COLORS, gl.DEPTH_ATTACHMENT, gl.STENCIL_ATTACHMENT].map((point) =>
+                attachmentOf(gl, gl.READ_FRAMEBUFFER, point).map((value) => this.plain(value)));
+        });
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, read);
+        return [bound, attached];
+    }
+
     /** Everything a call can depend on. */
-    state(withUnit) {
+    state(call) {
         const { gl } = this;
         const errors = gl.getError();
+        if (CLEARS.includes(call)) return JSON.stringify([this.attachments(), errors]);
         const plain = (value) => this.plain(value);
         const get = (name) => plain(gl.getParameter(name));
         const active = gl.getParameter(gl.ACTIVE_TEXTURE);
@@ -350,12 +448,15 @@ class Subject {
                 gl.SCISSOR_TEST, gl.CULL_FACE, gl.BLEND_EQUATION_RGB, gl.BLEND_EQUATION_ALPHA, gl.COLOR_WRITEMASK,
                 gl.VERTEX_ARRAY_BINDING,
             ].map(get),
-            withUnit && active,
+            // The filter delays it until something depends on it.
+            !DRAWS.includes(call) && active,
+            this.attachments(),
             units,
             [0, 1].map((index) =>
                 [gl.UNIFORM_BUFFER_BINDING, gl.UNIFORM_BUFFER_START, gl.UNIFORM_BUFFER_SIZE].map((name) =>
                     plain(gl.getIndexedParameter(name, index)))),
-            [0, 1, 2].map((index) => [
+            // These as well.
+            call !== 'copyTexSubImage2D' && [0, 1, 2].map((index) => [
                 ...[
                     gl.VERTEX_ATTRIB_ARRAY_ENABLED, gl.VERTEX_ATTRIB_ARRAY_BUFFER_BINDING, gl.VERTEX_ATTRIB_ARRAY_SIZE,
                     gl.VERTEX_ATTRIB_ARRAY_TYPE, gl.VERTEX_ATTRIB_ARRAY_NORMALIZED, gl.VERTEX_ATTRIB_ARRAY_INTEGER,
@@ -369,43 +470,51 @@ class Subject {
     }
 
     pixels() {
+        const { gl } = this;
+        const { getParameter, bindFramebuffer, readPixels } = GL.prototype;
         const pixels = new Uint8Array(1024);
-        GL.prototype.readPixels.call(this.gl, 0, 0, 16, 16, this.gl.RGBA, this.gl.UNSIGNED_BYTE, pixels);
+        const framebuffer = getParameter.call(gl, gl.READ_FRAMEBUFFER_BINDING);
+        bindFramebuffer.call(gl, gl.READ_FRAMEBUFFER, null);
+        readPixels.call(gl, 0, 0, 16, 16, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        bindFramebuffer.call(gl, gl.READ_FRAMEBUFFER, framebuffer);
         return pixels.join();
     }
 }
 
 /**
  * Makes the same random calls with an ordinary context and one with the filter, and compares their states whenever that
- * can make a difference. Returns how often a texture was bound, and how many of these calls reached the browser with the
- * filter.
+ * can make a difference. Returns how often a texture was bound and how many of these calls reached the browser with the
+ * filter, then the same for everything that changes attachments. With `onFramebuffers`, most calls are about those.
  */
-export function compareRandomCalls(install, uninstall, seed, steps) {
+export function compareRandomCalls(
+    { install, uninstall, beginSubmission, endSubmission }, seed, steps, onFramebuffers,
+) {
     const random = (count) => {
         seed = (Math.imul(seed, 0x5bd1e995) + 0x3c6ef35f) >>> 0;
         return ((seed ^ (seed >>> 15)) >>> 0) % count;
     };
     const [reference, subject] = [new Subject(), new Subject()];
     const arrived = count(subject.gl);
-    let bindings = 0;
+    let bindings = 0, attachments = 0;
     const history = [];
     install(subject.gl);
     const both = (action) => [reference, subject].map(action);
     const call = (name, ...values) => {
         // A call that fails twice may only be made once.
-        const isCompared = [...DRAWS, ...UPLOADS, 'flush'].includes(name);
+        const isCompared = [...DRAWS, ...UPLOADS, ...CLEARS, 'flush'].includes(name);
         if (name === 'bindTexture') bindings++;
+        if (['framebufferTexture2D', 'framebufferRenderbuffer'].includes(name)) attachments++;
         const known = (subject) => values.map((value) => (typeof value === 'function' ? value(subject) : value));
         if (isCompared) both((subject) => GL.prototype.getError.call(subject.gl));
         history.push(`${name}(${known(reference).map((value) => reference.plain(value)).join(', ')})`);
         both((subject) => subject.gl[name](...known(subject)));
     };
-    const compare = (withUnit) => {
+    const compare = (call) => {
         // Looking at the state must not change what the filter knows, so this goes around it.
         const states = both((subject) => {
             const prototype = Object.getPrototypeOf(subject.gl);
             Object.setPrototypeOf(subject.gl, GL.prototype);
-            const state = subject.state(withUnit);
+            const state = subject.state(call);
             Object.setPrototypeOf(subject.gl, prototype);
             return state;
         });
@@ -440,9 +549,47 @@ export function compareRandomCalls(install, uninstall, seed, steps) {
         // Nothing is read from textures that may be incomplete, and every program needs its uniform buffer.
         if (random(2)) call('drawElementsInstanced', gl.POINTS, 3, gl.UNSIGNED_SHORT, random(4) * 2, 1);
         else call('drawArrays', gl.POINTS, random(4), 3);
-        compare(false);
+        compare('drawArrays');
     };
-    const common = [
+    const target = () => [gl.DRAW_FRAMEBUFFER, gl.DRAW_FRAMEBUFFER, gl.READ_FRAMEBUFFER, gl.FRAMEBUFFER][random(4)];
+    const points = [...COLORS, gl.DEPTH_ATTACHMENT, gl.STENCIL_ATTACHMENT, gl.DEPTH_STENCIL_ATTACHMENT];
+    const isColor = (point) => COLORS.includes(point);
+    const attach = () => {
+        // Mostly the first one, which makes a complete framebuffer.
+        const point = random(2) ? COLORS[0] : points[random(points.length)];
+        const kind = random(4);
+        if (kind === 0) call('framebufferRenderbuffer', target(), point, gl.RENDERBUFFER, (subject) =>
+            subject.renderbuffers[isColor(point) ? 0 : 2]);
+        else call('framebufferTexture2D', target(), point, gl.TEXTURE_2D, some('textures'), kind === 1 ? 1 : 0);
+    };
+    const detach = () => {
+        const [where, point, nothing] = [target(), points[random(points.length)], random(2) ? null : undefined];
+        if (random(2)) call('framebufferRenderbuffer', where, point, gl.RENDERBUFFER, nothing);
+        else call('framebufferTexture2D', where, point, gl.TEXTURE_2D, nothing, 0);
+    };
+    /** What wgpu does before a pass. */
+    const beginPass = () => {
+        call('bindFramebuffer', gl.DRAW_FRAMEBUFFER, some('framebuffers'));
+        for (const point of [gl.DEPTH_STENCIL_ATTACHMENT, ...COLORS]) {
+            call('framebufferRenderbuffer', gl.DRAW_FRAMEBUFFER, point, gl.RENDERBUFFER, undefined);
+            call('framebufferTexture2D', gl.DRAW_FRAMEBUFFER, point, gl.TEXTURE_2D, undefined, 0);
+        }
+        call('framebufferTexture2D', gl.DRAW_FRAMEBUFFER, COLORS[0], gl.TEXTURE_2D, some('textures'), 0);
+        call('clearBufferfv', gl.COLOR, 0, [random(2), random(2), 0, 1]);
+        compare('clearBufferfv');
+    };
+    const attachLayer = () =>
+        call('framebufferTextureLayer', target(), points[random(points.length)], of('layers'), 0, random(2));
+    const clear = () => {
+        call('clearBufferfv', gl.COLOR, 0, [random(2), 0, random(2), 1]);
+        compare('clearBufferfv');
+    };
+    const bind = () => call('bindFramebuffer', target(), some('framebuffers'));
+    const blend = () => call(random(2) ? 'enable' : 'disable', gl.BLEND);
+    const common = onFramebuffers ? [
+        beginPass, attach, attach, attach, detach, detach, detach, detach, attachLayer, bind, bind, bind, clear, blend, draw,
+        () => call('bindFramebuffer', target(), null),
+    ] : [
         () => use(program()),
         () => call('activeTexture', gl.TEXTURE0 + random(4)),
         () => call('activeTexture', gl.TEXTURE0 + random(4)),
@@ -470,8 +617,25 @@ export function compareRandomCalls(install, uninstall, seed, steps) {
         draw,
         draw,
         draw,
+        beginPass,
+        attach,
+        attach,
+        detach,
+        detach,
+        () => call('bindFramebuffer', target(), of('framebuffers')),
+        () => call('bindFramebuffer', target(), null),
+        () => {
+            call('copyTexSubImage2D', gl.TEXTURE_2D, 0, random(2), 0, 0, 0, 2, 2);
+            compare('copyTexSubImage2D');
+        },
+        () => {
+            call('blitFramebuffer', 0, 0, 4, 4, 0, 0, 4, 4, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+            compare('blitFramebuffer');
+        },
     ];
     const rare = [
+        attachLayer,
+        () => call('invalidateFramebuffer', gl.DRAW_FRAMEBUFFER, [COLORS[0]]),
         () => {
             // A second installation starts over, and without one nothing changes.
             const [removes, installs] = [random(2), random(4)];
@@ -484,12 +648,15 @@ export function compareRandomCalls(install, uninstall, seed, steps) {
         () => call('texParameterf', gl.TEXTURE_2D, gl.TEXTURE_BASE_LEVEL, random(3)),
         () => {
             call('texSubImage2D', gl.TEXTURE_2D, 0, 0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4).fill(random(256)));
-            compare(true);
+            compare('texSubImage2D');
         },
         // The next one takes its place.
         () => {
-            const list = ['textures', 'samplers', 'buffers', 'indices'][random(4)];
-            const kind = { textures: 'Texture', samplers: 'Sampler' }[list] ?? 'Buffer';
+            const kinds = {
+                textures: 'Texture', samplers: 'Sampler', buffers: 'Buffer', indices: 'Buffer',
+                framebuffers: 'Framebuffer', renderbuffers: 'Renderbuffer',
+            };
+            const [list, kind] = Object.entries(kinds)[random(6)];
             const index = random(reference[list].length);
             call(`delete${kind}`, (subject) => subject[list][index]);
             both((subject) => (subject[list][index] = subject.gl[`create${kind}`]()));
@@ -526,12 +693,39 @@ export function compareRandomCalls(install, uninstall, seed, steps) {
             });
         },
     ];
-    let hasEnded = true;
+    /** Somebody else begins what looks like a submission, and then goes around the filter. */
+    const pretend = () => {
+        call('useProgram', null);
+        call('bindFramebuffer', gl.FRAMEBUFFER, some('framebuffers'));
+        for (let count = random(10); count > 0; count--) common[random(common.length)]();
+        detach();
+        const texture = random(3);
+        history.push(`others attach textures[${texture}] to all framebuffers`);
+        both(({ gl, textures, framebuffers }) => {
+            const { bindFramebuffer, framebufferTexture2D, enable } = GL.prototype;
+            for (const framebuffer of framebuffers) {
+                bindFramebuffer.call(gl, gl.FRAMEBUFFER, framebuffer);
+                for (const point of COLORS) {
+                    framebufferTexture2D.call(gl, gl.FRAMEBUFFER, point, gl.TEXTURE_2D, textures[texture], 0);
+                }
+            }
+            enable.call(gl, gl.BLEND);
+        });
+    };
+    let hasEnded = true, isMarked = false;
     for (let step = 0; step < steps; ) {
         for (let count = random(4); hasEnded && count > 0; count--) {
             const all = [...outside, ...rare, ...common];
             const action = all[random(2) ? random(outside.length) : random(all.length)];
             action();
+        }
+        if (hasEnded && random(4) === 0) pretend();
+        if (hasEnded) {
+            isMarked = random(4) > 0;
+            if (isMarked) {
+                history.push('a submission begins');
+                beginSubmission(subject.gl);
+            }
         }
         current = null;
         call('useProgram', null);
@@ -544,10 +738,14 @@ export function compareRandomCalls(install, uninstall, seed, steps) {
         hasEnded = random(4) > 0;
         if (hasEnded) {
             call('flush');
-            compare(true);
+            compare('flush');
+            if (isMarked) endSubmission(subject.gl);
         }
         const [expected, actual] = both((subject) => subject.pixels());
         if (expected !== actual) throw new Error([...history.slice(-60), 'other pixels'].join('\n'));
     }
-    return [bindings, arrived.bindTexture];
+    return [
+        bindings, arrived.bindTexture,
+        attachments, arrived.framebufferTexture2D + arrived.framebufferRenderbuffer,
+    ];
 }

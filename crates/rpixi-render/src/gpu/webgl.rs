@@ -29,6 +29,10 @@ extern "C" {
     fn install_filter(context: &WebGl2RenderingContext);
     #[wasm_bindgen(js_name = uninstall)]
     fn uninstall_filter(context: &WebGl2RenderingContext);
+    #[wasm_bindgen(js_name = beginSubmission)]
+    fn begin_submission(context: &WebGl2RenderingContext);
+    #[wasm_bindgen(js_name = endSubmission)]
+    fn end_submission(context: &WebGl2RenderingContext);
 }
 
 pub(super) const LOST: &str = "the WebGL2 context was lost";
@@ -292,6 +296,14 @@ pub(super) struct Context {
 impl Context {
     pub fn is_lost(&self) -> bool {
         self.claim.context.is_context_lost()
+    }
+
+    /// Runs something that submits once to the queue, and does nothing else with the context.
+    pub fn submitting<T>(&self, submit: impl FnOnce() -> T) -> T {
+        begin_submission(&self.claim.context);
+        let result = submit();
+        end_submission(&self.claim.context);
+        result
     }
 
     /// Gives the context back to the browser, which only has a few of them, and stops listening.

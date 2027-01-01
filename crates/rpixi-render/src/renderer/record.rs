@@ -84,7 +84,7 @@ impl WgpuRenderer {
             let patches = self
                 .patches
                 .finish(&self.gpu, &mut self.resources, &mut self.stats);
-            self.gpu.queue().submit(patches.ok().flatten());
+            self.gpu.submit(patches.ok().flatten());
         }
         result
     }
@@ -172,9 +172,9 @@ impl WgpuRenderer {
         let commands = patches.into_iter().chain(self.store.take_commands());
         let mut commands = commands.peekable();
         if commands.peek().is_some() {
-            self.gpu.queue().submit(commands);
+            self.gpu.submit(commands);
         }
-        self.gpu.queue().submit([encoder.finish()]);
+        self.gpu.submit([encoder.finish()]);
         result.and(finished)
     }
 

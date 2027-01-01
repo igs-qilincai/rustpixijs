@@ -5,9 +5,9 @@ use std::rc::Rc;
 
 use rpixi_core::bounds::Bounds;
 use rpixi_core::interface::{
-    Buffer, BufferUsage, Filter, FilterProgram, Geometry, Payload, RenderError, Renderer,
-    SectionKind, Shader, ShaderOverrides, ShaderResource, ShaderSource, State, Topology,
-    UniformGroup, UniformValue,
+    BlendMode, Buffer, BufferUsage, ElementKey, Filter, FilterProgram, Geometry, Payload,
+    RenderError, Renderer, SectionKind, Shader, ShaderOverrides, ShaderResource, ShaderSource,
+    State, Topology, UniformGroup, UniformValue,
 };
 use rpixi_core::math::Matrix;
 use rpixi_render::registry::{FilterPass, FilterPipe, PipeContext};
@@ -414,6 +414,54 @@ async fn filters_get_the_content_of_their_section(backend: Backends) {
     assert_eq!(rows(&stage.capture(5, 1).await), ["BRRGW"]);
 }
 
+/// What a small pass needed must not be there any more in the larger one behind it, which would be cut to its size.
+async fn depth_ends_with_its_pass(backend: Backends) {
+    let mut stage = stage(backend).await;
+    stage
+        .renderer
+        .extensions()
+        .add_filter(ID, Show::new("texel"));
+    let deep = State {
+        depth_test: true,
+        ..State::default()
+    };
+    let mesh = Mesh {
+        state: deep,
+        ..flat(
+            &source(PLAIN),
+            [0.0, 0.0, 2.0, 2.0],
+            0.5,
+            &[0.0; 2],
+            OPAQUE_RED,
+        )
+    };
+    let filter = Filter::new(FilterProgram::Pipe {
+        pipe: ID,
+        parameters: Payload::new(0.0_f32),
+    });
+    let node = stage.builder.node();
+    stage.write(|writer| {
+        writer.begin_node(node);
+        let filters = [filter].into();
+        writer.begin_section(SectionKind::Filter { filters })?;
+        writer.custom(ElementKey(0), ID, BlendMode::Normal, Payload::new(mesh))?;
+        writer.end_section()?;
+        writer.element(&colored(1, [2.0, 0.0, 30.0, 32.0], OPAQUE_GREEN))
+    });
+    let set = &mut stage.root().instructions;
+    let (index, _) = set.sections_with_index().next().unwrap();
+    set.set_section_bounds(index, Bounds::new(0.0, 0.0, 2.0, 2.0), Bounds::default());
+    let shown = stage.capture(32, 32).await;
+    let expected = |x, y| match (x, y) {
+        (0..2, 0..2) => RED,
+        (0..2, _) => [0; 4],
+        _ => GREEN,
+    };
+    for (x, y) in (0..32).flat_map(|x| (0..32).map(move |y| (x, y))) {
+        assert_eq!(pixel(&shown, x, y), expected(x, y), "{x}, {y}");
+    }
+}
+
 /// Filters may draw too much, and nothing of earlier frames is left in the textures between them.
 async fn filters_only_change_their_area(backend: Backends) {
     let mut stage = Stage::new(backend).await;
@@ -581,4 +629,5 @@ on_all_backends!(
     filters_only_change_their_area,
     filters_without_an_area_are_left_out,
     offsets_push_slopes_away,
+    depth_ends_with_its_pass,
 );

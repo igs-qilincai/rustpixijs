@@ -6,11 +6,17 @@
 //
 // The record only covers a submission of wgpu, which begins with useProgram(null) and ends with flush(). Nobody else
 // can use the context in between. Any call that is not known to be harmless clears the record.
+//
+// wgpu also calls useProgram(null) before each further command buffer, of which every pass is one. Only between
+// beginSubmission() and endSubmission() is it certain that this is still the same submission. Otherwise it may be a new
+// one, and the record is cleared.
 
 const FILTERED = Symbol.for('rpixi.webgl.filter');
 const LEVELS = Symbol('levels');
 const BUILD = Symbol('build');
 const UNIFORM = Symbol('uniform');
+const POINTS = Symbol('points');
+const SUBMITTING = Symbol.for('rpixi.webgl.submitting');
 
 const TEXTURE0 = 0x84c0;
 const TEXTURE_2D = 0x0de1;
@@ -21,19 +27,26 @@ const ELEMENT_ARRAY_BUFFER = 0x8893;
 const UNIFORM_BUFFER = 0x8a11;
 const MAX_COMBINED_TEXTURE_IMAGE_UNITS = 0x8b4d;
 const MAX_VERTEX_ATTRIBS = 0x8869;
+const MAX_COLOR_ATTACHMENTS = 0x8cdf;
+const READ_FRAMEBUFFER = 0x8ca8;
+const DRAW_FRAMEBUFFER = 0x8ca9;
+const RENDERBUFFER = 0x8d41;
+const COLOR_ATTACHMENT0 = 0x8ce0;
+const DEPTH_ATTACHMENT = 0x8d00;
+const STENCIL_ATTACHMENT = 0x8d20;
+const DEPTH_STENCIL_ATTACHMENT = 0x821a;
 
 const DRAWS = ['drawArrays', 'drawArraysInstanced', 'drawElements', 'drawElementsInstanced', 'drawRangeElements'];
 
 /** Calls that neither change what is recorded nor depend on what is delayed. */
 const HARMLESS = [
-    'bindFramebuffer', 'blendColor', 'blendFunc', 'blendFuncSeparate', 'blitFramebuffer', 'clear', 'clearBufferfi',
+    'blendColor', 'blendFunc', 'blendFuncSeparate', 'blitFramebuffer', 'clear', 'clearBufferfi',
     'clearBufferfv', 'clearBufferiv', 'clearBufferuiv', 'clearDepth', 'clearStencil', 'cullFace', 'depthFunc',
-    'depthMask', 'depthRange', 'drawBuffers', 'framebufferRenderbuffer', 'framebufferTexture2D', 'frontFace',
-    'invalidateFramebuffer', 'polygonOffset', 'readBuffer', 'scissor', 'stencilFuncSeparate', 'stencilMask',
+    'depthMask', 'depthRange', 'drawBuffers', 'frontFace', 'invalidateFramebuffer', 'polygonOffset', 'readBuffer', 'scissor', 'stencilFuncSeparate', 'stencilMask',
     'stencilMaskSeparate', 'stencilOpSeparate', 'viewport',
 ];
 
-/** Changes whenever a record is cleared. Tells whether the levels of a texture belong to the current one. */
+/** Changes whenever a record is cleared. Tells whether what is known about an object belongs to the current one. */
 let generation = 0;
 
 /** Filters the calls of a context until uninstall() is called. Starts over if it already did. */
@@ -43,9 +56,12 @@ export function install(gl) {
     const unitCount = base.getParameter.call(gl, MAX_COMBINED_TEXTURE_IMAGE_UNITS);
     // They are the bits of a number.
     const attributeCount = Math.min(base.getParameter.call(gl, MAX_VERTEX_ATTRIBS), 32);
+    // The last bit is for depth and stencil.
+    const colorCount = Math.min(base.getParameter.call(gl, MAX_COLOR_ATTACHMENTS), 31);
 
     // The record. What is undefined is not known.
     let isRecording = false;
+    let isSubmitting = false;
     let program, arrayBuffer, elementBuffer, uniformBuffer, colorEquation, alphaEquation, writeMask;
     const textures = new Array(unitCount).fill(undefined);
     const levels = new Array(unitCount).fill(undefined);
@@ -55,6 +71,39 @@ export function install(gl) {
     const attributes = Array.from({ length: attributeCount }, () => ({
         buffer: undefined, size: 0, type: 0, kind: 0, stride: 0, offset: 0, divisor: undefined,
     }));
+
+    // wgpu detaches everything from its framebuffer before every pass. Only what is known to be empty is recorded, because
+    // nothing but attaching changes that: deleting a texture at most empties a point.
+    let drawPoints, readPoints;
+    const pointsOf = (framebuffer) => {
+        const points = (framebuffer[POINTS] ??= { generation: undefined, empty: 0 });
+        if (points.generation !== generation) {
+            points.generation = generation;
+            points.empty = 0;
+        }
+        return points;
+    };
+    /** Returns whether the call has to be made. */
+    const changeAttachment = (target, attachment, isAttached, isValid) => {
+        if (!isRecording) return true;
+        const points = target === READ_FRAMEBUFFER ? readPoints : drawPoints;
+        if (points === undefined) {
+            // It can be a framebuffer that is recorded.
+            if (isAttached) clearRecord();
+            return true;
+        }
+        const index = attachment - COLOR_ATTACHMENT0;
+        const isDepth = attachment === DEPTH_ATTACHMENT || attachment === STENCIL_ATTACHMENT;
+        const bit =
+            index >= 0 && index < colorCount ? 1 << index
+            : isDepth || attachment === DEPTH_STENCIL_ATTACHMENT ? 1 << 31
+            : 0;
+        if (isAttached) points.empty &= ~bit;
+        else if (points.empty & bit) return false;
+        // Detaching one of depth and stencil leaves the other.
+        else if (isValid && !isDepth) points.empty |= bit;
+        return true;
+    };
 
     // Calls that are delayed until something depends on them, because another one often follows that undoes them.
     let unit, nextUnit;
@@ -91,6 +140,7 @@ export function install(gl) {
         capabilities.clear();
         uniformRanges.clear();
         for (const attribute of attributes) attribute.buffer = attribute.divisor = undefined;
+        drawPoints = readPoints = undefined;
         generation++;
     };
 
@@ -171,8 +221,13 @@ export function install(gl) {
         useProgram(next = null) {
             replaced = undefined;
             if (next === null) {
-                clearRecord();
-                isRecording = true;
+                if (isRecording && isSubmitting) {
+                    if (program === null) return;
+                    program = null;
+                } else {
+                    clearRecord();
+                    isRecording = true;
+                }
             } else if (isRecording) {
                 const twin = firstTwin(next);
                 if (twin !== next) replaced = next;
@@ -185,6 +240,25 @@ export function install(gl) {
             clearRecord();
             isRecording = false;
             base.flush.call(gl);
+        },
+
+        bindFramebuffer(target, framebuffer = null) {
+            if (isRecording) {
+                const points = framebuffer === null ? undefined : pointsOf(framebuffer);
+                if (target !== READ_FRAMEBUFFER) drawPoints = points;
+                if (target !== DRAW_FRAMEBUFFER) readPoints = points;
+            }
+            base.bindFramebuffer.call(gl, target, framebuffer);
+        },
+        framebufferTexture2D(target, attachment, textureTarget, texture = null, level) {
+            if (changeAttachment(target, attachment, texture !== null, textureTarget === TEXTURE_2D)) {
+                base.framebufferTexture2D.call(gl, target, attachment, textureTarget, texture, level);
+            }
+        },
+        framebufferRenderbuffer(target, attachment, bufferTarget, buffer = null) {
+            if (changeAttachment(target, attachment, buffer !== null, bufferTarget === RENDERBUFFER)) {
+                base.framebufferRenderbuffer.call(gl, target, attachment, bufferTarget, buffer);
+            }
         },
 
         activeTexture(texture) {
@@ -216,6 +290,11 @@ export function install(gl) {
             }
             setUnit();
             base.texParameteri.call(gl, target, name, value);
+        },
+        /** Only changes what is in the texture of the active unit. */
+        copyTexSubImage2D(target, level, x, y, left, top, width, height) {
+            setUnit();
+            base.copyTexSubImage2D.call(gl, target, level, x, y, left, top, width, height);
         },
         bindSampler(index, sampler = null) {
             if (isRecording && index < unitCount) {
@@ -394,6 +473,12 @@ export function install(gl) {
         };
     }
     filter[FILTERED] = base;
+    filter[SUBMITTING] = (value) => {
+        // Somebody else may have begun a record.
+        if (isRecording) clearRecord();
+        isRecording = false;
+        isSubmitting = value;
+    };
     Object.setPrototypeOf(gl, Object.setPrototypeOf(filter, base));
 }
 
@@ -403,4 +488,13 @@ export function uninstall(gl) {
     // Nothing may stay delayed.
     gl.flush();
     Object.setPrototypeOf(gl, base);
+}
+
+/** Until endSubmission() is called, nobody but wgpu uses the context, and only for one submission. */
+export function beginSubmission(gl) {
+    gl[SUBMITTING]?.(true);
+}
+
+export function endSubmission(gl) {
+    gl[SUBMITTING]?.(false);
 }

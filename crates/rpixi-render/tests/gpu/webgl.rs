@@ -8,6 +8,7 @@ use std::sync::Once;
 
 use js_sys::{Function, Object, Reflect};
 use rpixi_core::interface::{BlendMode, ElementDesc, Renderer};
+use rpixi_render::filter::AlphaFilter;
 use rpixi_render::gpu::Screen;
 use rpixi_render::wgpu::Backends;
 use rpixi_render::{RendererOptions, WgpuRenderer};
@@ -18,6 +19,7 @@ use web_sys::{OffscreenCanvas, WebGl2RenderingContext};
 
 use crate::browser::{lose_context_extension, sleep};
 use crate::harness::*;
+use crate::world::World;
 
 #[wasm_bindgen(module = "/src/gpu/webgl_filter.js")]
 extern "C" {
@@ -25,6 +27,10 @@ extern "C" {
     static INSTALL: Function;
     #[wasm_bindgen(thread_local_v2, js_name = uninstall)]
     static UNINSTALL: Function;
+    #[wasm_bindgen(thread_local_v2, js_name = beginSubmission)]
+    static BEGIN_SUBMISSION: Function;
+    #[wasm_bindgen(thread_local_v2, js_name = endSubmission)]
+    static END_SUBMISSION: Function;
 }
 
 #[wasm_bindgen(module = "/tests/gpu/webgl.js")]
@@ -35,10 +41,10 @@ extern "C" {
     fn count(context: &WebGl2RenderingContext) -> Object;
     #[wasm_bindgen(catch, js_name = compareRandomCalls)]
     fn compare_random_calls(
-        install: &Function,
-        uninstall: &Function,
+        filter: &Object,
         seed: u32,
         steps: u32,
+        on_framebuffers: bool,
     ) -> Result<Vec<f64>, JsValue>;
 }
 
@@ -81,16 +87,26 @@ fn on(canvas: &OffscreenCanvas, filter: bool) -> RendererOptions<'static> {
 
 #[wasm_bindgen_test]
 fn random_calls_have_the_same_effect() {
-    let (mut made, mut arrived) = (0.0, 0.0);
-    for seed in 0..20 {
-        let calls = INSTALL.with(|install| {
-            UNINSTALL.with(|uninstall| compare_random_calls(install, uninstall, seed, 1000))
-        });
-        let calls = calls.unwrap_or_else(|error| panic!("seed {seed}: {error:?}"));
-        made += calls[0];
-        arrived += calls[1];
+    let filter = Object::new();
+    for (name, function) in [
+        ("install", &INSTALL),
+        ("uninstall", &UNINSTALL),
+        ("beginSubmission", &BEGIN_SUBMISSION),
+        ("endSubmission", &END_SUBMISSION),
+    ] {
+        function.with(|function| Reflect::set(&filter, &name.into(), function).unwrap());
     }
-    assert!(arrived < made * 0.98, "{arrived} of {made}");
+    let mut totals = [0.0; 4];
+    for seed in 0..40 {
+        let calls = compare_random_calls(&filter, seed, 1000, seed % 2 == 1);
+        let calls = calls.unwrap_or_else(|error| panic!("seed {seed}: {error:?}"));
+        for (total, calls) in totals.iter_mut().zip(calls) {
+            *total += calls;
+        }
+    }
+    let [bindings, arrived_bindings, attachments, arrived_attachments] = totals;
+    assert!(arrived_bindings < bindings * 0.99, "{totals:?}");
+    assert!(arrived_attachments < attachments * 0.8, "{totals:?}");
 }
 
 /// How often the browser is called for each additional batch.
@@ -153,6 +169,37 @@ async fn calls_that_change_nothing_are_dropped() {
     assert!(all[0] > 25.0 && all[1] == 1.0, "{all:?}");
     let all = calls_per_batch(false, same_blend).await;
     assert!(all[0] > 80.0 && all[2] == 32.0, "{all:?}");
+}
+
+/// wgpu empties its framebuffer before every pass, whether there was something or not.
+#[wasm_bindgen_test]
+async fn empty_points_are_not_emptied_again() {
+    for (filter, expected) in [(true, 2.0), (false, 9.0)] {
+        let canvas = OffscreenCanvas::new(4, 4).unwrap();
+        let counts = count(&context(&canvas));
+        let mut world = World::with(on(&canvas, filter)).await;
+        let mut totals = Vec::new();
+        for _ in 0..2 {
+            for _ in 0..10 {
+                let node = world.rect(world.root, [0.0, 0.0, 4.0, 4.0], 0xff0000);
+                world.filter(node, [AlphaFilter::new(0.5).filter()]);
+            }
+            world.capture(4, 4).await;
+            let names = ["framebufferTexture2D", "framebufferRenderbuffer"];
+            let before = names.map(|name| number(&counts, name));
+            world.capture(4, 4).await;
+            let after = names.map(|name| number(&counts, name));
+            totals.push(after[0] + after[1] - before[0] - before[1]);
+        }
+        // Each filter has a pass for its content, and one behind it.
+        let calls = (totals[1] - totals[0]) / 20.0;
+        if filter {
+            // The last texture is detached, and the next one attached.
+            assert_eq!(calls, expected);
+        } else {
+            assert!(calls > expected, "{calls}");
+        }
+    }
 }
 
 #[wasm_bindgen_test]
@@ -271,4 +318,30 @@ fn the_check_notices_a_wrong_state() {
         .unchecked_into();
     disable.call1(&context, &blend.into()).unwrap();
     assert!(draw().is_err());
+
+    // The same with something attached to a framebuffer.
+    let framebuffer = WebGl2RenderingContext::FRAMEBUFFER;
+    let texture = context.create_texture();
+    let first: JsValue = WebGl2RenderingContext::COLOR_ATTACHMENT0.into();
+    let plane: JsValue = WebGl2RenderingContext::TEXTURE_2D.into();
+    let attached = [
+        framebuffer.into(),
+        first.clone(),
+        plane.clone(),
+        texture.into(),
+        0.into(),
+    ];
+    let nothing = [framebuffer.into(), first, plane, JsValue::NULL, 0.into()];
+    let clear = || call("clear", &[0.into()]);
+    let target: JsValue = context.create_framebuffer().into();
+    call("bindFramebuffer", &[framebuffer.into(), target]).unwrap();
+    call("framebufferTexture2D", &attached).unwrap();
+    clear().unwrap();
+    call("framebufferTexture2D", &nothing).unwrap();
+    clear().unwrap();
+    let attach: Function = Reflect::get(&prototype, &"framebufferTexture2D".into())
+        .unwrap()
+        .unchecked_into();
+    attach.apply(&context, &attached.iter().collect()).unwrap();
+    assert!(clear().is_err());
 }

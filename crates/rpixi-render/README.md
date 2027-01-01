@@ -159,8 +159,9 @@ The renderer and `rpixi-core` without text, fonts, image decoding, assets and ev
 - **wgpu does not report that a WebGL2 context was lost.** Drawing appears to succeed and reading back never ends.
   `Gpu` listens to `webglcontextlost` and cancels it, so that the browser restores the context. Until then, a new
   renderer on the same canvas is refused, because glow 0.18.0 panics on a lost context.
-- **wgpu sets the whole state of WebGL2 for every draw call.** `gpu/webgl_filter.js` drops the calls that change
-  nothing, and uses one program for all pipelines that only differ in their state.
+- **wgpu sets the whole state of WebGL2 for every draw call**, and empties its framebuffer before every pass.
+  `gpu/webgl_filter.js` drops the calls that change nothing, and uses one program for all pipelines that only differ in
+  their state. What it knows is kept between passes if they are submitted with `Gpu::submit`.
   `GpuOptions::filter_webgl_calls` turns it off. It has no effect on `Screen::Surface`.
 - **An application should not use the WebGL2 context of a renderer itself**, or has to turn that filter off. wgpu starts
   every submission with `useProgram(null)` and ends it with `flush()`, and the filter holds calls back between the two.
