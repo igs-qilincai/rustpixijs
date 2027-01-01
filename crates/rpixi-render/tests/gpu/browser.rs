@@ -2,7 +2,8 @@
 
 use js_sys::{Function, Object, Promise, Reflect};
 use rpixi_core::interface::{
-    Backend, CapturedImage, RenderError, RenderOptions, Renderer, TextureDescriptor,
+    Backend, BlendMode, CapturedImage, ElementDesc, RenderError, RenderOptions, Renderer,
+    TextureDescriptor,
 };
 use rpixi_core::math::Matrix;
 use rpixi_render::gpu::Screen;
@@ -163,6 +164,40 @@ async fn other_calls_do_not_crop_the_canvas(backend: Backends) {
     }
 }
 
+/// An application can change the canvas before the renderer does, which empties it. The batches are recorded by then.
+async fn the_size_of_a_canvas_can_change_outside(backend: Backends) {
+    for antialias in [false, true] {
+        let canvas = new_canvas();
+        let mut stage = on_canvas(backend, &canvas, |options| options.antialias = antialias).await;
+        let node = stage.builder.node();
+        let colors = [[1.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]];
+        // Each has another blend mode than the one before, and so a draw call.
+        let dots = (0..12).map(|x: usize| ElementDesc {
+            blend: [BlendMode::Add, BlendMode::Normal][x % 2],
+            ..colored(x as u64, [x as f32, 0.0, 1.0, 1.0], colors[x % 2])
+        });
+        let dots: Vec<_> = dots.collect();
+        stage.write(|writer| draw(writer, node, &dots));
+        let library = &mut stage.builder.textures;
+        let small = library.create_target(TextureDescriptor::new(2, 1)).unwrap();
+        for (width, height) in [(4, 2), (12, 3), (5, 1), (12, 1), (4, 2)] {
+            stage.renderer.resize(width as f32, height as f32, 1.0);
+            canvas.set_width(width);
+            canvas.set_height(height);
+            let mut expected = vec![".".repeat(width as usize); height as usize];
+            assert_eq!(rows(&shown(&canvas)), expected);
+            expected[0] = "RB".repeat(6)[..width as usize].to_owned();
+            for _ in 0..3 {
+                draw_screen(&mut stage, None, 0.0).unwrap();
+                assert_eq!(rows(&shown(&canvas)), expected, "{width} x {height}");
+                // Another viewport in between.
+                stage.render_to(small, Some([0.0; 4]), None).unwrap();
+            }
+            assert_eq!(rows(&stage.read(small).await), ["RB"]);
+        }
+    }
+}
+
 /// A canvas in which another renderer already drew.
 async fn a_canvas_can_be_used_again(backend: Backends) {
     let canvas = new_canvas();
@@ -257,6 +292,7 @@ on_all_backends!(
     the_canvas_shows_what_was_drawn,
     several_calls_can_share_an_image,
     other_calls_do_not_crop_the_canvas,
+    the_size_of_a_canvas_can_change_outside,
     a_canvas_can_be_used_again,
 );
 
