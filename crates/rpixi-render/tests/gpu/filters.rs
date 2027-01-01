@@ -19,7 +19,7 @@ use rpixi_render::filter::{
 };
 use rpixi_render::registry::{FilterPass, FilterPipe, PipeContext};
 use rpixi_render::shader::ShaderInput;
-use rpixi_render::wgpu::{Backends, CommandEncoder};
+use rpixi_render::wgpu::{Backends, CommandEncoder, FilterMode, Sampler, SamplerDescriptor};
 
 use crate::harness::*;
 use crate::world::World;
@@ -92,6 +92,44 @@ impl FilterPipe for Pair {
     }
 
     fn reset(&mut self) {}
+}
+
+/// Shows the red between two pixels, as the first of two samplers sees it, and the blue as the second one does.
+struct TwoSamplers {
+    shader: Shader,
+    samplers: Option<[Sampler; 2]>,
+}
+
+impl FilterPipe for TwoSamplers {
+    fn apply(
+        &mut self,
+        ctx: &mut PipeContext<'_>,
+        encoder: &mut CommandEncoder,
+        pass: &FilterPass<'_>,
+    ) -> Result<(), RenderError> {
+        let samplers = self.samplers.get_or_insert_with(|| {
+            [FilterMode::Nearest, FilterMode::Linear].map(|filter| {
+                ctx.gpu.device().create_sampler(&SamplerDescriptor {
+                    mag_filter: filter,
+                    ..SamplerDescriptor::default()
+                })
+            })
+        });
+        let [first, second] = match pass.parameters.get() {
+            Some(true) => [&samplers[1], &samplers[0]],
+            _ => [&samplers[0], &samplers[1]],
+        };
+        let inputs = [
+            ("uFirst", ShaderInput::Sampler(first)),
+            ("uSecond", ShaderInput::Sampler(second)),
+            ("uSame", ShaderInput::Texture(pass.input)),
+        ];
+        ctx.draw_filter(encoder, pass, &self.shader, pass.filter.blend, &inputs)
+    }
+
+    fn reset(&mut self) {
+        self.samplers = None;
+    }
 }
 
 fn at(filter: Filter, resolution: f32) -> Filter {
@@ -885,7 +923,41 @@ async fn textures_of_filters_can_trade_places(backend: Backends) {
     }
 }
 
+async fn samplers_of_filters_can_trade_places(backend: Backends) {
+    let mut world = World::new(backend).await;
+    // Close to the edge between a black and a purple pixel, but still in the black one. WebGL2 has one sampler for each
+    // texture.
+    let show = "
+        @group(1) @binding(0) var uFirst: sampler;
+        @group(1) @binding(1) var uSecond: sampler;
+        @group(1) @binding(2) var uSame: texture_2d<f32>;
+        @fragment fn mainFragment(@location(0) uv: vec2f) -> @location(0) vec4f {
+            let size = vec2f(textureDimensions(uTexture));
+            let edge = vec2f(3.9, 4.5) / size;
+            let red = textureSample(uTexture, uFirst, edge).r;
+            return vec4f(red, 0.0, textureSample(uSame, uSecond, edge).b, 1.0);
+        }";
+    let pipe = PipeId("two samplers");
+    let samplers = TwoSamplers {
+        shader: Shader::new(fragment_source("two samplers", show)),
+        samplers: None,
+    };
+    world.renderer.extensions().add_filter(pipe, samplers);
+    let halves = [([0.0, 0.0, 4.0, 8.0], 0), ([4.0, 0.0, 4.0, 8.0], 0xff00ff)];
+    let content = world.rects(world.root, &halves);
+    for _ in 0..2 {
+        for (is_swapped, expected) in [(false, [0, 0, 102, 255]), (true, [102, 0, 0, 255])] {
+            let parameters = Payload::new(is_swapped);
+            let filter = Filter::new(FilterProgram::Pipe { pipe, parameters });
+            world.filter(content, [filter]);
+            let picture = world.capture(8, 8).await;
+            assert_near(pixel(&picture, 4, 4), expected, 2);
+        }
+    }
+}
+
 on_all_backends!(
+    samplers_of_filters_can_trade_places,
     textures_of_filters_can_trade_places,
     antialiased_images_survive_a_filter,
     instructions_are_only_written_again_if_filters_begin_or_end,

@@ -42,8 +42,8 @@ const DRAWS = ['drawArrays', 'drawArraysInstanced', 'drawElements', 'drawElement
 const HARMLESS = [
     'blendColor', 'blendFunc', 'blendFuncSeparate', 'blitFramebuffer', 'clear', 'clearBufferfi',
     'clearBufferfv', 'clearBufferiv', 'clearBufferuiv', 'clearDepth', 'clearStencil', 'cullFace', 'depthFunc',
-    'depthMask', 'depthRange', 'drawBuffers', 'frontFace', 'invalidateFramebuffer', 'polygonOffset', 'readBuffer', 'scissor', 'stencilFuncSeparate', 'stencilMask',
-    'stencilMaskSeparate', 'stencilOpSeparate', 'viewport',
+    'depthMask', 'depthRange', 'drawBuffers', 'frontFace', 'invalidateFramebuffer', 'polygonOffset', 'readBuffer',
+    'scissor', 'stencilFuncSeparate', 'stencilMask', 'stencilMaskSeparate', 'stencilOpSeparate', 'viewport',
 ];
 
 /** Changes whenever a record is cleared. Tells whether what is known about an object belongs to the current one. */
@@ -73,7 +73,8 @@ export function install(gl) {
     }));
 
     // wgpu detaches everything from its framebuffer before every pass. Only what is known to be empty is recorded, because
-    // nothing but attaching changes that: deleting a texture at most empties a point.
+    // nothing but attaching changes that: deleting a texture at most empties a point. Views with several layers (multiview)
+    // would be attached through an extension, which is not seen here; wgpu rejects them while its limit for WebGL2 is 0.
     let drawPoints, readPoints;
     const pointsOf = (framebuffer) => {
         const points = (framebuffer[POINTS] ??= { generation: undefined, empty: 0 });

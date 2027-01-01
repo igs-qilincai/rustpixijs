@@ -185,6 +185,9 @@ impl Shaders {
     pub(crate) fn flush(&mut self, gpu: &Gpu, resources: &GpuResources, stats: &mut RenderStats) {
         self.buffers.flush(gpu, resources, stats);
         self.bind_groups.end_call();
+        // So that nothing outlives its bind group here.
+        self.key.views.clear();
+        self.key.samplers.clear();
     }
 
     pub(crate) fn release_idle(&mut self, resources: &mut GpuResources, max_idle_ms: Option<f64>) {
