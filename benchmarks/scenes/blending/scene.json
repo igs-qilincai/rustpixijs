@@ -1,5 +1,36 @@
 {
     "title": "Blend modes in turn",
-    "measures": "Every blend mode ends a batch.",
-    "missing": "W3 (b)"
+    "measures": "Every blend mode ends a batch, so every sprite is a draw call of its own. Advanced: each of the large sprites also needs a copy of what is behind it, and passes of its own.",
+    "counts": [
+        1000,
+        10000,
+        50000
+    ],
+    "variants": {
+        "moving": {
+            "params": {
+                "moves": true
+            }
+        },
+        "static": {
+            "params": {
+                "moves": false
+            }
+        },
+        "advanced": {
+            "params": {
+                "moves": true,
+                "advanced": true,
+                "useBackBuffer": true
+            },
+            "counts": [
+                10,
+                50
+            ],
+            "bracket": [
+                200,
+                500
+            ]
+        }
+    }
 }

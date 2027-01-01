@@ -15,6 +15,8 @@ export async function open(canvas, { backend, scene, count, params, antialias = 
         height: SIZE[1],
         preference: backend === 'webgpu' ? 'webgpu' : 'webgl',
         preferWebGLVersion: 2,
+        // WebGL needs it for advanced blend modes, also where it is not used, as in a texture.
+        useBackBuffer: params?.useBackBuffer ?? false,
     });
     const isRight =
         backend === 'webgpu'

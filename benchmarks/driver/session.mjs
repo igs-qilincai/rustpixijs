@@ -64,6 +64,7 @@ export async function filesOf(scene) {
 export function sourcesOf(scene, { html = readFileSync(join(HERE, 'page/index.html'), 'utf8'), npm = NPM } = {}) {
     return [
         join(PIXI, 'pixi.min.mjs'),
+        join(PIXI, 'packages/advanced-blend-modes.min.js'),
         ...pluginsOf(html).flatMap((name) => packageFiles(name, npm)),
         ...DRIVERS,
         ...list(join(HERE, 'page'), /\.(js|html)$/),

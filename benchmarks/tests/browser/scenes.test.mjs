@@ -16,8 +16,19 @@ import { Store } from '../../driver/store.mjs';
 
 const ALL = Object.keys(GROUPS);
 const OPTIONS = { ...SMOKE, headless: true };
-/** One draw call for every 16 textures, see the README of each scene. */
-const KNOWN_DRAWS = { 'sprites/moving': 1, 'sprites/static': 1, 'textures/moving': 63, 'textures/static': 63 };
+/** What the README of each scene says, for its smallest number. A draw call has room for 16 textures. */
+const KNOWN_DRAWS = {
+    'sprites/moving': 1,
+    'sprites/static': 1,
+    'textures/moving': 63,
+    'textures/static': 63,
+    'blending/moving': 1000,
+    'blending/static': 1000,
+    // The background, and for each one its picture, the blending, and the sprite after it.
+    'blending/advanced': 31,
+};
+/** With WebGPU, where PixiJS and rpixi differ. rpixi begins another pass for what follows a filter, PixiJS goes on. */
+const KNOWN_PASSES = { 'blending/advanced': [21, 30] };
 
 const scenes = readScenes();
 /** The smallest number of each variant, and never more than what takes seconds without optimizations. */
@@ -66,6 +77,10 @@ for (const one of cases) {
             assert.ok(result.texturesPerBatch > 0, group);
             assert.equal(result.messages, undefined, `${group} has logged ${result.messages}`);
         }
+        const [ofPixi, ofRpixi] = ['P-GPU', 'R-GPU'].map(
+            (group) => draws.find((run) => run.group === group).result.counts.at(-1).passes,
+        );
+        assert.deepEqual([ofPixi, ofRpixi], KNOWN_PASSES[`${one.scene}/${one.variant}`] ?? [ofPixi, ofPixi]);
         const isCounted = (group) => draws.find((run) => run.group === group).result.counts.every(({ stats }) => stats > 0);
         assert.ok(isCounted('R-GPU') && isCounted('R-GL'));
     });
