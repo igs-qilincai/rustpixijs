@@ -7,9 +7,10 @@ use rpixi_core::interface::{
 use rpixi_core::math::Point;
 use rpixi_core::objects::TilingSprite;
 use rpixi_core::shapes::Rectangle;
+use rpixi_render::RendererOptions;
 use rpixi_render::wgpu::Backends;
 
-use crate::harness::{on_all_backends, pixel};
+use crate::harness::{image, on_all_backends, options, pixel};
 use crate::random::replace_device;
 use crate::world::World;
 
@@ -103,6 +104,72 @@ async fn tiling_whole_source_and_atlas_share_a_sampler_after_recovery(backend: B
     assert_eq!(world.capture(8, 2).await.pixels, vec![0; 8 * 2 * 4]);
 }
 
+/// PixiJS src/scene/__tests__/roundPixels.test.ts, on the whole image and atlas paths.
+async fn tiling_pixel_edges_and_cleanup(backend: Backends) {
+    let mut capture = image(8, 8);
+    capture.antialias = true;
+    for forced in [false, true] {
+        let mut world = World::with(RendererOptions {
+            round_pixels: forced,
+            ..options(backend)
+        })
+        .await;
+        let descriptor = || TextureDescriptor::new(4, 1);
+        let keep = world
+            .scene
+            .textures
+            .create(descriptor(), vec![255; 16])
+            .unwrap();
+        // Keep both materials warm. No per-sprite resources should remain.
+        for (x, texture) in [
+            (6.0, Texture::from(keep)),
+            (7.0, Texture::new(keep, frame(1.0, 2.0))),
+        ] {
+            let tile = world
+                .scene
+                .create_view(TilingSprite::new(texture, 1.0, 1.0));
+            world.scene.add_child(world.root, tile).unwrap();
+            world.scene.set_position(tile, (x, 0.0)).unwrap();
+        }
+        let before = world.capture_with(&capture).await;
+        let baseline = world.renderer.stats();
+        let (buffers, textures) = (baseline.live_buffers, baseline.live_textures);
+        let source = world
+            .scene
+            .textures
+            .create(descriptor(), vec![255; 16])
+            .unwrap();
+        let node = world.scene.create_view(TilingSprite::new(source, 5.0, 8.0));
+        world.scene.add_child(world.root, node).unwrap();
+        world.scene.set_position(node, (0.45, 0.0)).unwrap();
+        assert!(!world.scene.round_pixels(node));
+        for atlas in [false, true] {
+            if atlas {
+                let tile = world.scene.view_mut::<TilingSprite>(node).unwrap();
+                tile.set_texture(Texture::new(source, frame(1.0, 2.0)));
+            }
+            for round in [false, true] {
+                world.scene.set_round_pixels(node, round).unwrap();
+                let picture = world.capture_with(&capture).await;
+                let alpha = pixel(&picture, 0, 4)[3];
+                assert_eq!(
+                    alpha == 255,
+                    forced || round,
+                    "{atlas} {forced} {round} {alpha}"
+                );
+                assert!(alpha > 0);
+            }
+        }
+        assert_eq!(world.renderer.stats().live_textures, textures + 1);
+        world.scene.destroy(node).unwrap();
+        assert!(world.scene.textures.destroy(source));
+        assert_eq!(world.capture_with(&capture).await, before);
+        let after = world.renderer.stats();
+        assert_eq!(after.live_buffers, buffers);
+        assert_eq!(after.live_textures, textures);
+    }
+}
+
 async fn tiling_position_at_double_resolution(backend: Backends) {
     let mut world = World::new(backend).await;
     let mut descriptor = TextureDescriptor::new(20, 20);
@@ -185,6 +252,7 @@ async fn tiling_offset_and_mip_bias_are_local_to_each_view(backend: Backends) {
 }
 
 on_all_backends!(
+    tiling_pixel_edges_and_cleanup,
     tiling_offset_and_mip_bias_are_local_to_each_view,
     tiling_alpha_and_tint,
     tiling_whole_source_and_atlas_share_a_sampler_after_recovery,
