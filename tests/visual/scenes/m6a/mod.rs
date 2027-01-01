@@ -3,9 +3,12 @@
 use crate::scene::Scene;
 
 mod nine_slice;
+mod particles;
 mod tiling;
 
 pub const SCENES: &[Scene] = &[
+    particles::FILTER,
+    particles::PARTICLES,
     nine_slice::FULL,
     nine_slice::TRIM,
     nine_slice::NORMAL,

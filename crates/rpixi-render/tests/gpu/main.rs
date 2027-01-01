@@ -25,6 +25,7 @@ mod masks;
 mod meshes;
 mod nine_slice;
 mod owners;
+mod particles;
 mod passes;
 mod pipes;
 mod random;
