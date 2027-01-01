@@ -449,17 +449,24 @@ impl TextureStore {
         let descriptor = source.descriptor();
         let external = self.copies.external.get(&id).cloned();
         let allocation = match &external {
-            Some(texture) => allocation_of(texture),
-            None => match allocation(gpu, descriptor, source.content()) {
-                Ok(allocation) => allocation,
-                Err(reason) => {
-                    if let Some(entry) = self.copies.entries.remove(&id) {
-                        entry.release(resources);
-                    }
-                    self.copies.report(id, reason);
-                    return None;
+            Some(texture) => Ok(allocation_of(texture)),
+            None => allocation(gpu, descriptor, source.content()),
+        };
+        let allocation = match allocation.and_then(|allocation| {
+            let format = allocation.format;
+            if generates_mipmaps(descriptor) && integer_format(format) {
+                return Err(format!("integer mipmaps must be supplied for {format:?}"));
+            }
+            Ok(allocation)
+        }) {
+            Ok(allocation) => allocation,
+            Err(reason) => {
+                if let Some(entry) = self.copies.entries.remove(&id) {
+                    entry.release(resources);
                 }
-            },
+                self.copies.report(id, reason);
+                return None;
+            }
         };
         let fits = |entry: &Entry| match &external {
             Some(texture) => entry.texture == *texture,
@@ -561,7 +568,10 @@ impl TextureStore {
         let size = descriptor.level_size(mip_level);
         let samples = sample_count(gpu, entry.allocation.format, descriptor.antialias);
         let mut attachments = Attachments::new(view, size, samples, false);
-        attachments.set_straight(descriptor.alpha_mode == AlphaMode::Straight);
+        // An integer clear value is raw data, including the fourth component.
+        attachments.set_straight(
+            descriptor.alpha_mode == AlphaMode::Straight || integer_format(entry.allocation.format),
+        );
         // Nobody knows what the application did with its own texture.
         if entry.handle.is_none() {
             attachments.assume_content();
@@ -735,9 +745,6 @@ fn allocation(
     let (width, height) = (descriptor.width, descriptor.height);
     if format.is_compressed() && dimension == wgpu::TextureDimension::D3 {
         return Err(format!("a 3D texture cannot have the format {format:?}"));
-    }
-    if generates_mipmaps(descriptor) && integer_format(format) {
-        return Err(format!("integer mipmaps must be supplied for {format:?}"));
     }
     if width.max(height) > max_size || layers > max_layers {
         return Err(format!(

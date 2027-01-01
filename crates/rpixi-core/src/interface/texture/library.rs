@@ -360,6 +360,7 @@ impl TextureLibrary {
     }
 
     /// Adds a texture whose content only exists on the GPU, for example to render into.
+    /// An integer attachment needs a custom shader with matching signed or unsigned outputs.
     pub fn create_target(
         &mut self,
         descriptor: TextureDescriptor,

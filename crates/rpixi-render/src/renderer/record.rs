@@ -124,9 +124,13 @@ impl WgpuRenderer {
             depth: self.settings.depth,
             pads_filters: self.pads_filters,
         };
+        let integer = crate::texture::integer_format(target.color().texture().format());
         let planned = plan.build(&mut ctx, frame, transform, target, clear);
         self.plan = plan;
         planned?;
+        if integer {
+            self.check_integer_target(frame)?;
+        }
         self.make_target_readable(clear.is_some());
 
         let prepared = self.prepare_customs(frame);
@@ -187,6 +191,32 @@ impl WgpuRenderer {
         }
         self.parts.submit(&self.gpu, encoder);
         result.and(finished)
+    }
+
+    fn check_integer_target(&self, frame: &RenderFrame<'_>) -> Result<(), RenderError> {
+        // The built-in pipelines write floating-point colors. Reject a mismatch before
+        // creating a pipeline, where wgpu could invalidate the whole submission.
+        for job in &self.plan.jobs {
+            let incompatible = match job {
+                Job::Pass(pass) => {
+                    crate::texture::integer_format(pass.info.format)
+                        && pass.steps.iter().any(|step| match step {
+                            Step::Batches { .. } | Step::Quad { .. } => true,
+                            Step::Custom(custom) => item(frame, custom).is_some_and(|item| {
+                                item.custom.pipe == rpixi_core::graphics::GraphicsDrawing::PIPE
+                            }),
+                            _ => false,
+                        })
+                }
+                Job::Filter(job) => crate::texture::integer_format(job.target.format),
+            };
+            if incompatible {
+                return Err(RenderError::Gpu(
+                    "an integer attachment needs an integer fragment shader".into(),
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// Canvases with WebGL2 cannot be read, so they are replaced by a texture if a filter needs its backdrop.

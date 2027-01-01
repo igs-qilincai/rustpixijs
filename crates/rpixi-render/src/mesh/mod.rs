@@ -59,6 +59,11 @@ impl MeshPipe {
                     straight_alpha,
                 } => (shader, *straight_alpha, &[]),
                 Material::Texture { source, map } => {
+                    if crate::texture::integer_format(target.format) {
+                        return Err(RenderError::Gpu(
+                            "an integer attachment needs an integer fragment shader".into(),
+                        ));
+                    }
                     // The stock shader needs the same filterable 2D view and sampler as the batcher.
                     let Some(state) = ctx
                         .store

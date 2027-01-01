@@ -1,15 +1,17 @@
 // Ported from PixiJS v8.24.0 src/rendering/renderers/{gpu,gl}/texture/__tests__/{Gpu,Gl}IntegerTexture.test.ts
 // (MIT, see THIRD_PARTY_NOTICES.md).
 
+use rpixi_core::graphics::{BatchMode, Graphics};
 use rpixi_core::interface::{
-    CompareFunction, NodeId, SamplerStyle, Shader, ShaderResource, ShaderSource, TextureDescriptor,
-    TextureFormat as F, TextureId, TextureShape,
+    CompareFunction, NodeId, RenderOptions, Renderer, SamplerStyle, Shader, ShaderResource,
+    ShaderSource, TextureDescriptor, TextureFormat as F, TextureId, TextureShape,
 };
 use rpixi_core::objects::{Mesh, MeshBatchMode, mesh_geometry};
 use rpixi_core::scene::Sprite;
 use rpixi_render::wgpu::{self, Backends};
 
 use crate::harness::*;
+use crate::random::Drawing;
 use crate::world::World;
 
 const VERTEX: &str = "
@@ -175,6 +177,51 @@ async fn an_integer_attachment_never_blends(backend: Backends) {
     assert_eq!(rows(&world.capture(2, 2).await), ["GG"; 2]);
 }
 
+async fn integer_clears_skip_premultiplication_and_float_draws_are_rejected(backend: Backends) {
+    let mut world = World::new(backend).await;
+    let descriptor = TextureDescriptor {
+        format: F::Rgba8Uint,
+        ..TextureDescriptor::new(2, 2)
+    };
+    let id = world.scene.textures.create_target(descriptor).unwrap();
+    let options = RenderOptions {
+        target: target(id),
+        clear: Some([7., 52., 18., 0.]),
+        transform: None,
+    };
+    let (renderer, mut frame) = world.parts();
+    renderer.render(&mut frame, &options).unwrap();
+    let read = draw(
+        &mut world,
+        reader(id, "u32", "all(a == vec4u(7u, 52u, 18u, 0u))"),
+    );
+    assert_eq!(rows(&world.capture(1, 1).await), ["G"]);
+    world.scene.destroy(read).unwrap();
+    let white = texture(&mut world.scene.textures, 1, &[WHITE]);
+    let sprite = world.add(world.root, Sprite::new(white));
+    assert!(
+        world
+            .render_to(id)
+            .unwrap_err()
+            .to_string()
+            .contains("integer fragment")
+    );
+    world.scene.destroy(sprite).unwrap();
+    let graphics = Graphics::new();
+    graphics.context().set_batch_mode(BatchMode::NoBatch);
+    graphics.rect(0., 0., 1., 1.).fill(0xffffff);
+    world.add(world.root, graphics);
+    assert!(
+        world
+            .render_to(id)
+            .unwrap_err()
+            .to_string()
+            .contains("integer fragment")
+    );
+    assert_eq!(rows(&world.capture(1, 1).await), ["W"]);
+    assert!(world.renderer.gpu().take_errors().is_empty());
+}
+
 async fn incompatible_bindings_do_not_reach_the_device(backend: Backends) {
     let mut world = World::new(backend).await;
     let target = world.target(2, 2);
@@ -243,10 +290,34 @@ async fn allocation_respects_format_capabilities(backend: Backends) {
     };
     let id = world.scene.textures.create(integers, vec![23; 16]).unwrap();
     assert!(world.renderer.texture(&world.scene.textures, id).is_none());
+    let explicit = TextureDescriptor {
+        format: F::Rgba8Uint,
+        mip_level_count: 2,
+        ..TextureDescriptor::new(2, 2)
+    };
+    let id = world.scene.textures.create_target(explicit).unwrap();
+    let external = world.renderer.texture(&world.scene.textures, id).unwrap();
+    for format in [F::Rgba8Unorm, F::Rgba8Uint] {
+        let descriptor = TextureDescriptor {
+            format,
+            generate_mipmaps: true,
+            mip_level_count: 2,
+            ..TextureDescriptor::new(2, 2)
+        };
+        let id = world.scene.textures.create_target(descriptor).unwrap();
+        let library = &world.scene.textures;
+        world.renderer.bind_texture(library, id, external.clone());
+        assert!(world.renderer.texture(library, id).is_none());
+        assert_eq!(
+            world.renderer.unbind_texture(library, id),
+            Some(external.clone())
+        );
+    }
     assert!(world.renderer.gpu().take_errors().is_empty());
 }
 
 on_all_backends!(
+    integer_clears_skip_premultiplication_and_float_draws_are_rejected,
     allocation_respects_format_capabilities,
     integer_uploads_keep_their_values,
     exact_bits_survive_upload_and_style_changes,
