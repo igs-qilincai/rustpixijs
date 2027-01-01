@@ -67,10 +67,10 @@ function decodeNodes(data) {
 }
 
 /** Identifies what draws a demo with PixiJS, apart from the pinned packages and Chrome. */
-export async function pixiBuild(manifest, demo) {
-    // The numbers of copies do not matter for the pictures.
-    const { copies, copies_failed: _, ...entry } = demo;
-    return hash([JSON.stringify([entry, manifest.patch, manifest.font]), ...(await contentsOf(join(HERE, 'page')))]);
+export async function pixiBuild(manifest, demo, page = join(HERE, 'page')) {
+    // How many copies there are does not matter for the pictures.
+    const { copies, light, copies_failed: _, ...entry } = demo;
+    return hash([JSON.stringify([entry, manifest.patch, manifest.font]), ...(await contentsOf(page))]);
 }
 
 /** Identifies the web build of rpixi. */

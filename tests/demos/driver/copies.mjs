@@ -32,24 +32,29 @@ async function tryCopies(manifest, demo, options) {
 }
 
 /**
- * Sets `copies` and `copies_failed` of one demo, and leaves the rest of the text of demos.toml as it is.
+ * Sets `copies`, `light` and `copies_failed` of one demo, and leaves the rest of the text of demos.toml as it is.
  *
  * @param fields.copies - undefined leaves it out
+ * @param fields.light - undefined leaves it as it is, or out if there are other copies than before. The list is not valid
+ *     then, so nobody can overlook it
  */
-export function recordCopies(text, id, { copies, failed }) {
+export function recordCopies(text, id, { copies, light, failed }) {
     const start = text.indexOf(`\n[[demo]]\nid = ${JSON.stringify(id)}\n`);
     if (start < 0) throw new Error(`there is no demo ${id}`);
     const next = text.indexOf('\n[[demo]]\n', start + 1);
     const end = next < 0 ? text.length : next;
+    const old = text.slice(start, end);
+    if (old.includes(`\ncopies = ${copies}\n`)) light ??= /^light = (.*)$/m.exec(old)?.[1];
     const lines = failed.map(
         (entry) => `    { copies = ${entry.copies}, cell = "${entry.cell}", reason = ${JSON.stringify(entry.reason)} },\n`,
     );
     const added =
         (copies === undefined ? '' : `copies = ${copies}\n`) +
+        (light === undefined ? '' : `light = ${light}\n`) +
         (lines.length === 0 ? '' : `copies_failed = [\n${lines.join('')}]\n`);
-    const entry = text
-        .slice(start, end)
+    const entry = old
         .replace(/^copies = \d+\n/m, '')
+        .replace(/^light = .*\n/m, '')
         .replace(/^copies_failed = \[\n(?: .*\n)*\]\n/m, '')
         .replace(/^enlarge = .*\n(?:enlarge_reason = .*\n)?/m, (found) => found + added);
     return text.slice(0, start) + entry + text.slice(end);

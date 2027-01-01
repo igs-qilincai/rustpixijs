@@ -61,6 +61,7 @@ const OPTIONAL = {
     patched: 'boolean',
     wrong_on_webgpu: 'string',
     copies: 'number',
+    light: 'boolean',
     copies_failed: 'list',
     cursors: 'list',
     rasterized: 'list',
@@ -184,8 +185,11 @@ function checkSteps(demo, report) {
     if (measure && !(measure.length === 2 && isRising(measure))) report('measure has to be [first, last]');
 }
 
-function checkCopies({ copies, copies_failed: failed = [], ...demo }, report) {
+function checkCopies({ copies, light, copies_failed: failed = [], ...demo }, report) {
     if (copies !== undefined && !COPIES.includes(copies)) report(`copies has to be one of ${COPIES.join(', ')}`);
+    if ((copies === undefined) !== (light === undefined)) {
+        report('copies and light go together; run the command copies of benchmarks/run.mjs with --write');
+    }
     for (const { copies: level, cell, reason } of failed) {
         if (!COPIES.includes(level) || demo[cell] !== 'run' || !PIXI_CELLS.includes(cell) || !reason) {
             report('copies_failed needs copies, a cell of PixiJS that runs, and a reason');

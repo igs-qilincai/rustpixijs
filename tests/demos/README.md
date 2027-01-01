@@ -138,14 +138,15 @@ them. `frame` never does any of this, and nothing that PixiJS does in `frame` ma
 
 N follows from PixiJS alone (section 8 of `PLAN.md`). It is the first number at which P-GL needs 4 ms per frame, or 256.
 If one of the backends of PixiJS runs out of memory, reports an error, crashes, or needs more than three minutes for a
-measurement, N goes down level by level until both finish. `copies` in the list has the result, and is written on an
-idle machine before rpixi is measured. It does not change afterwards, whatever rpixi does with that number.
+measurement, N goes down level by level until both finish. `copies` in the list has the result, and `light` whether P-GL
+needs less than 4 ms even so. Both are written on an idle machine before rpixi is measured, by `benchmarks/run.mjs copies
+--write`. They do not change afterwards, whatever rpixi does with that number.
 
 `run.mjs copies --copies <N>` does the second part: it starts at N, runs all steps of a measurement on both backends,
-goes down while one fails, and prints why. With `--write` it sets `copies` and `copies_failed` in the list. It does not
-find the N to start at, which takes the measurement of W6. Numbers that are known to fail are in `copies_failed`
-already. Most of them fail because PixiJS has room for a fixed amount of uniforms per frame on WebGPU, which filters use
-up (`ubo batch got too big`).
+goes down while one fails, and prints why. With `--write` it sets `copies` and `copies_failed` in the list. It measures no
+times, so it finds neither the N to start at nor `light`, which the command of `benchmarks` does. Numbers that are known
+to fail are in `copies_failed` already. Most of them fail because PixiJS has room for a fixed amount of uniforms per frame
+on WebGPU, which filters use up (`ubo batch got too big`).
 
 ## Comparison
 

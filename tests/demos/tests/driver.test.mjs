@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import { compare, impostors, inkOf, referencesOf } from '../driver/compare.mjs';
 import { applyPatch } from '../driver/patches.mjs';
 import { decodePng, encodePng } from '../driver/png.mjs';
-import { directoryOf, judge, store } from '../driver/results.mjs';
+import { directoryOf, judge, pixiBuild, store } from '../driver/results.mjs';
 import { packRuns, unpackRuns } from '../driver/runs.mjs';
 import { remoteFile } from '../driver/server.mjs';
 import { parseToml } from '../driver/toml.mjs';
@@ -249,6 +249,23 @@ test('each cell is compared with the right pictures', () => {
     assert.equal(pairs(DEMO), 'p_gpu p_gl+p_gpu p_gpu');
     assert.equal(pairs({ ...DEMO, wrong_on_webgpu: 'shadow' }), 'p_gpu p_gl+p_gpu p_gpu');
     assert.equal(pairs({ ...DEMO, p_gpu: 'unsupported' }), 'p_gl p_gl p_gl');
+});
+
+test('pictures of PixiJS are out of date if anything changes but the number of copies', async () => {
+    const page = await mkdtemp(join(tmpdir(), 'rpixi-demos-'));
+    try {
+        await writeFile(join(page, 'runner.js'), 'step();');
+        const manifest = { patch: [{ file: 'a.ts' }], font: [{ families: ['Arial'] }] };
+        // If this is another value, all pictures of PixiJS have to be drawn again.
+        assert.equal(await pixiBuild(manifest, DEMO, page), '39466d86b0af7a92');
+        const enlarged = { ...DEMO, copies: 16, light: true, copies_failed: [{ copies: 64 }] };
+        assert.equal(await pixiBuild(manifest, enlarged, page), '39466d86b0af7a92');
+        assert.notEqual(await pixiBuild(manifest, { ...DEMO, shots: [1] }, page), '39466d86b0af7a92');
+        await writeFile(join(page, 'runner.js'), 'other();');
+        assert.notEqual(await pixiBuild(manifest, DEMO, page), '39466d86b0af7a92');
+    } finally {
+        await rm(page, { recursive: true });
+    }
 });
 
 test('a run that went wrong fails, even with the right pictures', async () => {

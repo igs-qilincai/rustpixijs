@@ -27,6 +27,8 @@
 # enlarge       how more load is made: `copies` side by side, or a larger `canvas` for the reason in enlarge_reason
 # copies        how much more load it is: 1, 4, 16, 64 or 256 times. Follows from PixiJS alone, is written before rpixi is
 #               measured, and stays. Missing until then. README has the rule
+# light         whether P-GL needs less than 4 ms per frame even so. Comes with `copies`, and stays as well. The report
+#               about the performance counts these demos apart, because their times say less
 # copies_failed numbers that PixiJS is known not to finish, one of the backends that fail, and why. `copies` is lower
 # p_gpu, p_gl   PixiJS with WebGPU and WebGL 2: run, or unsupported. `unsupported` begins with the upstream file that
 #               shows why. rpixi is compared with the other backend then

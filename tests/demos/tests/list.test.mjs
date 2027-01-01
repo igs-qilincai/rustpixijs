@@ -81,13 +81,17 @@ test('the pictures of what PixiJS draws wrong are corrected, and nothing else is
 
 test('numbers of copies that PixiJS does not finish are found', async () => {
     const failed = { copies: 16, cell: 'p_gpu', reason: 'out of memory' };
-    const withCopies = (copies, entry = failed) => problemsAfter((demo) => Object.assign(demo, { copies, copies_failed: [entry] }));
+    const withCopies = (copies, entry = failed) => problemsAfter((demo) => Object.assign(demo, { copies, light: false, copies_failed: [entry] }));
     assert.equal(await withCopies(4), '');
     assert.match(await withCopies(16), /copies is 16, but p_gpu fails with 16/);
     assert.match(await withCopies(64), /copies is 64, but p_gpu fails with 16/);
     assert.match(await withCopies(5), /copies has to be one of 1, 4, 16, 64, 256/);
     assert.match(await withCopies(4, { ...failed, reason: '' }), /copies_failed needs/);
     assert.match(await withCopies(4, { ...failed, cell: 'r_gpu' }), /copies_failed needs/);
+    for (const change of [{ copies: 4 }, { light: true }]) {
+        assert.match(await problemsAfter((demo) => Object.assign(demo, change)), /copies and light go together/);
+    }
+    assert.match(await problemsAfter((demo) => Object.assign(demo, { copies: 4, light: 2 })), /light/);
 });
 
 test('recording the copies changes nothing else in the list', async () => {
@@ -95,10 +99,13 @@ test('recording the copies changes nothing else in the list', async () => {
     const failed = [{ copies: 64, cell: 'p_gpu', reason: 'a "quoted" reason' }];
     for (const { id } of parseToml(text).demo) {
         const bare = recordCopies(text, id, { failed: [] });
-        const recorded = recordCopies(bare, id, { copies: 16, failed });
+        const recorded = recordCopies(bare, id, { copies: 16, light: false, failed });
         const expected = parseToml(bare);
-        Object.assign(expected.demo.find((demo) => demo.id === id), { copies: 16, copies_failed: failed });
+        Object.assign(expected.demo.find((demo) => demo.id === id), { copies: 16, light: false, copies_failed: failed });
         assert.deepEqual(parseToml(recorded), expected);
+        // Only who measures the time knows whether it is light. With other copies, nobody does any more.
+        assert.equal(recordCopies(recorded, id, { copies: 16, failed }), recorded);
+        assert.doesNotMatch(recordCopies(recorded, id, { copies: 4, failed }), /^light/m);
         assert.equal(recordCopies(recorded, id, { failed: [] }), bare);
     }
     assert.throws(() => recordCopies(text, 'invented', { failed }), /there is no demo invented/);
