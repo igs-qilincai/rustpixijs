@@ -33,6 +33,132 @@ The demos of the PixiJS website, written with rpixi. `tests/demos` compares them
    `ports` does everything between `pixi` and `view`, without `--demo` for all that are ported.
    `cargo test -p demos` checks the player and that the files agree with the list.
 
+## PixiJS and rpixi
+
+[INTERFACES.md](../../docs/INTERFACES.md) describes the types of rpixi and the rules behind them. These tables are for
+looking up what the demos use. Here, `cx` is the `Context` of the callback, `demo` the `DemoApp`, and `node` what
+`cx.scene.create` has returned. Nodes only have a number: everything about them is asked of the scene. Nearly all calls
+return a `Result`, whose `?` is left out.
+
+### Nodes
+
+In `rpixi_core::scene` and `rpixi_core::interface`; `Point` and `Matrix` are in `rpixi_core::math`, and `Color` is in
+`rpixi_core::color`.
+
+| PixiJS | rpixi |
+|---|---|
+| `new Container()` | `cx.scene.create(NodeKind::Container)` |
+| `new Sprite(texture)` | `cx.scene.create(Sprite::new(texture))` |
+| `sprite.anchor.set(0.5)` | `sprite.set_anchor(Point::splat(0.5))` before `create`, or as in the next row |
+| `sprite.texture = texture` | `if let Some(sprite) = cx.scene.view_mut::<Sprite>(node) { sprite.set_texture(texture) }` |
+| `parent.addChild(node)`, `addChildAt(node, 0)` | `cx.scene.add_child(parent, node)`, `add_child_at(parent, node, 0)` |
+| `parent.removeChild(node)`, `parent.children` | `cx.scene.detach(node)`, `cx.scene.children(parent)` |
+| `node.destroy()`, `node.destroy({ children: true })` | `cx.scene.destroy_keeping_children(node)`, `destroy(node)` |
+| `node.x = x; node.y = y` | `cx.scene.set_position(node, [x, y])`. There is nothing for one of them alone |
+| `node.scale.set(2)` | `cx.scene.set_scale(node, Point::splat(2.0))` |
+| `rotation`, `angle`, `skew`, `pivot`, `origin`, `alpha`, `visible`, `renderable`, `label` | `cx.scene.set_rotation(node, …)` and `cx.scene.rotation(node)`, and so on |
+| `node.zIndex = 1`, `parent.sortableChildren = true` | `cx.scene.set_z_index(node, 1.0)`, `set_sortable_children(parent, true)` |
+| `node.tint = 0xff8000`, `node.tint = 'red'` | `cx.scene.set_tint(node, [0xff, 0x80, 0x00])`, `set_tint(node, Color::new("red")?.to_uint8_rgb_array())` |
+| `node.blendMode = 'add'` | `cx.scene.set_blend(node, BlendMode::Add)` |
+| `node.width = 100`, `node.height = 50` | `cx.scene.set_width(node, 100.0)`, `set_height(node, 50.0)`. Sprites keep this size with another texture |
+| `node.setSize(100, 50)` | `cx.scene.set_size(node, [100.0, 50.0])`. As in PixiJS, another texture changes the size again |
+| `node.width`, `node.height` | `cx.scene.width(node)`, `height(node)`, or `size(node)` for both |
+| `node.getLocalBounds()`, `node.getBounds()` | `cx.scene.local_bounds(node)?.rectangle()`, `global_bounds(node)?.rectangle()` |
+| `node.toGlobal(point)`, `node.toLocal(point, from)` | `cx.scene.to_global(node, point)`, `to_local(node, point, Some(from))` |
+| `new Container({ isRenderGroup: true })` | `cx.scene.set_render_group(node, true)` |
+| `node.cacheAsTexture(true)`, `node.updateCacheTexture()` | `cx.scene.set_cache(node, Some(CacheOptions::default()))`, `update_cache(node)` |
+| `new RenderLayer()`, `layer.attach(node)` | `cx.scene.create(RenderLayer::new())`, `cx.scene.attach_to_layer(layer, node)` |
+| `node.onRender = callback` | `cx.scene.set_on_render(node, Some(Box::new(callback)))`. It gets the scene, but no `Context` |
+
+### Textures and drawing
+
+`GenerateTextureOptions` is in `rpixi_render`, everything else in `rpixi_core::interface`.
+
+| PixiJS | rpixi |
+|---|---|
+| `RenderTexture.create({ width, height })` | `cx.scene.textures.create_target(TextureDescriptor::new(width, height))`. The result is a `TextureId`, which `Sprite::new` takes, too |
+| The same with `resolution: 2` | `TextureDescriptor { resolution: 2.0, ..TextureDescriptor::new(2 * width, 2 * height) }`, because the size is in pixels here |
+| `antialias`, `scaleMode` of a texture | Fields `antialias` and `style` of the descriptor |
+| `renderer.render({ container, target })` | `cx.render(node, &RenderOptions { target: RenderTarget::texture(id), ..RenderOptions::default() })`, which clears the texture first |
+| `clear: false`, `clearColor`, `transform` | Fields `clear: None`, `clear: Some([r, g, b, a])` and `transform: Some(matrix)` of these options |
+| `renderer.render(app.stage)` | Nothing, the application draws the stage |
+| `renderer.generateTexture(node)` | `cx.generate_texture(node, &GenerateTextureOptions::new(region))` with `let region = cx.scene.local_bounds(node)?.rectangle()` |
+| `frame`, `resolution`, `antialias`, `clearColor` | `region`, and fields `resolution`, `antialias` and `clear` of these options |
+| `new Texture({ source, frame })` | `Texture::new(texture.source(), TextureFrame { frame: Some(rectangle), ..TextureFrame::default() })` |
+| `texture.width` | `cx.scene.textures.layout(&texture)`, whose `orig` has the size |
+| `texture.source.scaleMode = 'nearest'` | `cx.scene.textures.set_style(texture.source(), SamplerStyle::new(WrapMode::ClampToEdge, ScaleMode::Nearest))` |
+
+### Assets
+
+In `rpixi::assets`. Everything here returns at once. The value comes with `demo.wait_for(cx, loading, callback)`, which
+stands for `await`.
+
+| PixiJS | rpixi |
+|---|---|
+| `Assets.load(url)` | `cx.app.assets.load::<Texture>(url)`. Others are `GraphicsContext`, `Rc<Spritesheet>`, `Rc<BitmapFont>`, `Rc<serde_json::Value>` |
+| `Assets.load([first, second])` | `cx.app.assets.load_all([first, second], LoadOptions::default())`, and then `loaded.get::<Texture>(first)` |
+| `Assets.load(url, onProgress)` | `cx.app.assets.load_with::<Texture>(url, LoadOptions::on_progress(callback))` |
+| `Assets.load({ alias, src, data: { resolution: 4 } })` | `cx.app.assets.load::<Texture>(UnresolvedAsset::new(src).with_alias(alias).with_data(AssetData::new().with("resolution", 4)))` |
+| Other keys of `data` | The same names: `scaleMode`, `alphaMode`, `autoGenerateMipmaps`, and for SVG `width`, `height` and `parseAsGraphicsContext`, which needs `load::<GraphicsContext>` |
+| `Assets.add({ alias, src })`, `Assets.get(alias)` | `cx.app.assets.add(UnresolvedAsset::new(src).with_alias(alias))`, `cx.app.assets.get::<Texture>(alias)` |
+| `Assets.init({ manifest })` | `cx.app.assets.init(AssetsOptions { manifest: Some(url.into()), ..AssetsOptions::default() })` |
+| `Assets.loadBundle(name)`, `Assets.backgroundLoad(urls)` | `cx.app.assets.load_bundle(name, LoadOptions::default())`, `background_load(urls)` |
+
+### Time and events
+
+Priorities are in `rpixi::app`, events in `rpixi::events`, `EventMode` and `HitArea` in `rpixi_core::interface`.
+
+| PixiJS | rpixi |
+|---|---|
+| `app.stage`, `app.screen`, `Math.random()` | `demo.stage()`, `demo.screen()`, `demo.random()` |
+| `app.ticker.add(callback)` | `demo.on_tick(cx, callback)` |
+| `app.ticker.add(callback, null, UPDATE_PRIORITY.HIGH)` | `demo.on_tick_with(cx, UpdatePriority::HIGH, callback)` |
+| `ticker.deltaTime`, `ticker.deltaMS`, `ticker.elapsedMS` | `tick.delta_time`, `tick.delta_ms`, `tick.elapsed_ms` |
+| `app.ticker.remove(callback)` | `cx.app.ticker.remove(id)`, with the result of `on_tick` |
+| `setTimeout(callback, 500)`, `setInterval`, `clearTimeout(id)` | `demo.set_timeout(500.0, callback)`, `demo.set_interval`, `demo.clear_timer(id)` |
+| `node.eventMode = 'static'` | `cx.scene.set_event_mode(node, EventMode::Static)` |
+| `node.hitArea = new Rectangle(0, 0, 9, 9)` | `cx.scene.set_hit_area(node, Some(HitArea::Rectangle(Rectangle::new(0.0, 0.0, 9.0, 9.0))))` |
+| `node.on('pointerdown', callback)` | `cx.scene.on(node, EventType::PointerDown, callback)`, with the trait `SceneEvents`. The callback returns nothing, so `demo::report` has to log its errors |
+| `node.once(…)`, `node.on('pointerdowncapture', …)` | `cx.scene.on_with(node, EventType::PointerDown, ListenerOptions { once: true, capture: false }, callback)` |
+| `node.off('pointerdown', callback)` | `cx.scene.off(node, id)`, with the result of `on` |
+| `event.global`, `event.getLocalPosition(node)` | `event.global`, `cx.scene.to_local(node, event.global, None)` |
+
+### Masks and filters
+
+In `rpixi_core::interface`. The scene keeps them, but the renderer draws no masks yet, and only filters that come with
+a pipe of their own.
+
+| PixiJS | rpixi |
+|---|---|
+| `node.mask = shape`, `node.mask = null` | `cx.scene.set_mask(node, Some(Mask::new(shape)))`, `set_mask(node, None)` |
+| `node.setMask({ mask, inverse: true, channel: 'alpha' })` | `cx.scene.set_mask(node, Some(Mask { inverse: true, channel: MaskChannel::Alpha, ..Mask::new(mask) }))` |
+| `node.filters = [filter]`, `node.filterArea = area` | `cx.scene.set_effects(node, Effects { filters: Some([filter].into()), filter_area: Some(area), ..Effects::default() })`. This replaces all effects except for the mask |
+| `new Filter({ … })` | `Filter::new(FilterProgram::Shader(shader))`. `padding`, `resolution`, `antialias` and `blend` are fields |
+
+### Graphics
+
+In `rpixi_core::graphics`; the styles are in `rpixi_core::interface`. Methods have the names of PixiJS in snake case,
+take all arguments in the same order, and can be chained. They work on `&Graphics`, and the scene notices changes by
+itself.
+
+| PixiJS | rpixi |
+|---|---|
+| `new Graphics().rect(0, 0, 9, 9).fill(0xff0000)` | `let shape = Graphics::new(); shape.rect(0.0, 0.0, 9.0, 9.0).fill(0xff_0000); let node = cx.scene.create(shape);` |
+| `graphics.clear().circle(…)` later | `if let Some(shape) = cx.scene.view::<Graphics>(node) { shape.clear().circle(…); }` |
+| `fill('red')`, `fill({ color: 'red', alpha: 0.5 })` | `fill("red")`, `fill(FillStyle::new("red", 0.5))` |
+| `stroke({ width: 2, color: 'red' })` | `stroke(StrokeStyle::new(2.0, "red"))` |
+| `stroke({ width: 2, color: 'red', alpha: 0.5, cap: 'round' })` | `stroke(StrokeStyle { cap: LineCap::Round, ..StrokeStyle::new(2.0, FillStyle::new("red", 0.5)) })`. `join`, `alignment` and `pixel_line` are fields as well |
+| `moveTo`, `lineTo`, `bezierCurveTo`, `closePath`, `cut` | `move_to`, `line_to`, `bezier_curve_to`, `close_path`, `cut` |
+| `poly(points)`, `arc(x, y, radius, start, end)` | `poly([x, y, …], true)`, `arc(x, y, radius, start, end, false)`. What is optional in PixiJS has to be given |
+| `star(x, y, 5, radius)`, `regularPoly(x, y, radius, 6)` | `star(x, y, 5, radius, 0.0, 0.0)`, `regular_poly(x, y, radius, 6, 0.0, None)` |
+| `graphics.svg(text)` | `shape.svg(text)`, which returns a `Result` |
+| `fill(texture)`, `fill(new FillPattern(texture, 'repeat'))` | `fill(texture)`, `fill(Pattern::new(texture))` |
+| `new FillGradient({ … })` | `Gradient::new(GradientKind::Linear { start, end }, stops, GradientOptions::default())` with `ColorStop { offset, color: [r, g, b, a] }` |
+| `new GraphicsContext()`, `new Graphics(context)` | `GraphicsContext::new()`, `Graphics::from_context(context.clone())`. Clones are the same context |
+
+There are no nodes yet for text, meshes, particles, and animated, tiling and nine-slice sprites, and no cursor and none
+of the filters of PixiJS. Whoever adds them adds their rows here.
+
 ## Rules that are easy to miss
 
 - For the performance measurement, many copies of a demo run in one application, and each has a stage of its own. So
