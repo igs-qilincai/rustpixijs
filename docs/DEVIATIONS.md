@@ -494,11 +494,22 @@ Every deviation is listed here and confirmed in review.
 
 - **Upstream:** a sprite with `visible = false` has no bounds, which then count as a point at the origin of the screen.
   What it masks is drawn without a mask if its own bounds contain that point, and not at all otherwise.
-- **rpixi:** draws it without a mask, wherever it is.
+  An alpha mask that is no sprite and draws nothing has the same effect.
+- **rpixi:** draws it without a mask, wherever it is. Alpha masks that draw nothing hide everything.
 - **Example:** content from x = 0 to 64 is visible with a hidden sprite as its mask. Moved to x = 16, it disappears with
   PixiJS and stays visible with rpixi.
 - **Ported test:** none covers this. `masks_show_what_they_should` in `crates/rpixi-render/tests/gpu/random_masks.rs`
   does.
+
+## Edges of drawn alpha masks
+
+- **Upstream:** an alpha mask that is no sprite is drawn into a texture that begins at a whole number of units
+  (`bounds.ceil()` in `src/rendering/mask/alpha/AlphaMaskPipe.ts`). If the resolution is no whole number, that can be
+  between two pixels of the screen, and the edges of the mask get softer.
+- **rpixi:** the texture begins at a whole pixel.
+- **Example:** with a resolution of 1.25, a mask from x = 115 to 144 ends at the pixel 180. Upstream draws the last pixel
+  before that with an alpha of about 0.75.
+- **Ported test:** none covers this.
 
 ## Bounds of inverse masks
 
@@ -636,16 +647,29 @@ Every deviation is listed here and confirmed in review.
 
 - **Upstream:** `src/filters/FilterSystem.ts` leads what it measured in the coordinates of the world back into those of a
   cached group. If that is rotated, the area of a filter in it gets larger than the content. Masks in rotated render
-  groups have the same effect on the filters around them. `DisplacementFilter` turns
-  its directions with the whole transform of the sprite, and the texture of the group is turned again when it is drawn. If
-  a cached group has a blend mode that reads the backdrop itself, the area begins at the origin of the group and not
-  where its content begins. If it has an alpha mask and is not at the origin of the screen, it can disappear.
+  groups have the same effect on the filters around them. `DisplacementFilter` turns its directions with the whole
+  transform of the sprite, and the texture of the group is turned again when it is drawn. If a cached group has a blend
+  mode that reads the backdrop itself, the area begins at the origin of the group and not where its content begins. If it
+  has an alpha mask and is not at the origin of the screen, it can disappear. So can what has an alpha mask that is no
+  sprite in a cached group whose content does not begin at its origin.
 - **rpixi:** everything in a cached group looks as if the group had no transform, and the group is blended where it is.
 - **Example:** a cached group has a child from x = 20 to 52 and the mode `difference`. Upstream only shows the child up to
   x = 32. A `BlurFilter` with `repeatEdgePixels` in a cached group does not fade out at the edges. Upstream lets it fade
   out if the group is rotated.
 - **Ported test:** none covers this. `cached_groups_are_blended_as_a_whole` in
   `crates/rpixi-render/tests/gpu/blends.rs` covers the blend mode.
+
+## Cached groups and drawn alpha masks within filters
+
+- **Upstream:** after the texture of a cached group, or of an alpha mask that is no sprite, drawing goes back to the
+  target that was pushed last (`_executeCacheAsTexture` in `src/scene/container/RenderGroupPipe.ts` and
+  `src/rendering/mask/alpha/AlphaMaskPipe.ts`). Filters and alpha masks do not push theirs, so that they have no effect on
+  what follows in them.
+- **rpixi:** they apply to all of their content.
+- **Example:** a container with an `AlphaFilter` of 0.5 has a cached child and another one. rpixi draws both with 0.5,
+  upstream draws them opaque.
+- **Ported test:** none covers this. `filters_go_on_after_textures_of_others` in
+  `crates/rpixi-render/tests/gpu/masks.rs` does.
 
 ## Filters around empty render groups and masked nothing
 

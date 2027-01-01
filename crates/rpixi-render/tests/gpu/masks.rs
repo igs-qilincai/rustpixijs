@@ -5,10 +5,10 @@ use rpixi_core::bounds::Bounds;
 use rpixi_core::graphics::Graphics;
 use rpixi_core::interface::{
     BlendMode, CacheOptions, CaptureOptions, Effects, ElementColor, ElementDesc, ElementKey, Mask,
-    MaskChannel, MaskMethod, NodeId, NodeKind, SectionKind, Texture, TextureDescriptor,
-    TextureFrame, TextureId,
+    MaskChannel, MaskMethod, NodeId, NodeKind, RenderOptions, RenderTarget, Renderer, SectionKind,
+    Texture, TextureDescriptor, TextureFrame, TextureId,
 };
-use rpixi_core::math::{GroupD8, Point};
+use rpixi_core::math::{GroupD8, Matrix, Point};
 use rpixi_core::scene::{RenderLayer, Sprite};
 use rpixi_core::shapes::Rectangle;
 use rpixi_render::RendererOptions;
@@ -16,7 +16,7 @@ use rpixi_render::filter::{AlphaFilter, BlurFilter};
 use rpixi_render::wgpu::Backends;
 
 use crate::harness::*;
-use crate::random::replace_device;
+use crate::random::{Drawing, replace_device};
 use crate::world::World;
 
 fn mask(world: &mut World, user: NodeId, mask: Mask) {
@@ -157,6 +157,31 @@ async fn alpha_masks_read_one_channel(backend: Backends) {
     }
 }
 
+/// As in PixiJS, they apply to the content, and not once more to a mask that is drawn.
+async fn colors_of_groups_do_not_change_masks(backend: Backends) {
+    let mut world = World::new(backend).await;
+    let holder = world.container(world.root, 0.0, 0.0);
+    world.scene.set_render_group(holder, true).unwrap();
+    let square = world.rect(holder, [0.0, 0.0, 4.0, 1.0], 0xffffff);
+    world.rect(holder, [4.0, 0.0, 2.0, 1.0], 0xffffff);
+    let shape = world.rect(holder, [0.0, 0.0, 2.0, 1.0], 0xffffff);
+    for node in [world.root, holder] {
+        world.scene.set_tint(node, [0, 255, 0]).unwrap();
+        world.scene.set_alpha(node, 0.5).unwrap();
+        for (inverse, expected) in [(false, "gg..gg"), (true, "..gggg")] {
+            let options = Mask {
+                inverse,
+                method: Some(MaskMethod::Alpha),
+                ..Mask::new(shape)
+            };
+            mask(&mut world, square, options);
+            assert_eq!(rows(&world.capture(6, 1).await), [expected]);
+        }
+        world.scene.set_tint(node, [255; 3]).unwrap();
+        world.scene.set_alpha(node, 1.0).unwrap();
+    }
+}
+
 /// PixiJS shows the content without a mask if its bounds only touch those of the mask, see docs/DEVIATIONS.md.
 async fn masks_that_miss_hide_everything(backend: Backends) {
     let mut world = World::new(backend).await;
@@ -178,6 +203,29 @@ async fn masks_that_miss_hide_everything(backend: Backends) {
                 let expected = if inverse { "RRRR" } else { "...." };
                 assert_eq!(rows(&world.capture(4, 1).await), [expected], "{x}");
             }
+        }
+    }
+}
+
+/// Its shapes are there, but they have no bounds.
+async fn masks_can_be_hidden_by_their_own(backend: Backends) {
+    use MaskMethod::{Alpha, Scissor, Stencil};
+    let mut world = World::new(backend).await;
+    let root = world.root;
+    let square = world.rect(root, [0.0, 0.0, 4.0, 1.0], 0xff0000);
+    let outer = world.container(root, 0.0, 0.0);
+    let shape = world.rect(outer, [0.0, 0.0, 2.0, 1.0], 0xffffff);
+    let inner = world.rect(root, [3.0, 0.0, 1.0, 1.0], 0xffffff);
+    mask(&mut world, shape, Mask::new(inner));
+    for method in [None, Some(Scissor), Some(Stencil), Some(Alpha)] {
+        for (inverse, expected) in [(false, "...."), (true, "RRRR")] {
+            let options = Mask {
+                inverse,
+                method,
+                ..Mask::new(outer)
+            };
+            mask(&mut world, square, options);
+            assert_eq!(rows(&world.capture(4, 1).await), [expected], "{method:?}");
         }
     }
 }
@@ -301,6 +349,23 @@ async fn masks_can_have_masks(backend: Backends) {
             assert_eq!(shown, [expected.as_str(), "BBBBBBBB"]);
         }
     }
+}
+
+/// In the stencil, a sprite is the same as its area.
+async fn masks_of_masks_can_be_inverse_sprites(backend: Backends) {
+    let mut world = World::new(backend).await;
+    let root = world.root;
+    let square = world.rect(root, [0.0, 0.0, 8.0, 1.0], 0xff0000);
+    let shape = world.rect(root, [0.0, 0.0, 6.0, 1.0], 0xffffff);
+    let picture = texture(&mut world.scene.textures, 2, &[WHITE, [0; 4]]);
+    let sprite = world.add(root, Sprite::new(picture));
+    let options = Mask {
+        inverse: true,
+        ..Mask::new(sprite)
+    };
+    mask(&mut world, shape, options);
+    mask(&mut world, square, Mask::new(shape));
+    assert_eq!(rows(&world.capture(8, 1).await), ["..RRRR.."]);
 }
 
 /// None of them shows what the others hide, and what follows is only hidden by those around it.
@@ -432,6 +497,23 @@ async fn content_can_be_cut_by_polygons(backend: Backends) {
         assert_eq!(shown[..8], [none; 8]);
         assert_eq!(shown[8], "BBBBBBBB");
     }
+}
+
+async fn polygons_move_with_their_node(backend: Backends) {
+    let mut stage = Stage::new(backend).await;
+    let mut node = stage.builder.node();
+    node.transform = Matrix::new(1.0, 0.0, 0.0, 1.0, 2.0, 0.0);
+    let corners = [(0.0, 0.0), (4.0, 0.0), (4.0, 1.0), (0.0, 1.0)];
+    stage.write(|writer| {
+        writer.begin_node(node);
+        writer.begin_section(SectionKind::PolygonMask {
+            key: ElementKey(0),
+            points: corners.iter().map(|(x, y)| Point::new(*x, *y)).collect(),
+        })?;
+        writer.element(&colored(1, [-2.0, 0.0, 8.0, 1.0], [1.0, 0.0, 0.0, 1.0]))?;
+        writer.end_section()
+    });
+    assert_eq!(rows(&stage.capture(8, 1).await), ["..RRRR.."]);
 }
 
 /// Atlases rotate their images.
@@ -633,6 +715,35 @@ async fn masks_cost_as_little_as_possible(backend: Backends) {
     assert_eq!((stats.passes, stats.draw_calls), (1, 0));
 }
 
+/// A target can be a part of a texture.
+async fn masks_know_where_the_target_begins(backend: Backends) {
+    for (is_rect, expected) in [(true, "....RR......"), (false, "...RR..RR...")] {
+        let mut world = World::new(backend).await;
+        let root = world.root;
+        let square = world.rect(root, [0.0, 0.0, 8.0, 1.0], 0xff0000);
+        let node = if is_rect {
+            world.rect(root, [1.0, 0.0, 2.0, 1.0], 0xffffff)
+        } else {
+            sides(&mut world, root, 1.0)
+        };
+        mask(&mut world, square, Mask::new(node));
+        let id = world.target(12, 2);
+        let options = RenderOptions {
+            target: RenderTarget::Texture {
+                id,
+                mip_level: 0,
+                layer: 0,
+                frame: Some(Rectangle::new(3.0, 1.0, 8.0, 1.0)),
+            },
+            clear: Some([0.0; 4]),
+            transform: None,
+        };
+        let (renderer, mut frame) = world.parts();
+        renderer.render(&mut frame, &options).unwrap();
+        assert_eq!(rows(&world.read(id).await), ["............", expected]);
+    }
+}
+
 /// A scissor and the stencil hide the same pixels, wherever the edges are.
 async fn scissors_cover_the_same_as_shapes(backend: Backends) {
     for resolution in [1.0, 1.5, 2.0] {
@@ -743,6 +854,29 @@ async fn masks_of_passes_leave_nothing_behind(backend: Backends) {
         world.rect(root, [0.0, 2.0, 8.0, 1.0], 0x0000ff);
         let shown = rows(&world.capture(8, 3).await);
         assert_eq!(shown, ["RR..RR..", "RR..RR..", "BBBBBBBB"], "{is_filter}");
+    }
+}
+
+/// In PixiJS, filters have no effect on what follows after these, see docs/DEVIATIONS.md.
+async fn filters_go_on_after_textures_of_others(backend: Backends) {
+    for has_mask in [false, true] {
+        let mut world = World::new(backend).await;
+        let user = world.container(world.root, 0.0, 0.0);
+        world.filter(user, [AlphaFilter::new(0.5).filter()]);
+        let first = world.rect(user, [0.0, 0.0, 4.0, 1.0], 0xff0000);
+        if has_mask {
+            let node = world.rect(world.root, [0.0, 0.0, 4.0, 1.0], 0xffffff);
+            let options = Mask {
+                method: Some(MaskMethod::Alpha),
+                ..Mask::new(node)
+            };
+            mask(&mut world, first, options);
+        } else {
+            let options = CacheOptions::default();
+            world.scene.set_cache(first, Some(options)).unwrap();
+        }
+        world.rect(user, [4.0, 0.0, 3.0, 1.0], 0xff0000);
+        assert_eq!(rows(&world.capture(8, 1).await), ["rrrrrrr."]);
     }
 }
 
@@ -1134,20 +1268,33 @@ async fn empty_content_needs_no_mask(backend: Backends) {
     world.rect(root, [0.0, 0.0, 8.0, 1.0], 0x0000ff);
     assert_eq!(rows(&world.capture(8, 1).await), ["BBBBBBBB"]);
     assert_eq!(world.renderer.stats().draw_calls, 1);
+
+    // The same between something else and the next mask.
+    let user = world.add(root, NodeKind::Container);
+    mask(&mut world, user, Mask::new(shape));
+    let square = world.rect(root, [0.0, 0.0, 8.0, 1.0], 0xff0000);
+    mask(&mut world, square, Mask::new(shape));
+    assert_eq!(rows(&world.capture(8, 1).await), ["RRBBRRBB"]);
+    assert_eq!(world.renderer.stats().draw_calls, 4);
 }
 
 on_all_backends!(
     every_kind_of_node_can_be_a_mask,
     alpha_masks_read_one_channel,
+    colors_of_groups_do_not_change_masks,
     masks_that_miss_hide_everything,
+    masks_can_be_hidden_by_their_own,
     masks_can_be_nested,
     masks_can_be_nested_deeply,
     masks_can_have_masks,
+    masks_of_masks_can_be_inverse_sprites,
     scissors_can_be_nested,
     masks_are_rounded_like_what_they_hide,
     content_can_be_cut_by_polygons,
+    polygons_move_with_their_node,
     alpha_masks_look_like_the_sprite,
     masks_of_passes_leave_nothing_behind,
+    filters_go_on_after_textures_of_others,
     sprites_without_size_hide_everything,
     colors_of_alpha_masks_count,
     masks_in_groups_can_have_masks,
@@ -1155,6 +1302,7 @@ on_all_backends!(
     color_masks_and_masks_get_along,
     color_masks_apply_to_what_has_its_own_passes,
     masks_cost_as_little_as_possible,
+    masks_know_where_the_target_begins,
     scissors_cover_the_same_as_shapes,
     masks_apply_to_what_has_its_own_passes,
     masks_can_be_in_other_groups,
