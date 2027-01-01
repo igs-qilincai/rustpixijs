@@ -675,6 +675,15 @@ are in between. 100,000 such characters take up to 26 seconds. Most other lines 
 - **Example:** with `trim`, a padding of 6 and a resolution of 2, upstream draws a text 3 px further to the left and the top.
 - **Ported test:** none covers this.
 
+## Padding that ends between two pixels
+
+- **Upstream:** `padding` moves the letters within the canvas, and the canvas back by as much. Chrome puts the letters on
+  whole pixels of the canvas. If `padding` times the resolution is no whole number, these are between two pixels of the
+  screen, so that the whole text is blurred.
+- **rpixi:** `padding` does not move the letters. They stand on whole pixels of the screen and stay sharp.
+- **Example:** with a padding of 5 and a resolution of 1.5, a text is up to 1 px higher or lower than upstream.
+- **Ported test:** none covers this.
+
 ## Splitting texts with collapsed spaces
 
 - **Upstream:** `SplitText` counts the characters of the original text to find out where the measured lines end

@@ -8,7 +8,7 @@ use std::rc::Rc;
 use common::{Picture, SANS, Stage, TC, style};
 use rpixi_core::interface::{
     BlendMode, ColorStop, Gradient, GradientKind, GradientOptions, NodeKind, Paint, SamplerStyle,
-    ScaleMode, SharedResource, TextureDescriptor, TextureSpace, WrapMode,
+    ScaleMode, SharedResource, TextureContent, TextureDescriptor, TextureSpace, WrapMode,
 };
 use rpixi_core::math::Point;
 use rpixi_text::atlas::GlyphAtlas;
@@ -715,6 +715,102 @@ fn pictures_use_their_place_again() {
     stage.frame();
     stage.frame();
     assert_eq!(stage.scene.textures.len(), 1);
+}
+
+#[test]
+fn a_small_picture_does_not_keep_the_place_of_a_large_one() {
+    let mut stage = Stage::new();
+    let painted = TextStyle {
+        fill: gradient(),
+        ..style(200.0)
+    };
+    // So large that it has a texture of its own.
+    let node = stage.add(Text::new("Large text", painted));
+    let mut texture_at = |font_size: f32| {
+        stage.change(node, |text: &mut Text| {
+            text.style_mut().font_size = font_size
+        });
+        stage.frame();
+        stage.elements()[0].texture
+    };
+    let large = texture_at(200.0);
+    assert_eq!(texture_at(180.0), large);
+    assert_ne!(texture_at(20.0), large);
+}
+
+/// They would show up in the mipmaps.
+#[test]
+fn nothing_is_left_of_an_older_and_larger_picture() {
+    let mut stage = Stage::new();
+    let mut text = Text::new("HHHH", style(40.0));
+    text.set_auto_generate_mipmaps(true);
+    let node = stage.add(text);
+    stage.frame();
+    let texture = stage.elements()[0].texture;
+    stage.change(node, |text: &mut Text| text.set_text("HHH"));
+    stage.frame();
+    let element = stage.elements().remove(0);
+    assert_eq!(element.texture, texture);
+
+    let source = stage.scene.textures.get(texture.unwrap()).unwrap();
+    let TextureContent::Pixels(levels) = source.content() else {
+        panic!("no pixels");
+    };
+    let width = source.descriptor().width as usize;
+    let right = (element.uvs[2][0] * width as f32).round() as usize;
+    let rows = levels[0].chunks(width * 4);
+    let (shown, others): (Vec<_>, Vec<_>) = rows.map(|row| row.split_at(right * 4)).unzip();
+    assert!(others[0].len() > 4 * 10);
+    assert!(shown.concat().iter().any(|value| *value > 0));
+    assert!(others.concat().iter().all(|value| *value == 0));
+}
+
+#[test]
+fn images_of_glyphs_for_pictures_are_not_kept_forever() {
+    let mut stage = Stage::new();
+    let painted = TextStyle {
+        fill: gradient(),
+        ..style(200.0)
+    };
+    let node = stage.add(Text::new("", painted));
+    let mut show = |text: &str, font_size: f32| {
+        stage.change(node, |view: &mut Text| {
+            view.set_text(text);
+            view.style_mut().font_size = font_size;
+        });
+        stage.frame().counters.glyph_rasterizations
+    };
+    assert_eq!(show("ABC", 200.0), 3);
+    show("DEF", 200.0);
+    assert_eq!(show("ABC", 200.0), 0);
+    // About 6 MB. Some are needed twice, because the others are dropped while a text is painted.
+    for step in 0..30 {
+        assert!(show("DEFHKLMN", 201.0 + step as f32) >= 8);
+    }
+    assert_eq!(show("ABC", 200.0), 3);
+}
+
+/// A canvas blurs the shadow of a whole line. If each letter had a shadow of its own, they would cover each other.
+#[test]
+fn blurred_shadows_of_letters_add_up() {
+    let shadow = |text: &str| {
+        let style = TextStyle {
+            drop_shadow: Some(DropShadow {
+                alpha: 1.0,
+                angle: std::f32::consts::FRAC_PI_2,
+                blur: 8.0,
+                distance: 60.0,
+                ..DropShadow::default()
+            }),
+            ..style(20.0)
+        };
+        let picture = draw(Text::new(text, style));
+        // Below the letters.
+        let pixels = &picture.pixels[60 * picture.width..];
+        pixels.iter().map(|pixel| pixel[3]).sum::<f32>()
+    };
+    let (one, four) = (shadow("I"), shadow("IIII"));
+    assert!((four / one / 4.0 - 1.0).abs() < 0.03, "{one}, {four}");
 }
 
 #[test]
