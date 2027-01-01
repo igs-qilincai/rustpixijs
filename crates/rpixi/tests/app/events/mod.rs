@@ -1,6 +1,8 @@
 //! Input on its way through the scene, and where it comes from.
 
 mod boundary;
+#[cfg(not(target_arch = "wasm32"))]
+mod chaos;
 mod conformance;
 mod desk;
 mod speed;

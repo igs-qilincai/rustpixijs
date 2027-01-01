@@ -5,7 +5,7 @@ use rpixi::events::{EventType, FederatedEvent, PointerKind, SceneEvents, WheelMo
 use rpixi_core::math::Point;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{
-    DeviceId, ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent,
+    DeviceId, ElementState, MouseButton, MouseScrollDelta, Touch, TouchPhase, WindowEvent,
 };
 
 use super::desk::Desk;
@@ -82,6 +82,37 @@ fn movements_wait_for_each_other() {
         seen,
         expected.map(|(kind, at, by)| (kind, point(at), point(by)))
     );
+}
+
+/// Movements of several fingers arrive in turns.
+#[test]
+fn movements_of_fingers_stay_apart() {
+    let (mut desk, log) = log_events(&[EventType::PointerMove]);
+    for id in [7, 8] {
+        desk.touch(id, TouchPhase::Started, 10.0, 10.0);
+    }
+    for x in [12.0, 15.0] {
+        for (id, y) in [(7, 20.0), (8, 30.0)] {
+            desk.input.handle(&WindowEvent::Touch(Touch {
+                device_id: DeviceId::dummy(),
+                phase: TouchPhase::Moved,
+                location: PhysicalPosition::new(x, y),
+                force: None,
+                id,
+            }));
+        }
+    }
+    let mut input = std::mem::take(&mut desk.input);
+    desk.with(|cx| input.send(cx));
+    let moves = log.take();
+    let moves = moves
+        .iter()
+        .map(|event| (event.pointer.id, event.global, event.movement));
+    let expected = [
+        (2, Point::new(15.0, 20.0), Point::new(5.0, 10.0)),
+        (3, Point::new(15.0, 30.0), Point::new(5.0, 20.0)),
+    ];
+    assert_eq!(moves.collect::<Vec<_>>(), expected);
 }
 
 #[test]

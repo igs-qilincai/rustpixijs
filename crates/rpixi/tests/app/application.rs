@@ -326,6 +326,31 @@ fn another_ticker_can_take_over() {
     assert_eq!(frames.get(), 3);
 }
 
+#[test]
+fn listeners_for_sizes_can_change_their_list() {
+    let mut stand = Stand::new();
+    let log = Log::default();
+    stand.app.with(|cx| {
+        let entries = log.clone();
+        let last = Rc::new(Cell::new(None));
+        let to_remove = Rc::clone(&last);
+        cx.app.on_resize(move |cx| {
+            entries.add("first");
+            if let Some(last) = to_remove.take() {
+                assert!(cx.app.off_resize(last));
+                let entries = entries.clone();
+                cx.app.on_resize(move |_| entries.add("new"));
+            }
+        });
+        let entries = log.clone();
+        last.set(Some(cx.app.on_resize(move |_| entries.add("removed"))));
+        cx.resize(100.0, 100.0, 1.0);
+        assert_eq!(log.take(), ["first"]);
+        cx.resize(200.0, 200.0, 1.0);
+        assert_eq!(log.take(), ["first", "new"]);
+    });
+}
+
 /// The new ticker does not go on in the middle of the old one.
 #[test]
 fn a_callback_can_replace_its_ticker() {

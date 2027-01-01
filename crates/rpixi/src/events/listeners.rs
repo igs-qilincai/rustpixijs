@@ -501,6 +501,8 @@ mod tests {
             assert_eq!(log.take(), ["replaced", "last", "added", "last"]);
             click(cx, node, EventPhase::Bubbling);
             assert_eq!(log.take(), ["replaced", "last", "added"]);
+            let listeners = cx.scene.resources.get::<EventListeners>().unwrap();
+            assert_eq!(listeners.counts.0[EventType::Click as usize], 3);
         });
     }
 

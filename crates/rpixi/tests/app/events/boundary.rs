@@ -199,6 +199,129 @@ fn press_and_release(cx: &mut Context<'_>, boundary: &EventBoundary, gone: Optio
 }
 
 #[test]
+fn a_release_outside_ends_the_press() {
+    with_stage(|cx, boundary, stage| {
+        let pressed = rect(cx, stage, SQUARE);
+        let beside = rect(cx, stage, [100.0, 0.0, 100.0, 100.0]);
+        set_modes(cx, EventMode::Static, [pressed, beside]);
+        let outside = Count::default();
+        outside.on(cx, pressed, EventType::PointerUpOutside);
+        for _ in 0..2 {
+            press_and_release(cx, boundary, None);
+        }
+        assert_eq!(outside.get(), 2);
+        boundary.map_event(cx, &input(EventType::PointerUp, 150.0, 50.0));
+        let mut event = input(EventType::PointerUp, 150.0, 50.0);
+        event.button = 1;
+        boundary.map_event(cx, &event);
+        assert_eq!(outside.get(), 2);
+    });
+}
+
+#[test]
+fn a_pen_only_taps() {
+    with_stage(|cx, boundary, stage| {
+        let node = rect(cx, stage, SQUARE);
+        set_modes(cx, EventMode::Static, [node]);
+        for (pointer, expected) in [
+            (
+                PointerKind::Mouse,
+                vec![EventType::Click, EventType::PointerTap],
+            ),
+            (
+                PointerKind::Touch,
+                vec![EventType::Tap, EventType::PointerTap],
+            ),
+            (PointerKind::Pen, vec![EventType::PointerTap]),
+        ] {
+            let log = Log::default();
+            let kinds = [EventType::Click, EventType::Tap, EventType::PointerTap];
+            let listeners = kinds.map(|kind| {
+                let log = log.clone();
+                let listener = move |_: &mut Context<'_>, _: &mut FederatedEvent| log.add(kind);
+                cx.scene.on(node, kind, listener).unwrap()
+            });
+            for kind in [EventType::PointerDown, EventType::PointerUp] {
+                let mut event = input(kind, 50.0, 50.0);
+                event.pointer.kind = pointer;
+                boundary.map_event(cx, &event);
+            }
+            assert_eq!(log.take(), expected, "{pointer:?}");
+            for id in listeners {
+                cx.scene.off(node, id);
+            }
+        }
+    });
+}
+
+/// It is strange, but PixiJS does so.
+#[test]
+fn leaving_is_told_to_what_is_there_if_the_pointer_was_over_nothing() {
+    with_stage(|cx, boundary, stage| {
+        let node = rect(cx, stage, SQUARE);
+        set_modes(cx, EventMode::Static, [node]);
+        let out = Count::default();
+        out.on(cx, node, EventType::PointerOut);
+        boundary.map_event(cx, &input(EventType::PointerOver, 250.0, 50.0));
+        boundary.map_event(cx, &input(EventType::PointerOut, 50.0, 50.0));
+        assert_eq!(out.get(), 1);
+    });
+}
+
+/// Old pointers are forgotten, but not those that are still there.
+#[test]
+fn many_pointers_can_be_there() {
+    with_stage(|cx, boundary, stage| {
+        let node = rect(cx, stage, SQUARE);
+        set_modes(cx, EventMode::Static, [node]);
+        let out = Count::default();
+        out.on(cx, node, EventType::PointerOut);
+        for kind in [EventType::PointerOver, EventType::PointerOut] {
+            for id in 1..=40 {
+                let mut event = input(kind, 50.0, 50.0);
+                event.pointer.id = id;
+                boundary.map_event(cx, &event);
+            }
+        }
+        assert_eq!(out.get(), 40);
+    });
+}
+
+/// A handler moves the node away that the pointer leaves. It is entered anew at its other place, and left there.
+#[test]
+fn nodes_that_move_while_they_are_left_are_left_again() {
+    with_stage(|cx, boundary, stage| {
+        let [first, second] = [(); 2].map(|()| container(cx, stage));
+        let node = rect(cx, first, SQUARE);
+        let to = rect(cx, first, [100.0, 0.0, 100.0, 100.0]);
+        set_modes(cx, EventMode::Static, [first, second, node, to]);
+        let log = Log::default();
+        for (place, name) in [(first, "first"), (second, "second")] {
+            for kind in [EventType::PointerOver, EventType::PointerOut] {
+                let log = log.clone();
+                let listener =
+                    move |_: &mut Context<'_>, _: &mut FederatedEvent| log.add((name, kind));
+                cx.scene.on(place, kind, listener).unwrap();
+            }
+        }
+        boundary.map_event(cx, &input(EventType::PointerOver, 50.0, 50.0));
+        assert_eq!(log.take(), [("first", EventType::PointerOver)]);
+        let listener = move |cx: &mut Context<'_>, _: &mut FederatedEvent| {
+            cx.scene.add_child(second, to).unwrap();
+        };
+        cx.scene.on(node, EventType::PointerOut, listener).unwrap();
+        boundary.map_event(cx, &input(EventType::PointerMove, 150.0, 50.0));
+        let expected = [
+            ("first", EventType::PointerOut),
+            ("second", EventType::PointerOver),
+        ];
+        assert_eq!(log.take(), expected);
+        boundary.map_event(cx, &input(EventType::PointerMove, 450.0, 50.0));
+        assert_eq!(log.take(), [("second", EventType::PointerOut)]);
+    });
+}
+
+#[test]
 fn releasing_outside_is_told_to_what_is_still_there() {
     with_stage(|cx, boundary, stage| {
         let group = container(cx, stage);

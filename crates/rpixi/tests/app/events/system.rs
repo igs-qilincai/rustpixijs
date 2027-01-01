@@ -15,7 +15,7 @@ use rpixi_core::shapes::Rectangle;
 use wasm_bindgen_test::wasm_bindgen_test as test;
 
 use super::desk::Desk;
-use super::{CAPTURE, Count, ONCE, input, rect, set_modes};
+use super::{CAPTURE, Count, ONCE, container, input, rect, set_modes};
 use crate::support::{Log, Stand};
 
 /// Logs the name of the listener with what the event says.
@@ -249,9 +249,11 @@ fn clicks_are_counted() {
         desk.release(30.0, 20.0);
     }
     assert_eq!(log.take(), [1, 2, 3].map(|count| (EventType::Click, count)));
-    desk.clock.advance(800.0);
-    desk.click(25.0, 25.0);
-    assert_eq!(log.take(), [(EventType::Click, 1)]);
+    for (pause, count) in [(800.0, 1), (199.0, 2), (200.0, 1)] {
+        desk.clock.advance(pause);
+        desk.click(25.0, 25.0);
+        assert_eq!(log.take(), [(EventType::Click, count)]);
+    }
 }
 
 /// Positions stay right when the screen gets another size or resolution.
@@ -515,6 +517,9 @@ fn a_menu_is_no_movement_of_the_pointer() {
         menu.global = Point::new(30.0, 40.0);
         cx.send_event(&menu);
         assert_eq!(*cx.app.events.pointer(), before);
+        menu.kind = EventType::Wheel;
+        cx.send_event(&menu);
+        assert_eq!(*cx.app.events.pointer(), before);
     });
     assert_eq!(count.get(), 1);
 }
@@ -574,6 +579,64 @@ fn a_dynamic_node_can_move_below_the_pointer() {
         slide_below(EventMode::Dynamic, PointerKind::Mouse, 40, false),
         0
     );
+}
+
+/// As in PixiJS, this also holds for repeated ones, so that only every second chance is taken.
+#[test]
+fn a_fresh_movement_is_not_repeated() {
+    let mut stand = Stand::new();
+    let moves = Count::default();
+    stand.app.with(|cx| {
+        let stage = cx.app.stage();
+        let node = rect(cx, stage, [0.0, 0.0, 50.0, 50.0]);
+        set_modes(cx, EventMode::Dynamic, [node]);
+        moves.on(cx, node, EventType::PointerMove);
+        cx.render_stage().unwrap();
+        cx.send_event(&input(EventType::PointerMove, 25.0, 25.0));
+    });
+    for expected in [1, 2, 2, 3] {
+        for _ in 0..11 {
+            stand.step(1000.0 / 60.0);
+        }
+        assert_eq!(moves.get(), expected);
+    }
+}
+
+/// A dynamic node does not count where its hit area or its mask leaves it out, unless the last input was a movement.
+#[test]
+fn only_dynamic_nodes_at_the_pointer_repeat_movements() {
+    let (down, movement) = (EventType::PointerDown, EventType::PointerMove);
+    for (kind, x, has_child, expected) in [
+        (down, 0.0, false, 1),
+        (down, 0.0, true, 1),
+        (down, 100.0, false, 0),
+        (down, 100.0, true, 0),
+        (movement, 100.0, false, 2),
+        (movement, 100.0, true, 2),
+    ] {
+        let mut stand = Stand::new();
+        let moves = Count::default();
+        stand.app.with(|cx| {
+            let stage = cx.app.stage();
+            let [below, node] = [(); 2].map(|()| rect(cx, stage, [0.0, 0.0, 50.0, 50.0]));
+            set_modes(cx, EventMode::Static, [below]);
+            set_modes(cx, EventMode::Dynamic, [node]);
+            let area = HitArea::Rectangle(Rectangle::new(x, 0.0, 50.0, 50.0));
+            cx.scene.set_hit_area(node, Some(area)).unwrap();
+            if has_child {
+                container(cx, node);
+            }
+            for node in [below, node] {
+                moves.on(cx, node, EventType::PointerMove);
+            }
+            cx.render_stage().unwrap();
+            cx.send_event(&input(kind, 25.0, 25.0));
+        });
+        for _ in 0..22 {
+            stand.step(1000.0 / 60.0);
+        }
+        assert_eq!(moves.get(), expected, "{kind:?} {x} {has_child}");
+    }
 }
 
 /// The search for the target of a movement ends before it gets to the node behind it.
