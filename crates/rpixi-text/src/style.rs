@@ -90,6 +90,10 @@ pub struct DropShadow {
     /// Direction in radians, clockwise from the right.
     pub angle: f32,
     /// As `shadowBlur` of Canvas 2D: twice the standard deviation.
+    ///
+    /// The CPU does the blurring. In the browser, it is faster if the application is built with
+    /// `-C target-feature=+simd128`: 100 texts with a stroke and a blurred shadow that all change take about a fifth less
+    /// CPU time.
     pub blur: f32,
     pub distance: f32,
 }
@@ -201,6 +205,9 @@ pub struct TextStyle {
     pub trim: bool,
     /// Applied once to the finished picture of the text, which ends at its padding. When a filter changes, the text does
     /// not.
+    ///
+    /// The application of `rpixi` adds the padding that a `BlurFilter` needs. All other filters that reach further than the
+    /// text need [`Filter::padding`], or a style with enough `padding`.
     pub filters: Option<Rc<[Filter]>>,
     /// Styles for parts of the text within tags such as `<name>…</name>`.
     pub tag_styles: Option<Rc<[(String, TagStyle)]>>,
