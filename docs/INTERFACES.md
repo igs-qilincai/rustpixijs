@@ -441,8 +441,20 @@ DOM event of the canvas        WindowEvent of winit
 
 The cost of a movement depends on the number of interactive nodes, because the search looks at them one after the other.
 It ends at the target unless somebody listens to global movements. `node crates/rpixi/tests/measure-events.mjs` compares
-this with PixiJS. `node crates/rpixi/tests/record-events.mjs --check` lets PixiJS confirm the events that the tests
-expect.
+this with PixiJS. With 10,000 interactive nodes, it found these microseconds per movement on an Apple M4 Pro, as the
+median of three runs on a computer that was not quite idle:
+
+| Scene | PixiJS, Chrome | rpixi, Chrome | rpixi, desktop |
+|---|---|---|---|
+| All nodes on the stage | 642 | 108 | 65 |
+| In 80 containers | 668 | 112 | 68 |
+| The same, and each listens to `pointerover` and `pointerout` | 682 | 111 | 69 |
+| The same, and each listens to `globalpointermove` instead | 713 | 589 | 338 |
+
+The last row calls 10,000 listeners per movement, which takes about four fifths of the time there in rpixi. It varies the
+most, from 332 to 372 on the desktop.
+
+`node crates/rpixi/tests/record-events.mjs --check` lets PixiJS confirm the events that the tests expect.
 
 ## Lost devices
 
