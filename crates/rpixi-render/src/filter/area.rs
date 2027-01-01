@@ -81,9 +81,13 @@ pub(crate) fn measure<'a>(
         } else {
             (min, max)
         };
-        // Whole pixels first. The padding comes after the clipping, so that filters see what is right outside.
-        let (min, max) = outward(f64::from(min) * scale, f64::from(max) * scale);
-        (min / scale - padding, max / scale + padding)
+        // Whole pixels first, counted from where the target begins. The padding comes after the clipping, so that filters
+        // see what is right outside.
+        let start = f64::from(start);
+        let pixels = |value: f32| (f64::from(value) - start) * scale;
+        let (min, max) = outward(pixels(min), pixels(max));
+        let (min, max) = (start + min / scale, start + max / scale);
+        (min - padding, max + padding)
     };
     // Also false for numbers that are none.
     let is_valid = bounds.min_x <= bounds.max_x && bounds.min_y <= bounds.max_y;
@@ -138,6 +142,21 @@ mod tests {
             height,
         } = area(filters, bounds, &AROUND).unwrap().rect;
         [x, y, width, height]
+    }
+
+    #[test]
+    fn pixels_are_counted_from_the_start_of_the_target() {
+        let around = Surroundings {
+            viewport: Rectangle::new(-9.0, 3.0, 40.0, 40.0),
+            resolution: 0.5,
+            ..AROUND
+        };
+        let coarse = Filter {
+            resolution: FilterResolution::Inherit,
+            ..filter()
+        };
+        let area = area(&[coarse], [2.5, 6.0, 8.0, 9.0], &around).unwrap();
+        assert_eq!(area.rect, Rectangle::new(1.0, 5.0, 8.0, 4.0));
     }
 
     #[test]
