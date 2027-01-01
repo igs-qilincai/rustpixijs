@@ -206,7 +206,12 @@ impl Scene {
                         content = measure.measure(section.owner, transform, true);
                         // As in PixiJS, nodes in layers count where they are drawn. They can be anywhere.
                         if measure.has_layers {
-                            content = self.fast_bounds(section.owner, Some(node.layer()));
+                            // If a layer draws the owner as well, these instructions can be those of another group.
+                            let own = self.fast_bounds(section.owner, Some(node.layer()));
+                            content = Bounds::default();
+                            if own.is_valid() {
+                                content.add_bounds(&own, Some(&around.unwrap_or_default()));
+                            }
                             measure.is_volatile = true;
                         }
                     }

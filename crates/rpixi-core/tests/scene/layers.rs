@@ -1,7 +1,11 @@
 // Ported from PixiJS v8.24.0 src/scene/layers/__tests__/RenderLayer.test.ts (MIT, see THIRD_PARTY_NOTICES.md).
 
-use rpixi_core::interface::{CacheOptions, Mask, NodeId, NodeKind, SceneError};
+use rpixi_core::interface::{
+    CacheOptions, Effects, Filter, FilterProgram, InstructionSet, Mask, NodeId, NodeKind, Payload,
+    PipeId, SceneError, SectionKind,
+};
 use rpixi_core::scene::{RenderLayer, Scene};
+use rpixi_core::shapes::Rectangle;
 
 use crate::support::World;
 
@@ -10,6 +14,69 @@ fn start() -> (World, NodeId, [NodeId; 2]) {
     let layer = world.create(RenderLayer::new());
     let containers = world.containers();
     (world, layer, containers)
+}
+
+/// The bounds of all sections with filters, in the coordinates of the group that draws them.
+fn filtered(world: &World) -> Vec<[f32; 4]> {
+    let sets = world
+        .render_groups()
+        .iter()
+        .map(|(_, group)| &group.instructions);
+    let sections = sets.flat_map(InstructionSet::sections);
+    let filters = sections.filter(|section| matches!(section.kind, SectionKind::Filter { .. }));
+    let corners = |area: Rectangle| [area.left(), area.top(), area.right(), area.bottom()];
+    filters
+        .map(|section| corners(section.bounds.rectangle()))
+        .collect()
+}
+
+/// As in PixiJS, a filter covers what the layers in it draw, wherever that is.
+#[test]
+fn filters_around_layers_know_what_these_draw() {
+    let (mut world, inner, [elsewhere, filtered_node]) = start();
+    let (root, moved) = (world.group(), world.group());
+    let outer = world.create(RenderLayer::new());
+    let block = world.block(0.0, 0.0, 4.0, 4.0);
+    world.add(elsewhere, [block]);
+    world.add(filtered_node, [inner]);
+    world.add(moved, [elsewhere, filtered_node]);
+    world.add(root, [moved, outer]);
+    world.move_to(moved, 8.0, 0.0);
+    world.move_to(elsewhere, 0.0, 2.0);
+    let pipe = FilterProgram::Pipe {
+        pipe: PipeId("test"),
+        parameters: Payload::new(()),
+    };
+    let effects = Effects {
+        filters: Some([Filter::new(pipe)].into()),
+        ..Effects::default()
+    };
+    world.set_effects(filtered_node, effects).unwrap();
+    world.attach_to_layer(inner, block).unwrap();
+    world.frame(root);
+    assert_eq!(filtered(&world), [[0.0, 2.0, 4.0, 6.0]]);
+
+    // Now it is drawn by another group, in which everything has another place.
+    world.attach_to_layer(outer, filtered_node).unwrap();
+    world.frame(root);
+    assert_eq!(filtered(&world), [[8.0, 2.0, 12.0, 6.0]]);
+    world.move_to(moved, 9.0, 0.0);
+    world.frame(root);
+    assert_eq!(filtered(&world), [[9.0, 2.0, 13.0, 6.0]]);
+    world.move_to(elsewhere, 0.0, 3.0);
+    world.frame(root);
+    assert_eq!(filtered(&world), [[9.0, 3.0, 13.0, 7.0]]);
+
+    // They are measured in every frame, but nobody has to read the instructions again.
+    let revisions = |world: &World| -> Vec<_> {
+        let groups = world.render_groups().iter();
+        groups
+            .map(|(_, group)| group.instructions.revision())
+            .collect()
+    };
+    let before = revisions(&world);
+    world.frame(root);
+    assert_eq!(revisions(&world), before);
 }
 
 /// "should initialize with default options", "should accept custom options"

@@ -4,7 +4,7 @@
 use std::f32::consts::FRAC_PI_2;
 
 use rpixi_core::interface::{BlendMode, CacheOptions, FilterResolution, NodeId, ScaleMode};
-use rpixi_core::scene::{Scene, Sprite};
+use rpixi_core::scene::{RenderLayer, Scene, Sprite};
 use rpixi_render::RendererOptions;
 use rpixi_render::filter::{AlphaFilter, BlurFilter, blend_filter};
 use rpixi_render::wgpu::Backends;
@@ -369,6 +369,31 @@ async fn caches_move_with_the_group_around(backend: Backends) {
     }
 }
 
+/// Filters around layers are measured in every frame, but the cached texture stays until somebody asks for a new one.
+async fn caches_with_layers_in_filters_are_not_drawn_again(backend: Backends) {
+    let mut world = World::new(backend).await;
+    let cached = world.container(world.root, 0.0, 0.0);
+    let filtered = world.container(cached, 0.0, 0.0);
+    world.filter(filtered, [AlphaFilter::new(1.0).filter()]);
+    let layer = world.add(filtered, RenderLayer::new());
+    let elsewhere = world.container(cached, 1.0, 0.0);
+    let node = world.rect(elsewhere, [0.0, 0.0, 1.0, 1.0], 0xff0000);
+    world.rect(cached, [3.0, 0.0, 1.0, 1.0], 0x0000ff);
+    world.scene.attach_to_layer(layer, node).unwrap();
+    cache(&mut world.scene, cached, CacheOptions::default());
+    assert_eq!(rows(&world.capture(4, 1).await), [".R.B"]);
+    assert!(world.renderer.stats().passes > 1);
+    for _ in 0..3 {
+        assert_eq!(rows(&world.capture(4, 1).await), [".R.B"]);
+        assert_eq!(world.renderer.stats().passes, 1);
+    }
+    world.scene.set_position(elsewhere, [2.0, 0.0]).unwrap();
+    assert_eq!(rows(&world.capture(4, 1).await), [".R.B"]);
+    assert_eq!(world.renderer.stats().passes, 1);
+    world.scene.update_cache(cached).unwrap();
+    assert_eq!(rows(&world.capture(4, 1).await), ["..RB"]);
+}
+
 /// Without an extent, a group has no inverse transform.
 async fn caches_survive_a_group_without_extent(backend: Backends) {
     let mut world = World::new(backend).await;
@@ -490,6 +515,7 @@ on_all_backends!(
     caches_share_batches_with_sprites,
     caches_move_with_the_group_around,
     caches_survive_a_group_without_extent,
+    caches_with_layers_in_filters_are_not_drawn_again,
     batches_follow_the_textures_of_caches,
     caches_are_between_pixels,
     roots_can_be_cached,
