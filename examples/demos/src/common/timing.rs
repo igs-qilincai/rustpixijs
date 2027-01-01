@@ -93,22 +93,20 @@ impl Timing {
             return None;
         }
         let duration = ticks(self.duration);
-        let period = duration.saturating_add(ticks(self.repeat_delay));
+        let period = round_time(self.duration) + self.repeat_delay;
         let complete = age >= self.total_duration();
-        let age = ticks(age);
         let (iteration, mut time) = match self.repeat {
             Repeat::Times(n) if complete => (u64::from(n), duration),
-            _ if period == 0 => (0, 0),
-            Repeat::Times(0) => (0, age.min(duration)),
+            _ if period == 0.0 => (0, 0),
+            Repeat::Times(0) => (0, ticks(age).min(duration)),
             _ => {
                 // The repeat boundary uses the cycle count rounded to seven
                 // places, independently of the rounding of the local clock.
-                let cycles = round_time(seconds / (round_time(self.duration) + self.repeat_delay));
+                let cycles = round_time(seconds / period);
                 if cycles >= 1.0 && cycles.fract() == 0.0 {
                     (cycles as u64 - 1, duration)
                 } else {
-                    let play = age.saturating_sub(1) / period;
-                    (play, (age - play * period).min(duration))
+                    (cycles as u64, ticks(seconds % period).min(duration))
                 }
             }
         };
@@ -154,6 +152,16 @@ mod tests {
         };
         assert_eq!(twice.at(1.9999999).unwrap().time, 2.0);
         assert_eq!(twice.at(2.0000001).unwrap().time, 0.0000001);
+        // The elapsed time may still round to 0.4 while the fraction has
+        // advanced to the start of the next cycle.
+        let short = Timing {
+            duration: 0.4,
+            ..repeating
+        };
+        let just_after = short.at(0.40000004).unwrap();
+        assert_eq!((just_after.iteration, just_after.time), (1, 0.0));
+        let just_before = short.at(0.39999996).unwrap();
+        assert_eq!((just_before.iteration, just_before.time), (0, 0.4));
         let yoyo = Timing {
             duration: 1.,
             repeat_delay: 1.2,
