@@ -106,17 +106,33 @@ fn a_trimmed_image_has_both_original_and_trimmed_dimensions() {
         sprite.grid(&scene.textures).unwrap().uvs,
         grid(levels, levels)
     );
-    texture.set_frame(TextureFrame::default());
-    for side in [100, 200] {
-        scene
-            .textures
-            .resize_target(texture.source(), side, side)
-            .unwrap();
-        let uvs = sprite.grid(&scene.textures).unwrap().uvs;
+}
+
+#[test]
+fn size_and_resolution_changes_update_the_recorded_uvs() {
+    let mut scene = Scene::new();
+    let texture = image(&mut scene, 100);
+    let source = texture.source();
+    let node = scene.create_view(NineSliceSprite::new(texture, 100.0, 100.0));
+    let check = |scene: &Scene, u, v| {
+        let set = &scene.render_groups().iter().next().unwrap().1.instructions;
+        let GeometryRef::Mesh { positions, uvs, .. } = set.element(0).unwrap().geometry else {
+            panic!()
+        };
+        assert_eq!(positions[5], [10.0; 2]);
+        assert_eq!(positions[15], [100.0; 2]);
         assert_eq!(uvs[0], [0.0; 2]);
         assert_eq!(uvs[15], [1.0; 2]);
-        assert_eq!(uvs[5], [10.0 / side as f32; 2]);
-    }
+        assert_eq!(uvs[5], [u, v]);
+    };
+    assert!(update(&mut scene, node));
+    check(&scene, 0.1, 0.1);
+    scene.textures.resize_target(source, 200, 400).unwrap();
+    assert!(!update(&mut scene, node));
+    check(&scene, 0.05, 0.025);
+    scene.textures.set_resolution(source, 2.0).unwrap();
+    assert!(!update(&mut scene, node));
+    check(&scene, 0.1, 0.05);
 }
 
 #[test]

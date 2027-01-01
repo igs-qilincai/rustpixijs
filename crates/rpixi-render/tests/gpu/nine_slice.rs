@@ -52,6 +52,16 @@ async fn nine_slice_borders_and_recovery(backend: Backends) {
             assert_eq!(image.pixels, world.capture(128, 128).await.pixels);
         }
     }
+    world
+        .scene
+        .view_mut::<NineSliceSprite>(node)
+        .unwrap()
+        .borders = TextureBorders {
+        left: 10.0,
+        top: 10.0,
+        right: 10.0,
+        bottom: 10.0,
+    };
     for size in [0.0, -50.0] {
         let panel = world.scene.view_mut::<NineSliceSprite>(node).unwrap();
         panel.set_size(size, size);
