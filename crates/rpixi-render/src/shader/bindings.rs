@@ -251,6 +251,9 @@ impl Buffers {
 /// For how many calls of the renderer bind groups with given views or samplers are kept. Those can be new every time.
 const MAX_IDLE_CALLS: u32 = 16;
 
+/// After this many new ones, the same goes for all others. A texture of a shader can be new in every frame too.
+const MIN_NEW: usize = 256;
+
 struct CachedBindGroup<G> {
     bind_group: G,
     last_used_ms: f64,
@@ -275,6 +278,8 @@ pub(super) struct BindGroups<G = wgpu::BindGroup> {
     cached: IdMap<BindGroupKey, CachedBindGroup<G>>,
     /// Counts the calls of the renderer.
     call: u32,
+    /// How many without given views or samplers were created since those that are idle were forgotten.
+    added: usize,
 }
 
 impl<G> Default for BindGroups<G> {
@@ -282,6 +287,7 @@ impl<G> Default for BindGroups<G> {
         Self {
             cached: IdMap::default(),
             call: 0,
+            added: 0,
         }
     }
 }
@@ -300,6 +306,7 @@ impl<G: Clone> BindGroups<G> {
             last_call: self.call,
         };
         self.cached.insert(key.clone(), cached);
+        self.added += usize::from(!key.entries.contains(&GIVEN));
         bind_group
     }
 
@@ -308,8 +315,12 @@ impl<G: Clone> BindGroups<G> {
         self.call = self.call.wrapping_add(1);
         let call = self.call;
         if call.is_multiple_of(MAX_IDLE_CALLS) {
+            let has_many = self.added >= MIN_NEW;
+            if has_many {
+                self.added = 0;
+            }
             self.cached.retain(|key, cached| {
-                !key.entries.contains(&GIVEN)
+                !has_many && !key.entries.contains(&GIVEN)
                     || call.wrapping_sub(cached.last_call) <= MAX_IDLE_CALLS
             });
         }
@@ -361,5 +372,30 @@ mod tests {
         groups.get(&numbered, 300.0, || unreachable!("created again"));
         groups.release_idle(300.0);
         assert_eq!(groups.cached.len(), 1);
+    }
+
+    #[test]
+    fn many_new_numbers_do_not_pile_up() {
+        const NEW: u64 = 10;
+        let numbered = |entry| BindGroupKey {
+            entries: vec![entry],
+            ..BindGroupKey::default()
+        };
+        let mut groups = BindGroups::<u64>::default();
+        let mut most = 0;
+        for call in 0..1_000 {
+            let group = groups.get(&numbered(1), 0.0, || {
+                assert_eq!(call, 0, "created again");
+                1
+            });
+            assert_eq!(group, 1);
+            for index in 0..NEW {
+                groups.get(&numbered(2 + call * NEW + index), 0.0, || 2);
+            }
+            groups.end_call();
+            most = most.max(groups.cached.len());
+        }
+        let in_time = 2 * MAX_IDLE_CALLS as usize * NEW as usize;
+        assert!(most <= MIN_NEW + 2 * in_time, "{most}");
     }
 }
