@@ -326,7 +326,7 @@ mod tests {
     #[test]
     fn there_is_room_for_many_masks() {
         let levels = |mut stencil: Stencil, next: fn(Stencil) -> Option<StencilMask>| {
-            (0..)
+            (0..1000)
                 .map_while(|_| {
                     stencil = next(stencil)?.content;
                     Some(())
