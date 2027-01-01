@@ -1,6 +1,8 @@
 //! The screen on the desktop, without a window: a layer of Core Animation that is on no display.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
 
 use objc2::rc::{Retained, Weak, autoreleasepool};
 use objc2_quartz_core::{CAMetalLayer, CATransaction};
@@ -13,6 +15,9 @@ use rpixi_render::wgpu::{
 
 use crate::harness::*;
 
+/// Only ends a test that would never end.
+const TIMEOUT: Duration = Duration::from_secs(20);
+
 /// Creates surfaces, and remembers their layers as long as something else needs them.
 #[derive(Default)]
 struct Layers(RefCell<Vec<Weak<CAMetalLayer>>>);
@@ -23,6 +28,18 @@ impl Layers {
         // New and changed layers belong to a transaction, which ends by itself only where there is an event loop.
         CATransaction::flush();
         self.0.borrow().iter().filter_map(Weak::load).collect()
+    }
+
+    /// Fails if something keeps a layer for good.
+    ///
+    /// Metal lets go of a layer on a thread of its own, some time after the last image was presented. The renderer does
+    /// nothing while this waits, so what goes away in the meantime was not kept by it.
+    fn wait_until_gone(&self) {
+        let start = Instant::now();
+        while !self.alive().is_empty() {
+            assert!(start.elapsed() < TIMEOUT, "the old surface is still there");
+            sleep(Duration::from_millis(1));
+        }
     }
 
     fn create(&self, instance: &Instance) -> Result<Surface<'static>, CreateSurfaceError> {
@@ -55,9 +72,10 @@ fn show(stage: &mut Stage) -> Result<(), RenderError> {
 #[test]
 fn the_old_surface_goes_before_the_new_one_comes() {
     let layers = Layers::default();
-    let before = RefCell::new(Vec::new());
+    let surfaces = Cell::new(0);
     let create = |instance: &Instance| {
-        before.borrow_mut().push(layers.alive().len());
+        layers.wait_until_gone();
+        surfaces.set(surfaces.get() + 1);
         layers.create(instance)
     };
     let mut stage = autoreleasepool(|_| open(Screen::Surface(&create)));
@@ -87,7 +105,7 @@ fn the_old_surface_goes_before_the_new_one_comes() {
             }
         });
     }
-    assert_eq!(*before.borrow(), [0; 5]);
+    assert_eq!(surfaces.get(), 5);
     autoreleasepool(|_| assert_eq!(show(&mut stage), Ok(())));
 }
 
