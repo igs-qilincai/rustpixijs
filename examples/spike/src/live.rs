@@ -4,6 +4,7 @@
 
 mod filters;
 mod graphics;
+mod masks;
 mod sprites;
 
 use js_sys::{Object, Reflect};
@@ -60,6 +61,7 @@ impl Live {
         let content: Box<dyn Content> = match options.text("scene").as_deref() {
             Some("filters") => Box::new(filters::Filters::new(&mut scene, root, options)?),
             Some("graphics") => Box::new(graphics::ManyGraphics::new(&mut scene, root, options)?),
+            Some("masks") => Box::new(masks::Masks::new(&mut scene, root, options)?),
             Some("sprites") => Box::new(sprites::Sprites::new(&mut scene, root, options)?),
             other => return Err(format!("unknown scene {other:?}").into()),
         };
