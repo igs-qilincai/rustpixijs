@@ -96,6 +96,7 @@ wasm_check -p spine-player
 wasm_check -p rpixi-visual
 wasm_check -p spike
 wasm_check -p demos
+wasm_check -p game
 wasm_check -p benchmarks
 # Nothing here looks at how long anything takes.
 step node --test 'benchmarks/tests/*.test.mjs'
@@ -103,6 +104,7 @@ step node --test 'crates/rpixi-spine/compare/*.test.mjs'
 
 if $is_macos; then
     step node tests/visual/run.mjs test --locked -p rpixi-core --lib
+    step node tests/visual/run.mjs test --locked -p game --bin game
     step node tests/visual/run.mjs test --locked -p rpixi --lib --test app --test assets
     step node crates/rpixi/tests/compare-svg.mjs
     step node tests/visual/run.mjs test --locked -p rpixi-render --test gpu

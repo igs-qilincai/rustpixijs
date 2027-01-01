@@ -10,6 +10,7 @@ members = [
     "examples/spike",
     "examples/demos",
     "examples/spine",
+    "examples/game",
     "benchmarks",
 ]
 
