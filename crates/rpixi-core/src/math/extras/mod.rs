@@ -113,6 +113,17 @@ pub trait RectangleExtras: Sized {
     fn union(&self, other: &Self) -> Self;
 }
 
+// Like PixiJS, add the width and height in double precision. At a large origin the
+// two edges can round to the same f32 even though the width is representable.
+fn edges(rect: &Rectangle) -> [f64; 4] {
+    let [x, y, w, h] = [rect.x, rect.y, rect.width, rect.height].map(f64::from);
+    [x, y, x + w, y + h]
+}
+
+fn from_edges(x: f64, y: f64, right: f64, bottom: f64) -> Rectangle {
+    Rectangle::new(x as f32, y as f32, (right - x) as f32, (bottom - y) as f32)
+}
+
 impl RectangleExtras for Rectangle {
     fn contains_rect_strict(&self, other: &Self) -> bool {
         let inside = |a, b| {
@@ -122,26 +133,26 @@ impl RectangleExtras for Rectangle {
                 a <= b
             }
         };
-        inside(self.x, other.x)
-            && inside(self.y, other.y)
-            && inside(other.right(), self.right())
-            && inside(other.bottom(), self.bottom())
+        let [x, y, r, b] = edges(self);
+        let [u, v, s, t] = edges(other);
+        inside(x, u) && inside(y, v) && inside(s, r) && inside(t, b)
     }
 
     fn intersection(&self, other: &Self) -> Self {
-        let mut result = *self;
-        result.fit(other);
-        if result.width <= 0.0 || result.height <= 0.0 {
+        let [x, y, r, b] = edges(self);
+        let [u, v, s, t] = edges(other);
+        let (left, top, right, bottom) = (x.max(u), y.max(v), r.min(s), b.min(t));
+        if right <= left || bottom <= top {
             Self::EMPTY
         } else {
-            result
+            from_edges(left, top, right, bottom)
         }
     }
 
     fn union(&self, other: &Self) -> Self {
-        let mut result = *self;
-        result.enlarge(other);
-        result
+        let [x, y, r, b] = edges(self);
+        let [u, v, s, t] = edges(other);
+        from_edges(x.min(u), y.min(v), r.max(s), b.max(t))
     }
 }
 

@@ -90,6 +90,18 @@ fn equality_intersection_and_union() {
 }
 
 #[test]
+fn narrow_rectangles_keep_their_size_at_large_coordinates() {
+    let x = 16_777_216.0;
+    let one = Rectangle::new(x, x, 1.0, 1.0);
+    let larger = Rectangle::new(x, x, 1.5, 1.5);
+    let smaller = Rectangle::new(x, x, 0.5, 0.5);
+    assert_eq!(one.intersection(&larger), one);
+    assert_eq!(one.union(&smaller), one);
+    assert!(one.contains_rect_strict(&smaller));
+    assert!(!smaller.contains_rect_strict(&one));
+}
+
+#[test]
 fn equality_has_a_strict_absolute_tolerance() {
     assert!(float_equal(0.1 + 0.2, 0.3, None));
     assert!(!float_equal(0.1 + 0.2 + 0.00001, 0.3, None));
