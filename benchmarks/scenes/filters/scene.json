@@ -1,5 +1,29 @@
 {
     "title": "Filters",
-    "measures": "Changing render passes.",
-    "missing": "W3 (b)"
+    "measures": "Containers with 20 sprites each, which move. Each filter draws them into a texture first, and needs passes of its own: one for colors, eight for the blur.",
+    "counts": [
+        1,
+        10,
+        100
+    ],
+    "bracket": [
+        1000
+    ],
+    "variants": {
+        "color": {
+            "params": {
+                "filters": [
+                    "color"
+                ]
+            }
+        },
+        "blur": {
+            "params": {
+                "filters": [
+                    "blur"
+                ]
+            },
+            "bracket": []
+        }
+    }
 }

@@ -26,6 +26,8 @@ const KNOWN_DRAWS = {
     'blending/static': 1000,
     // The background, and for each one its picture, the blending, and the sprite after it.
     'blending/advanced': 31,
+    'filters/color': 2,
+    'filters/blur': 9,
 };
 /** With WebGPU, where PixiJS and rpixi differ. rpixi begins another pass for what follows a filter, PixiJS goes on. */
 const KNOWN_PASSES = { 'blending/advanced': [21, 30] };
