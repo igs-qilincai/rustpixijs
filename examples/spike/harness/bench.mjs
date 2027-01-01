@@ -5,11 +5,10 @@ import { withServer } from './server.mjs';
 
 const SPRITES = 100_000;
 const FRAMES = 200;
-const WARM_UP = 10;
-const FAST_FRAMES = 60;
+const WARM_UP = 50;
 
 /** Runs in the page. */
-async function measure(build, backend, index, sprites, frames, warmUp, fastFrames) {
+async function measure(build, backend, index, sprites, frames, warmUp) {
     const module = await load(build);
     const canvas = newCanvas();
     const spike = await module.Spike.create(canvas, backend);
@@ -22,26 +21,25 @@ async function measure(build, backend, index, sprites, frames, warmUp, fastFrame
     const [first] = timed();
     const times = [];
     let stats;
-    for (let frame = 0; frame < frames + warmUp; frame++) {
-        await new Promise(requestAnimationFrame);
-        run.change();
-        const [time, result] = timed();
-        stats = result;
-        if (frame >= warmUp) times.push(time);
-    }
-
-    // As fast as possible, but never more than two frames ahead of the GPU.
-    await finished(canvas, backend);
+    // As fast as possible, but never more than two frames ahead of the GPU. Processors slow down if they have to wait
+    // for the next frame, and then the CPU times are several times as long.
     const underWay = [];
+    const drawAll = async (count) => {
+        for (let frame = 0; frame < count; frame++) {
+            run.change();
+            const [time, result] = timed();
+            times.push(time);
+            stats = result;
+            underWay.push(finished(canvas, backend));
+            if (underWay.length > 2) await underWay.shift();
+        }
+        await Promise.all(underWay.splice(0));
+    };
+    await drawAll(warmUp);
+    times.length = 0;
     const start = performance.now();
-    for (let frame = 0; frame < fastFrames; frame++) {
-        run.change();
-        run.render(spike);
-        underWay.push(finished(canvas, backend));
-        if (underWay.length > 2) await underWay.shift();
-    }
-    await Promise.all(underWay);
-    const whole = (performance.now() - start) / fastFrames;
+    await drawAll(frames);
+    const whole = (performance.now() - start) / frames;
 
     times.sort((a, b) => a - b);
     const at = (part) => times[Math.floor((times.length * part) / 100)];
@@ -77,7 +75,7 @@ export async function bench(build) {
                 for (const [index, line] of cases.entries()) {
                     const page = await browser.open(`http://localhost:${port}/index.html`);
                     const { shown, first, median, p95, whole, stats } = await page.call(
-                        measure, build, backend, index, SPRITES, FRAMES, WARM_UP, FAST_FRAMES,
+                        measure, build, backend, index, SPRITES, FRAMES, WARM_UP,
                     );
                     const [drawCalls, writes, bytes] = stats;
                     rows.push({

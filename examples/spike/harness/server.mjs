@@ -3,16 +3,28 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { extname, join, normalize } from 'node:path';
 
-import { WEB_BUILDS } from './build.mjs';
+import { ROOT, WEB_BUILDS } from './build.mjs';
 
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm' };
-const PAGE = join(import.meta.dirname, 'page');
+const TYPES = {
+    '.html': 'text/html',
+    '.js': 'text/javascript',
+    '.mjs': 'text/javascript',
+    '.wasm': 'application/wasm',
+};
+const REFERENCE = process.env.RPIXI_REFERENCE_DIR ?? join(ROOT, 'reference');
+/** Where the files with each prefix are. */
+const DIRECTORIES = {
+    '/builds/': WEB_BUILDS,
+    '/pixi/': join(REFERENCE, 'npm/pixi.js/dist'),
+    '/': join(import.meta.dirname, 'page'),
+};
 
 /** Runs `use(port)` while the server is up. */
 export async function withServer(use) {
     const server = createServer(async (request, response) => {
         const path = normalize(decodeURIComponent(new URL(request.url, 'http://localhost').pathname));
-        const file = path.startsWith('/builds/') ? join(WEB_BUILDS, path.slice('/builds/'.length)) : join(PAGE, path);
+        const prefix = Object.keys(DIRECTORIES).find((prefix) => path.startsWith(prefix));
+        const file = join(DIRECTORIES[prefix], path.slice(prefix.length));
         try {
             const content = await readFile(file);
             response.writeHead(200, {
