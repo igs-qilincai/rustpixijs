@@ -1,6 +1,6 @@
 // Turns raw data into tables. Everything that is concluded here follows from the rules in stats.mjs.
 
-import { GROUPS, PAIRS } from './groups.mjs';
+import { GROUPS, PAIRS, WITH_GPU_TIMES } from './groups.mjs';
 import { CLOCK_MS, compare, median, medianOf, merge, objectsWithin, quantileOf, summarize } from './stats.mjs';
 
 const ALL = Object.keys(GROUPS);
@@ -109,8 +109,6 @@ function pairRow(name, byGroup, repetitions, rule) {
     return [...row, formatSummary(byGroup['R-N'])];
 }
 
-/** The others have no timestamps, or not yet. */
-const WITH_GPU_TIMES = ['P-GPU', 'R-GPU', 'R-N'];
 const GPU_HEADING =
     'Time of the GPU per frame in ms, and the number of passes. It also depends on the pauses between the frames, so it does not tell which side is faster:';
 

@@ -1,7 +1,7 @@
 // Shows that what is measured can be trusted: known differences have to be found, and as large as they are.
 
 import { fingerprint } from './build.mjs';
-import { isNative } from './groups.mjs';
+import { WITH_GPU_TIMES, isNative } from './groups.mjs';
 import { filesOf } from './session.mjs';
 import { median, medianOf } from './stats.mjs';
 
@@ -157,7 +157,7 @@ export async function calibrate({ recorder, bench, groups, options, log = consol
     }
     // Not a check, because it only tells how far the times of the GPU depend on something else than its work.
     const idle = { ms: IDLE_MS, factors: {} };
-    for (const group of groups.filter((group) => ['P-GPU', 'R-GPU'].includes(group))) {
+    for (const group of groups.filter((group) => WITH_GPU_TIMES.includes(group))) {
         const [once, twice, later] = await measure(group, 'gpu', {
             'fill/200': fill(200),
             'fill/400': fill(400),

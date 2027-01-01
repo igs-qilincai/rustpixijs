@@ -108,10 +108,11 @@ export class Measurement {
         let count = 0;
         // In parts, because there cannot be any number of queries.
         while (times.length < frames) {
-            const more = Math.min(60, frames - times.length);
-            for (let i = 0; i < more; i++) {
+            let more = 0;
+            while (more < 60 && times.length + more < frames && !passes.isFull()) {
                 await this.frame();
                 passes.nextFrame();
+                more++;
             }
             await this.finish();
             const noted = await passes.take(this.#gpu.device);

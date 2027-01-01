@@ -2,6 +2,8 @@
 
 /** As many as a set can have. */
 const QUERIES = 4096;
+/** Metal fails to create more than 32 sets. So these are never more than half of them, and a frame. */
+const MOST_PASSES = 32_768;
 
 /** Has to be called before a renderer is opened. Nothing is noted until `start()`. */
 export function timePasses() {
@@ -36,6 +38,8 @@ export function timePasses() {
         /** Not before the warm-up is over, which would need more sets of queries than a device can have. */
         start: () => (isNoting = true),
         nextFrame: () => frame++,
+        /** Whether `take()` has to be called before the next frame. */
+        isFull: () => passes.length >= MOST_PASSES,
         /** What was noted since the last time. Only called when the GPU has done all of it. */
         async take(device) {
             const [current, noted] = [sets, passes];

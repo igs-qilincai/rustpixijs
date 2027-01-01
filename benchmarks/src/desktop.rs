@@ -6,6 +6,7 @@ use std::time::Instant;
 
 use rpixi::app::App;
 use rpixi_render::batch::MAX_TEXTURES;
+use rpixi_render::gpu::Gpu;
 use rpixi_render::wgpu;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -67,6 +68,8 @@ struct WarmUp {
 
 /// Medians that differ by less than this are the same, whatever their ratio is.
 const SAME_MS: f64 = 0.01;
+/// See `page/gpu-time.js`.
+const MOST_PASSES: usize = 32_768;
 
 pub fn main() -> Result<(), Error> {
     env_logger::init();
@@ -86,12 +89,11 @@ pub fn main() -> Result<(), Error> {
 }
 
 async fn run(mut job: Job, start: Instant) -> Result<Value, Error> {
+    let mut options = app_options(wgpu::Backends::METAL | wgpu::Backends::VULKAN);
     if job.metric == Metric::Gpu {
-        return Err(
-            "the GPU time of the desktop has to wait for timestamps in rpixi-render".into(),
-        );
+        options.renderer.gpu.optional_features = wgpu::Features::TIMESTAMP_QUERY;
     }
-    let mut app = App::open(app_options(wgpu::Backends::METAL | wgpu::Backends::VULKAN)).await?;
+    let mut app = App::open(options).await?;
     for (name, path) in &job.files {
         job.options.files.insert(name.clone(), std::fs::read(path)?);
     }
@@ -130,7 +132,7 @@ async fn run(mut job: Job, start: Instant) -> Result<Value, Error> {
             stdin().read_line(&mut String::new())?;
             json!({})
         }
-        Metric::Gpu => Value::Null,
+        Metric::Gpu => bench.gpu_time(&job)?,
     };
     let errors = gpu_errors(&mut bench.app.context());
     if !errors.is_empty() {
@@ -168,6 +170,30 @@ fn median(times: &[f64]) -> f64 {
     } else {
         times[middle]
     }
+}
+
+/// Milliseconds that the GPU worked for each frame, see `timesOfFrames` in `page/gpu-time.js`.
+///
+/// `passes` has nanoseconds, and `ends` how many passes there were after each frame.
+fn times_of_frames(passes: &[[f64; 2]], ends: &[usize]) -> Result<Vec<f64>, Error> {
+    let (mut start, mut covered) = (0, 0.0);
+    let mut times = Vec::with_capacity(ends.len());
+    for &end in ends {
+        let mut time = 0.0;
+        for &[began, ended] in passes.get(start..end).ok_or("a pass has no times")? {
+            if ended < began {
+                return Err("a pass ended before it began".into());
+            }
+            let from = f64::max(began, covered);
+            if ended > from {
+                time += (ended - from) / 1e6;
+                covered = ended;
+            }
+        }
+        times.push(time);
+        start = end;
+    }
+    Ok(times)
 }
 
 /// The frames that the GPU has not finished.
@@ -304,6 +330,39 @@ impl Bench {
         }
     }
 
+    /// See `gpuTime` in `page/measure.js`.
+    fn gpu_time(&mut self, job: &Job) -> Result<Value, Error> {
+        let warm_up = self.warm_up(&job.warm_up)?;
+        let gpu = self.app.context().app.wgpu();
+        let gpu = gpu.ok_or("there is no renderer")?.gpu().clone();
+        let (mut times, mut count) = (Vec::with_capacity(job.frames), 0);
+        while times.len() < job.frames {
+            if !gpu.time_passes() {
+                return Err("this GPU has no timestamps".into());
+            }
+            let mut ends = Vec::new();
+            while ends.len() < 60
+                && times.len() + ends.len() < job.frames
+                && gpu.timed_passes() < MOST_PASSES
+            {
+                self.frame()?;
+                ends.push(gpu.timed_passes());
+            }
+            self.finish()?;
+            if gpu.timed_passes() == Gpu::MOST_TIMED_PASSES {
+                return Err("a frame has more passes than can be timed".into());
+            }
+            let passes = gpu.take_pass_times()?;
+            count += passes.len();
+            times.extend(times_of_frames(&passes, &ends)?);
+        }
+        Ok(json!({
+            "gpuUs": count_times(&times),
+            "passes": count as f64 / times.len() as f64,
+            "warmUp": warm_up,
+        }))
+    }
+
     /// The draw calls of each frame, as the renderer counts them. In browsers, the page counts as well.
     fn draws(&mut self, frames: usize) -> Result<Value, Error> {
         let mut stats = Vec::new();
@@ -315,5 +374,21 @@ impl Bench {
         }
         self.finish()?;
         Ok(json!({ "stats": stats }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The same as in `tests/page.test.mjs`.
+    #[test]
+    fn time_in_which_passes_overlap_counts_once() {
+        let passes = [[0.0, 4e6], [3e6, 5e6], [4e6, 8e6], [9e6, 10e6]];
+        assert_eq!(times_of_frames(&passes, &[2, 4]).unwrap(), [5.0, 4.0]);
+        // A frame does not have to draw anything.
+        assert_eq!(times_of_frames(&passes, &[0, 4]).unwrap(), [0.0, 9.0]);
+        assert!(times_of_frames(&[[2.0, 1.0]], &[1]).is_err());
+        assert!(times_of_frames(&passes, &[5]).is_err());
     }
 }

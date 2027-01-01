@@ -16,4 +16,7 @@ export const PAIRS = [
 /** The group whose picture each one has to have. The desktop is not compared with PixiJS in any other way. */
 export const PICTURE_OF = { 'R-GPU': 'P-GPU', 'R-GL': 'P-GL', 'R-N': 'P-GPU' };
 
+/** WebGL2 has no timestamps. */
+export const WITH_GPU_TIMES = ['P-GPU', 'R-GPU', 'R-N'];
+
 export const isNative = (group) => GROUPS[group].backend === 'native';

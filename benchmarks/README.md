@@ -54,9 +54,9 @@ desktop. So none disturbs another.
   side begins once the time counts. Passes can overlap, so the time counts in which at least one was running. How long
   the GPU takes for the same work also depends on the pauses between the frames. So the report lists these times with
   the number of passes, but does not compare them, and `calibrate` measures how much longer the same work takes with 8
-  ms more between the frames. Only with WebGPU. The desktop has to wait until `rpixi-render` can write timestamps. The
-  feature `timestamp-query` is added to the request for the device. Apart from it, both sides get the same features and
-  limits as without measuring, which a test confirms.
+  ms more between the frames. WebGL2 has no timestamps. On the desktop, `src/desktop.rs` does the same with
+  `Gpu::time_passes`. In browsers, the feature `timestamp-query` is added to the request for the device. Apart from it,
+  both sides get the same features and limits as without measuring, which a test confirms.
 - **Draw calls** (`draws`): `page/draws.js` counts what reaches the browser during a frame, with render bundles as often
   as they are used. rpixi says how many it made, and both numbers have to be the same.
 - **Memory** (`memory`): what the system says about the process of the page and that of the GPU, after 30 frames and a

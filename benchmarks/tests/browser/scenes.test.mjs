@@ -93,10 +93,11 @@ test('times of the GPU and memory are there', async () => {
     const { session, store } = await measure(chosen, ALL, ['gpu', 'memory'], { name: 'others' });
     assert.deepEqual(session.failures, []);
     const gpu = store.runs.filter(({ metric }) => metric === 'gpu');
-    assert.deepEqual(gpu.map(({ group }) => group).sort(), ['P-GPU', 'R-GPU']);
+    assert.deepEqual(gpu.map(({ group }) => group).sort(), ['P-GPU', 'R-GPU', 'R-N']);
     for (const { result } of gpu) {
         assert.equal(result.gpuUs.reduce((sum, [, count]) => sum + count, 0), OPTIONS.frames);
         assert.ok(result.gpuUs.some(([time]) => time > 0));
+        assert.equal(result.passes, 1);
     }
     const memory = store.runs.filter(({ metric }) => metric === 'memory');
     assert.equal(memory.length, ALL.length);

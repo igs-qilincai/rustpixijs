@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 import { DRIVERS, fingerprint, nativeProgram, packageFiles, sizes, webDirectory } from './build.mjs';
 import { casesOf, pathOf, writtenScenes } from './cases.mjs';
-import { GROUPS, PICTURE_OF } from './groups.mjs';
+import { GROUPS, PICTURE_OF, WITH_GPU_TIMES } from './groups.mjs';
 import { HERE, NPM, PIXI } from './paths.mjs';
 import { comparePictures, compareTexts } from './pictures.mjs';
 import { Recorder, inTurn } from './recorder.mjs';
@@ -159,7 +159,7 @@ export class Session {
                 }
             }
         };
-        const passes = { time: all, gpu: ['P-GPU', 'R-GPU'], memory: all };
+        const passes = { time: all, gpu: WITH_GPU_TIMES, memory: all };
         for (const [metric, possible] of Object.entries(passes)) {
             if (!metrics.includes(metric)) continue;
             const trusted = possible.filter((group) => this.#isTrusted(metric, group, groups));

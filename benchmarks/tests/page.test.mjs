@@ -110,6 +110,11 @@ test('queries are only made once the time counts', () => {
     for (let i = 0; i < 2049; i++) draw();
     assert.equal(sets, 2);
     assert.deepEqual([noted[0], noted[1], noted[2047], noted[2048]], [0, 2, 4094, 0]);
+    // Before there are more sets than a device can have.
+    assert.equal(passes.isFull(), false);
+    for (let i = 2049; i < 32_768; i++) draw();
+    assert.equal(passes.isFull(), true);
+    assert.equal(sets, 16);
 });
 
 test('the time of passes that overlap counts once', () => {
