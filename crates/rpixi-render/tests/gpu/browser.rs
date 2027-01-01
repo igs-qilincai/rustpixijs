@@ -162,7 +162,7 @@ async fn blend_modes_see_the_canvas(backend: Backends) {
         };
         for size in [4, 4, 5] {
             stage.renderer.resize(size as f32, 2.0, 1.0);
-            stage.write(|writer| draw(writer, node, &[yellow.clone()]));
+            stage.write(|writer| draw(writer, node, &[yellow]));
             draw_screen(&mut stage, green, 1.0).unwrap();
             let mut expected = "GRRGG";
             if !auto_present {
@@ -197,7 +197,7 @@ async fn canvases_can_be_read_after_the_first_image() {
     for expected in ["R??G", "RRRG", "RRRG"] {
         red_dot(&mut stage);
         draw_screen(&mut stage, Some([0.0, 1.0, 0.0, 1.0]), 0.0).unwrap();
-        stage.write(|writer| draw(writer, node, &[yellow.clone()]));
+        stage.write(|writer| draw(writer, node, &[yellow]));
         draw_screen(&mut stage, None, 1.0).unwrap();
         stage.renderer.present();
         assert_eq!(rows(&shown(&canvas))[0], expected);

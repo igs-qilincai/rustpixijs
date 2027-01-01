@@ -9,6 +9,7 @@ mod broken;
 #[cfg(target_arch = "wasm32")]
 mod browser;
 mod buffers;
+mod caches;
 mod calls;
 mod clears;
 mod filters;
@@ -24,6 +25,7 @@ mod owners;
 mod pipes;
 mod random;
 mod random_graphics;
+mod scenes;
 mod shaders;
 mod targets;
 mod textures;
