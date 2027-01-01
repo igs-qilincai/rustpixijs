@@ -115,11 +115,13 @@ test('a calibration that gets too old is repeated before the next demo', async (
     };
     const problemOf = (_, group) => (group === 'P-GL' ? problem : undefined);
     const demos = ['a', 'b', 'c'].map((id) => demoOf(id, { copies: 1 }));
-    await withSession(bench, async ({ session }) => {
+    await withSession(bench, async ({ session, store }) => {
         await session.demos(demos, ['P-GL', 'P-GPU']);
         const timed = bench.jobs.filter(({ metric }) => metric === 'time').map(({ id, group }) => `${id} ${group}`);
         assert.deepEqual([...new Set(timed)].sort(), ['a P-GL', 'a P-GPU', 'b P-GPU', 'c P-GPU']);
         assert.deepEqual(session.failures, [{ id: 'everything from b on', group: 'P-GL', metric: 'time', problem: 'the calibration has failed' }]);
+        const noted = store.runs.filter(({ metric }) => metric === 'calibration');
+        assert.deepEqual(noted.map(({ id, group, result }) => [id, group, result.problem]), ['b', 'c'].map((id) => [id, 'P-GL', 'the calibration has failed']));
     }, { renew, problemOf });
 });
 
@@ -389,6 +391,42 @@ test('the notes tell which repetitions are missing', () => {
     const times = { 'a 16 P-GL': three(9, 2), 'a 16 R-GL': [[5, 2], [5, 2], [5, 2, 'other programs were busy']] };
     const row = rowOf(reportOf([demoOf('a', { copies: 16 })], times), 'Enlarged: time per frame', 'a');
     assert.match(row, /R-GL: only 2 of 3 repetitions, other programs were busy/);
+});
+
+test('the notes also tell why a demo was not measured as it is', () => {
+    const crashed = [0, 1, 2].map(() => [0, 0, 'the page crashed\nat line 1']);
+    const text = reportOf([demoOf('a', { copies: 16 })], {
+        'a 16 P-GL': three(9, 2), 'a 16 R-GL': three(5, 2),
+        'a 1 P-GL': three(9, 2), 'a 1 R-GL': crashed, 'a 1 R-GPU': [[5, 2], [5, 2, 'other programs were busy'], [5, 2]],
+    });
+    assert.match(rowOf(text, 'As they are: time of the processor', 'a'), /\| R-GPU: only 2 of 3 repetitions, other programs were busy; R-GL: not measured, the page crashed \|$/);
+    assert.doesNotMatch(rowOf(text, 'Enlarged: time per frame', 'a'), /crashed|busy/);
+});
+
+test('a group that was left out after a calibration is named, with the demo it begins with', () => {
+    const demos = ['a', 'b', 'c', 'd'].map((id) => demoOf(id, { copies: 16 }));
+    const noted = (id, time) => ({ id, group: 'R-GL', metric: 'calibration', time, result: { problem: 'twice as many pixels, 2.51 instead of 2' } });
+    const all = Object.fromEntries(['a', 'd'].flatMap((id) => [1, 16].map((copies) => [`${id} ${copies} R-GL`, three(5, 2)])));
+    const history = [
+        { time: '2026-01-01T20:00:00.000Z', groups: ['P-GL', 'R-GL'], problems: [] },
+        { time: '2026-01-02T08:00:00.000Z', groups: ['P-GL', 'R-GL'], problems: [{ group: 'R-GL', problem: 'twice as many pixels, 2.51 instead of 2' }] },
+    ];
+    // It was measured with d on another day.
+    const more = [noted('b', '2026-01-02T08:10:00Z'), noted('c', '2026-01-02T08:20:00Z'), noted('d', '2026-01-02T08:30:00Z')];
+    const text = reportOf(demos, all, { more, calibration: { ...CALIBRATION, history } });
+    assert.match(text, /## Overview\n\n.*\n\n\*\*R-GL was left out\*\*, of 2 demos from b on: twice as many pixels, 2\.51 instead of 2\.\n/);
+    assert.match(rowOf(text, 'Enlarged: time per frame', 'b'), /R-GL: not measured, twice as many pixels/);
+    assert.doesNotMatch(rowOf(text, 'Enlarged: time per frame', 'd'), /R-GL: not measured/);
+    assert.match(text, /\n- 2026-01-01 20:00 UTC, P-GL, R-GL: everything was right\n- 2026-01-02 08:00 UTC, P-GL, R-GL: \*\*R-GL\*\*, twice as many pixels, 2\.51 instead of 2\n/);
+});
+
+test('of several reasons, the last one counts', () => {
+    const demos = [demoOf('a', { copies: 16 })];
+    const crash = { id: 'a/16', group: 'R-GL', metric: 'time', time: '2026-01-03T00:00:00Z', problem: 'the page crashed' };
+    const noted = { id: 'a', group: 'R-GL', metric: 'calibration', result: { problem: 'not calibrated' } };
+    const noteOf = (time) => rowOf(reportOf(demos, {}, { more: [crash, { ...noted, time }] }), 'Enlarged: time per frame', 'a');
+    assert.match(noteOf('2026-01-02T00:00:00Z'), /R-GL: not measured, the page crashed/);
+    assert.match(noteOf('2026-01-04T00:00:00Z'), /R-GL: not measured, not calibrated/);
 });
 
 test('the notes tell what was wrong, and when the GPU decides', () => {

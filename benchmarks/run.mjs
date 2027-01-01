@@ -8,7 +8,15 @@ import { parseArgs } from 'node:util';
 import { recordCopies } from '../tests/demos/driver/copies.mjs';
 import { COPIES, MANIFEST, readManifest } from '../tests/demos/driver/inventory.mjs';
 import { DEMOS, buildAll, nativeProgram, readBuild, webDirectory } from './driver/build.mjs';
-import { calibrate, calibrationFingerprint, isOutdated, problemOf, withOthers } from './driver/calibrate.mjs';
+import {
+    calibrate,
+    calibrateTwice,
+    calibrationFingerprint,
+    isOutdated,
+    problemOf,
+    withHistory,
+    withOthers,
+} from './driver/calibrate.mjs';
 import { casesOf, readScenes, writtenScenes } from './driver/cases.mjs';
 import { Watcher, stayAwake } from './driver/conditions.mjs';
 import { renderDemos } from './driver/demo-report.mjs';
@@ -117,21 +125,22 @@ async function measure(use) {
             problemOf: isFormal ? (metric, group) => problemOf(calibration, fingerprint, metric, group) : undefined,
         };
         const failures = [];
-        const calibrateNow = async () => {
+        const calibrateNow = async (chosen = groups) => {
             const options = { ...(flags.smoke ? SMOKE : FULL), ...versions };
             const recorder = new Recorder({ store: openStore('runs.jsonl'), options, ...shared });
-            const found = { ...(await calibrate({ recorder, bench, groups, options })), isTrial: !isFormal };
+            const found = { ...(await calibrate({ recorder, bench, groups: chosen, options })), isTrial: !isFormal };
             await bench.close();
-            calibration = withOthers(found, calibration, groups);
-            await saveJson('calibration.json', calibration);
             const describe = ({ name, value, expected }) => `${name}: ${value.toFixed(2)} instead of ${expected}`;
             const wrong = found.checks.filter((check) => !check.isRight);
-            failures.push(...recorder.failures, ...wrong.map((check) => ({ ...check, id: 'calibration', problem: describe(check) })));
+            const problems = [...recorder.failures, ...wrong.map((check) => ({ ...check, id: 'calibration', problem: describe(check) }))];
+            calibration = withOthers(withHistory(found, calibration, chosen, problems), calibration, chosen);
+            await saveJson('calibration.json', calibration);
+            return problems;
         };
         const renew = async () => {
             if (!isFormal || !calibration || !isOutdated(calibration)) return;
             console.log('The calibration is too old, so it is repeated');
-            await calibrateNow();
+            failures.push(...(await calibrateTwice(groups, calibrateNow)));
         };
         failures.push(...((await use({ bench, versions, shared, calibrateNow, renew })) ?? []));
         if (failures.length === 0) return;
@@ -257,7 +266,7 @@ const commands = {
         const [last, fingerprint] = [await readJson('calibration.json'), await calibrationFingerprint()];
         // Goes on without it if that was done a moment ago. What is wrong is not measured.
         const isCalibrated = groups.every((group) => !problemOf(last, fingerprint, 'time', group));
-        if (!isCalibrated) await commands.calibrate();
+        if (!isCalibrated) await measure(({ calibrateNow }) => calibrateTwice(groups, calibrateNow));
         const chosen = choose(flags.metric, METRICS);
         const isLong = (metric) => ['time', 'gpu', 'memory'].includes(metric);
         const steps = [
@@ -268,7 +277,7 @@ const commands = {
         ];
         for (const step of steps) {
             // Each of them can take so long that the calibration is too old for the next.
-            if (isOutdated(await readJson('calibration.json'))) await commands.calibrate();
+            if (isOutdated(await readJson('calibration.json'))) await measure(({ renew }) => renew());
             await step();
         }
         await commands.report();

@@ -8,6 +8,7 @@ import {
     countLonger,
     countNear,
     describeEnvironment,
+    describeHistory,
     describeSlower,
     disturbedRuns,
     formatSummary,
@@ -100,6 +101,7 @@ export function renderDemos(data, demos, ported) {
         return { demo, copies, asIs, enlarged, notPorted: notPorted(demo) };
     });
     const { repetitions, more } = data.options;
+    const history = describeHistory(data.calibration);
     const parts = [
         '# Performance of the demos of the PixiJS website',
         '',
@@ -113,7 +115,9 @@ export function renderDemos(data, demos, ported) {
         '',
         'Only from the enlarged demos. Near the limit are those that neither side takes twice as long for as for a single sprite. They are not compared. If only one side does, there is no ratio.',
         '',
+        ...leftOut(data, rows),
         ...overview(rows, demos),
+        ...(history.length > 0 ? ['## Calibration', '', ...history] : []),
     ];
     for (const [metric, title] of Object.entries(METRICS)) {
         parts.push(`## Enlarged: ${title.toLowerCase()} in ms`, '');
@@ -121,7 +125,8 @@ export function renderDemos(data, demos, ported) {
         parts.push(table(['Demo', 'Copies', ...PAIR_HEAD, 'Notes'], list), '');
     }
     parts.push('## As they are: time of the processor in ms', '');
-    parts.push(table(['Demo', ...PAIR_HEAD], rows.map(({ demo, asIs }) => [demo.id, ...pairCells(asIs, 'cpu')])), '');
+    const asTheyAre = rows.map((row) => [row.demo.id, ...pairCells(row.asIs, 'cpu'), cellOf(gapsOf(data, row.demo, 1, row.asIs))]);
+    parts.push(table(['Demo', ...PAIR_HEAD, 'Notes'], asTheyAre), '');
     parts.push('## As they are: draw calls in the last step', '');
     parts.push('What a demo draws into textures by itself is missing for R-N, because rpixi only counts the last drawing.', '');
     parts.push(table(['Demo', ...ALL], measured.map((demo) => [demo.id, ...ALL.map((group) => drawsOf(data, demo, group))])), '');
@@ -209,16 +214,8 @@ function notesOf(data, { demo, copies, enlarged, notPorted }) {
         const state = demo[CELLS[group]];
         if (state === 'unsupported') notes.push(`${group}: PixiJS does not support it`);
         if (state === 'n/a') notes.push(`${group}: n/a, ${demo.not_applicable}`);
-        const refused = data.runs.find((run) => run.id === demo.id && run.group === group && run.result.problem);
-        const problems = data.disturbed.filter((run) => run.id === `${demo.id}/${copies}` && run.group === group);
-        const reason = refused?.result.problem ?? (enlarged.summary(group, 'time') ? undefined : problems.at(-1)?.problem);
-        const { count, wanted } = enlarged.progress(group);
-        if (reason) notes.push(`${group}: not measured, ${reason.split('\n')[0]}`);
-        else if (count > 0 && count < wanted) {
-            const why = problems.length > 0 ? `, ${problems.at(-1).problem.split('\n')[0]}` : '';
-            notes.push(`${group}: only ${count} of ${wanted} repetitions${why}`);
-        }
     }
+    notes.push(...gapsOf(data, demo, copies, enlarged));
     for (const pair of PAIRS.filter((pair) => enlarged.isUndecided(pair))) {
         notes.push(`${pair.join(' and ')} are close, and the ${data.options.more} repetitions that decide are missing`);
     }
@@ -228,5 +225,41 @@ function notesOf(data, { demo, copies, enlarged, notPorted }) {
     if (demo.light) notes.push('P-GL needs less than 4 ms even so, and it is counted apart');
     const limited = ALL.filter((group) => enlarged.isLimitedByGpu(group));
     if (limited.length > 0) notes.push(`GPU limited: ${limited.join(', ')}`);
-    return notes.join('; ').replaceAll('|', '\\|') || '–';
+    return cellOf(notes);
+}
+
+const cellOf = (notes) => notes.join('; ').replaceAll('|', '\\|') || '–';
+const firstLine = (text) => text.split('\n')[0];
+const resultsOf = (data, demo, group, metric) =>
+    data.runs.filter((run) => run.id === demo.id && run.group === group && run.metric === metric);
+
+/** The groups that were not measured with so many copies, or not often enough, and why. */
+function gapsOf(data, demo, copies, results) {
+    return ALL.flatMap((group) => {
+        const refused = resultsOf(data, demo, group, 'picture').find(({ result }) => result.problem);
+        if (refused) return [`${group}: not measured, ${firstLine(refused.result.problem)}`];
+        const { count, wanted } = results.progress(group);
+        if (count >= wanted) return [];
+        const disturbed = data.disturbed.filter((run) => run.id === `${demo.id}/${copies}` && run.group === group);
+        // Whatever came last, because a group that was left out can be measured on another day.
+        const last = [...resultsOf(data, demo, group, 'calibration'), ...disturbed].sort((a, b) => (a.time < b.time ? -1 : 1)).at(-1);
+        const why = last && firstLine(last.problem ?? last.result.problem);
+        if (count === 0) return why ? [`${group}: not measured, ${why}`] : [];
+        return [`${group}: only ${count} of ${wanted} repetitions${why ? `, ${why}` : ''}`];
+    });
+}
+
+/** The groups that no calibration was right for when the turn of a demo came, and that are still missing there. */
+function leftOut(data, rows) {
+    const isMissing = ({ count, wanted }) => count < wanted;
+    return ALL.flatMap((group) => {
+        const ofGroup = rows.flatMap(({ demo, copies, asIs, enlarged }) => {
+            const last = resultsOf(data, demo, group, 'calibration').at(-1);
+            const results = copies ? [asIs, enlarged] : [asIs];
+            return last && results.some((one) => isMissing(one.progress(group))) ? [{ demo, problem: last.result.problem }] : [];
+        });
+        if (ofGroup.length === 0) return [];
+        const [{ demo, problem }] = ofGroup;
+        return [`**${group} was left out**, of ${ofGroup.length} demos from ${demo.id} on: ${firstLine(problem)}.`, ''];
+    });
 }

@@ -25,6 +25,25 @@ const VALID_MS = 12 * 3_600_000;
 
 export const isOutdated = (calibration, now = Date.now()) => now - Date.parse(calibration.time) > VALID_MS;
 
+/**
+ * Calibrates, and once more the groups with which something was wrong. They would be left out for the rest of the night
+ * otherwise, and it may only have been disturbed.
+ *
+ * @param calibrateNow - gets groups, and resolves to what was wrong, each with `group`
+ * @returns what is still wrong
+ */
+export async function calibrateTwice(groups, calibrateNow) {
+    const failed = new Set((await calibrateNow(groups)).map(({ group }) => group));
+    return failed.size > 0 ? calibrateNow([...failed]) : [];
+}
+
+/** Keeps what every calibration of this build has found, so that nobody can repeat one without the report saying so. */
+export function withHistory(calibration, last, groups, failures) {
+    const isSame = last?.fingerprint === calibration.fingerprint && last.isTrial === calibration.isTrial;
+    const problems = failures.map(({ group, problem }) => ({ group, problem: problem.split('\n')[0] }));
+    return { ...calibration, history: [...((isSame && last.history) || []), { time: calibration.time, groups, problems }] };
+}
+
 /** Changes with everything that a calibration runs. */
 export async function calibrationFingerprint() {
     const files = await Promise.all(['fill', 'sprites'].map(filesOf));

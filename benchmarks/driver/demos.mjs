@@ -275,17 +275,25 @@ export class DemoSession {
      * @param options.copies - instead of the number in demos.toml. For trying things out
      */
     async demos(demos, groups, { copies } = {}) {
+        // Groups that are not calibrated. They stay out, also if a later calibration is right, until somebody has a look.
+        const leftOut = new Map();
         for (const [i, demo] of demos.entries()) {
             // All of them take longer than a calibration is valid.
             await this.#renew();
-            // A group that fails is out for good, because nobody has found out why.
-            groups = groups.filter((group) => {
+            for (const group of groups.filter((group) => !leftOut.has(group))) {
                 const problem = this.#problemOf('time', group);
-                if (problem) this.failures.push({ id: i === 0 ? 'everything' : `everything from ${demo.id} on`, group, metric: 'time', problem });
-                return !problem;
-            });
+                if (!problem) continue;
+                leftOut.set(group, problem);
+                this.failures.push({ id: i === 0 ? 'everything' : `everything from ${demo.id} on`, group, metric: 'time', problem });
+            }
             const fingerprint = await this.fingerprintOf(demo);
-            const possible = groups.filter((group) => canRun(demo, group, this.#ported));
+            const runnable = groups.filter((group) => canRun(demo, group, this.#ported));
+            for (const group of runnable.filter((group) => leftOut.has(group))) {
+                // For the report, which would not know why there is nothing.
+                const run = { id: demo.id, group, metric: 'calibration', repetition: 1, fingerprint, options: this.#options };
+                this.#store.add({ ...run, time: new Date().toISOString(), result: { problem: leftOut.get(group) } });
+            }
+            const possible = runnable.filter((group) => !leftOut.has(group));
             const refused = await this.#refused(demo, possible.filter(isOurs), fingerprint);
             const allowed = possible.filter((group) => !refused.includes(group));
             const enlarged = copies ?? demo.copies;

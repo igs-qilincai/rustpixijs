@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { problemOf, withOthers } from '../driver/calibrate.mjs';
+import { calibrateTwice, problemOf, withHistory, withOthers } from '../driver/calibrate.mjs';
 
 const TIME = '2026-01-01T20:00:00Z';
 const LATER = Date.parse('2026-01-01T22:00:00Z');
@@ -28,6 +28,33 @@ test('a calibration does not last until the next day', () => {
 
 test('what was only tried out does not count', () => {
     assert.match(problemOf({ ...CALIBRATION, isTrial: true }, 'new', 'time', 'P-GPU', LATER), /only tried out/);
+});
+
+test('groups with which something was wrong are calibrated once more, and not more often', async () => {
+    const run = async (results) => {
+        const asked = [];
+        const left = await calibrateTwice(['P-GL', 'R-GL', 'R-N'], async (groups) => {
+            asked.push(groups);
+            return results[asked.length - 1].map((group) => ({ group, problem: 'wrong' }));
+        });
+        return { asked, left: left.map(({ group }) => group) };
+    };
+    const all = ['P-GL', 'R-GL', 'R-N'];
+    assert.deepEqual(await run([[]]), { asked: [all], left: [] });
+    assert.deepEqual(await run([['R-GL', 'R-GL'], []]), { asked: [all, ['R-GL']], left: [] });
+    assert.deepEqual(await run([['R-GL', 'R-N'], ['R-N']]), { asked: [all, ['R-GL', 'R-N']], left: ['R-N'] });
+});
+
+test('what an earlier calibration of this build has found is not forgotten', () => {
+    const first = withHistory(CALIBRATION, undefined, ['P-GL', 'P-GPU'], [{ group: 'P-GL', problem: '2.60 instead of 2\nat line 1' }]);
+    const second = withHistory({ ...CALIBRATION, time: 'later' }, first, ['P-GL'], []);
+    assert.deepEqual(second.history, [
+        { time: TIME, groups: ['P-GL', 'P-GPU'], problems: [{ group: 'P-GL', problem: '2.60 instead of 2' }] },
+        { time: 'later', groups: ['P-GL'], problems: [] },
+    ]);
+    for (const other of [{ ...first, fingerprint: 'old' }, { ...first, isTrial: true }, { ...first, history: undefined }]) {
+        assert.equal(withHistory(CALIBRATION, other, ['P-GL'], []).history.length, 1);
+    }
 });
 
 test('some groups can be calibrated again, and the others are as old as before', () => {

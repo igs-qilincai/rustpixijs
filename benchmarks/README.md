@@ -111,7 +111,9 @@ on the desktop.
   the enlarged ones lead to conclusions.
 - Steps 1 to 300 are for warming up, and 301 to 600 are measured, unless `demos.toml` has other numbers.
 - There are 3 repetitions. If enlarged demos overlap or are apart by 5 to 15 %, 5 others decide.
-- If the calibration gets too old meanwhile, it is repeated before the next demo.
+- If the calibration gets too old meanwhile, it is repeated before the next demo, and once more for the groups with
+  which something was wrong. A group that is wrong again is left out of all demos that follow. The report says from
+  which one on, and lists every calibration of the build.
 - Demos that are `light` in `demos.toml` have lines of their own in the overview, and a list of their own of what is
   slower.
 - In browsers, they draw to the canvas as usual. The desktop draws into a texture of the same size.
