@@ -50,9 +50,9 @@ Measured on an Apple M4 Pro with macOS 26.4 and Rust 1.101.0.
 
 ## Native against WASM
 
-`eval/cases.rs` runs in both builds: 42 cases, 150 lines, 1,844 glyphs and 3,281 glyph images, covering
+`eval/cases.rs` runs in both builds: 45 cases, 153 lines, 1,904 glyphs and 3,387 glyph images, covering
 Latin, Traditional Chinese, Hebrew, emoji sequences, both line breaking modes, all whitespace modes,
-alignment, strokes, a variable font and synthetic styles.
+alignment, strokes, variable fonts and synthetic styles.
 
 | Compared | Result |
 | --- | --- |
@@ -69,14 +69,14 @@ loaded font has becomes glyph 0.
 
 ## Against the browser
 
-Same font bytes in Chrome, 16 strings at three sizes for widths:
+Same font bytes in Chrome, 18 strings at three sizes for widths:
 
 - Advance width, line width, ascent and descent agree to two decimals, including kerning, for Latin,
   Chinese, mixed text and emoji. The exception is full-width punctuation, described below.
 - Ascent and descent come from the first font of the list. At 26 px they are 24.54 and 6.27 with the Latin
   font first, 25.56 and 7.25 with the Chinese font first. Every full-width glyph of the test font fits into
   the latter.
-- Fill masks have the same position and shape, but cover less than Chrome's: 12% less for Latin, 14% to 19%
+- Fill masks have the same position and shape, but cover less than Chrome's: 11% to 16% less for Latin, 14% to 19%
   less for Chinese. Stems in Chrome are about a quarter pixel thicker in both directions, which matters more
   for dense characters. That is consistent with font smoothing on macOS and was not examined further. Text
   will look slightly lighter than PixiJS on macOS.
@@ -108,7 +108,26 @@ Pixel comparison with upstream text scenes therefore cannot work even with ident
   gets wider by the same amount on both sides; the bold outline itself is not stroked.
 - Italic moves points to the right by a quarter of their height. The measured width includes the control points of the
   outline, not only what is drawn.
-- Small capitals are capitals at 0.7 times the size, rounded to whole pixels.
+- Small capitals are capitals at 0.7 times the size, rounded to whole pixels. The height of the font is that of capitals,
+  too, because PixiJS measures it with a "q" among the letters.
+
+**Optical sizes.** If a font has the axis `opsz`, Chrome sets it to the font size (`font-optical-sizing: auto`), also for
+canvas text. Measured with Inter, Roboto Flex, Source Serif 4, Fraunces and Literata, and done alike in rpixi:
+
+- The font size in CSS pixels counts. It makes no difference whether the device has one or two pixels for each of them,
+  or whether the canvas is scaled. So neither the resolution of PixiJS nor the scale of a node changes the letters.
+- Sizes outside of the axis have the letters of its nearest end. The weight is independent of it.
+- Small capitals have the letters of the full font size, scaled down.
+- The axis gets sizes such as 17.3 px as they are, but the letters are scaled to the size cut off to 1/100 px. That also
+  counts for fonts without the axis. 17.3 has no exact `f32` and becomes 17.29.
+- Fonts that `DynamicBitmapFont` makes have the height of letters of 100 px. Advances, kerning and pictures are those of
+  the size that is drawn, which is 100 px as well for the fonts that `BitmapText` shares between sizes.
+- The coordinate of the font is the one of Chrome for 97 % to 99.7 % of 750 to 1,140 sizes, and one step of 1/16384 off
+  for the others.
+
+What depends on the size is kept for 16 sizes of each font, with no more than about 4,096 words together, and for the
+last 4,096 to 8,192 outlines. So a text that grows with every frame does not fill the memory. Fonts without the axis use
+the same words and outlines at every size.
 
 The ideographic baseline comes from the table `BASE` of the font, if it has one.
 
@@ -116,21 +135,24 @@ The ideographic baseline comes from the table `BASE` of the font, if it has one.
 
 `eval/pixi.mjs` lets PixiJS 8.24.0 process random texts with random styles in Chrome and records the results.
 `tests/pixi.rs` compares them with rpixi. A small recording is part of the tests. With 600 cases of each kind for the
-seeds 11 to 20, outside of the tests:
+seeds 111 to 130, outside of the tests:
 
 | Compared | Cases | Different |
 | --- | --- | --- |
-| Lines, widths, heights and font metrics of plain text in all white space modes | 17,771 | 0 |
-| The same for tagged text, with its runs | 11,861 | 0 |
-| Order, position, color and gradient of everything drawn to the canvas | 5,974 | 0 |
-| Position and size of trimmed text | 2,371 | 0 |
-| Position of every line, word and character of split text | 4,220 | 0 |
-| Bitmap fonts made from vector fonts: glyphs, kerning, pages, and texts set in them | 10,766 | 0 |
+| Lines, widths, heights and font metrics of plain text in all white space modes | 32,637 | 0 |
+| The same for tagged text, with its runs | 21,099 | 0 |
+| Order, position, color and gradient of everything drawn to the canvas | 11,253 | 1 |
+| Position and size of trimmed text | 4,531 | 0 |
+| Position of every line, word and character of split text | 7,809 | 0 |
+| Bitmap fonts made from vector fonts: glyphs, kerning, pages, and texts set in them | 21,360 | 2 |
 
 - The texts mix Latin and Chinese words, numbers, combining marks, Hebrew, emoji, all kinds of spaces, soft hyphens and
-  newlines, in regular, variable and color fonts.
-- Of 73,317 cases for the seeds 71 to 84, one differs: a word of bitmap text that fills its line exactly. Rounding errors
-  decide whether it does, and they are not the same.
+  newlines, in regular, variable and color fonts. Two of the variable ones have optical sizes.
+- A line that is 0.0017 px wider than allowed breaks upstream, but not in rpixi, see "Line breaking". In the other two
+  cases, PixiJS loses the kerning of a pair, because that of the reverse order is tiny, but not 0. rpixi takes it for a
+  rounding error, see `docs/DEVIATIONS.md`.
+- Before there were fonts with optical sizes, one of 73,317 cases differed: a word of bitmap text that fills its line
+  exactly. Rounding errors decide whether it does, and they are not the same.
 - Rarer things can be asked for, such as sizes of 0.5 and 400 px. There, widths can be off by 1/10,000, PixiJS loses
   kerning in bitmap fonts, and trimmed texts with another `textBaseline` are cut off by its canvas.
 - Numbers may differ by 0.005, and by 2 px for the edges of trimmed text, which depend on the rasterizer. The recording
@@ -141,17 +163,22 @@ seeds 11 to 20, outside of the tests:
     to 0.08 %.
   - `skrifa` and `swash` round where Chrome cuts off when they turn a weight into a coordinate of the font. That is one
     step of 1/16384 at most, but it made a cell of a bitmap font a pixel wider in 28 cases. The rule comes from the
-    widths of 18 letters at every weight from 400 to 900, above and below the default of a font.
+    widths of 18 letters at every weight from 400 to 900, above and below the default of a font. For kerning, Chrome
+    rounds halfway: at a weight of 700 between 400 and 900, it uses the next coordinate.
+  - `cosmic-text` only sets the weight of a font. `src/optical.rs` shapes its words again at the font size.
   - Without a size, `swash` rounds the points of variable fonts to whole units. Chrome only does that in composite
     glyphs such as "É".
   - `swash` rounds the points of outlines to 1/64 pixel. That turns the short edges of a "W" at 8 px so far that the
     miter between them exceeds the limit, and the stroke ends 18 px too low. rpixi scales outlines itself.
   - Chrome rounds advances to 1/65536 pixel, but not the extent of what is drawn. A "V" that is exactly 60 px wide
     gets a cell of 61 px in a bitmap font, and the glyphs after it move. `DynamicBitmapFont` computes sizes alike.
+- Chrome rounds about 1 in 250 font heights to the next 1/64 unit of the font. That adds up in texts of many lines, so the
+  tolerance grows by 0.0005 px with each.
 - The texts have no full-width punctuation side by side. Where rpixi deviates on purpose, cases are left out: splits in
-  which PixiJS loses or moves characters, bitmap text with `\r\n`, the places of Hebrew letters with letter spacing, and
-  texts that break elsewhere because an emoji fills a line exactly, see `docs/DEVIATIONS.md`. So are shadows that PixiJS
-  cuts off.
+  which PixiJS loses or moves characters, bitmap text with `\r\n`, the places of Hebrew letters with letter spacing,
+  texts that break elsewhere because an emoji fills a line exactly, emoji of a size that Chrome cuts off, and "office" with
+  letter spacing in a font whose ligatures are not as wide as their letters, see `docs/DEVIATIONS.md`. So are shadows that
+  PixiJS cuts off.
 
 ## Mapping PixiJS text to cosmic-text
 
@@ -198,6 +225,8 @@ Not possible with these libraries:
   right-to-left letters.
 - Parts of a word from different fonts are set side by side from left to right, also in right-to-left text: the comma in
   "עולם, 100" stood on the far right. `FontLibrary` puts them in order.
+- `cosmic-text` has no way to set an axis other than `wght`. Its `ShapeLine` is public, though, so that the glyphs can be
+  replaced before it puts them in order.
 - `harfrust` applies the table `trak` of Apple's fonts, which makes single letters about 4 % wider or narrower. Chrome
   does not. Turning the feature off changes nothing.
 - A font made for it can exhaust the memory inside `harfrust`, which ends the process: 32 KB are enough for
@@ -404,11 +433,16 @@ One update of a text that is kept, on the desktop. Memory is reused, so most upd
 | the same with two tags | 6.8 µs | 7 |
 | a number in front of 47 Chinese characters, Unicode breaks | 2.4 µs | 5 |
 | cutting 172 characters into lines, words and characters | 4.6 µs | 19 |
+| 172 characters in another size each time | 5.5 µs | 2 |
+| the same in a font with optical sizes from 14 to 32 | 27 µs | 163 |
+| the same in a font with optical sizes from 8 to 144 | 199 µs | 1,423 |
+| "Score: 12345" in these fonts at 20 px, with a number that is always new | 4.4 to 5.1 µs | 37 |
 | `BitmapText`, "Score: 12345" with a new number, layout and reading every image | 0.21 µs | 0 |
 | the same, and looking for characters that the font lacks | 0.26 µs | 0 |
 | a number in front of 172 characters | 3.0 µs | 0 |
 
 Fastest of three runs at a load average of 6. The time of `Text` does not include masks for digits in a new size or place. What allocates is shaping new words, tags, and Unicode breaks.
+Words of fonts with optical sizes are new at every size that is inside of the axis, and are shaped twice.
 
 ## Bitmap fonts
 
@@ -474,10 +508,12 @@ The code is not taken from another project. At 100 px, a glyph takes
 | --- | --- | --- | --- | --- |
 | `bitmap-text` | Parser of bitmap fonts | 59,184 | 25,496 | 21,514 |
 | | Everything | 101,969 | 42,313 | 33,999 |
-| `text` | Layout | 1,070,340 | 440,119 | 347,338 |
-| | Everything | 1,327,767 | 547,196 | 433,877 |
-| both | Everything | 1,396,128 | 579,024 | 460,108 |
-| `distance-fields` | Everything | 1,431,232 | 593,916 | 472,429 |
+| `text` | Layout | 1,088,622 | 448,758 | 354,997 |
+| | Everything | 1,346,180 | 557,831 | 441,430 |
+| both | Everything | 1,414,511 | 588,595 | 466,818 |
+| `distance-fields` | Everything | 1,449,740 | 603,231 | 479,299 |
+
+Optical sizes and what was corrected with them take about 10 KB of that, gzipped.
 
 About 10 KB of `bitmap-text`, gzipped, are the tables of `unicode-segmentation`, which are needed to split emoji and
 letters with accents as PixiJS does.
@@ -493,7 +529,7 @@ What can be removed:
   0.50, and Cargo picks the newest. `cargo update -p skrifa@0.50.0 --precise 0.40.0` left one version, removed
   nine packages and saved 19 KB gzipped. The evaluation report stayed byte-identical. Only the lock file records
   this, so a later `cargo update` undoes it, and `scripts/check.sh` fails when a second version appears.
-- **Text itself**, for games that only use bitmap fonts. Without the feature `text` a build is about 537 KB
+- **Text itself**, for games that only use bitmap fonts. Without the feature `text` a build is about 546 KB
   smaller after gzip.
 - **cosmic-text.** Calling `harfrust` and `unicode-bidi` directly would remove roughly 80 KB of code before
   compression and the `cosmic-text` traps above, at the cost of owning run splitting and reordering. Estimated from
@@ -505,7 +541,7 @@ What can be removed:
 
 ## Test fonts
 
-`tests/fonts/README.md` lists them; all together they take 498 KB. The Latin, Chinese, Hebrew and variable
+`tests/fonts/README.md` lists them; all together they take 611 KB. The Latin, Chinese, Hebrew and variable
 fonts are renamed subsets of OFL fonts. The emoji fonts are drawn by the build script and look nothing like
 real ones, which is enough for layout and caching. A color emoji font with real artwork would have to be COLR
 version 0 or CBDT.
@@ -593,6 +629,6 @@ would fail if one was left.
 ## Not covered
 
 Atlas packing and eviction, GPU upload, blurred shadows, vertical text, the narrower full-width punctuation of Chrome, the
-font features `smcp` and `halt`, CBDT fonts in committed tests, Chinese weights other than Regular, browsers other than
+font features `smcp` and `halt`, axes of variable fonts other than `wght` and `opsz`, which stay at their default, CBDT fonts in committed tests, Chinese weights other than Regular, browsers other than
 Chrome, imitated bold and italic in Chrome on other systems, and measurements on platforms other than macOS on Apple
 silicon.
