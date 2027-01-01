@@ -252,6 +252,13 @@ impl DynamicBitmapFont {
         &self.face
     }
 
+    /// Whether its letters are white, and have neither stroke nor shadow.
+    pub(crate) fn has_one_color(&self) -> bool {
+        self.face.metrics().is_tintable
+            && self.style.stroke_width() == 0.0
+            && self.style.drop_shadow.is_none()
+    }
+
     pub fn page_count(&self) -> usize {
         self.page_count
     }

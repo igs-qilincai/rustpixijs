@@ -244,6 +244,7 @@ impl View for BitmapText {
         }
         self.drawn = Some(look);
 
+        let has_one_color = font.is_some_and(InstalledBitmapFont::has_one_color);
         let (layout, layouts) = (&self.layout, &self.pages);
         let glyphs = font.into_iter().flat_map(|font| {
             let draws = layout.draws(font.face()).enumerate();
@@ -251,8 +252,8 @@ impl View for BitmapText {
                 let (page, frame) = font.image_of(draw.glyph)?;
                 let scale = layout.scale;
                 Some(Glyph {
-                    // Letters with their own colors can cover a part of the one before.
-                    layer: if is_tintable { 0 } else { index as u32 },
+                    // Shadows, strokes and colors of letters can cover a part of the one before.
+                    layer: if has_one_color { 0 } else { index as u32 },
                     texture: font.pages()[*page].source(),
                     rect: Rectangle::new(
                         look.origin.x + draw.x * scale,

@@ -9,7 +9,7 @@ use rpixi_core::shapes::Rectangle;
 use rpixi_text::bitmap_font::BitmapFontData;
 use rpixi_text::bitmap_library::{BitmapFontInstallOptions, BitmapFontLibrary};
 use rpixi_text::bitmap_text::BitmapText;
-use rpixi_text::dynamic_font::DynamicFontOptions;
+use rpixi_text::dynamic_font::{CharacterSet, DynamicFontOptions};
 use rpixi_text::style::{DropShadow, FillStyle, StrokeStyle, TextStyle};
 
 const FONT: &str = "info face=\"Blocks\" size=10
@@ -254,6 +254,38 @@ fn shadows_are_behind_the_letters() {
     let [red, green, blue, alpha] = picture.at(right - 2, row);
     assert_eq!([red, green], [0.0; 2]);
     assert!((blue - 0.5).abs() < 0.02 && (alpha - 0.5).abs() < 0.02);
+}
+
+#[test]
+fn shadows_do_not_cover_letters_of_other_pages() {
+    let mut stage = Stage::new();
+    let shadow = TextStyle {
+        drop_shadow: Some(DropShadow::default()),
+        ..style(30.0)
+    };
+    for (name, style, expected) in [("Plain", style(30.0), 2), ("Shadow", shadow, 4)] {
+        let mut options = BitmapFontInstallOptions::new(name, style);
+        options.chars = &[CharacterSet::Each("ab")];
+        options.drawing.page_size = 32;
+        let id = stage.install(&options);
+        assert!(stage.bitmap_fonts().get(id).unwrap().pages().len() > 1);
+        let node = stage.add(BitmapText::new("abab", named(name, 30.0)));
+        stage.frame();
+        // Letters of one page are only drawn together if that looks the same.
+        let elements = stage.elements();
+        assert_eq!(elements.len(), expected, "{name}");
+        let letters = || {
+            elements
+                .iter()
+                .flat_map(|element| element.positions.chunks(4))
+        };
+        assert_eq!(letters().count(), 4);
+        assert_eq!(
+            letters().is_sorted_by_key(|letter| letter[0][0] as i32),
+            expected == 4
+        );
+        stage.scene.destroy(node).unwrap();
+    }
 }
 
 #[test]

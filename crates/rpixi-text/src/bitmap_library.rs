@@ -123,6 +123,15 @@ impl InstalledBitmapFont {
         Some(Texture::new(page.source(), frame))
     }
 
+    /// Whether its letters look the same in any order. Nothing is known about the colors of a file.
+    pub(crate) fn has_one_color(&self) -> bool {
+        match &self.source {
+            Source::Loaded(face) => face.metrics().distance_field.is_some(),
+            #[cfg(feature = "text")]
+            Source::Dynamic { font, .. } => font.has_one_color(),
+        }
+    }
+
     /// Whether it can draw characters that it does not have yet.
     pub fn is_dynamic(&self) -> bool {
         !matches!(self.source, Source::Loaded(_))
