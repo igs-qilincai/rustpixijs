@@ -17,7 +17,8 @@ use rpixi_render::{RendererOptions, WgpuRenderer};
 
 /// Makes a test for each backend out of `async fn name(backend: Backends)`.
 macro_rules! on_all_backends {
-    ($($(#[ignore_webgl2 = $reason:literal])? $name:ident),* $(,)?) => {
+    // wasm-bindgen-test expects the raw string token in #[ignore], without a literal fragment's group.
+    ($($(#[ignore_webgl2 = $reason:tt])? $name:ident),* $(,)?) => {
         #[cfg(not(target_arch = "wasm32"))]
         mod native {
             $(
