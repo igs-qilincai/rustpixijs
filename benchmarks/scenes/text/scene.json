@@ -1,5 +1,28 @@
 {
     "title": "Text",
     "measures": "Static, and changed in every frame: layout and the atlas of glyphs.",
-    "missing": "W4 (d)"
+    "compares": "text",
+    "files": {
+        "font": "crates/rpixi-text/tests/fonts/RpixiTestSans.ttf"
+    },
+    "variants": {
+        "static": {
+            "counts": [
+                100,
+                1000
+            ],
+            "params": {
+                "changes": false
+            }
+        },
+        "changed": {
+            "counts": [
+                10,
+                100
+            ],
+            "params": {
+                "changes": true
+            }
+        }
+    }
 }

@@ -477,6 +477,7 @@ dependencies = [
  "rpixi",
  "rpixi-core",
  "rpixi-render",
+ "rpixi-text",
  "serde",
  "serde_json",
  "wasm-bindgen",

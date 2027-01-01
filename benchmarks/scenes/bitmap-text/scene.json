@@ -1,5 +1,25 @@
 {
     "title": "BitmapText",
     "measures": "Static, and changed in every frame: batches of glyphs from a prepared font.",
-    "missing": "W4 (d)"
+    "counts": [
+        100,
+        1000,
+        10000
+    ],
+    "files": {
+        "font": "benchmarks/scenes/bitmap-text/font.fnt",
+        "page": "benchmarks/scenes/bitmap-text/page.txt"
+    },
+    "variants": {
+        "static": {
+            "params": {
+                "changes": false
+            }
+        },
+        "changed": {
+            "params": {
+                "changes": true
+            }
+        }
+    }
 }

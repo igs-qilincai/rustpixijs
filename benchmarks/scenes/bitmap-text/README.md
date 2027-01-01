@@ -1,7 +1,18 @@
 # BitmapText
 
-Not written yet. W4 (d) writes `pixi.js` and `rpixi.rs`, completes `scene.json`, and replaces this text.
+Labels of two lines in one style, such as `Label 17` and `frame 1234`, with the letters of a prepared font.
 
-- Labels with the same prepared font on both sides. Variants: `static`, and `changed`, where each shows the number of
-  the frame. Numbers: 100, 1000, 10000.
-- The pictures are compared like those of other scenes, since the letters are pictures as well.
+- **static**: nothing changes. What is left is drawing.
+- **changed**: each label shows the number of the frame, so its text has to be laid out again.
+
+| | PixiJS | rpixi |
+| --- | --- | --- |
+| Font | `bitmapFontTextParser`, `new BitmapFont`, `Cache.set`, as its loader does | `BitmapFontData::parse`, `BitmapFontLibrary::add` |
+| Each label | `new BitmapText({ text, style })` with the same `TextStyle` | `BitmapText::new` with a copy of the same `TextStyle` |
+| Each frame | `text` | `set_text` |
+
+- `font.fnt` has the usual format, with two pairs of letters that move together. `page.txt` has a character for each
+  pixel, so both sides start with the same bytes and no decoder is part of the first frame. Both were made for this.
+- The letters are drawn twice as large as they are, and smoothed.
+- All labels have different texts, because PixiJS keeps the layouts of the last 1000.
+- The letters are pictures, so pixels are compared as in other scenes.

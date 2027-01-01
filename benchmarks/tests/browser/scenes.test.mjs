@@ -16,7 +16,10 @@ import { Store } from '../../driver/store.mjs';
 
 const ALL = Object.keys(GROUPS);
 const OPTIONS = { ...SMOKE, headless: true };
-/** What the README of each scene says, for its smallest number. A draw call has room for 16 textures. */
+/**
+ * What the README of each scene says, for its smallest number. A draw call has room for 16 textures. Two numbers are
+ * those of PixiJS and of rpixi.
+ */
 const KNOWN_DRAWS = {
     'sprites/moving': 1,
     'sprites/static': 1,
@@ -28,6 +31,11 @@ const KNOWN_DRAWS = {
     'blending/advanced': 31,
     'filters/color': 2,
     'filters/blur': 9,
+    'bitmap-text/static': 1,
+    'bitmap-text/changed': 1,
+    // PixiJS has a texture for each.
+    'text/static': [7, 1],
+    'text/changed': 1,
 };
 /** With WebGPU, where PixiJS and rpixi differ. rpixi begins another pass for what follows a filter, PixiJS goes on. */
 const KNOWN_PASSES = { 'blending/advanced': [21, 30] };
@@ -71,11 +79,12 @@ for (const one of cases) {
         assert.deepEqual(session.failures, []);
         const draws = store.runs.filter(({ metric }) => metric === 'draws');
         assert.equal(draws.length, ALL.length);
-        const known = KNOWN_DRAWS[`${one.scene}/${one.variant}`];
+        const known = [KNOWN_DRAWS[`${one.scene}/${one.variant}`] ?? []].flat();
         for (const { group, result } of draws) {
-            const count = result.counts ? result.counts.at(-1).all : result.stats.at(-1);
-            assert.ok(count > 0, group);
-            if (known) assert.equal(count, known, group);
+            const counts = result.counts?.map(({ all }) => all) ?? result.stats;
+            assert.ok(counts.length > 0 && counts.every((count) => count > 0), group);
+            const every = group.startsWith('P-') ? known[0] : known.at(-1);
+            if (every) assert.deepEqual(counts, counts.map(() => every), group);
             assert.ok(result.texturesPerBatch > 0, group);
             assert.equal(result.messages, undefined, `${group} has logged ${result.messages}`);
         }
