@@ -324,6 +324,7 @@ present             once, if anything was drawn into the screen
   `app.resize()`, and `Services::queue_resize` and `cancel_resize` do the same as in PixiJS. On the web, the event
   `resize` of the window queues. A window of the desktop always decides about its size and resolution, and its changes
   count at once. The canvas gets its new number of pixels with the next picture, so that it is never empty in between.
+  Only if the ticker stands still, it gets them at once and is empty until something is drawn, as in PixiJS.
 - **The end:** `Services::exit` ends the loop after the callback. `App::destroy` and `WebApp::destroy` free the GPU, the
   listeners and waiting sizes, and `destroy_with_canvas` is `destroy({ removeView: true })`. After that, another
   application can use the same canvas. `App::destroy` returns the scene, in which the children of the stage are left

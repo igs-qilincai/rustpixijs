@@ -4,6 +4,7 @@ use rpixi::app::{App, Context, WebApp};
 use rpixi::events::{EventType, FederatedEvent, SceneEvents, WheelMode};
 use rpixi_core::interface::EventMode;
 use rpixi_core::math::Point;
+use rpixi_render::wgpu::Backends;
 use serde_json::{Value, json};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_test::wasm_bindgen_test;
@@ -11,7 +12,7 @@ use web_sys::{HtmlCanvasElement, HtmlElement, ShadowRootMode};
 
 use super::desk::Desk;
 use super::{Count, rect, set_modes};
-use crate::canvas::next_frame;
+use crate::canvas::{next_frame, shown};
 use crate::drawing::options;
 use crate::support::Log;
 
@@ -135,6 +136,62 @@ async fn the_wheel_says_how_far_it_turns() {
     let wheel = log.take()[0].wheel.unwrap();
     assert_eq!((wheel.delta_x, wheel.delta_y), (-3.5, 120.0));
     assert_eq!(wheel.mode, WheelMode::Pixel);
+}
+
+/// Without frames, somebody has to draw after a new size, but input counts at the right places before that.
+#[wasm_bindgen_test]
+async fn places_are_right_before_the_next_picture() {
+    set_viewport(1000, 800, 1.0).await;
+    for backends in [Backends::GL, Backends::BROWSER_WEBGPU] {
+        for (auto_density, css) in [(false, ""), (false, "width:100px;height:100px"), (true, "")] {
+            let canvas: HtmlCanvasElement = element("canvas").unchecked_into();
+            let style = format!("position:fixed;left:10px;top:10px;{css}");
+            canvas.style().set_css_text(&style);
+            body().append_child(&canvas).unwrap();
+            let mut options = options(backends);
+            (options.renderer.width, options.renderer.height) = (100.0, 100.0);
+            options.auto_density = auto_density;
+            options.auto_start = false;
+            let log = Log::default();
+            let places = log.clone();
+            let app = WebApp::open(canvas.clone(), options, move |cx| {
+                let stage = cx.app.stage();
+                let node = rect(cx, stage, [0.0, 0.0, 400.0, 400.0]);
+                set_modes(cx, EventMode::Static, [node]);
+                let listener = move |_: &mut Context<'_>, event: &mut FederatedEvent| {
+                    places.add(event.global);
+                };
+                cx.scene.on(node, EventType::PointerTap, listener).unwrap();
+                cx.render_stage().unwrap();
+            });
+            let app = app.await.unwrap();
+            let sizes = [
+                (200.0, 200.0, 1.0),
+                (100.0, 100.0, 2.0),
+                (100.0, 100.0, 1.0),
+            ];
+            for (width, height, resolution) in sizes {
+                app.with(|cx| cx.resize(width, height, resolution)).unwrap();
+                let pixels = (width * resolution) as u32;
+                assert_eq!((canvas.width(), canvas.height()), (pixels, pixels));
+                click([40.0, 30.0]).await;
+                app.with(|cx| cx.render_stage().unwrap()).unwrap();
+                assert_eq!((canvas.width(), canvas.height()), (pixels, pixels));
+                assert!(shown(&canvas).iter().all(|row| !row.contains('.')));
+                click([40.0, 30.0]).await;
+                let scale = match (auto_density, css) {
+                    (true, _) => 1.0,
+                    (false, "") => 1.0 / resolution,
+                    _ => width / 100.0,
+                };
+                let place = Point::new(30.0 * scale, 20.0 * scale);
+                let case = format!("{backends:?} {auto_density} {css} {width} {resolution}");
+                assert_eq!(log.take(), [place, place], "{case}");
+            }
+            app.destroy();
+            canvas.remove();
+        }
+    }
 }
 
 /// What covers the canvas can pass its input on.

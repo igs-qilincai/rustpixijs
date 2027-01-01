@@ -86,6 +86,16 @@ impl Page {
         }
     }
 
+    /// Changes the canvas itself, which is empty after that.
+    pub(in crate::app) fn set_pixels(&self, (width, height): (u32, u32)) {
+        if let Some(canvas) = &self.canvas
+            && (canvas.width(), canvas.height()) != (width, height)
+        {
+            canvas.set_width(width);
+            canvas.set_height(height);
+        }
+    }
+
     /// Whether to tell when the window gets another size.
     pub(in crate::app) fn watch_window(&mut self, is_wanted: bool) {
         self.resize_listener = None;

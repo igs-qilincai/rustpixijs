@@ -108,13 +108,19 @@ impl Context<'_> {
     }
 
     /// Changes the size of the screen, given in logical units, and its resolution. The stage has to be drawn again
-    /// after that, which the next frame does if the ticker runs.
+    /// after that, which the next frame does if the ticker runs. If not, a canvas is empty until then.
     pub fn resize(&mut self, width: f32, height: f32, resolution: f32) {
         self.app.renderer.resize(width, height, resolution);
         #[cfg(target_arch = "wasm32")]
         {
             let screen = self.app.screen();
             self.app.page.set_size(screen.width, screen.height);
+            // Without a size in CSS, a canvas is as large as its pixels, and input needs to know that. If the ticker
+            // runs, the renderer sets them with the next frame, so that the canvas is never empty.
+            if !self.app.ticker.is_started() {
+                let size = self.app.renderer.size();
+                self.app.page.set_pixels(size);
+            }
         }
         self.update_pool();
         let until = self.app.resize_listeners.last_id;

@@ -221,11 +221,10 @@ Every deviation is listed here and confirmed in review.
 - **Upstream:** `resize` of the application draws the stage at once, and the ticker draws it again in the same frame. A
   size that was queued waits for an animation frame of its own (`src/app/ResizePlugin.ts`). The canvas has its new
   number of pixels at once, and is empty until something is drawn.
-- **rpixi:** only draws at once if the ticker does not run. A queued size counts at the beginning of the next frame. The
-  canvas keeps its pixels until the next picture, as after `Context::resize`.
-- **Example:** `onRender` runs once per frame while somebody drags the border of the window, not twice. Whoever calls
-  `Context::resize` while the ticker stands still has to draw: until then, a canvas without a size in CSS is as large as
-  before, and input counts at the wrong places.
+- **rpixi:** only draws at once if the ticker does not run. A queued size counts at the beginning of the next frame.
+  While the ticker runs, the canvas keeps its pixels until the next picture, also after `Context::resize`.
+- **Example:** `onRender` runs once per frame while somebody drags the border of the window, not twice. If a handler
+  calls `Context::resize` and the canvas has no size in CSS, input counts at the wrong places until the next frame.
 - **Ported test:** none covers this. Those for `resizeTo` in `src/app/__tests__/Application.test.ts` count the sizes,
   which are the same.
 
