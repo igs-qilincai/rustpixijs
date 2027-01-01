@@ -26,7 +26,7 @@ use sampler::Samplers;
 pub(crate) use scratch::ScratchPool;
 pub use screens::ScreenSizes;
 
-use crate::gpu::{Gpu, MOST_PASSES};
+use crate::gpu::Gpu;
 use crate::hash::IdMap;
 use crate::owner::PerOwner;
 use crate::registry::{GpuResources, Handle, TextureBinding};
@@ -371,18 +371,13 @@ impl TextureStore {
             && entry.allocation.usage.contains(MIPMAP_USAGES)
             && is_filterable(gpu, &entry.texture)
         {
-            let create = || gpu.device().create_command_encoder(&Default::default());
-            let mut encoder = create();
-            for layer in 0..entry.texture.depth_or_array_layers() {
-                if *waiting_passes >= MOST_PASSES {
-                    commands.push(std::mem::replace(&mut encoder, create()).finish());
-                    gpu.submit(commands.drain(..));
-                    *waiting_passes = 0;
-                }
-                blitter.mipmaps(gpu, &mut encoder, &entry.texture, layer);
-                *waiting_passes += entry.texture.mip_level_count() - 1;
-            }
-            commands.push(encoder.finish());
+            blitter.mipmaps(
+                gpu,
+                &entry.texture,
+                view_dimension(source.descriptor().shape),
+                commands,
+                waiting_passes,
+            );
         }
         Some(entry.state)
     }
@@ -465,6 +460,18 @@ impl TextureStore {
             }
             if generates_mipmaps(descriptor) && integer_format(format) {
                 return Err(format!("integer mipmaps must be supplied for {format:?}"));
+            }
+            if generates_mipmaps(descriptor) && matches!(descriptor.shape, TextureShape::D3 { .. })
+            {
+                let features = gpu.format_features(format);
+                let filterable = wgpu::TextureFormatFeatureFlags::FILTERABLE;
+                let sample = format.sample_type(None, Some(gpu.features()));
+                if sample != Some(wgpu::TextureSampleType::Float { filterable: true })
+                    || !features.flags.contains(filterable)
+                    || !allocation.usage.contains(MIPMAP_USAGES)
+                {
+                    return Err(format!("cannot generate 3D mipmaps for {format:?}"));
+                }
             }
             Ok(allocation)
         }) {
@@ -551,9 +558,8 @@ impl TextureStore {
         let error = || RenderError::Target(id);
         let source = library.get(id).ok_or_else(error)?;
         let descriptor = source.descriptor();
-        let exists = mip_level < descriptor.mip_level_count
-            && layer < descriptor.shape.layers(mip_level)
-            && !matches!(descriptor.shape, TextureShape::D3 { .. });
+        let exists =
+            mip_level < descriptor.mip_level_count && layer < descriptor.shape.layers(mip_level);
         if !exists || *source.content() != TextureContent::Gpu {
             return Err(error());
         }
@@ -767,7 +773,7 @@ fn allocation(
         return Err(format!("{format:?} is not supported by the GPU"));
     }
     usage |= wgpu::TextureUsages::COPY_SRC & allowed;
-    let drawn = *content == TextureContent::Gpu && dimension == wgpu::TextureDimension::D2;
+    let drawn = *content == TextureContent::Gpu;
     if drawn || generates_mipmaps(descriptor) {
         usage |= MIPMAP_USAGES & allowed;
     }

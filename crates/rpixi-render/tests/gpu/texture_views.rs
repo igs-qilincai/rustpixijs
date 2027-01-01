@@ -1,14 +1,14 @@
 //! Layers and faces whose binding dimension cannot be inferred from the layer count.
 
 use rpixi_core::interface::{
-    NodeId, RenderOptions, RenderTarget, Renderer, Shader, ShaderResource, ShaderSource,
-    TextureDescriptor, TextureId, TextureShape,
+    NodeId, RenderError, RenderOptions, RenderTarget, Renderer, Shader, ShaderResource,
+    ShaderSource, TextureDescriptor, TextureFormat, TextureId, TextureShape,
 };
 use rpixi_core::objects::{Mesh, mesh_geometry};
 use rpixi_render::wgpu::{self, Backends};
 
 use crate::harness::*;
-use crate::random::Drawing;
+use crate::random::{Drawing, replace_device};
 use crate::world::World;
 
 fn show(world: &mut World, id: TextureId, kind: &str, sample: &str) -> NodeId {
@@ -58,6 +58,14 @@ fn clear(
 }
 
 async fn binding_dimension_distinguishes_arrays_and_cubes(backend: Backends) {
+    check_dimensions(backend, false).await;
+}
+
+async fn mipmaps_preserve_the_binding_dimension(backend: Backends) {
+    check_dimensions(backend, true).await;
+}
+
+async fn check_dimensions(backend: Backends, generated: bool) {
     let mut world = World::new(backend).await;
     for shape in [
         TextureShape::D2Array { layers: 1 },
@@ -66,6 +74,8 @@ async fn binding_dimension_distinguishes_arrays_and_cubes(backend: Backends) {
     ] {
         let descriptor = TextureDescriptor {
             shape,
+            mip_level_count: if generated { 2 } else { 1 },
+            generate_mipmaps: generated,
             ..TextureDescriptor::new(2, 2)
         };
         let id = world.scene.textures.create_target(descriptor).unwrap();
@@ -80,7 +90,7 @@ async fn binding_dimension_distinguishes_arrays_and_cubes(backend: Backends) {
                 "cube",
                 "
                 let direction = select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 0.0, -1.0), pos.x > 1.0);
-                return textureSampleLevel(uSource, uSourceSampler, direction, 0.0);
+                return textureSampleLevel(uSource, uSourceSampler, direction, 1.0);
             ",
             ),
             _ => show(
@@ -89,7 +99,7 @@ async fn binding_dimension_distinguishes_arrays_and_cubes(backend: Backends) {
                 "2d_array",
                 "
                 let layer = select(0, i32(textureNumLayers(uSource)) - 1, pos.x > 1.0);
-                return textureSampleLevel(uSource, uSourceSampler, vec2f(0.5), layer, 0.0);
+                return textureSampleLevel(uSource, uSourceSampler, vec2f(0.5), layer, 1.0);
             ",
             ),
         };
@@ -116,4 +126,152 @@ async fn binding_dimension_distinguishes_arrays_and_cubes(backend: Backends) {
     assert!(world.renderer.gpu().take_errors().is_empty());
 }
 
-on_all_backends!(binding_dimension_distinguishes_arrays_and_cubes);
+// Ported from PixiJS v8.24.0 src/rendering/renderers/__tests__/RenderTargetSystem.test.ts
+// and gpu/texture/__tests__/GpuTextureSystem.test.ts (MIT, see THIRD_PARTY_NOTICES.md).
+async fn slice_indices_shrink_with_the_mip_level(backend: Backends) {
+    let mut world = World::new(backend).await;
+    let id = world
+        .scene
+        .textures
+        .create_target(TextureDescriptor {
+            shape: TextureShape::D3 { depth: 5 },
+            mip_level_count: 3,
+            style: NEAREST,
+            ..TextureDescriptor::new(4, 4)
+        })
+        .unwrap();
+    clear(&mut world, id, 1, 0, [1., 0., 0., 1.]).unwrap();
+    clear(&mut world, id, 1, 1, [0., 1., 0., 1.]).unwrap();
+    clear(&mut world, id, 2, 0, [0., 0., 1., 1.]).unwrap();
+    clear(&mut world, id, 0, 4, [1., 1., 1., 1.]).unwrap();
+    for (mip, slice) in [(0, 5), (1, 2), (2, 1), (3, 0), (0, u32::MAX)] {
+        assert!(matches!(
+            clear(&mut world, id, mip, slice, [0.; 4]),
+            Err(RenderError::Target(_))
+        ));
+    }
+    show(
+        &mut world,
+        id,
+        "3d",
+        "
+        let x = i32(pos.x);
+        let mip = select(select(1, 2, x == 2), 0, x == 3);
+        let slice = select(select(x, 0, x == 2), 4, x == 3);
+        return textureLoad(uSource, vec3i(0, 0, slice), mip);
+    ",
+    );
+    assert_eq!(rows(&world.capture(4, 1).await), ["RGBW"]);
+}
+
+async fn volume_mips_average_the_full_voxel_and_skip_odd_edges(backend: Backends) {
+    let mut world = World::new(backend).await;
+    let descriptor = TextureDescriptor {
+        shape: TextureShape::D3 { depth: 5 },
+        mip_level_count: 3,
+        generate_mipmaps: true,
+        style: NEAREST,
+        ..TextureDescriptor::new(3, 3)
+    };
+    let pixels = (0..45)
+        .flat_map(|i| {
+            if i % 3 == 2 || i % 9 >= 6 || i >= 36 {
+                BLUE
+            } else if i < 18 {
+                RED
+            } else {
+                GREEN
+            }
+        })
+        .collect();
+    let id = world.scene.textures.create(descriptor, pixels).unwrap();
+    show(
+        &mut world,
+        id,
+        "3d",
+        "
+        let x = i32(pos.x);
+        return textureLoad(uSource, vec3i(0, 0, x % 2), select(1, 2, x == 2));
+    ",
+    );
+    let image = world.capture(3, 1).await;
+    assert_near(pixel(&image, 0, 0), RED, 1);
+    assert_near(pixel(&image, 1, 0), GREEN, 1);
+    assert_near(pixel(&image, 2, 0), [128, 128, 0, 255], 1);
+    world
+        .scene
+        .textures
+        .write_texels(id, 0, 0..9, [BLUE; 9].as_flattened())
+        .unwrap();
+    for reopen in [false, true] {
+        if reopen {
+            replace_device(&mut world, 2).await;
+        }
+        let image = world.capture(3, 1).await;
+        assert_near(pixel(&image, 0, 0), [128, 0, 128, 255], 1);
+        assert_near(pixel(&image, 1, 0), GREEN, 1);
+        assert_near(pixel(&image, 2, 0), [64, 128, 64, 255], 1);
+    }
+}
+
+async fn half_float_volume_uses_the_entire_depth_chain(backend: Backends) {
+    let mut world = World::new(backend).await;
+    let format = wgpu::TextureFormat::Rgba16Float;
+    let supported = world
+        .renderer
+        .gpu()
+        .format_features(format)
+        .allowed_usages
+        .contains(wgpu::TextureUsages::RENDER_ATTACHMENT);
+    let descriptor = TextureDescriptor {
+        shape: TextureShape::D3 { depth: 8 },
+        mip_level_count: 4,
+        generate_mipmaps: true,
+        format: TextureFormat::Rgba16Float,
+        style: NEAREST,
+        ..TextureDescriptor::new(1, 1)
+    };
+    let pixels = [0u16, 0x3c00, 0, 0x3c00].repeat(8);
+    let id = world
+        .scene
+        .textures
+        .create(descriptor, bytemuck::cast_slice(&pixels).to_vec())
+        .unwrap();
+    if supported {
+        show(
+            &mut world,
+            id,
+            "3d",
+            "return textureLoad(uSource, vec3i(0), 3);",
+        );
+        assert_eq!(rows(&world.capture(1, 1).await), ["G"]);
+    } else {
+        assert!(world.renderer.texture(&world.scene.textures, id).is_none());
+    }
+}
+
+async fn volumes_require_filtering_before_allocating_a_mip_chain(backend: Backends) {
+    let mut settings = options(backend);
+    settings.gpu.disabled_features |= wgpu::Features::FLOAT32_FILTERABLE;
+    let mut world = World::with(settings).await;
+    let descriptor = TextureDescriptor {
+        shape: TextureShape::D3 { depth: 2 },
+        mip_level_count: 2,
+        generate_mipmaps: true,
+        format: TextureFormat::Rgba32Float,
+        ..TextureDescriptor::new(2, 2)
+    };
+    let library = &mut world.scene.textures;
+    let impossible = library.create_target(descriptor).unwrap();
+    assert!(world.renderer.texture(library, impossible).is_none());
+    assert!(world.renderer.gpu().take_errors().is_empty());
+}
+
+on_all_backends!(
+    volumes_require_filtering_before_allocating_a_mip_chain,
+    binding_dimension_distinguishes_arrays_and_cubes,
+    mipmaps_preserve_the_binding_dimension,
+    slice_indices_shrink_with_the_mip_level,
+    volume_mips_average_the_full_voxel_and_skip_odd_edges,
+    half_float_volume_uses_the_entire_depth_chain,
+);

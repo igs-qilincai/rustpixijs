@@ -74,6 +74,8 @@ pub enum RenderTarget {
     Texture {
         id: TextureId,
         mip_level: u32,
+        /// An array layer, a cube face or a volume slice. At level `n` the depth of a volume
+        /// is the original depth shifted right by `n`, with a minimum of one.
         layer: u32,
         /// The part to draw into, in logical units of the first mipmap level. `None` for all of it.
         ///

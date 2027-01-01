@@ -32,6 +32,8 @@ pub enum TextureError {
     },
     #[error("a texture cannot have the resolution {0}")]
     Resolution(f32),
+    #[error("a 3D texture cannot be multisampled")]
+    MultisampledVolume,
     #[error("{expected} bytes expected, got {actual}")]
     DataLength { expected: usize, actual: usize },
     #[error("{expected} mipmap levels expected, got {actual}")]
@@ -63,7 +65,7 @@ pub struct TextureDescriptor {
     pub mip_level_count: u32,
     /// Lets the renderer compute the levels after the first one. Supply compressed and integer levels explicitly.
     pub generate_mipmaps: bool,
-    /// Lets the renderer draw into the texture with multisampling.
+    /// Lets the renderer draw into the texture with multisampling. Unavailable for 3D textures.
     pub antialias: bool,
     pub style: SamplerStyle,
 }
@@ -133,6 +135,9 @@ impl TextureDescriptor {
         }
         if !(resolution.is_finite() && resolution > 0.0) {
             return Err(TextureError::Resolution(resolution));
+        }
+        if self.antialias && matches!(shape, TextureShape::D3 { .. }) {
+            return Err(TextureError::MultisampledVolume);
         }
         let largest = match shape {
             TextureShape::D3 { depth } => width.max(height).max(depth),
@@ -687,6 +692,34 @@ mod tests {
             height,
             ..TextureRegion::default()
         }
+    }
+
+    #[test]
+    fn volumes_shrink_along_all_three_axes_and_cannot_be_multisampled() {
+        let mut library = TextureLibrary::default();
+        let mut volume = TextureDescriptor {
+            shape: TextureShape::D3 { depth: 9 },
+            mip_level_count: 4,
+            ..descriptor(2, 2)
+        };
+        let lengths = [0, 1, 2, 3].map(|mip| volume.level_length(mip).unwrap());
+        assert_eq!(lengths, [144, 16, 8, 4]);
+        library.create_target(volume.clone()).unwrap();
+        volume.mip_level_count += 1;
+        assert!(matches!(
+            library.create_target(volume.clone()),
+            Err(TextureError::MipLevels { expected: 4, .. })
+        ));
+        volume.mip_level_count = 1;
+        volume.antialias = true;
+        assert_eq!(
+            library.create_target(volume.clone()),
+            Err(TextureError::MultisampledVolume)
+        );
+        assert_eq!(
+            library.create(volume, vec![0; 144]),
+            Err(TextureError::MultisampledVolume)
+        );
     }
 
     #[test]

@@ -395,7 +395,8 @@ impl Attachments {
             },
             None => wgpu::RenderPassColorAttachment {
                 view: &self.color,
-                depth_slice: None,
+                depth_slice: (self.color.texture().dimension() == wgpu::TextureDimension::D3)
+                    .then_some(self.place.1),
                 resolve_target: None,
                 ops: wgpu::Operations {
                     load,
