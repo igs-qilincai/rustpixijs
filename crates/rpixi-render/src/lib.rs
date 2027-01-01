@@ -24,5 +24,5 @@ pub mod texture;
 mod web;
 
 pub use extract::{EncodeError, encode_png, png_data_url};
-pub use renderer::{GenerateTextureOptions, RendererOptions, WgpuRenderer};
+pub use renderer::{GenerateTextureOptions, NewDevice, RendererOptions, Reopening, WgpuRenderer};
 pub use wgpu;

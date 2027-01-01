@@ -1,8 +1,19 @@
 //! Lost devices, and what comes after them.
 
+use std::pin::pin;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::task::{Wake, Waker};
+
+use rpixi_core::bounds::Bounds;
 use rpixi_core::graphics::{BatchMode, Graphics, GraphicsContext, SmoothGraphics};
-use rpixi_core::interface::{RenderError, Renderer, TextureDescriptor};
-use rpixi_render::gpu::Screen;
+use rpixi_core::interface::{
+    BlendMode, CacheOptions, ElementDesc, ElementKey, NodeState, Payload, PipeId, RenderError,
+    RenderGroup, RenderGroupId, RenderOptions, Renderer, TextureDescriptor,
+};
+use rpixi_core::math::Matrix;
+use rpixi_render::gpu::{Gpu, Screen};
+use rpixi_render::registry::{CustomItem, CustomPipe, DrawPass, PipeContext, TargetInfo};
 use rpixi_render::wgpu::Backends;
 use rpixi_render::{RendererOptions, WgpuRenderer};
 
@@ -39,6 +50,16 @@ impl Device {
         None
     }
 
+    async fn stage(&self, backend: Backends) -> Stage {
+        Stage::with(RendererOptions {
+            screen: self.screen(),
+            width: 4.0,
+            height: 4.0,
+            ..options(backend)
+        })
+        .await
+    }
+
     /// Loses the device in the way that is closest to what really happens. Returns what makes it usable again.
     #[cfg(target_arch = "wasm32")]
     async fn lose(&self, renderer: &WgpuRenderer) -> Option<web_sys::WebglLoseContext> {
@@ -65,6 +86,16 @@ impl Device {
     }
 }
 
+/// Lets the browser give a context back.
+#[cfg(target_arch = "wasm32")]
+async fn restore(extension: Option<web_sys::WebglLoseContext>) {
+    if let Some(extension) = extension {
+        crate::browser::sleep(20).await;
+        extension.restore_context();
+        crate::browser::sleep(20).await;
+    }
+}
+
 fn picture(stage: &mut Stage) {
     let image = texture(&mut stage.builder.textures, 2, &[RED, GREEN, BLUE, WHITE]);
     let node = stage.builder.node();
@@ -73,13 +104,7 @@ fn picture(stage: &mut Stage) {
 
 async fn a_new_device_draws_the_same(backend: Backends) {
     let device = Device::new();
-    let mut stage = Stage::with(RendererOptions {
-        screen: device.screen(),
-        width: 4.0,
-        height: 4.0,
-        ..options(backend)
-    })
-    .await;
+    let mut stage = device.stage(backend).await;
     picture(&mut stage);
     assert_eq!(rows(&stage.capture(2, 2).await), ["RG", "BW"]);
     let mut frame = stage.builder.frame();
@@ -107,11 +132,7 @@ async fn a_new_device_draws_the_same(backend: Backends) {
     );
 
     #[cfg(target_arch = "wasm32")]
-    if let Some(extension) = extension {
-        crate::browser::sleep(20).await;
-        extension.restore_context();
-        crate::browser::sleep(20).await;
-    }
+    restore(extension).await;
     stage.renderer.reopen(device.screen()).await.unwrap();
     assert_eq!(stage.renderer.lost(), None);
     assert_eq!(rows(&stage.capture(2, 2).await), ["RG", "BW"]);
@@ -164,15 +185,284 @@ async fn a_new_device_draws_large_graphics(backend: Backends) {
         let mut frame = play.scene.render_frame().unwrap();
         assert!(play.renderer.upload(&mut frame).is_err());
         #[cfg(target_arch = "wasm32")]
-        if let Some(extension) = extension {
-            crate::browser::sleep(20).await;
-            extension.restore_context();
-            crate::browser::sleep(20).await;
-        }
+        restore(extension).await;
         play.renderer.reopen(device.screen()).await.unwrap();
         let image = play.capture().await;
         assert_eq!([5, 25].map(|x| pixel(&image, x, 5)), [shown, BLUE]);
         assert_eq!(play.renderer.stats().live_buffers, live - 2);
+    }
+}
+
+#[derive(Default)]
+struct Count(AtomicU32);
+
+impl Wake for Count {
+    fn wake(self: Arc<Self>) {
+        self.0.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Changes color with every call.
+fn many_draw_calls(stage: &mut Stage, group: RenderGroupId, node: NodeState, is_red: bool) {
+    let color = if is_red {
+        [1.0, 0.0, 0.0, 1.0]
+    } else {
+        [0.0, 1.0, 0.0, 1.0]
+    };
+    let elements: Vec<_> = (0..12_u8)
+        .map(|index| ElementDesc {
+            blend: [BlendMode::Add, BlendMode::Normal][usize::from(index % 2)],
+            ..colored(
+                index.into(),
+                [f32::from(index % 4), f32::from(index / 4), 1.0, 1.0],
+                color,
+            )
+        })
+        .collect();
+    stage.write_group(group, |writer| draw(writer, node, &elements));
+}
+
+/// What was recorded, cached or compiled for the old device is made again, however often that happens. Everything fails
+/// in the meantime, but nothing waits.
+async fn a_device_can_be_opened_in_the_background(backend: Backends) {
+    let device = Device::new();
+    let mut stage = device.stage(backend).await;
+    let image_id = texture(&mut stage.builder.textures, 2, &[RED, GREEN, BLUE, WHITE]);
+    let groups = [None, Some(CacheOptions::default())].map(|cache| {
+        let bounds = Bounds::new(0.0, 0.0, 4.0, 3.0);
+        let transform = Matrix::new(
+            1.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            if cache.is_some() { 3.0 } else { 0.0 },
+        );
+        stage.builder.groups.insert(RenderGroup {
+            bounds,
+            transform,
+            cache,
+            ..RenderGroup::default()
+        })
+    });
+    let nodes = [(); 3].map(|()| stage.builder.node());
+    stage.write(|writer| {
+        for group in groups {
+            writer.group(group);
+        }
+        draw(
+            writer,
+            nodes[2],
+            &[sprite(0, [1.0, 1.0, 2.0, 2.0], image_id)],
+        )
+    });
+    let mut live = None;
+    for round in 0..20 {
+        let is_red = round % 2 == 0;
+        for (group, node) in groups.into_iter().zip(nodes) {
+            many_draw_calls(&mut stage, group, node, is_red);
+        }
+        let color = if is_red { "R" } else { "G" };
+        let row = color.repeat(4);
+        let expected = [
+            row.clone(),
+            format!("{color}RG{color}"),
+            format!("{color}BW{color}"),
+            row.clone(),
+            row.clone(),
+            row,
+        ];
+        // Draw calls are recorded once they are the same as before.
+        for _ in 0..3 {
+            assert_eq!(rows(&stage.capture(4, 6).await), expected, "{round}");
+        }
+        let stats = stage.renderer.stats();
+        let now = (stats.live_textures, stats.live_buffers);
+        assert_eq!(*live.get_or_insert(now), now, "{round}");
+        assert_eq!(stage.renderer.gpu().take_errors(), [""; 0]);
+
+        let count = Arc::new(Count::default());
+        let waker = Waker::from(Arc::clone(&count));
+        stage.renderer.gpu().watch(&waker);
+        stage.renderer.gpu().watch(&waker);
+        assert_eq!(count.0.load(Ordering::Relaxed), 0);
+        #[cfg(not(target_arch = "wasm32"))]
+        device.lose(&stage.renderer);
+        #[cfg(target_arch = "wasm32")]
+        let extension = device.lose(&stage.renderer).await;
+        #[cfg(target_arch = "wasm32")]
+        crate::browser::sleep(5).await;
+        assert_eq!(count.0.load(Ordering::Relaxed), 1);
+        stage.renderer.gpu().watch(&waker);
+        assert_eq!(count.0.load(Ordering::Relaxed), 2);
+
+        let reopening = stage.renderer.start_reopening();
+        let mut opening = pin!(reopening.open(device.screen()));
+        let lost = stage
+            .renderer
+            .capture(&mut stage.builder.frame(), &image(1, 1));
+        assert!(matches!(lost.await, Err(RenderError::Lost(_))));
+        #[cfg(target_arch = "wasm32")]
+        if let Some(extension) = extension {
+            // Nothing is tried before the browser has given it back.
+            let mut context = std::task::Context::from_waker(&waker);
+            for _ in 0..3 {
+                assert!(opening.as_mut().poll(&mut context).is_pending());
+                crate::browser::sleep(2).await;
+            }
+            restore(Some(extension)).await;
+        }
+        let device = opening.as_mut().await.unwrap();
+        assert!(stage.renderer.lost().is_some());
+        stage.renderer.finish_reopening(device).unwrap();
+        assert_eq!(stage.renderer.lost(), None);
+    }
+}
+
+/// A renderer that is started over although nothing is wrong, and one that is dropped in between.
+async fn reopening_can_be_given_up(backend: Backends) {
+    let device = Device::new();
+    let mut stage = device.stage(backend).await;
+    picture(&mut stage);
+    for _ in 0..3 {
+        let reopening = stage.renderer.start_reopening();
+        drop(reopening.open(device.screen()).await.unwrap());
+        let error = stage
+            .renderer
+            .capture(&mut stage.builder.frame(), &image(1, 1));
+        assert_eq!(error.await, Err(RenderError::Destroyed));
+    }
+    let reopening = stage.renderer.start_reopening();
+    drop(stage);
+    drop(reopening.open(device.screen()).await.unwrap());
+    let mut stage = device.stage(backend).await;
+    picture(&mut stage);
+    assert_eq!(rows(&stage.capture(2, 2).await), ["RG", "BW"]);
+}
+
+const THIEF: PipeId = PipeId("thief");
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Moment {
+    Prepare,
+    Flush,
+    Draw,
+}
+
+/// Takes the device away while the renderer works with it.
+struct Thief {
+    moment: Moment,
+    steal: Box<dyn Fn(&Gpu)>,
+}
+
+impl Thief {
+    fn come(&self, moment: Moment, ctx: &PipeContext<'_>) -> Result<(), RenderError> {
+        if moment == self.moment {
+            (self.steal)(ctx.gpu);
+        }
+        Ok(())
+    }
+}
+
+impl CustomPipe for Thief {
+    fn prepare(
+        &mut self,
+        ctx: &mut PipeContext<'_>,
+        _: &CustomItem<'_>,
+        _: &TargetInfo,
+    ) -> Result<(), RenderError> {
+        self.come(Moment::Prepare, ctx)
+    }
+
+    fn flush(&mut self, ctx: &mut PipeContext<'_>) -> Result<(), RenderError> {
+        self.come(Moment::Flush, ctx)
+    }
+
+    fn draw(
+        &mut self,
+        ctx: &mut PipeContext<'_>,
+        _: &mut DrawPass<'_>,
+        _: &CustomItem<'_>,
+        _: &TargetInfo,
+    ) -> Result<(), RenderError> {
+        self.come(Moment::Draw, ctx)
+    }
+
+    fn reset(&mut self) {}
+}
+
+/// Textures, buffers and pipelines are created on a device that is gone already, also for the first time.
+async fn a_device_can_be_lost_while_drawing(backend: Backends) {
+    for moment in [Moment::Prepare, Moment::Flush, Moment::Draw] {
+        for (is_first, on_screen) in [(true, false), (false, false), (true, true), (false, true)] {
+            let device = Device::new();
+            if on_screen && device.screen().is_none() {
+                continue;
+            }
+            let mut stage = device.stage(backend).await;
+            if !is_first {
+                picture(&mut stage);
+                stage.capture(2, 2).await;
+            }
+            #[cfg(target_arch = "wasm32")]
+            let extension = (stage.renderer.info().backend
+                == rpixi_core::interface::Backend::WebGl2)
+                .then(|| crate::browser::lose_context_extension(&device.canvas));
+            let steal = {
+                #[cfg(target_arch = "wasm32")]
+                let extension = extension.clone();
+                move |gpu: &Gpu| {
+                    #[cfg(target_arch = "wasm32")]
+                    if let Some(extension) = &extension {
+                        extension.lose_context();
+                        return;
+                    }
+                    gpu.device().destroy();
+                }
+            };
+            let thief = Thief {
+                moment,
+                steal: Box::new(steal),
+            };
+            stage.renderer.extensions().add_pipe(THIEF, thief);
+            let nodes = [(); 3].map(|()| stage.builder.node());
+            let new = texture(&mut stage.builder.textures, 1, &[GREEN]);
+            stage.write(|writer| {
+                draw(
+                    writer,
+                    nodes[0],
+                    &[colored(0, [0.0, 0.0, 1.0, 1.0], [1.0; 4])],
+                )?;
+                writer.begin_node(nodes[1]);
+                let nothing = Payload::new(());
+                writer.custom(ElementKey(0), THIEF, BlendMode::Normal, nothing)?;
+                let element = ElementDesc {
+                    blend: BlendMode::Screen,
+                    ..sprite(0, [0.0, 0.0, 1.0, 1.0], new)
+                };
+                draw(writer, nodes[2], &[element])
+            });
+            let mut frame = stage.builder.frame();
+            let what = format!("{moment:?}, {is_first}, {on_screen}");
+            if on_screen {
+                // Browsers may not know it yet.
+                _ = stage.renderer.render(&mut frame, &RenderOptions::default());
+                #[cfg(target_arch = "wasm32")]
+                crate::browser::sleep(20).await;
+            } else {
+                let image = stage.renderer.capture(&mut frame, &image(2, 2)).await;
+                let is_lost = matches!(image, Err(RenderError::Lost(_)));
+                assert!(is_lost, "{what}: {image:?}");
+            }
+            assert!(stage.renderer.lost().is_some(), "{what}");
+
+            #[cfg(target_arch = "wasm32")]
+            restore(extension).await;
+            stage.renderer.reopen(device.screen()).await.unwrap();
+            picture(&mut stage);
+            assert_eq!(rows(&stage.capture(2, 2).await), ["RG", "BW"], "{what}");
+            assert_eq!(stage.renderer.gpu().take_errors(), [""; 0], "{what}");
+        }
     }
 }
 
@@ -201,5 +491,8 @@ async fn destroyed_renderers_only_return_errors(backend: Backends) {
 on_all_backends!(
     a_new_device_draws_large_graphics,
     a_new_device_draws_the_same,
+    a_device_can_be_opened_in_the_background,
+    reopening_can_be_given_up,
+    a_device_can_be_lost_while_drawing,
     destroyed_renderers_only_return_errors,
 );

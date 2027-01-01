@@ -1,6 +1,7 @@
 //! The renderer that applications use.
 
 mod record;
+mod reopen;
 mod screen;
 
 use std::collections::HashSet;
@@ -15,6 +16,7 @@ use rpixi_core::interface::{
 use rpixi_core::math::Matrix;
 use rpixi_core::shapes::Rectangle;
 
+pub use reopen::{NewDevice, Reopening};
 use screen::ScreenSurface;
 
 use crate::batch::Batcher;
@@ -226,23 +228,6 @@ impl WgpuRenderer {
             known_failures: 0,
             unknown_pipes: HashSet::new(),
         })
-    }
-
-    /// Starts over with a new device after the old one was lost or destroyed. Size, settings and extensions stay.
-    /// Everything is uploaded again when it is next drawn. The content of textures that only existed on the GPU is gone.
-    ///
-    /// With WebGL2, the canvas can be used again after its event `webglcontextrestored`, before that this fails. If it
-    /// fails, the renderer stays unusable and this can be called again.
-    pub async fn reopen(&mut self, screen: Option<Screen<'_>>) -> Result<(), GpuError> {
-        self.destroy();
-        let (gpu, surface) = Gpu::open(&self.settings.gpu, screen.as_ref()).await?;
-        let surface = surface.filter(|_| screen.is_some());
-        let surface = surface
-            .map(|surface| ScreenSurface::new(&gpu, surface, self.settings.format, self.size));
-        self.screen = surface.transpose()?;
-        self.info = gpu.info();
-        self.gpu = gpu;
-        Ok(())
     }
 
     /// The device, for creating resources to share with the renderer.
@@ -676,6 +661,14 @@ impl Renderer for WgpuRenderer {
     }
 
     fn destroy(&mut self) {
+        self.free();
+        self.gpu.destroy();
+    }
+}
+
+impl WgpuRenderer {
+    /// Frees everything that belongs to the device.
+    fn free(&mut self) {
         self.extensions.reset();
         self.screen = None;
         self.plan.clear();
@@ -685,11 +678,8 @@ impl Renderer for WgpuRenderer {
         self.store.clear();
         self.shaders.clear();
         self.resources.clear();
-        self.gpu.destroy();
     }
-}
 
-impl WgpuRenderer {
     fn start_capture(
         &mut self,
         frame: &mut RenderFrame<'_>,

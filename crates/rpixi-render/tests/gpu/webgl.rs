@@ -196,6 +196,55 @@ async fn the_filter_is_there_once_and_as_long_as_the_renderer() {
     assert_eq!(layers(), 0);
 }
 
+/// Programs, recorded draw calls and the state that the filter remembers are those of the new context. So every frame
+/// makes the same calls as before.
+#[wasm_bindgen_test]
+async fn everything_starts_over_with_a_restored_context() {
+    let canvas = OffscreenCanvas::new(4, 4).unwrap();
+    let context = context(&canvas);
+    let counts = count(&context);
+    let prototype = Object::get_prototype_of(&context);
+    let mut stage = Stage::with(on(&canvas, true)).await;
+    let elements: Vec<_> = (0..40_u8)
+        .map(|index| {
+            let area = [f32::from(index % 4), f32::from(index / 4 % 2), 1.0, 1.0];
+            let mut element = colored(index.into(), area, [1.0, 0.0, 0.0, 1.0]);
+            if index % 2 == 1 {
+                element.blend = BlendMode::Add;
+            }
+            element
+        })
+        .collect();
+    let node = stage.builder.node();
+    stage.write(|writer| draw(writer, node, &elements));
+    let mut expected = None;
+    for round in 0..3 {
+        for _ in 0..3 {
+            assert_eq!(rows(&stage.capture(4, 2).await), ["RRRR"; 2], "{round}");
+        }
+        let names = ["useProgram", "drawElementsInstanced", "blendFuncSeparate"];
+        let before = names.map(|name| number(&counts, name));
+        stage.capture(4, 2).await;
+        let after = names.map(|name| number(&counts, name));
+        let calls: [f64; 3] = std::array::from_fn(|index| after[index] - before[index]);
+        assert_eq!(*expected.get_or_insert(calls), calls, "{round}");
+        assert_eq!(context.get_error(), 0, "{round}");
+
+        let extension = lose_context_extension(&canvas);
+        extension.lose_context();
+        sleep(20).await;
+        assert_eq!(Object::get_prototype_of(&context), prototype);
+        let screen = Screen::OffscreenCanvas(canvas.clone());
+        let reopening = stage.renderer.start_reopening().open(Some(screen));
+        extension.restore_context();
+        let device = reopening.await.unwrap();
+        stage.renderer.finish_reopening(device).unwrap();
+        assert_ne!(Object::get_prototype_of(&context), prototype);
+        // The old device has deleted objects that were gone already, which is an error without an effect.
+        context.get_error();
+    }
+}
+
 /// The check has to be able to fail.
 #[wasm_bindgen_test]
 fn the_check_notices_a_wrong_state() {

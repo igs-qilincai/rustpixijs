@@ -7,7 +7,10 @@
 //! Versions of wgpu with <https://github.com/gfx-rs/wgpu/pull/11230> return an error instead of the panic. The rest is
 //! still needed then: noticing a loss, restoring the context and knowing its owner.
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
+use std::task::{Poll, Waker};
 
 use js_sys::{Function, Object, Reflect, WeakMap};
 use wasm_bindgen::closure::Closure;
@@ -72,6 +75,91 @@ impl Record {
     }
 }
 
+/// The canvas and its context, if it has one of this type. Creates one if it has none.
+fn context_of(
+    screen: &Screen<'_>,
+) -> Option<(EventTarget, Result<Option<WebGl2RenderingContext>, JsValue>)> {
+    // The same attributes as in wgpu, because the first call decides.
+    let attributes = Object::new();
+    _ = Reflect::set(&attributes, &"antialias".into(), &JsValue::FALSE);
+    let (canvas, context) = match screen {
+        Screen::Canvas(canvas) => (
+            canvas.clone().into(),
+            canvas.get_context_with_context_options("webgl2", &attributes),
+        ),
+        Screen::OffscreenCanvas(canvas) => (
+            canvas.clone().into(),
+            canvas.get_context_with_context_options("webgl2", &attributes),
+        ),
+        Screen::Surface(_) => return None,
+    };
+    let context = context.map(|context| context.and_then(|context| context.dyn_into().ok()));
+    Some((canvas, context))
+}
+
+/// Waits while the WebGL2 context of a canvas is lost. Only the browser can restore it, unless an earlier owner gave it
+/// up, which [`Claim::new`] takes care of.
+pub(crate) async fn restored(screen: &Screen<'_>) {
+    let Some((canvas, Ok(Some(context)))) = context_of(screen) else {
+        return;
+    };
+    if !Record::of(&canvas).get(Record::RELEASED).is_undefined() {
+        return;
+    }
+    let events = RestoreEvents::new(canvas);
+    std::future::poll_fn(|cx| {
+        if !context.is_context_lost() {
+            return Poll::Ready(());
+        }
+        *events.waker.borrow_mut() = Some(cx.waker().clone());
+        Poll::Pending
+    })
+    .await;
+}
+
+/// Listens to a canvas whose context is lost, until it is dropped.
+struct RestoreEvents {
+    canvas: EventTarget,
+    waker: Rc<RefCell<Option<Waker>>>,
+    listener: Closure<dyn Fn(Event)>,
+}
+
+impl RestoreEvents {
+    /// It can get lost again before anyone uses it, and then it is only restored if somebody asks for that again.
+    const NAMES: [&str; 2] = ["webglcontextrestored", LOST_EVENT];
+
+    fn new(canvas: EventTarget) -> Self {
+        let waker = Rc::new(RefCell::new(None::<Waker>));
+        let to_wake = Rc::clone(&waker);
+        let listener = Closure::<dyn Fn(Event)>::new(move |event: Event| {
+            event.prevent_default();
+            if let Some(waker) = to_wake.take() {
+                waker.wake();
+            }
+        });
+        for name in Self::NAMES {
+            let function = listener.as_ref().unchecked_ref();
+            _ = canvas.add_event_listener_with_callback(name, function);
+        }
+        Self {
+            canvas,
+            waker,
+            listener,
+        }
+    }
+}
+
+impl Drop for RestoreEvents {
+    fn drop(&mut self) {
+        for name in Self::NAMES {
+            let function = self.listener.as_ref().unchecked_ref();
+            _ = self
+                .canvas
+                .remove_event_listener_with_callback(name, function);
+        }
+    }
+}
+
 /// The right to use the context of a canvas, until it is dropped, released or lost.
 pub(super) struct Claim {
     context: WebGl2RenderingContext,
@@ -84,25 +172,12 @@ pub(super) struct Claim {
 impl Claim {
     /// `None` if the canvas is not known. `filter` tells whether to drop calls that change nothing.
     pub async fn new(screen: &Screen<'_>, filter: bool) -> Result<Option<Self>, String> {
-        // The same attributes as in wgpu, because the first call decides.
-        let attributes = Object::new();
-        _ = Reflect::set(&attributes, &"antialias".into(), &JsValue::FALSE);
-        let (canvas, context): (EventTarget, _) = match screen {
-            Screen::Canvas(canvas) => (
-                canvas.clone().into(),
-                canvas.get_context_with_context_options("webgl2", &attributes),
-            ),
-            Screen::OffscreenCanvas(canvas) => (
-                canvas.clone().into(),
-                canvas.get_context_with_context_options("webgl2", &attributes),
-            ),
-            Screen::Surface(_) => return Ok(None),
+        let Some((canvas, context)) = context_of(screen) else {
+            return Ok(None);
         };
         let context = context.map_err(|error| format!("getContext failed: {error:?}"))?;
-        let context: WebGl2RenderingContext =
-            context
-                .and_then(|context| context.dyn_into().ok())
-                .ok_or("WebGL2 is not available, or the canvas has a context of another type")?;
+        let context = context
+            .ok_or("WebGL2 is not available, or the canvas has a context of another type")?;
 
         let claim = Self {
             context,

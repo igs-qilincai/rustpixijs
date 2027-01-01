@@ -2,6 +2,8 @@
 
 #[cfg(all(target_arch = "wasm32", feature = "webgl"))]
 mod webgl;
+#[cfg(all(target_arch = "wasm32", feature = "webgl"))]
+pub(crate) use webgl::restored;
 
 use std::cell::{Cell, OnceCell};
 use std::ops::Deref;
@@ -9,6 +11,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Waker};
+use std::time::Duration;
 
 use rpixi_core::interface::{Backend, RenderError, RendererInfo};
 
@@ -83,6 +86,9 @@ impl Default for GpuOptions {
     }
 }
 
+/// How long to wait for the GPU after an error, to learn whether the device is lost.
+const LOSS_TIMEOUT: Duration = Duration::from_secs(1);
+
 /// How many errors are kept until someone asks for them.
 const KEPT_ERRORS: usize = 16;
 
@@ -100,11 +106,17 @@ struct Condition {
     /// How many errors there were, including those in error scopes.
     failures: AtomicU32,
     lost: Mutex<Option<String>>,
+    /// Who wants to know when it is lost.
+    wakers: Mutex<Vec<Waker>>,
 }
 
 impl Condition {
     fn lose(&self, reason: impl FnOnce() -> String) {
         lock(&self.lost).get_or_insert_with(reason);
+        let wakers = std::mem::take(&mut *lock(&self.wakers));
+        for waker in wakers {
+            waker.wake();
+        }
     }
 
     fn fail(&self) {
@@ -190,8 +202,16 @@ impl Gpu {
         options: &GpuOptions,
         screen: Option<&Screen<'_>>,
     ) -> Result<(Self, Option<wgpu::Surface<'static>>), GpuError> {
+        Self::open_after(options, screen, Vec::new()).await
+    }
+
+    /// Like [`Gpu::open`], with the backends that were `skipped` before.
+    pub(crate) async fn open_after(
+        options: &GpuOptions,
+        screen: Option<&Screen<'_>>,
+        mut skipped: Vec<String>,
+    ) -> Result<(Self, Option<wgpu::Surface<'static>>), GpuError> {
         let allowed = options.backends & wgpu::Instance::enabled_backend_features();
-        let mut skipped = Vec::new();
         for candidate in CANDIDATES {
             let backends = *candidate & allowed;
             if backends.is_empty() {
@@ -323,6 +343,25 @@ impl Gpu {
         lock(&self.0.condition.lost).clone()
     }
 
+    /// Wakes `waker` once as soon as the device is lost, which can be at once. On the desktop, wgpu only notices a loss
+    /// while something is drawn.
+    pub fn watch(&self, waker: &Waker) {
+        {
+            let mut wakers = lock(&self.0.condition.wakers);
+            if !wakers.iter().any(|other| other.will_wake(waker)) {
+                wakers.push(waker.clone());
+            }
+        }
+        if let Some(reason) = self.lost_reason() {
+            self.0.condition.lose(|| reason);
+        }
+    }
+
+    /// The backend as `GpuOptions` has it.
+    pub(crate) fn backends(&self) -> wgpu::Backends {
+        self.0.backend.into()
+    }
+
     pub fn is_destroyed(&self) -> bool {
         self.0.destroyed.get()
     }
@@ -339,10 +378,21 @@ impl Gpu {
     /// [`Gpu::check`], and an error if wgpu reported any since the last call. Browsers report them late.
     pub fn check_errors(&self) -> Result<(), RenderError> {
         self.check()?;
-        match self.take_errors() {
-            errors if errors.is_empty() => Ok(()),
-            errors => Err(RenderError::Gpu(errors.join("; "))),
+        let errors = self.take_errors();
+        if errors.is_empty() {
+            return Ok(());
         }
+        Err(self.explain(RenderError::Gpu(errors.join("; "))))
+    }
+
+    /// Returns the loss of the device if that is why there was an error. wgpu only reports it once the GPU has nothing
+    /// left to do. Browsers do not wait for that.
+    pub(crate) fn explain(&self, error: RenderError) -> RenderError {
+        _ = self.0.device.poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(LOSS_TIMEOUT),
+        });
+        self.check().err().unwrap_or(error)
     }
 
     /// Releases the device, and with WebGL2 the context of the canvas, unless another renderer

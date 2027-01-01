@@ -163,11 +163,13 @@ impl Readback {
             self.gpu.check()?;
             let outcome = outcome.get();
             if let Poll::Ready(Err(error)) = outcome {
-                return Err(error);
+                return Err(self.gpu.explain(error));
             }
             match mapped {
                 Some(Ok(())) => is_mapped = true,
-                Some(Err(error)) => return Err(RenderError::Gpu(error.to_string())),
+                Some(Err(error)) => {
+                    return Err(self.gpu.explain(RenderError::Gpu(error.to_string())));
+                }
                 None => {}
             }
             if is_mapped && outcome.is_ready() {
