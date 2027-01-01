@@ -1,6 +1,9 @@
 # NineSliceSprite
 
-Not written yet. W4 (a) writes `pixi.js` and `rpixi.rs`, completes `scene.json`, and replaces this text.
+Both engines draw 100, 1,000 or 10,000 panels from the same generated 16 × 16 image with four-pixel borders.
+The panels start at integer positions from the shared random generator with seed 13. Each panel uses 16 vertices
+and 54 indices in the ordinary sprite batch.
 
-- Panels of one picture with borders of 4 pixels. Variants: `static`, and `resizing`, where width and height change in
-  every frame. Numbers: 100, 1000, 10000.
+The static variant keeps the initial layout. The resizing variant changes both dimensions on every frame with
+`NineSliceSprite.setSize` and `NineSliceSprite::set_size`. Width goes from 18 to 50 and back every 64 frames,
+height from 14 to 30 and back every 32 frames. Each successive panel starts one frame later in these cycles.

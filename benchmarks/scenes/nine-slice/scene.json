@@ -1,5 +1,9 @@
 {
     "title": "NineSliceSprite",
-    "measures": "The pipeline for special sprites.",
-    "missing": "W4 (a)"
+    "measures": "Panels share one image. Four-pixel borders stay fixed as the centre stretches.",
+    "counts": [100, 1000, 10000],
+    "variants": {
+        "static": { "params": { "resizes": false } },
+        "resizing": { "params": { "resizes": true } }
+    }
 }
