@@ -15,7 +15,13 @@ const DX10_HEADER_SIZE: usize = 20;
 const FOUR_CC: u32 = 0x4;
 const RGB: u32 = 0x40;
 
-const CUBE: u32 = 0x4;
+const DDSD_DEPTH: u32 = 0x80_0000;
+const CAPS2_CUBE_AND_FACES: u32 = 0xfe00;
+const CAPS2_VOLUME: u32 = 0x20_0000;
+
+const DX10_CUBE: u32 = 0x4;
+const TEXTURE_1D: u32 = 2;
+const TEXTURE_2D: u32 = 3;
 const TEXTURE_3D: u32 = 4;
 const ALPHA_MODE: u32 = 0x7;
 const PREMULTIPLIED: u32 = 2;
@@ -24,6 +30,16 @@ pub fn read(bytes: &[u8]) -> Result<Container, AssetError> {
     let header = Header::new(KIND, bytes);
     if header.array(0)? != *b"DDS " {
         return Err(header.invalid("it does not begin like one"));
+    }
+    if header.u32(4)? != 124 || header.u32(76)? != 32 {
+        return Err(header.invalid("the header has the wrong size"));
+    }
+    let caps2 = header.u32(112)?;
+    if caps2 & CAPS2_CUBE_AND_FACES != 0 {
+        return Err(unsupported(KIND, "cube maps"));
+    }
+    if caps2 & CAPS2_VOLUME != 0 || header.u32(8)? & DDSD_DEPTH != 0 || header.u32(24)? > 1 {
+        return Err(unsupported(KIND, "3D textures"));
     }
     let (height, width) = (header.u32(12)?, header.u32(16)?);
     let level_count = header.u32(28)?.max(1);
@@ -37,11 +53,19 @@ pub fn read(bytes: &[u8]) -> Result<Container, AssetError> {
     let format = if flags & FOUR_CC != 0 {
         if four_cc == *b"DX10" {
             data += DX10_HEADER_SIZE;
-            if header.u32(HEADER_SIZE + 4)? == TEXTURE_3D {
-                return Err(unsupported(KIND, "3D textures"));
+            match header.u32(HEADER_SIZE + 4)? {
+                TEXTURE_1D if height == 1 => {}
+                TEXTURE_2D => {}
+                TEXTURE_3D => return Err(unsupported(KIND, "3D textures")),
+                _ => return Err(header.invalid("invalid texture dimension")),
             }
-            if header.u32(HEADER_SIZE + 8)? & CUBE != 0 {
+            if header.u32(HEADER_SIZE + 8)? & DX10_CUBE != 0 {
                 return Err(unsupported(KIND, "cube maps"));
+            }
+            match header.u32(HEADER_SIZE + 12)? {
+                0 => return Err(header.invalid("the array size is zero")),
+                1 => {}
+                _ => return Err(unsupported(KIND, "arrays of textures")),
             }
             is_premultiplied = header.u32(HEADER_SIZE + 16)? & ALPHA_MODE == PREMULTIPLIED;
             let format = header.u32(HEADER_SIZE)?;

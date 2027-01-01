@@ -1044,11 +1044,12 @@ The tests are in `crates/rpixi/tests/assets/compressed.rs`.
   formats and `COMPRESSED_RG11_EAC`, which PixiJS takes for the signed format and refuses.
 - **KTX2** is read without a worker and without `libktx`. PixiJS supports three formats besides Basis Universal, rpixi all
   those of BC, ETC2 and ASTC and the common ones without compression. Basis Universal and supercompression are errors so far.
-- **DDS:** mipmaps of textures with other sizes than 4 bytes per pixel have the right length. 3D textures are recognized by
-  the number of the specification, 4, and not 6. Formats of integers are errors, because no sprite can show them.
+- **DDS:** mipmaps of textures with other sizes than 4 bytes per pixel have the right length. Both the original and DX10
+  headers are checked for cube maps and 3D textures (dimension 4). Arrays and integer formats are also errors.
 - **Premultiplied alpha:** DXT2, DXT4, the alpha mode of the DX10 header and the flag of KTX2 count. PixiJS takes every file
   for straight alpha, which makes translucent pixels of these too dark.
-- **Damaged files** are errors with a reason. PixiJS reads beyond levels, or reports a `RangeError`.
+- **Damaged files** are errors with a reason. The declared size of each KTX level must fit in the file. KTX2 levels must
+  follow the metadata and cannot overlap. PixiJS reads beyond levels, or reports a `RangeError`.
 - **`TextureOptions`**, such as the scale mode, also work for these files. PixiJS only looks at `resolution`, and at `srgb` for
   ASTC.
 - **BC formats with WebGL2** need all four extensions, `s3tc`, `s3tc_srgb`, `rgtc` and `bptc`, because wgpu knows them only

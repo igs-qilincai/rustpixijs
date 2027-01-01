@@ -366,6 +366,18 @@ async fn dds_headers_are_checked() {
     };
     for (name, bytes, part) in [
         ("magic.dds", with(0, 0), "begin"),
+        ("header-size.dds", with(4, 0), "size"),
+        ("pixel-format-size.dds", with(76, 0), "size"),
+        (
+            "empty-array.dds",
+            dds_10([98, 3, 0, 0, 0], (4, 4), 16),
+            "zero",
+        ),
+        (
+            "dimension.dds",
+            dds_10([98, 1, 0, 1, 0], (4, 4), 16),
+            "dimension",
+        ),
         ("flat.dds", with(12, 0), "no pixels"),
         ("levels.dds", with(28, 5), "mipmap levels"),
         ("many-levels.dds", with(28, u32::MAX), "mipmap levels"),
@@ -389,6 +401,12 @@ async fn dds_headers_are_checked() {
             "cube maps",
         ),
         ("volume.dds", dds_10([98, 4, 0, 1, 0], (4, 4), 16), "3D"),
+        ("array.dds", dds_10([98, 3, 0, 2, 0], (4, 4), 32), "arrays"),
+        ("legacy-cube.dds", with(112, 0xfe00), "cube maps"),
+        ("legacy-face.dds", with(112, 0x400), "cube maps"),
+        ("legacy-volume.dds", with(112, 0x20_0000), "3D"),
+        ("depth-flag.dds", with(8, 0x80_0000), "3D"),
+        ("depth.dds", with(24, 2), "3D"),
         // Integers, which PixiJS hands to a shader that cannot read them.
         ("integer.dds", dds_10([11, 3, 0, 1, 0], (1, 1), 8), "11"),
     ] {
@@ -485,11 +503,13 @@ async fn ktx_headers_are_checked() {
     };
     for (name, bytes, part) in [
         ("identifier.ktx", with(0, 0), "begin"),
+        ("endianness.ktx", with(12, 0), "endianness"),
         ("flat.ktx", with(36, 0), "no pixels"),
         ("levels.ktx", with(56, 5), "mipmap levels"),
         ("metadata.ktx", with(60, u32::MAX), "truncated"),
         ("size.ktx", with(72, 31), "too short"),
         ("large-size.ktx", with(72, u32::MAX), "truncated"),
+        ("last-large-size.ktx", with(108, 9), "truncated"),
         ("huge.ktx", with(36, u32::MAX), "too short"),
     ] {
         let error = error_of(&mut world, name, bytes).await;
@@ -583,8 +603,17 @@ async fn ktx2_headers_are_checked() {
         ("levels.ktx2", with(40, 5), "mipmap levels"),
         ("offset.ktx2", with(80, u32::MAX), "truncated"),
         ("offset-high.ktx2", with(84, u32::MAX), "truncated"),
+        ("header.ktx2", with(80, 0), "overlaps"),
+        ("index.ktx2", with(80, 80), "overlaps"),
+        ("metadata.ktx2", with(80, 128), "overlaps"),
+        ("overlapping-levels.ktx2", with(80, 156), "overlaps"),
         ("length.ktx2", with(88, 63), "length"),
+        ("uncompressed-length.ktx2", with(96, 63), "length"),
         ("descriptor.ktx2", with(48, u32::MAX), "truncated"),
+        ("descriptor-start.ktx2", with(48, 80), "descriptor"),
+        ("descriptor-length.ktx2", with(52, 12), "descriptor"),
+        ("key-value.ktx2", with(60, 12), "key/value"),
+        ("global-data.ktx2", with(72, 16), "global data"),
     ] {
         let error = error_of(&mut world, name, bytes).await;
         assert!(is_invalid(&error, part), "{name}: {error}");

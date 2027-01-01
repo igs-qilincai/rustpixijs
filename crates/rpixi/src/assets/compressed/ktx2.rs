@@ -43,6 +43,11 @@ pub fn read(bytes: &[u8]) -> Result<Container, AssetError> {
     let (format, lacks_alpha) = texture_format(vk_format)
         .ok_or_else(|| unsupported(KIND, format_args!("the Vulkan format {vk_format}")))?;
 
+    // The index and metadata precede the images. The smallest image comes first in the file,
+    // while the index starts with the largest one.
+    let index_end = LEVEL_INDEX + level_count as usize * LEVEL_ENTRY_SIZE;
+    let (alpha_mode, data_start) = metadata(&header, index_end)?;
+    let mut end = bytes.len();
     let levels = (0..level_count).map(|level| {
         let entry = LEVEL_INDEX + level as usize * LEVEL_ENTRY_SIZE;
         let start = usize::try_from(header.u64(entry)?).ok();
@@ -50,15 +55,23 @@ pub fn read(bytes: &[u8]) -> Result<Container, AssetError> {
         if lacks_alpha {
             length = length.map(|length| length / 4 * 3);
         }
-        if length.map(|length| length as u64) != Some(header.u64(entry + 8)?) {
+        let declared = header.u64(entry + 8)?;
+        if length.map(|length| length as u64) != Some(declared)
+            || declared != header.u64(entry + 16)?
+        {
             let message = format!("mipmap level {level} has the wrong length");
             return Err(header.invalid(message));
         }
-        header.level(start, length)
+        let range = header.level(start, length)?;
+        if range.start < data_start || range.end > end {
+            return Err(header.invalid(format!("mipmap level {level} overlaps other data")));
+        }
+        end = range.start;
+        Ok(range)
     });
     Ok(Container {
         format,
-        alpha_mode: alpha_mode(&header)?,
+        alpha_mode,
         width,
         height,
         levels: levels.collect::<Result<_, _>>()?,
@@ -66,20 +79,36 @@ pub fn read(bytes: &[u8]) -> Result<Container, AssetError> {
     })
 }
 
-/// From the basic data format descriptor. PixiJS takes all files for straight.
-fn alpha_mode(header: &Header<'_>) -> Result<AlphaMode, AssetError> {
-    let descriptor = header.u32(48)? as usize;
-    if descriptor == 0 {
-        return Ok(AlphaMode::Straight);
+/// Validate the data format descriptor and the optional key/value data before reading the alpha flag.
+fn metadata(header: &Header<'_>, index_end: usize) -> Result<(AlphaMode, usize), AssetError> {
+    let descriptor = header.level(
+        Some(header.u32(48)? as usize),
+        Some(header.u32(52)? as usize),
+    )?;
+    if descriptor.start != index_end || descriptor.len() < 28 {
+        return Err(header.invalid("invalid data format descriptor"));
     }
-    let at = descriptor.checked_add(12);
-    let model = header.u32(at.ok_or_else(|| header.truncated())?)?;
+    let mut end = descriptor.end;
+    let offset = header.u32(56)? as usize;
+    let length = header.u32(60)? as usize;
+    if offset != 0 || length != 0 {
+        let entries = header.level(Some(offset), Some(length))?;
+        if entries.start < end || entries.is_empty() {
+            return Err(header.invalid("invalid key/value data"));
+        }
+        end = entries.end;
+    }
+    if header.u64(64)? != 0 || header.u64(72)? != 0 {
+        return Err(header.invalid("unexpected supercompression global data"));
+    }
+    let model = header.u32(descriptor.start + 12)?;
     let [_, _, _, flags] = model.to_le_bytes();
-    Ok(if flags & 1 == 0 {
+    let alpha_mode = if flags & 1 == 0 {
         AlphaMode::Straight
     } else {
         AlphaMode::Premultiplied
-    })
+    };
+    Ok((alpha_mode, end))
 }
 
 /// By `VkFormat`, and whether the file has no alpha to go with it.

@@ -16,7 +16,11 @@ pub fn read(bytes: &[u8]) -> Result<Container, AssetError> {
     if header.array(0)? != IDENTIFIER {
         return Err(header.invalid("it does not begin like one"));
     }
-    header.is_big_endian = header.u32(12)? == SWAPPED_ENDIANNESS;
+    header.is_big_endian = match header.u32(12)? {
+        0x0403_0201 => false,
+        SWAPPED_ENDIANNESS => true,
+        _ => return Err(header.invalid("invalid endianness")),
+    };
     let (gl_type, type_size) = (header.u32(16)?, header.u32(20)?);
     let (gl_format, internal_format) = (header.u32(24)?, header.u32(28)?);
     let (width, height) = (header.u32(36)?, header.u32(40)?.max(1));
@@ -52,15 +56,12 @@ pub fn read(bytes: &[u8]) -> Result<Container, AssetError> {
         let size = header.u32(size_at)? as usize;
         // The size in the file can include padding.
         let length = level_length(format, (width, height), level);
-        if length.is_none_or(|length| length > size) {
+        let Some(length) = length.filter(|&length| length <= size) else {
             return Err(header.invalid(format!("mipmap level {level} is too short")));
-        }
-        let range = header.level(size_at.checked_add(4), length)?;
-        at = range
-            .start
-            .checked_add(size)
-            .and_then(|end| end.checked_next_multiple_of(4));
-        levels.push(range);
+        };
+        let range = header.level(size_at.checked_add(4), Some(size))?;
+        at = range.end.checked_next_multiple_of(4);
+        levels.push(range.start..range.start + length);
     }
     Ok(Container {
         format,
