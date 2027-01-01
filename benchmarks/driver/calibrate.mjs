@@ -37,11 +37,14 @@ export async function calibrateTwice(groups, calibrateNow) {
     return failed.size > 0 ? calibrateNow([...failed]) : [];
 }
 
+/** Whether two calibrations are about the same build, browser and rules. */
+const isAlike = (a, b) =>
+    a?.fingerprint === b.fingerprint && a.isTrial === b.isTrial && JSON.stringify(a.options) === JSON.stringify(b.options);
+
 /** Keeps what every calibration of this build has found, so that nobody can repeat one without the report saying so. */
 export function withHistory(calibration, last, groups, failures) {
-    const isSame = last?.fingerprint === calibration.fingerprint && last.isTrial === calibration.isTrial;
     const problems = failures.map(({ group, metric, problem }) => ({ group, metric, problem: problem.split('\n')[0] }));
-    return { ...calibration, history: [...((isSame && last.history) || []), { time: calibration.time, groups, problems }] };
+    return { ...calibration, history: [...((isAlike(last, calibration) && last.history) || []), { time: calibration.time, groups, problems }] };
 }
 
 /** Changes with everything that a calibration runs. */
@@ -54,10 +57,12 @@ export async function calibrationFingerprint() {
  * Why a metric cannot be measured with a group, or `undefined`.
  *
  * @param calibration - the last one, or `undefined`
- * @param fingerprint - of what would be measured now
+ * @param build - what would be measured now: its `fingerprint`, and the version of `chrome`
  */
-export function problemOf(calibration, fingerprint, metric, group, now = Date.now()) {
-    if (calibration?.fingerprint !== fingerprint) return 'this build is not calibrated; run the command calibrate first';
+export function problemOf(calibration, build, metric, group, now = Date.now()) {
+    if (calibration?.fingerprint !== build.fingerprint || calibration.options.chrome !== build.chrome) {
+        return 'this build is not calibrated with this browser; run the command calibrate first';
+    }
     if (calibration.isTrial) return 'the calibration was only tried out; run the command calibrate again';
     if (isOutdated(calibration, now)) return 'the calibration is too old; run the command calibrate again';
     const checks = calibration.checks.filter((one) => one.group === group && one.metric === metric);
@@ -69,12 +74,12 @@ export function problemOf(calibration, fingerprint, metric, group, now = Date.no
 
 /**
  * Adds what an earlier calibration says about the metrics of groups that this one did not measure, because it was not
- * asked to or because something disturbed it. Only if it is about the same build and was made in the same way, and not
- * if it is too old, or the result would be as old and never valid. What this one has found counts, also if it is wrong.
+ * asked to or because something disturbed it. Only if it is about the same build and browser and was made in the same
+ * way, and not if it is too old, or the result would be as old and never valid. What this one has found counts, also if
+ * it is wrong. Each check keeps its own `time`.
  */
 export function withOthers(calibration, last, now = Date.now()) {
-    if (last?.fingerprint !== calibration.fingerprint || last.isTrial !== calibration.isTrial) return calibration;
-    if (isOutdated(last, now)) return calibration;
+    if (!isAlike(last, calibration) || isOutdated(last, now)) return calibration;
     const isNew = ({ metric, group }) => calibration.checks.some((one) => one.metric === metric && one.group === group);
     const checks = last.checks.filter((check) => !isNew(check));
     if (checks.length === 0) return calibration;
@@ -108,7 +113,7 @@ export async function calibrate({ recorder, bench, groups, options, log = consol
     const medians = {};
     const check = (metric, name, group, value, expected, tolerance) => {
         const isRight = Math.abs(value - expected) <= expected * tolerance;
-        checks.push({ metric, name, group, value, expected, tolerance, isRight });
+        checks.push({ metric, name, group, value, expected, tolerance, isRight, time });
         log(`  ${isRight ? 'right' : 'WRONG'}: ${name}, ${group}: ${value.toFixed(2)} instead of ${expected}`);
     };
     /** The medians of some passes, in turn for the jobs, so that all see the same conditions. Nothing if one of them fails. */

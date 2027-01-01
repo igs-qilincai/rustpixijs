@@ -72,9 +72,10 @@ and take several times as long for the same work.
 ## When a result counts
 
 - Before, `calibrate` has to find known differences: twice as many pixels, 2 ms more in every frame, and 64 MB more
-  memory. What it does not find with a group is not measured with it. It is valid for 12 hours and for this build, and
-  `--group` does it again for some groups. What something disturbed is missing, and an earlier calibration of the same
-  build still counts for it. One that was only tried out does not count. It also measures frames with a single sprite.
+  memory. What it does not find with a group is not measured with it. It is valid for 12 hours, for this build and this
+  version of Chrome, and `--group` does it again for some groups. What something disturbed is missing, and what an
+  earlier calibration found still counts for it, which the report marks as kept. One that was only tried out does not
+  count. It also measures frames with a single sprite.
 - Warming up takes at least 5 s, until the medians of two sequences of 60 frames differ by at most 5 %, or 30 s. Then at
   least 600 frames are measured, and at least 2 s.
 - There are 5 repetitions. Each goes through all scenes and groups, in another order each time.
@@ -110,8 +111,8 @@ Objects at 60 frames per second are interpolated between the two measured number
 ## Before a formal run
 
 The command looks at the machine for 10 seconds first. It does not start if other programs use too much, and lists the
-largest ones, or if the power, the heat or the lock of the screen is wrong. Later it waits for other programs instead, so
-they do not stop it in the middle of the night.
+largest ones, or if the power, the heat or the lock of the screen is wrong. Later it waits for other programs instead,
+so they do not stop it in the middle of the night.
 
 - Restart the machine and wait some minutes. Services of macOS such as `dasd` can keep a core busy for days.
 - Stop Docker, close browsers and editors, and let nothing compile, back up or synchronize.

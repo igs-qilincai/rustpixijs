@@ -142,11 +142,12 @@ async function measure(use) {
         await bench.close();
         await saveJson('environment.json', await readEnvironment());
         let calibration = await readJson('calibration.json');
-        const fingerprint = await calibrationFingerprint();
+        const build = { fingerprint: await calibrationFingerprint(), chrome: versions.chrome };
+        const problemNow = (metric, group) => problemOf(calibration, build, metric, group);
         const shared = {
             watcher,
             isStrict: !flags.smoke,
-            problemOf: isFormal ? (metric, group) => problemOf(calibration, fingerprint, metric, group) : undefined,
+            problemOf: isFormal ? problemNow : undefined,
         };
         const failures = [];
         const calibrateNow = async (chosen = groups) => {
@@ -166,7 +167,8 @@ async function measure(use) {
             console.log('The calibration is too old, so it is repeated');
             failures.push(...(await calibrateTwice(groups, calibrateNow)));
         };
-        failures.push(...((await use({ bench, versions, shared, calibrateNow, renew })) ?? []));
+        const isCalibrated = () => groups.every((group) => !problemNow('time', group));
+        failures.push(...((await use({ bench, versions, shared, calibrateNow, isCalibrated, renew })) ?? []));
         if (failures.length === 0) return;
         console.log(`\n${failures.length} measurements are missing:`);
         for (const { id, group, metric, problem } of failures) {
@@ -288,10 +290,8 @@ const commands = {
     async all() {
         await checkStart();
         if (!flags['no-build']) await commands.build();
-        const [last, fingerprint] = [await readJson('calibration.json'), await calibrationFingerprint()];
         // Goes on without it if that was done a moment ago. What is wrong is not measured.
-        const isCalibrated = groups.every((group) => !problemOf(last, fingerprint, 'time', group));
-        if (!isCalibrated) await measure(({ calibrateNow }) => calibrateTwice(groups, calibrateNow));
+        await measure(({ calibrateNow, isCalibrated }) => (isCalibrated() ? [] : calibrateTwice(groups, calibrateNow)));
         const chosen = choose(flags.metric, METRICS);
         const isLong = (metric) => ['time', 'gpu', 'memory'].includes(metric);
         const steps = [

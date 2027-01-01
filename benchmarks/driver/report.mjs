@@ -10,12 +10,12 @@ const ALL = Object.keys(GROUPS);
  *
  * @param fingerprints - of everything as it is now, by the id of a case. Results of anything else are left out, and so are
  *     those with other options than the last ones
- * @param calibration - from calibrate.mjs. Left out if it was not the same build
+ * @param calibration - from calibrate.mjs, of the same build. Left out if it was another browser
  */
 export function exportData({ runs, environment, fingerprints, calibration }) {
     const made = runs.filter(({ id, fingerprint }) => fingerprints.get(id) === fingerprint);
-    const options = JSON.stringify(made.at(-1)?.options);
-    const current = made.filter((run) => JSON.stringify(run.options) === options);
+    const options = made.at(-1)?.options;
+    const current = made.filter((run) => JSON.stringify(run.options) === JSON.stringify(options));
     const plain = ({ options, ...run }) => run;
     // Pictures that were refused are compared again later, and only the last time counts.
     const pictures = new Map();
@@ -23,8 +23,8 @@ export function exportData({ runs, environment, fingerprints, calibration }) {
     const isLast = (run) => run.metric !== 'picture' || pictures.get(`${run.id} ${run.group}`) === run;
     return {
         environment,
-        calibration,
-        options: options && JSON.parse(options),
+        calibration: calibration?.options.chrome === options?.chrome ? calibration : undefined,
+        options,
         runs: current.filter((run) => !run.problem && isLast(run)).map(plain),
         // With their times, so that everybody can see what the rules have left out.
         disturbed: current.filter((run) => run.problem).map(plain),
@@ -239,17 +239,25 @@ function settingsOf(profile = '') {
     return lines.join(', ').replaceAll('],', ']');
 }
 
+const momentOf = (time) => `${time.slice(0, 16).replace('T', ' ')} UTC`;
+
 /** What was found out before, so that everybody can see how far the times can be trusted. */
 function describeCalibration(calibration) {
     if (!calibration) return [];
-    const { checks, floor } = calibration;
-    const rows = checks.map(({ name, group, value, expected, isRight }) => [name, group, expected, value.toFixed(2), isRight ? 'yes' : '**no**']);
+    const { checks, floor, history } = calibration;
+    const isKept = ({ time }) => time !== history.at(-1).time;
+    const rows = checks.map((check) => {
+        const { name, group, value, expected, isRight, time } = check;
+        return [name, group, expected, value.toFixed(2), isRight ? 'yes' : '**no**', `${momentOf(time)}${isKept(check) ? ', kept' : ''}`];
+    });
+    const kept = ['What is kept is from an earlier calibration of this build, because the last one did not measure it.', ''];
     const floors = ALL.filter((group) => floor[group]);
     return [
         '## Calibration',
         '',
-        table(['Known difference', 'Group', 'x is', 'Measured', 'Right'], rows),
+        table(['Known difference', 'Group', 'x is', 'Measured', 'Right', 'When'], rows),
         '',
+        ...(checks.some(isKept) ? kept : []),
         'What a frame with a single sprite takes, in ms. The lower one of PixiJS and rpixi is the limit of measuring for both: if neither takes twice as long per frame, they are not compared, and if only one does, there is no ratio.',
         '',
         table(['', ...floors], [
@@ -266,7 +274,7 @@ function describeCalibration(calibration) {
 export function describeHistory({ history = [] } = {}) {
     const list = history.map(({ time, groups, problems }) => {
         const wrong = problems.map(({ group, metric, problem }) => `**${group}**, ${metric}, ${problem}`);
-        return `- ${time.slice(0, 16).replace('T', ' ')} UTC, ${groups.join(', ')}: ${wrong.join('; ') || 'everything was right'}`;
+        return `- ${momentOf(time)}, ${groups.join(', ')}: ${wrong.join('; ') || 'everything was right'}`;
     });
     if (list.length === 0) return [];
     const head =

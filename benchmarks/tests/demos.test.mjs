@@ -251,7 +251,7 @@ test('a demo is measured again if anything changes that runs for it', async () =
 });
 
 const ENVIRONMENT = { build: { commit: 'abc' } };
-const CALIBRATION = { checks: [], floor: {} };
+const CALIBRATION = { options: OPTIONS, checks: [], floor: {} };
 
 function reportOf(demos, times, { options = OPTIONS, more = [], calibration = CALIBRATION, ported = demos.map(({ id }) => id) } = {}) {
     const runs = Object.entries(times).flatMap(([key, list]) => {

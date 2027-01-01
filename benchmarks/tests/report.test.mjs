@@ -7,9 +7,12 @@ import { FULL } from '../driver/session.mjs';
 const OPTIONS = { ...FULL, headless: false, chrome: 'Chrome/1', pixi: '8.24.0' };
 const BUILD = { commit: 'abc', hasChanges: false, rustc: 'rustc 1', wasmOpt: '-Oz', hasSimd: false };
 const ENVIRONMENT = { processor: 'Some', cores: 8, memoryGb: 16, system: 'macOS 1', build: BUILD };
+const TIME = '2026-01-01T20:00:00.000Z';
 const CALIBRATION = {
-    checks: [{ metric: 'time', name: 'twice as many', group: 'P-GL', value: 2.01, expected: 2, isRight: true }],
+    options: OPTIONS,
+    checks: [{ metric: 'time', name: 'twice as many', group: 'P-GL', value: 2.01, expected: 2, isRight: true, time: TIME }],
     floor: { 'P-GL': { frame: 0.1, cpu: 0.05 } },
+    history: [{ time: TIME, groups: ['P-GL'], problems: [] }],
 };
 const IDS = ['sprites/moving/1000', 'sprites/moving/2000'];
 const SCENES = [{ name: 'sprites', title: 'Sprites', measures: 'Something.', variants: { moving: {} } }];
@@ -223,8 +226,28 @@ test('times of the GPU are only listed, with what may change them', () => {
 
 test('the report has the calibration and what a single sprite takes', () => {
     const text = renderReport(exportData(RUNS), SCENES);
-    assert.match(text, /\| twice as many \| P-GL \| 2 \| 2\.01 \| yes \|/);
+    assert.match(text, /\| twice as many \| P-GL \| 2 \| 2\.01 \| yes \| 2026-01-01 20:00 UTC \|/);
     assert.match(text, /\| Time per frame \| 0\.100 \|/);
+    assert.doesNotMatch(text, /kept/);
+});
+
+test('the report marks what is only known from an earlier calibration', () => {
+    const later = '2026-01-01T21:30:00.000Z';
+    const [check] = CALIBRATION.checks;
+    const checks = [check, { ...check, group: 'P-GPU', value: 1.98, time: later }];
+    const problems = [{ group: 'P-GL', metric: 'time', problem: 'other programs were busy' }];
+    const history = [...CALIBRATION.history, { time: later, groups: ['P-GL', 'P-GPU'], problems }];
+    const text = renderReport(exportData(RUNS, { calibration: { ...CALIBRATION, checks, history } }), SCENES);
+    assert.match(text, /\| P-GL \| 2 \| 2\.01 \| yes \| 2026-01-01 20:00 UTC, kept \|/);
+    assert.match(text, /\| P-GPU \| 2 \| 1\.98 \| yes \| 2026-01-01 21:30 UTC \|/);
+    assert.match(text, /\nWhat is kept is from an earlier calibration of this build/);
+});
+
+test('a calibration with another version of Chrome says nothing about the runs', () => {
+    const calibration = { ...CALIBRATION, options: { ...OPTIONS, chrome: 'Chrome/2' } };
+    const data = exportData(RUNS, { calibration });
+    assert.equal(data.calibration, undefined);
+    assert.match(renderReport(data, SCENES), /because this build was not calibrated\./);
 });
 
 test('pictures that differ are listed', () => {
