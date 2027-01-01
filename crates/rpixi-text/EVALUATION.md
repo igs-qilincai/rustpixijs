@@ -18,7 +18,7 @@ same result on desktop and in WASM, and what does that mean for the shared inter
 5. Rasterize glyphs directly into an atlas and draw them as quads. Two cases need something else: text whose
    parts overlap while it is translucent has to be composited first, and very large text suits the vector
    pipeline better.
-6. Text adds about 559 KB to a gzipped WASM build, bitmap text alone about 42 KB. Each has a Cargo feature, `text`
+6. Text adds about 579 KB to a gzipped WASM build, bitmap text alone about 44 KB. Each has a Cargo feature, `text`
    and `bitmap-text`. Making distance fields has another one, `distance-fields`, which is off by default.
 7. A real Traditional Chinese font confirms these results. Its glyphs are complete, correct and not clipped,
    and loading it takes no noticeable time, even with all 20,950 glyphs.
@@ -508,16 +508,25 @@ The code is not taken from another project. At 100 px, a glyph takes
 
 ## WASM size
 
-`wasm-size` profile, `wasm-opt -Oz`, bytes added to a minimal module of 65,869 bytes (37,811 gzipped).
+`wasm-size` profile, `wasm-opt -Oz`. The views are what a game uses: bytes added to a module with a scene, which has 334,206
+bytes (160,281 gzipped).
 
 | Features | Used | WASM | gzip -9 | brotli |
 | --- | --- | --- | --- | --- |
-| `bitmap-text` | Parser of bitmap fonts | 59,184 | 25,496 | 21,514 |
-| | Everything | 101,969 | 42,313 | 33,999 |
-| `text` | Layout | 1,090,156 | 449,497 | 354,937 |
-| | Everything | 1,347,624 | 558,843 | 441,800 |
-| both | Everything | 1,416,076 | 589,390 | 467,146 |
-| `distance-fields` | Everything | 1,451,304 | 604,445 | 479,910 |
+| `bitmap-text` | `BitmapText` and its fonts | 102,654 | 43,579 | 33,636 |
+| `text` | `Text` | 1,385,898 | 578,829 | 453,548 |
+| both | both | 1,459,992 | 613,360 | 479,921 |
+
+Parts of the crate without a scene, added to a minimal module of 65,933 bytes (37,838 gzipped):
+
+| Features | Used | WASM | gzip -9 | brotli |
+| --- | --- | --- | --- | --- |
+| `bitmap-text` | Parser of bitmap fonts | 59,209 | 25,497 | 21,474 |
+| | Everything but the view | 101,869 | 42,264 | 34,097 |
+| `text` | Layout | 1,090,093 | 449,485 | 354,746 |
+| | Everything but the view | 1,347,950 | 558,878 | 441,841 |
+| both | Everything but the views | 1,416,491 | 589,571 | 467,784 |
+| `distance-fields` | Everything | 1,451,613 | 604,654 | 480,070 |
 
 Optical sizes and what was corrected with them take about 11 KB of that, gzipped.
 
@@ -535,7 +544,7 @@ What can be removed:
   0.50, and Cargo picks the newest. `cargo update -p skrifa@0.50.0 --precise 0.40.0` left one version, removed
   nine packages and saved 19 KB gzipped. The evaluation report stayed byte-identical. Only the lock file records
   this, so a later `cargo update` undoes it, and `scripts/check.sh` fails when a second version appears.
-- **Text itself**, for games that only use bitmap fonts. Without the feature `text` a build is about 547 KB
+- **Text itself**, for games that only use bitmap fonts. Without the feature `text` a build is about 570 KB
   smaller after gzip.
 - **cosmic-text.** Calling `harfrust` and `unicode-bidi` directly would remove roughly 80 KB of code before
   compression and the `cosmic-text` traps above, at the cost of owning run splitting and reordering. Estimated from
