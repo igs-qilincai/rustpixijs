@@ -170,10 +170,10 @@ fn pages_can_be_parts_of_textures_and_turned() {
 }
 
 #[test]
-fn trimmed_pages_use_the_packed_extent_for_each_quarter_turn() {
+fn trimmed_pages_use_the_packed_extent_for_every_orientation() {
     // B is (8, 0, 6, 10) in the 16 × 12 page. PixiJS uses the frame, even when
     // a larger original size and an offset for drawing the whole page are given.
-    for (rotate, expected) in [
+    let cases = [
         (
             GroupD8::E,
             [[12.0, 2.0], [18.0, 2.0], [18.0, 12.0], [12.0, 12.0]],
@@ -190,7 +190,13 @@ fn trimmed_pages_use_the_packed_extent_for_each_quarter_turn() {
             GroupD8::N,
             [[4.0, 10.0], [4.0, 4.0], [14.0, 4.0], [14.0, 10.0]],
         ),
-    ] {
+        (
+            GroupD8::MIRROR_VERTICAL,
+            [[12.0, 12.0], [18.0, 12.0], [18.0, 2.0], [12.0, 2.0]],
+        ),
+    ];
+    for index in 0..16 {
+        let rotate = GroupD8::from_index(index).unwrap();
         let mut stage = Stage::new();
         let textures = &mut stage.scene.textures;
         let descriptor = TextureDescriptor {
@@ -228,9 +234,13 @@ fn trimmed_pages_use_the_packed_extent_for_each_quarter_turn() {
         stage.frame();
         let elements = stage.elements();
         assert_eq!(elements.len(), 2);
-        for element in &elements {
-            let uvs = element.uvs.iter().map(|uv| [uv[0] * 64.0, uv[1] * 32.0]);
-            assert!(uvs.eq(expected), "{rotate:?}: {:?}", element.uvs);
+        assert_eq!(elements[0].uvs, elements[1].uvs, "{rotate:?}");
+        if let Some((_, expected)) = cases.iter().find(|(angle, _)| *angle == rotate) {
+            let uvs = elements[0]
+                .uvs
+                .iter()
+                .map(|uv| [uv[0] * 64.0, uv[1] * 32.0]);
+            assert!(uvs.eq(*expected), "{rotate:?}: {:?}", elements[0].uvs);
         }
     }
 }

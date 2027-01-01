@@ -115,15 +115,18 @@ impl InstalledBitmapFont {
         let number = self.face().find(text)?;
         let (page, frame) = self.face().glyphs().get(number as usize)?.image?;
         let page = self.pages.get(page)?;
+        Some(Self::glyph_on(page, &textures.layout(page)?.frame, &frame))
+    }
+
+    pub(crate) fn glyph_on(page: &Texture, around: &Rectangle, frame: &Rectangle) -> Texture {
         let rotate = page.frame().rotate;
-        let around = textures.layout(page)?.frame;
         let frame = TextureFrame {
-            frame: Some(rotate.transform_rect_coords(&frame, &around)),
+            frame: Some(rotate.transform_rect_coords(frame, around)),
             orig: Some(Rectangle::new(0.0, 0.0, frame.width, frame.height)),
             trim: None,
             rotate,
         };
-        Some(Texture::new(page.source(), frame))
+        Texture::new(page.source(), frame)
     }
 
     /// Whether its letters look the same in any order. Nothing is known about the colors of a file.

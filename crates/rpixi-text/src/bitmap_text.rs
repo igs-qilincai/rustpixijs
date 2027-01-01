@@ -248,26 +248,36 @@ impl View for BitmapText {
 
         let has_one_color = font.is_some_and(InstalledBitmapFont::has_one_color);
         let (layout, layouts) = (&self.layout, &self.pages);
+        let textures = &*ctx.textures();
         let glyphs = font.into_iter().flat_map(|font| {
             let draws = layout.draws(font.face()).enumerate();
             draws.filter_map(|(index, draw)| {
                 let (page, frame) = font.image_of(draw.glyph)?;
                 let scale = layout.scale;
+                let packed = layouts[*page].as_ref()?;
+                let texture = &font.pages()[*page];
+                let rotate = texture.frame().rotate;
+                let uvs = match rotate {
+                    GroupD8::E | GroupD8::S | GroupD8::W | GroupD8::N => {
+                        part(packed, rotate, frame)
+                    }
+                    // PixiJS applies all other orientations to each glyph individually.
+                    _ => {
+                        let glyph = InstalledBitmapFont::glyph_on(texture, &packed.frame, frame);
+                        textures.layout(&glyph)?.uvs
+                    }
+                };
                 Some(Glyph {
                     // Shadows, strokes and colors of letters can cover a part of the one before.
                     layer: if has_one_color { 0 } else { index as u32 },
-                    texture: font.pages()[*page].source(),
+                    texture: texture.source(),
                     rect: Rectangle::new(
                         look.origin.x + draw.x * scale,
                         look.origin.y + draw.y * scale,
                         frame.width * scale,
                         frame.height * scale,
                     ),
-                    uvs: part(
-                        layouts[*page].as_ref()?,
-                        font.pages()[*page].frame().rotate,
-                        frame,
-                    ),
+                    uvs,
                     color: look.color,
                 })
             })
