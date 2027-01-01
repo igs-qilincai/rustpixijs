@@ -542,6 +542,14 @@ impl WgpuRenderer {
             .push_error_scope(wgpu::ErrorFilter::Validation);
         self.released.free(&mut self.resources);
         let started = start(self);
+        if started.is_err() {
+            // Reading may have prepared mipmaps before rejecting the requested region or
+            // format. Their inputs can be freed on the next call. Discard on device loss.
+            let commands = self.store.take_commands();
+            if commands.len() != 0 && self.gpu.check().is_ok() {
+                self.gpu.submit(commands);
+            }
+        }
         self.stats.finish(&self.resources);
         let outcome = self.gpu.end_scope(scope);
         match started {

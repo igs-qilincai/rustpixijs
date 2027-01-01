@@ -2,7 +2,7 @@
 
 use rpixi_core::interface::{
     NodeId, RenderError, RenderOptions, RenderTarget, Renderer, Shader, ShaderResource,
-    ShaderSource, TextureDescriptor, TextureFormat, TextureId, TextureShape,
+    ShaderSource, TextureDescriptor, TextureFormat, TextureId, TextureRegion, TextureShape,
 };
 use rpixi_core::objects::{Mesh, mesh_geometry};
 use rpixi_render::wgpu::{self, Backends};
@@ -267,7 +267,70 @@ async fn volumes_require_filtering_before_allocating_a_mip_chain(backend: Backen
     assert!(world.renderer.gpu().take_errors().is_empty());
 }
 
+async fn failed_reads_finish_their_mipmaps_before_release(backend: Backends) {
+    let mut world = World::new(backend).await;
+    let descriptor = TextureDescriptor {
+        mip_level_count: 2,
+        generate_mipmaps: true,
+        ..TextureDescriptor::new(2, 2)
+    };
+    let library = &mut world.scene.textures;
+    let id = library
+        .create(descriptor, [GREEN; 4].as_flattened().to_vec())
+        .unwrap();
+    let valid = TextureRegion {
+        mip_level: 1,
+        width: 1,
+        height: 1,
+        ..TextureRegion::default()
+    };
+    let invalid = TextureRegion { width: 2, ..valid };
+    let renderer = &mut world.renderer;
+    for unload in [false, true] {
+        library.unload(id).unwrap();
+        let error = renderer
+            .read_texture(library, id, Some(invalid), TIMEOUT)
+            .await
+            .unwrap_err();
+        assert!(matches!(error, RenderError::Size { .. }));
+        // The next read either reuses the generated level or uploads a fresh copy.
+        if unload {
+            library.unload(id).unwrap();
+        }
+        let image = renderer
+            .read_texture(library, id, Some(valid), TIMEOUT)
+            .await
+            .unwrap();
+        assert_eq!(rows(&image), ["G"]);
+        assert!(renderer.gpu().take_errors().is_empty());
+    }
+    library.unload(id).unwrap();
+    let _ = renderer
+        .read_texture(library, id, Some(invalid), TIMEOUT)
+        .await
+        .unwrap_err();
+    let reopening = renderer.start_reopening();
+    let error = renderer
+        .read_texture(library, id, Some(valid), TIMEOUT)
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        RenderError::Destroyed | RenderError::Lost(_)
+    ));
+    renderer
+        .finish_reopening(reopening.open(None).await.unwrap())
+        .unwrap();
+    let image = renderer
+        .read_texture(library, id, Some(valid), TIMEOUT)
+        .await
+        .unwrap();
+    assert_eq!(rows(&image), ["G"]);
+    assert!(renderer.gpu().take_errors().is_empty());
+}
+
 on_all_backends!(
+    failed_reads_finish_their_mipmaps_before_release,
     volumes_require_filtering_before_allocating_a_mip_chain,
     binding_dimension_distinguishes_arrays_and_cubes,
     mipmaps_preserve_the_binding_dimension,
