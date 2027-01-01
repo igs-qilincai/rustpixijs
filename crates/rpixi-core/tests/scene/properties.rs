@@ -191,8 +191,14 @@ fn a_matrix_keeps_the_pivot_the_origin_and_what_is_drawn() {
         assert_eq!(world.pivot(node), Point::new(5.0, 7.0));
         assert_eq!(world.origin(node), origin);
         assert_near(world.scale(node), (2.0, 3.0));
+        // What it is already is no change, not even by rounding.
+        let (position, scale) = (world.position(node), world.scale(node));
+        let rotation = world.rotation(node);
+        world.set_position(node, position).unwrap();
+        world.set_scale(node, scale).unwrap();
+        world.set_rotation(node, rotation).unwrap();
+        assert_eq!(world.transform(node), matrix);
         // Changing a part afterwards changes nothing else.
-        let position = world.position(node);
         world.set_position(node, (0.0, 0.0)).unwrap();
         for corner in [(0.0, 0.0), (10.0, 0.0), (0.0, 10.0)] {
             let moved = world.transform(node).apply(corner.into());

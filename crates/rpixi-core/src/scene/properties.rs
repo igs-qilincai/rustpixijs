@@ -59,7 +59,7 @@ impl Parts {
     }
 }
 
-/// In browsers, the standard library uses this crate as well, but computes one after the other. That takes twice as long.
+/// In browsers, the standard library uses this crate as well, but computes one after the other, which takes longer.
 #[inline]
 fn sin_cos(angle: f64) -> (f64, f64) {
     // Most nodes are not turned.
