@@ -217,7 +217,8 @@ From `crates/rpixi-text/EVALUATION.md`, sketched in `contract/paper/text.rs`.
 | 12 | Count of rasterized glyphs | `Counters::glyph_rasterizations`, passed on to `RenderStats` |
 
 What `rpixi-text` has for the nodes of line W3.5 (b). Every layout is kept by its node and updated, which reuses its
-memory and does nothing if neither text, style nor font changed:
+memory and does nothing if neither text, style nor font changed. Words that were not used lately have to be shaped, which
+allocates:
 
 | For | Call | With |
 |---|---|---|

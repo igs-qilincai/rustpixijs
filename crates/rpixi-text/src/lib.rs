@@ -3,7 +3,8 @@
 //! A `TextLayout` turns a string and a [`style::TextStyle`] into lines and glyphs, following PixiJS. `paint` tells how to
 //! draw them, and `raster` makes their images. `bitmap_font` reads every format PixiJS reads, `bitmap_layout` lays out
 //! text with it, and `dynamic_font` makes such fonts from vector fonts. `split` cuts both kinds of text into lines, words
-//! and characters. Everything that is laid out can be updated in place, which reuses its memory.
+//! and characters. Everything that is laid out can be updated in place, which reuses its memory. Words that were not used
+//! lately still have to be shaped, which allocates.
 //!
 //! `EVALUATION.md` has the measurements behind the choice of libraries, and comparisons with PixiJS.
 //!

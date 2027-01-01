@@ -294,7 +294,7 @@ fn trimming_moves_everything() {
 }
 
 #[test]
-fn memory_is_reused_for_new_text() {
+fn an_updated_split_is_the_same_as_a_new_one() {
     let mut fonts = library();
     let (mut layout, mut split) = (TextLayout::default(), TextSplit::default());
     for text in ["one two", "1", "three four\nfive"] {

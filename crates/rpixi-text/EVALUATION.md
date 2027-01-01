@@ -388,7 +388,7 @@ with one pixel between images. The stroke is an eighth of the font size wide.
 
 | Operation | Native | Chrome |
 | --- | --- | --- |
-| Layout of a changing 13 character label | 2.6 µs | 3.0 µs |
+| Layout of a 13 character label with a number that is always new | 2.6 µs | 3.0 µs |
 | Layout of a 108 character mixed paragraph, PixiJS breaks | 6.2 µs | 8.4 µs |
 | The same with Unicode breaks | 6.3 µs | 8.2 µs |
 | Fill masks of 52 Latin letters, 26 px | 97 µs | 141 µs |
@@ -421,7 +421,8 @@ in the first table). The first run of each operation took up to 2.5 times as lon
 
 ### Changing texts
 
-One update of a text that is kept, on the desktop. Memory is reused, so most updates allocate nothing. Measured by
+One update of a text that is kept, on the desktop. Memory is reused, but words that were not used lately have to be shaped,
+which allocates: a label with a number that is always new takes 23 allocations for each update. Measured by
 `examples/update_bench.rs` with an allocator that counts.
 
 | Update | Time | Allocations |
@@ -431,9 +432,9 @@ One update of a text that is kept, on the desktop. Memory is reused, so most upd
 | reading the key and place of every image | 1.4 µs | 0 |
 | "Score: 12345" with a number that is always new | 2.0 µs | 23 |
 | "Score: 42" with one of 100 numbers | 0.17 µs | 0 |
-| a number in front of 172 characters, wrapped and centered | 5.8 µs | 0 |
+| one of 100 numbers in front of 172 characters, wrapped and centered | 5.8 µs | 0 |
 | the same with two tags | 6.8 µs | 7 |
-| a number in front of 47 Chinese characters, Unicode breaks | 2.4 µs | 5 |
+| one of 100 numbers in front of 47 Chinese characters, Unicode breaks | 2.4 µs | 5 |
 | cutting 172 characters into lines, words and characters | 4.6 µs | 19 |
 | 172 characters in another size each time | 5.5 µs | 2 |
 | the same in a font with optical sizes from 14 to 32 | 27 µs | 163 |
@@ -441,7 +442,7 @@ One update of a text that is kept, on the desktop. Memory is reused, so most upd
 | "Score: 12345" in these fonts at 20 px, with a number that is always new | 4.4 to 5.1 µs | 37 |
 | `BitmapText`, "Score: 12345" with a new number, layout and reading every image | 0.21 µs | 0 |
 | the same, and looking for characters that the font lacks | 0.26 µs | 0 |
-| a number in front of 172 characters | 3.0 µs | 0 |
+| one of 100 numbers in front of 172 characters | 3.0 µs | 0 |
 | 1,000 `BitmapText` views in a scene, nothing changed, time of `Scene::update` for each | less than 0.005 µs | 0 |
 | all of them with a new number, "Score: 12345" | 0.69 µs | 2 |
 | all of them with another font size | 0.67 µs | 2 |

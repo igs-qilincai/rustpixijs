@@ -92,6 +92,9 @@ struct SpanStyle {
 
 /// The lines and glyphs of a text. Keep it and [`update`](Self::update) it, so that its memory is reused.
 ///
+/// Updates still allocate for tags, for [`LineBreak::Unicode`](crate::style::LineBreak::Unicode), and for words that no text
+/// with the same fonts had lately, such as a number that is always new. Those have to be shaped.
+///
 /// Sizes include the stroke and the distance of the shadow, as in PixiJS, but neither padding nor trimming.
 #[derive(Debug, Clone, Default)]
 pub struct TextLayout {

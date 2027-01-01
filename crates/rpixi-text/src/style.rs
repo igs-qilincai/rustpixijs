@@ -91,9 +91,9 @@ pub struct DropShadow {
     pub angle: f32,
     /// As `shadowBlur` of Canvas 2D: twice the standard deviation.
     ///
-    /// The CPU does the blurring. In the browser, it is faster if the application is built with
-    /// `-C target-feature=+simd128`: 100 texts with a stroke and a blurred shadow that all change take about a fifth less
-    /// CPU time.
+    /// The CPU does the blurring. In the browser, `-C target-feature=+simd128` saves about a fifth of the CPU time of texts
+    /// with a stroke and a blurred shadow, but only if the profile of the application has `opt-level = 3`. With
+    /// `opt-level = "z"` it changes nothing, even if this crate has another level.
     pub blur: f32,
     pub distance: f32,
 }
