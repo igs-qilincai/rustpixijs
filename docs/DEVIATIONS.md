@@ -1251,3 +1251,24 @@ masks in each other, each used twice, took longer than that and needed 3 GB unti
 - **Ported test:** none covers this. `crates/rpixi-core/src/graphics/tests/robustness.rs`,
   `crates/rpixi-core/src/graphics/tests/large.rs`, `crates/rpixi-core/src/graphics/build/earcut/tests.rs`,
   `crates/rpixi-core/src/graphics/path/tests.rs` and `crates/rpixi-core/src/graphics/svg/tests.rs` do.
+
+## Animated sprites
+
+`src/scene/sprite-animated/AnimatedSprite.ts` in PixiJS 8.24.0 uses the signed remainder of a frame number to
+find the time already played. When playing backwards with per-frame durations this can skip frames indefinitely.
+With durations of 100, 200 and 300 ms, speed −1 and a step of 50 ms from frame 0, PixiJS alternates frames 2
+and 1. rpixi counts from the beginning of each frame. It shows frame 2 for six steps, frame 1 for four and frame 0
+for two. A reverse step within rounding error of the beginning of the current frame lands on that boundary.
+
+PixiJS can also get stuck on a reverse step. With durations of 500, 500, 50 and 50 ms, start at frame 3, advance
+by one tick at speed −0.5 and two at −1.25. Rounding leaves a full frame of time in a loop that adds more on every
+iteration. rpixi skips whole cycles and visits at most one cycle of frames per step. It rejects empty sequences,
+nonpositive or nonfinite durations and nonfinite totals. It ignores nonfinite time steps, including overflows in
+the conversion from ticks to milliseconds.
+
+For a sequence of three frames without looping, a jump by five frames from the beginning sets the current frame
+to 2 in PixiJS but leaves texture 0 on screen. rpixi checks against the displayed frame and shows the last
+texture before reporting completion. A callback can replace itself, seek or change sequences. Like event handlers,
+a callback that is already running is skipped on nested calls.
+
+See `crates/rpixi-core/src/objects/animated_sprite/tests.rs` for these cases.
