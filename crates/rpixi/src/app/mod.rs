@@ -43,7 +43,7 @@ pub use context::{Context, Services};
 #[cfg(not(target_arch = "wasm32"))]
 pub use desktop::{RunError, WindowInput, WindowOptions, run};
 pub use device::{DeviceEvent, DeviceListenerId, Opened, ScreenSource};
-pub use extract::{ExtractOptions, ExtractTarget};
+pub use extract::{ExtractError, ExtractOptions, ExtractTarget, ExtractedCanvas, ExtractedImage};
 pub use renderer::AppRenderer;
 pub use resize::ResizeListenerId;
 pub use tasks::TaskId;

@@ -12,6 +12,7 @@ mod culling;
 mod device;
 mod drawing;
 mod events;
+mod extract;
 mod frames;
 mod reuse;
 mod support;

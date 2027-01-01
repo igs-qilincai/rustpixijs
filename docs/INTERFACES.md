@@ -452,8 +452,11 @@ present             once, if anything was drawn into the screen
   return a picture of the right size that is transparent, whatever the clear color is. PixiJS creates a texture then,
   too, and neither draws nor clears it. `RenderError::Hidden` is only left for nodes that were deleted.
 - **Pictures of nodes:** `Context::extract` is `extract.pixels` of PixiJS. It takes a node, whose local bounds decide
-  what is in the picture, or a texture. `Context::extract_texture` is `extract.texture`. `image`, `base64`, `canvas` and
-  `download` need images in PNG files, which W4 (d) adds.
+  what is in the picture, or a texture. `Context::extract_texture` is `extract.texture`. `extract_image` returns PNG
+  bytes on the desktop and a decoded image element on the web. `extract_canvas` returns editable RGBA pixels on
+  the desktop and a detached canvas on the web. `extract_base64` returns a PNG data URL. `extract_download` writes a
+  new PNG file or asks the browser to download one. Each takes the picture at the call and returns a future that
+  can go to `Context::spawn`.
 - **Work that takes longer:** `Context::spawn` takes a future, such as a capture or assets, and calls a function with the
   result and a new context. The future has no access to the scene, and frames go on in the meantime.
   `Services::cancel` ends the wait.

@@ -96,6 +96,7 @@ web-sys = { workspace = true, features = [
     "Event",
     "EventTarget",
     "Headers",
+    "HtmlAnchorElement",
     "HtmlCanvasElement",
     "HtmlElement",
     "HtmlImageElement",

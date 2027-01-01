@@ -74,6 +74,13 @@ Every deviation is listed here and confirmed in review.
 - **Ported test:** the cases of `src/rendering/renderers/__tests__/Extract.test.ts` with translucent pixels expect the
   divided colors. `captures_have_straight_alpha` in `crates/rpixi-render/tests/gpu/calls.rs` covers backgrounds.
 
+## Saving captured pictures
+
+The application exports PNG images and PNG data URLs on both platforms. PixiJS also offers JPEG and WebP with a
+quality setting for images and data URLs. On the desktop `extract_download` creates a new file and returns an error
+if the name is taken. On the web it clicks a temporary link, as in PixiJS. The browser decides whether to allow the
+download. A successful call there means that the download was requested.
+
 ## Translucent background colors
 
 - **Upstream:** `BackgroundSystem.colorRgba` and `renderer.clear` pass straight colors to the GPU, although the target holds
