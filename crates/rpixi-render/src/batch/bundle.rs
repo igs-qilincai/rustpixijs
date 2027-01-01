@@ -35,6 +35,9 @@ pub(super) struct Bundle {
     pub commands: wgpu::RenderBundle,
     pub draw_calls: u32,
     pub elements: u32,
+    /// The same commands, to compare them with those that are needed later.
+    #[cfg(debug_assertions)]
+    pub list: super::command_list::CommandList,
 }
 
 struct Known {

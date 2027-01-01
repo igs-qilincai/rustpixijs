@@ -622,10 +622,17 @@ impl GroupGeometry {
                 commands,
                 draw_calls,
                 elements,
+                #[cfg(debug_assertions)]
+                list: self.list(ctx, batches.clone(), target, globals),
             }
         });
         let (draw_calls, elements) = match bundle {
             Some(bundle) => {
+                #[cfg(debug_assertions)]
+                assert!(
+                    bundle.list == self.list(ctx, batches, target, globals),
+                    "a render bundle is outdated"
+                );
                 pass.execute_bundles([&bundle.commands]);
                 (bundle.draw_calls, bundle.elements)
             }
@@ -634,6 +641,20 @@ impl GroupGeometry {
         self.bundles = bundles;
         ctx.stats.draw_calls += draw_calls;
         ctx.stats.elements += elements;
+    }
+
+    /// What [`GroupGeometry::record`] does.
+    #[cfg(debug_assertions)]
+    fn list(
+        &self,
+        ctx: &mut DrawContext<'_>,
+        batches: Range<u32>,
+        target: &TargetFormat,
+        globals: &GroupGlobals<'_>,
+    ) -> super::command_list::CommandList {
+        let mut list = super::command_list::CommandList::default();
+        self.record(ctx, &mut list, batches, target, globals);
+        list
     }
 
     /// Returns how many draw calls and elements there are.

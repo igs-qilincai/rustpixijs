@@ -8,6 +8,8 @@
 //! THIRD_PARTY_NOTICES.md).
 
 mod bundle;
+#[cfg(debug_assertions)]
+mod command_list;
 mod group;
 mod material;
 mod pipeline;

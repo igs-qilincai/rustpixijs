@@ -2,7 +2,8 @@
 //! backends also have to agree on every byte.
 //!
 //! More seeds: `RPIXI_SEEDS=0..400 cargo test -p rpixi-render --test gpu random`. In browsers the variable is read when
-//! the tests are compiled.
+//! the tests are compiled. Only debug assertions notice every render bundle that is outdated, so keep them for long runs.
+//! With `--release`, this needs `CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true`.
 
 use rpixi_core::bounds::Bounds;
 use rpixi_core::interface::testing::FrameBuilder;
