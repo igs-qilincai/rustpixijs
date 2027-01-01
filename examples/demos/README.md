@@ -128,15 +128,20 @@ Priorities are in `rpixi::app`, events in `rpixi::events`, `EventMode` and `HitA
 
 ### Masks and filters
 
-In `rpixi_core::interface`. The scene keeps them, but the renderer draws no masks yet, and only filters that come with
-a pipe of their own.
+In `rpixi_core::interface`, and the filters in `rpixi_render::filter`. The scene keeps masks, but the renderer does not
+draw them yet.
 
 | PixiJS | rpixi |
 |---|---|
 | `node.mask = shape`, `node.mask = null` | `cx.scene.set_mask(node, Some(Mask::new(shape)))`, `set_mask(node, None)` |
 | `node.setMask({ mask, inverse: true, channel: 'alpha' })` | `cx.scene.set_mask(node, Some(Mask { inverse: true, channel: MaskChannel::Alpha, ..Mask::new(mask) }))` |
 | `node.filters = [filter]`, `node.filterArea = area` | `cx.scene.set_effects(node, Effects { filters: Some([filter].into()), filter_area: Some(area), ..Effects::default() })`. This replaces all effects except for the mask |
-| `new Filter({ … })` | `Filter::new(FilterProgram::Shader(shader))`. `padding`, `resolution`, `antialias` and `blend` are fields |
+| `new BlurFilter({ strength: 8 })`, `blurFilter.strength = 4` | `let blur = BlurFilter::new(8.0);`, `blur.set_strength(4.0)`. `filters` gets `blur.filter()`, and later changes of `blur` apply to it |
+| `AlphaFilter`, `ColorMatrixFilter`, `NoiseFilter` | The same names with methods in snake case |
+| `new DisplacementFilter({ sprite, scale: 60 })` | `DisplacementFilter::new(cx.scene, sprite)` and `set_scale([60.0, 60.0])` |
+| `filter.padding = 10`, `resolution`, `antialias`, `blendMode`, `blendRequired`, `clipToViewport` | Fields of `Filter`: `Filter { padding: 10.0, ..blur.filter() }` |
+| `new Filter({ gpuProgram, resources })` | `Filter::new(FilterProgram::Shader(shader))` with `let shader = Shader::new(fragment_source("name", WGSL)).with("timeUniforms", ShaderResource::Uniforms(uniforms.clone()))`. `filters_custom_shader_glsl` is an example |
+| `filter.resources.timeUniforms.uniforms.uTime = 1` | `uniforms.set("uTime", 1.0_f32)` with the `UniformGroup` |
 
 ### Graphics
 
@@ -159,8 +164,8 @@ itself.
 | `new FillGradient({ … })` | `Gradient::new(GradientKind::Linear { start, end }, stops, GradientOptions::default())` with `ColorStop { offset, color: [r, g, b, a] }` |
 | `new GraphicsContext()`, `new Graphics(context)` | `GraphicsContext::new()`, `Graphics::from_context(context.clone())`. Clones are the same context |
 
-There are no nodes yet for text, meshes, particles, and animated, tiling and nine-slice sprites, and none of the
-filters of PixiJS. Whoever adds them adds their rows here.
+There are no nodes yet for text, meshes, particles, and animated, tiling and nine-slice sprites. Whoever adds them adds
+their rows here.
 
 ## Rules that are easy to miss
 
