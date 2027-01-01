@@ -13,17 +13,23 @@ use std::task::{Wake, Waker};
 use rpixi_core::bounds::Bounds;
 use rpixi_core::graphics::{BatchMode, Graphics, GraphicsContext, SmoothGraphics};
 use rpixi_core::interface::{
-    BlendMode, CacheOptions, ElementDesc, ElementKey, NodeState, Payload, PipeId, RenderError,
-    RenderGroup, RenderGroupId, RenderOptions, Renderer, TextureDescriptor,
+    BlendMode, CacheOptions, ElementDesc, ElementKey, Filter, FilterProgram, NodeState, Payload,
+    PipeId, RenderError, RenderGroup, RenderGroupId, RenderOptions, Renderer, Shader,
+    TextureDescriptor,
 };
 use rpixi_core::math::Matrix;
+use rpixi_render::filter::fragment_source;
 use rpixi_render::gpu::{Gpu, Screen};
-use rpixi_render::registry::{CustomItem, CustomPipe, DrawPass, PipeContext, TargetInfo};
+use rpixi_render::registry::{
+    CustomItem, CustomPipe, DrawPass, FilterPass, FilterPipe, PipeContext, TargetInfo,
+};
 use rpixi_render::wgpu::{self, Backends, DeviceLostReason};
 use rpixi_render::{RendererOptions, WgpuRenderer};
 
 use crate::graphics::Play;
 use crate::harness::*;
+use crate::random::Drawing;
+use crate::world::World;
 
 /// What the renderer needs to be opened, and a way to take the device from it.
 struct Device {
@@ -345,6 +351,48 @@ async fn reopening_can_be_given_up(backend: Backends) {
     assert_eq!(rows(&stage.capture(2, 2).await), ["RG", "BW"]);
 }
 
+/// Takes the device away in the middle of something.
+struct Theft {
+    #[cfg(target_arch = "wasm32")]
+    extension: Option<web_sys::WebglLoseContext>,
+}
+
+impl Theft {
+    #[cfg(target_arch = "wasm32")]
+    fn new(device: &Device, renderer: &WgpuRenderer) -> Self {
+        let is_webgl = renderer.info().backend == rpixi_core::interface::Backend::WebGl2;
+        Self {
+            extension: is_webgl.then(|| crate::browser::lose_context_extension(&device.canvas)),
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    const fn new(_: &Device, _: &WgpuRenderer) -> Self {
+        Self {}
+    }
+
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        expect(clippy::unused_self, reason = "browsers need it")
+    )]
+    fn plan(&self) -> Box<dyn Fn(&Gpu)> {
+        #[cfg(target_arch = "wasm32")]
+        if let Some(extension) = self.extension.clone() {
+            return Box::new(move |_| extension.lose_context());
+        }
+        Box::new(|gpu| gpu.device().destroy())
+    }
+
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        expect(clippy::unused_async, reason = "browsers need it")
+    )]
+    async fn undo(self) {
+        #[cfg(target_arch = "wasm32")]
+        restore(self.extension).await;
+    }
+}
+
 const THIEF: PipeId = PipeId("thief");
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -413,26 +461,11 @@ async fn a_device_can_be_lost_while_drawing(backend: Backends) {
                 picture(&mut stage);
                 stage.capture(2, 2).await;
             }
-            #[cfg(target_arch = "wasm32")]
-            let extension = (stage.renderer.info().backend
-                == rpixi_core::interface::Backend::WebGl2)
-                .then(|| crate::browser::lose_context_extension(&device.canvas));
-            let steal = {
-                #[cfg(target_arch = "wasm32")]
-                let extension = extension.clone();
-                move |gpu: &Gpu| {
-                    #[cfg(target_arch = "wasm32")]
-                    if let Some(extension) = &extension {
-                        extension.lose_context();
-                        return;
-                    }
-                    gpu.device().destroy();
-                }
-            };
+            let theft = Theft::new(&device, &stage.renderer);
             let resets = Rc::new(Cell::new(0));
             let thief = Thief {
                 moment,
-                steal: Box::new(steal),
+                steal: theft.plan(),
                 resets: resets.clone(),
             };
             stage.renderer.extensions().add_pipe(THIEF, thief);
@@ -467,14 +500,106 @@ async fn a_device_can_be_lost_while_drawing(backend: Backends) {
             }
             assert!(stage.renderer.lost().is_some(), "{what}");
 
-            #[cfg(target_arch = "wasm32")]
-            restore(extension).await;
+            theft.undo().await;
             assert_eq!(resets.get(), 0, "{what}");
             stage.renderer.reopen(device.screen()).await.unwrap();
             assert!(resets.get() > 0, "{what}");
             picture(&mut stage);
             assert_eq!(rows(&stage.capture(2, 2).await), ["RG", "BW"], "{what}");
             assert_eq!(stage.renderer.gpu().take_errors(), [""; 0], "{what}");
+        }
+    }
+}
+
+/// Takes the device away once it is armed, and then shows its input.
+struct ThiefFilter {
+    is_armed: Rc<Cell<bool>>,
+    steal: Box<dyn Fn(&Gpu)>,
+    shader: Shader,
+}
+
+impl FilterPipe for ThiefFilter {
+    fn apply(
+        &mut self,
+        ctx: &mut PipeContext<'_>,
+        encoder: &mut wgpu::CommandEncoder,
+        pass: &FilterPass<'_>,
+    ) -> Result<(), RenderError> {
+        if self.is_armed.take() {
+            (self.steal)(ctx.gpu);
+        }
+        ctx.draw_filter(encoder, pass, &self.shader, pass.filter.blend, &[])
+    }
+
+    fn reset(&mut self) {}
+}
+
+/// Textures of filters, backdrops and caches are half done then, and shaders and bind groups are new or not.
+async fn effects_survive_a_loss_between_their_passes(backend: Backends) {
+    const SIDE: u32 = 16;
+    for place in 0..3 {
+        for is_first in [true, false] {
+            let what = format!("{place}, {is_first}");
+            let device = Device::new();
+            let mut world = World::with(RendererOptions {
+                screen: device.screen(),
+                width: 4.0,
+                height: 4.0,
+                ..options(backend)
+            })
+            .await;
+            let theft = Theft::new(&device, &world.renderer);
+            let is_armed = Rc::new(Cell::new(is_first));
+            // It did not ask for the backdrop, so that is a transparent texture which the renderer keeps.
+            let copy = "@group(0) @binding(3) var uBackTexture: texture_2d<f32>;
+            @fragment fn mainFragment(@location(0) uv: vec2f) -> @location(0) vec4f {
+                let backdrop = textureSample(uBackTexture, uSampler, uv);
+                return textureSample(uTexture, uSampler, uv) + backdrop;
+            }";
+            let thief = ThiefFilter {
+                is_armed: is_armed.clone(),
+                steal: theft.plan(),
+                shader: Shader::new(fragment_source("thief", copy)),
+            };
+            world.renderer.extensions().add_filter(THIEF, thief);
+            let filter = || {
+                Filter::new(FilterProgram::Pipe {
+                    pipe: THIEF,
+                    parameters: Payload::new(()),
+                })
+            };
+            let nodes = world.with_effects([0, 1, 2].map(|index| (index == place).then(filter)));
+            if !is_first {
+                for _ in 0..2 {
+                    world.capture(SIDE, SIDE).await;
+                }
+                is_armed.set(true);
+                world.scene.update_cache(nodes[0]).unwrap();
+            }
+            let (renderer, mut frame) = world.parts();
+            let lost = renderer.capture(&mut frame, &image(SIDE, SIDE)).await;
+            assert!(
+                matches!(lost, Err(RenderError::Lost(_))),
+                "{what}: {lost:?}"
+            );
+            assert!(!is_armed.get(), "{what}");
+
+            theft.undo().await;
+            world.renderer.reopen(device.screen()).await.unwrap();
+            let shown = [
+                world.capture(SIDE, SIDE).await,
+                world.capture(SIDE, SIDE).await,
+            ];
+            assert_eq!(world.renderer.gpu().take_errors(), [""; 0], "{what}");
+            world.renderer = open(backend).await;
+            let expected = world.capture(SIDE, SIDE).await;
+            assert!(expected.pixels.iter().any(|value| *value > 0));
+            // That one knows nothing of the filter of this test, which changes nothing.
+            for shown in shown {
+                let pairs = shown.pixels.iter().zip(&expected.pixels);
+                let most = pairs.map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+                assert!(most <= 1, "{what}: differs by up to {most}");
+            }
         }
     }
 }
@@ -632,6 +757,7 @@ on_all_backends!(
     a_device_can_be_opened_in_the_background,
     reopening_can_be_given_up,
     a_device_can_be_lost_while_drawing,
+    effects_survive_a_loss_between_their_passes,
     many_small_changes_arrive_on_a_new_device,
     textures_bound_without_a_device_are_gone,
     destroyed_renderers_only_return_errors,

@@ -4,20 +4,29 @@ use std::rc::Rc;
 
 use rpixi_core::graphics::Graphics;
 use rpixi_core::interface::{
-    CaptureOptions, CapturedImage, Effects, Filter, FrameInput, NodeId, NodeKind, RenderError,
-    RenderOptions, Renderer, TextureDescriptor, TextureId,
+    BlendMode, CacheOptions, CaptureOptions, CapturedImage, Effects, Filter, FrameInput, NodeId,
+    NodeKind, RenderError, RenderFrame, RenderOptions, Renderer, TextureDescriptor, TextureId,
 };
 use rpixi_core::scene::Scene;
+use rpixi_render::filter::{AlphaFilter, BlurFilter, NoiseFilter};
 use rpixi_render::wgpu::Backends;
 use rpixi_render::{RendererOptions, WgpuRenderer};
 
 use crate::harness::{TIMEOUT, image, open, target};
+use crate::random::Drawing;
 
 pub struct World {
     pub scene: Scene,
     pub root: NodeId,
     pub renderer: WgpuRenderer,
     pub resolution: f32,
+}
+
+impl Drawing for World {
+    fn parts(&mut self) -> (&mut WgpuRenderer, RenderFrame<'_>) {
+        self.update();
+        (&mut self.renderer, self.scene.render_frame().unwrap())
+    }
 }
 
 impl World {
@@ -85,6 +94,34 @@ impl World {
             delta_ms: 0.0,
         });
         assert!(report.errors.is_empty(), "{:?}", report.errors);
+    }
+
+    /// Something to draw with filters, blend modes and caches: everything that keeps textures or pipelines. The middle
+    /// one of the `filters` comes between two others.
+    pub fn with_effects(&mut self, filters: [Option<Filter>; 3]) -> [NodeId; 3] {
+        let [first, second, third] = filters;
+        let root = self.root;
+        self.rect(root, [0.0, 0.0, 16.0, 16.0], 0x4080c0);
+        let cached = self.container(root, 1.0, 1.0);
+        let options = CacheOptions::default();
+        self.scene.set_cache(cached, Some(options)).unwrap();
+        let blurred = self.rect(cached, [0.0, 0.0, 6.0, 6.0], 0xff8000);
+        let blur = || BlurFilter::new(2.0).filter();
+        self.filter(blurred, first.into_iter().chain([blur()]));
+        let noisy = self.rect(root, [8.0, 1.0, 6.0, 6.0], 0x00ff80);
+        let noise = NoiseFilter::with_seed(0.5, 0.5).filter();
+        self.filter(noisy, [blur()].into_iter().chain(second).chain([noise]));
+        let pale = self.container(root, 2.0, 7.0);
+        self.rect(pale, [0.0, 0.0, 8.0, 8.0], 0xc0c0c0);
+        let inverted = self.rect(pale, [2.0, 2.0, 9.0, 4.0], 0xffc0ff);
+        self.scene
+            .set_blend(inverted, BlendMode::Difference)
+            .unwrap();
+        let alpha = AlphaFilter::new(0.5).filter();
+        self.filter(pale, third.into_iter().chain([alpha]));
+        let above = self.rect(root, [5.0, 5.0, 6.0, 6.0], 0x80ff80);
+        self.scene.set_blend(above, BlendMode::Overlay).unwrap();
+        [cached, noisy, pale]
     }
 
     pub async fn capture_with(&mut self, options: &CaptureOptions) -> CapturedImage {

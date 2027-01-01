@@ -10,8 +10,8 @@ use rpixi_core::interface::testing::FrameBuilder;
 use rpixi_core::interface::{
     AlphaMode, Backend, BatchMaterial, BatchPlacement, BlendMode, CaptureOptions, ContractError,
     ElementColor, ElementDesc, ElementKey, ElementRef, GeometryRef, InstructionWriter, MaterialId,
-    NodeSlot, NodeState, Payload, RenderGroupId, Renderer, SectionKind, TextureDescriptor,
-    TextureId, Topology, VertexFormat, VertexLayout,
+    NodeSlot, NodeState, Payload, RenderFrame, RenderGroupId, Renderer, SectionKind,
+    TextureDescriptor, TextureId, Topology, VertexFormat, VertexLayout,
 };
 use rpixi_core::math::Matrix;
 use rpixi_core::shapes::Rectangle;
@@ -417,12 +417,30 @@ async fn new_renderer(backends: Backends) -> WgpuRenderer {
     renderer
 }
 
+/// A renderer and what it draws.
+pub trait Drawing {
+    fn parts(&mut self) -> (&mut WgpuRenderer, RenderFrame<'_>);
+}
+
+impl Drawing for Stage {
+    fn parts(&mut self) -> (&mut WgpuRenderer, RenderFrame<'_>) {
+        (&mut self.renderer, self.builder.frame())
+    }
+}
+
 /// Goes on with another device. The textures, the groups and what was written into them stay as they are.
-async fn replace_device(stage: &mut Stage, moment: usize) {
-    let renderer = &mut stage.renderer;
-    let waiting =
-        (moment % 2 == 1).then(|| renderer.capture(&mut stage.builder.frame(), &image(SIZE, SIZE)));
+pub async fn replace_device(drawing: &mut impl Drawing, moment: usize) {
+    let capture = |drawing: &mut _, side| {
+        let (renderer, mut frame) = Drawing::parts(drawing);
+        renderer.capture(&mut frame, &image(side, side))
+    };
+    let upload = |drawing: &mut _| {
+        let (renderer, mut frame) = Drawing::parts(drawing);
+        _ = renderer.upload(&mut frame);
+    };
+    let waiting = (moment % 2 == 1).then(|| capture(drawing, SIZE));
     if moment >= 2 {
+        let (renderer, _) = drawing.parts();
         if renderer.info().backend == Backend::WebGl2 {
             // Without a canvas, nobody can take the context away.
             renderer.gpu().destroy();
@@ -431,25 +449,25 @@ async fn replace_device(stage: &mut Stage, moment: usize) {
         }
         // Parts of it are made with the lost device.
         if moment >= 4 {
-            _ = renderer.upload(&mut stage.builder.frame());
-            drop(renderer.capture(&mut stage.builder.frame(), &image(SIZE, SIZE)));
+            upload(drawing);
+            drop(capture(drawing, SIZE));
         }
     }
     if moment % 3 == 0 {
-        renderer.reopen(None).await.unwrap();
+        drawing.parts().0.reopen(None).await.unwrap();
     } else {
-        let device = renderer.start_reopening().open(None).await.unwrap();
+        let reopening = drawing.parts().0.start_reopening();
+        let device = reopening.open(None).await.unwrap();
         if moment % 3 == 2 {
-            _ = renderer.upload(&mut stage.builder.frame());
-            let image = renderer.capture(&mut stage.builder.frame(), &image(1, 1));
-            image.await.unwrap_err();
+            upload(drawing);
+            capture(drawing, 1).await.unwrap_err();
         }
-        renderer.finish_reopening(device).unwrap();
+        drawing.parts().0.finish_reopening(device).unwrap();
     }
     if let Some(waiting) = waiting {
         _ = waiting.await;
     }
-    assert_eq!(renderer.lost(), None);
+    assert_eq!(drawing.parts().0.lost(), None);
 }
 
 /// Returns the picture and the number of draw calls of each step. With `losses`, the device does not last.

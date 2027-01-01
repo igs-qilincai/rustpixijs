@@ -15,7 +15,7 @@ use rpixi_render::filter::{AlphaFilter, BlurFilter, ColorMatrixFilter, NoiseFilt
 use rpixi_render::wgpu::Backends;
 
 use crate::harness::*;
-use crate::random::{Random, seeds};
+use crate::random::{Random, replace_device, seeds};
 use crate::world::World;
 
 const SIZE: u32 = 48;
@@ -477,8 +477,8 @@ impl Play {
         world
     }
 
-    /// Returns the largest number of textures that were there at once.
-    async fn run(&mut self, backend: Option<Backends>, name: &str) -> u32 {
+    /// Returns the largest number of textures that were there at once. With `losses`, the device does not last.
+    async fn run(&mut self, backend: Option<Backends>, losses: bool, name: &str) -> u32 {
         let mut most = 0;
         for _ in 0..8 {
             self.add();
@@ -486,6 +486,10 @@ impl Play {
         for step in 0..STEPS {
             for _ in 0..self.random.below(8) {
                 self.change();
+            }
+            if losses && self.random.chance(60) {
+                let moment = self.random.below(12);
+                replace_device(&mut self.world, moment).await;
             }
             let side = (SIZE as f32 * self.world.resolution) as u32;
             let shown = self.world.capture(side, side).await;
@@ -520,7 +524,18 @@ fn all_seeds() -> std::ops::Range<u32> {
 async fn changed_nodes_look_like_new_ones(backend: Backends) {
     for seed in all_seeds() {
         let mut play = Play::new(backend, seed).await;
-        play.run(Some(backend), &format!("seed {seed}")).await;
+        play.run(Some(backend), false, &format!("seed {seed}"))
+            .await;
+        play.world.renderer.destroy();
+    }
+}
+
+/// The textures of filters and caches, and everything made for them, belong to one device.
+async fn changed_nodes_survive_losses(backend: Backends) {
+    for seed in all_seeds() {
+        let mut play = Play::new(backend, seed).await;
+        play.run(Some(backend), true, &format!("seed {seed}")).await;
+        assert_eq!(play.world.renderer.gpu().take_errors(), [""; 0]);
         play.world.renderer.destroy();
     }
 }
@@ -533,7 +548,7 @@ async fn pools_do_not_grow(backend: Backends) {
         let mut peak = 0;
         for seed in all_seeds() {
             play.restart(seed);
-            peak = peak.max(play.run(None, "").await);
+            peak = peak.max(play.run(None, false, "").await);
         }
         most.push(peak);
     }
@@ -541,4 +556,8 @@ async fn pools_do_not_grow(backend: Backends) {
     assert_eq!(most[1], most[2], "{most:?}");
 }
 
-on_all_backends!(changed_nodes_look_like_new_ones, pools_do_not_grow);
+on_all_backends!(
+    changed_nodes_look_like_new_ones,
+    changed_nodes_survive_losses,
+    pools_do_not_grow
+);
