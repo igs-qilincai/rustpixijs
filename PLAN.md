@@ -1,6 +1,6 @@
 # rpixi：以 Rust 重寫 PixiJS 的實作計畫
 
-狀態：v26，已通過子代理複核（2027-01-02）
+狀態：v27，已通過子代理複核（2027-01-02）
 基準版本：PixiJS 8.24.0（tag `v8.24.0`，MIT）
 工具鏈：Rust 1.101.0，targets `aarch64-apple-darwin`、`wasm32-unknown-unknown`
 鎖定版本：wgpu 31.0.1、winit 0.30.13（不用 0.31 beta）、accesskit_winit 0.34.3、cosmic-text 0.19.0。earcut 不用 crate，見「向量圖形」一項
@@ -343,7 +343,17 @@ W2-D 的完成條件：
 - 記錄每一步中 GSAP 更新與 PixiJS 繪製的先後，供 rpixi 端照同樣順序執行。
 - `examples/demos` 為單一 crate，每個 demo 的空模組都已登記，之後各線不改登記檔。
 
-W4 與 W4.5 開工前，由主 session 依當時的程式碼補上各工作線的檔案範圍。
+W4.5 各線的範圍
+
+W4 合併後，由主 session 依 `tests/demos.toml` 的 `group` 和各組仍標為 `Demo::unported` 的模組逐一核對。每個 ID 只交給一線，沿用既有登記。三條 demo 線先做不依賴新介面的部分。
+
+- (a) 負責 M9 引擎與驗收。範圍為 `rpixi/src/{app,assets}/**`、`rpixi/src/lib.rs`、`rpixi-text/src/**` 中的 HTMLText、兩個 crate 的 `Cargo.toml` 和對應測試、`rpixi-render/tests/gpu/**` 中的 HTMLText 測試，以及 `tests/visual/scenes/m9/**`。先分段交付 GIF、VideoSource 與 Web 的 DOM 疊層，(d) 等對應 API 合併後接入。GIF 沿用 W4 的 AnimatedSprite 與 ticker。HTMLText 沿用文字庫與 `text` feature。Web 與桌面共用無障礙樹的角色、名稱和焦點順序。Web 的鏡像層與 DOM 疊層須涵蓋直接以 App 逐幀繪製的用法。
+- (a) 按第 1 節逐平台驗收。GIF 在兩端驗載入、影格、延遲、disposal 與卸載。影片在 Web 等待定位後讀回已知影格，桌面驗逐幀上傳。Chrome 驗 DOM 元素隨節點和畫布尺寸改變的位置。無障礙分別驗 Chrome 的 DOM 鏡像和桌面 AccessKit，鍵盤輸入可擴充 `tests/visual/driver/input.mjs` 及 `tests/visual/src/web/input.rs`。HTMLText 每一種標籤以固定字型建立基準圖，三後端比對，另涵蓋 `roundPixels` 與 `secondRenderer` 的延後案例。(a) 負責 M9 的 `scripts/check.sh`、自建圖的 `scripts/prepush-allow.txt` 登記與引擎文件。
+- (b) 負責 `examples/demos/src/objects/**` 中剩餘的 container、graphics、gsap 與 sprite。與 (c) 共用 W4 的時間軸、特效及 setup。若兩線需補強共用實作，先交 (b) 在 `examples/demos/src/common/**` 和 `examples/demos/tests/**` 單獨完成並合併。
+- (c) 負責 `examples/demos/src/content/**`，含 app、assets、events、文字、粒子、主執行緒的 OffscreenCanvas、文件頁與官網 repo 的 demo。後兩類即使和別組同名也依 group 分派。需要補文字資訊或隱藏文字的支援時，交 (c) 單獨修改 `examples/demos/src/player/texts.rs`。官網 repo 的範例只依畫面與行為重寫。
+- (d) 負責 `examples/demos/src/effects/**`，含 mesh、filters、rendering、misc、three 及所有依賴 M9 的 demo。Web 表單貼圖只在 demo 內實作，沿用 M6b 的 PerspectiveMesh。影片驗證在 `Player::prepare` 逐步定位，桌面用本機預取影格，影片與影格均不編入建置產物。
+- 共用播放器由 (d) 先整合 (b)(c) 的頁面控制、主執行緒 OffscreenCanvas 與實際取圖需求，另接入 (a) 的影片與 DOM 支援。範圍為 `examples/demos/Cargo.toml`、`examples/demos/src/{demo,web,desktop}.rs`、`examples/demos/src/player/{mod,input,tests}.rs`、`examples/demos/web/{index.html,page.js}`。保留頁面上的 canvas 供定位，畫布大小依清單。僅為選用實際繪製的 OffscreenCanvas，(d) 可修改 `benchmarks/page/demo.js` 和 `benchmarks/tests/**` 中對應的回歸測試，計時範圍及方法不變。共用修改單獨合併，各組再接入。
+- 各組依第 4.2、6 節逐檔查來源和授權。需本機提供的素材、長文、影片及 shader，桌面沿用 `https://reference.invalid/` 的本機掛載，Web 沿用 `/reference/`，缺檔不影響建置。各線提交對照清單，M9 包含上游保留與延後案例，demo 逐格列出結果、替換依賴及需看圖的項目。複核者逐張確認新增基準圖，並依第 4.2 節並排檢查文字與無法量出變化的節點。
 
 ### 6.2 公開 repo
 
