@@ -146,9 +146,9 @@ them undefined there.
 
 ## Profile for the web
 
-Cargo only reads profiles from the workspace at the top, so an application has to add one itself. This one optimizes
-everything for size, except what runs for every object or draw call of a frame. It has a name of its own, because
-`[profile.release]` would also optimize desktop builds for size:
+Cargo reads profiles from the top-level workspace. Add a separate profile for browser builds to keep the desktop
+release settings. This one optimizes scene updates, rendering and text for speed, with size as the default.
+Applications without text can omit the line for `rpixi-text`.
 
 ```toml
 [profile.web]
@@ -161,13 +161,19 @@ panic = "abort"
 [profile.web.package]
 rpixi-core.opt-level = 3
 rpixi-render.opt-level = 3
+rpixi-text.opt-level = 3
 wgpu-hal.opt-level = "s"
 ```
 
 Build with `cargo build --profile web --target wasm32-unknown-unknown`, and run `wasm-opt -Oz` on what `wasm-bindgen`
-writes. Compared to `opt-level = "z"` for everything, this adds 0.1 MB to the download. With WebGL2, a frame in which
+writes. In the sprite example, which has no text, this adds 0.1 MB to the download over `opt-level = "z"` throughout.
+With WebGL2, a frame in which
 100,000 sprites with 64 textures move takes 13.9 instead of 17.1 ms, and another texture for 10,000 sprites costs 0.7
 instead of 1.0 ms of CPU time.
+
+For an application with both `Text` and `BitmapText`, the [text evaluation](../rpixi-text/EVALUATION.md#text-in-a-browser)
+measured an extra 85,915 bytes after gzip for the change from `z` to `3` in `rpixi-text` alone. The benefit was
+clearest when many labels changed content or size in each frame.
 
 - **Without a profile**, Cargo's own release profile makes the download 0.3 MB larger: 3.63 instead of 2.69 MB, or 1.41
   instead of 1.09 MB with gzip. The speed is about the same, but 10,000 sprites of fixed size that get another texture

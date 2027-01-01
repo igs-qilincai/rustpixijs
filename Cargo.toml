@@ -62,14 +62,15 @@ codegen-units = 1
 panic = "abort"
 strip = true
 
-# What applications should use in browsers, see crates/rpixi-render/README.md. Only what runs for every object or draw
-# call in a frame is optimized for speed.
+# Browser applications. Optimize scene updates, rendering and text for speed.
+# See crates/rpixi-render/README.md and crates/rpixi-text/EVALUATION.md.
 [profile.wasm-release]
 inherits = "wasm-size"
 
 [profile.wasm-release.package]
 rpixi-core.opt-level = 3
 rpixi-render.opt-level = 3
+rpixi-text.opt-level = 3
 wgpu-hal.opt-level = "s"
 
 # Dependencies are declared ahead of the work lines that use them. Drop these two entries once the
