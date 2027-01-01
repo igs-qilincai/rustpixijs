@@ -1,5 +1,6 @@
 //! Backend selection, device creation and what happens when the device is lost.
 
+mod parts;
 mod timing;
 #[cfg(all(target_arch = "wasm32", feature = "webgl"))]
 mod webgl;
@@ -16,13 +17,9 @@ use std::time::Duration;
 
 use rpixi_core::interface::{Backend, RenderError, RendererInfo};
 
+pub(crate) use parts::{MOST_PASSES, Parts};
 pub use timing::PassTimes;
 use timing::Timing;
-
-/// Passes are submitted in parts of about this many. Metal only has room for 4,096 command buffers that wait for it, and
-/// wgpu reports the device as lost when there are more. It takes them when an encoder is finished: two for each pass, and
-/// one for whatever is between two passes.
-pub(crate) const MOST_PASSES: u32 = 1000;
 
 /// Creates the surface to present to. It may run once per backend that is tried.
 pub type CreateSurface<'a> =

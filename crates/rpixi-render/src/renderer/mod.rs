@@ -24,7 +24,7 @@ use crate::batch::Batcher;
 use crate::buffer::Patches;
 use crate::extract::{Readback, Released, check_format};
 use crate::filter::{self, FilterTools, Surroundings};
-use crate::gpu::{Gpu, GpuError, GpuOptions, Screen};
+use crate::gpu::{Gpu, GpuError, GpuOptions, Parts, Screen};
 use crate::graphics;
 use crate::registry::{Clock, Extensions, GpuResources, SystemClock};
 use crate::render_group::{Caches, Plan};
@@ -147,6 +147,7 @@ pub struct WgpuRenderer {
     store: TextureStore,
     shaders: Shaders,
     filters: FilterTools,
+    parts: Parts,
     batcher: Batcher,
     patches: Patches,
     caches: Caches,
@@ -232,6 +233,7 @@ impl WgpuRenderer {
             store,
             shaders: Shaders::default(),
             filters: FilterTools::default(),
+            parts: Parts::default(),
             batcher: Batcher::default(),
             patches: Patches::default(),
             caches: Caches::default(),
@@ -768,6 +770,7 @@ impl WgpuRenderer {
         self.store.clear();
         self.shaders.clear();
         self.filters.clear();
+        self.parts = Parts::default();
         self.resources.clear();
     }
 

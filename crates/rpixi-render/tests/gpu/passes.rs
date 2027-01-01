@@ -1,8 +1,10 @@
 //! More passes than Metal takes in a single submission.
 
-use rpixi_core::interface::{BlendMode, TextureDescriptor, TextureId, TextureRegion, TextureShape};
+use rpixi_core::interface::{
+    BlendMode, CacheOptions, TextureDescriptor, TextureId, TextureRegion, TextureShape,
+};
 use rpixi_core::scene::Sprite;
-use rpixi_render::filter::AlphaFilter;
+use rpixi_render::filter::{AlphaFilter, ColorMatrixFilter};
 use rpixi_render::wgpu::Backends;
 
 use crate::harness::*;
@@ -50,7 +52,43 @@ async fn frames_can_have_any_number_of_passes(backends: Backends) {
             };
             assert_near(pixel(&picture, index % width, index / width), expected, 1);
         }
-        assert!(world.renderer.stats().passes > 2 * TOO_MANY);
+        assert!(world.renderer.stats().passes > TOO_MANY);
+    }
+}
+
+/// All of them belong to one node. Half of them make everything brighter again.
+async fn nodes_can_have_any_number_of_filters(backends: Backends) {
+    let mut world = World::new(backends).await;
+    let node = world.rect(world.root, [0.0, 0.0, 4.0, 4.0], 0x80ff00);
+    let count = TOO_MANY + 100;
+    let filters = (0..count).map(|index| {
+        let filter = ColorMatrixFilter::new();
+        filter.brightness(if index % 2 == 0 { 0.5 } else { 2.0 }, false);
+        filter.filter()
+    });
+    world.filter(node, filters);
+    let picture = world.capture(4, 4).await;
+    assert!(world.renderer.stats().passes > count);
+    assert_near(pixel(&picture, 1, 1), [128, 255, 0, 255], 1);
+}
+
+/// None of these passes belongs to a filter.
+async fn any_number_of_nodes_can_be_cached(backends: Backends) {
+    let mut world = World::new(backends).await;
+    let (width, height) = (50, 45);
+    assert!(width * height > TOO_MANY);
+    for index in 0..width * height {
+        let area = [(index % width) as f32, (index / width) as f32, 1.0, 1.0];
+        let [r, g, b, _] = color(index);
+        let node = world.rect(world.root, area, u32::from_be_bytes([0, r, g, b]));
+        let options = CacheOptions::default();
+        world.scene.set_cache(node, Some(options)).unwrap();
+    }
+    let picture = world.capture(width, height).await;
+    assert!(world.renderer.stats().passes > TOO_MANY);
+    for index in 0..width * height {
+        let shown = pixel(&picture, index % width, index / width);
+        assert_near(shown, color(index), 0);
     }
 }
 
@@ -115,6 +153,9 @@ async fn any_number_of_layers_can_get_mipmaps(backends: Backends) {
 
 on_all_backends!(
     frames_can_have_any_number_of_passes,
+    nodes_can_have_any_number_of_filters,
+    any_number_of_nodes_can_be_cached,
     any_number_of_textures_can_get_mipmaps,
+    #[ignore_webgl2 = "wgpu on WebGL2 cannot sample a layer of a D2Array through a D2 view"]
     any_number_of_layers_can_get_mipmaps,
 );

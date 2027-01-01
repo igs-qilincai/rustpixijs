@@ -17,7 +17,7 @@ use rpixi_render::{RendererOptions, WgpuRenderer};
 
 /// Makes a test for each backend out of `async fn name(backend: Backends)`.
 macro_rules! on_all_backends {
-    ($($name:ident),* $(,)?) => {
+    ($($(#[ignore_webgl2 = $reason:literal])? $name:ident),* $(,)?) => {
         #[cfg(not(target_arch = "wasm32"))]
         mod native {
             $(
@@ -41,6 +41,7 @@ macro_rules! on_all_backends {
         mod webgl2 {
             $(
                 #[wasm_bindgen_test::wasm_bindgen_test]
+                $(#[ignore = $reason])?
                 async fn $name() {
                     super::$name(rpixi_render::wgpu::Backends::GL).await;
                 }

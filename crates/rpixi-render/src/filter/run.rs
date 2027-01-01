@@ -141,6 +141,7 @@ pub(crate) fn run(
         if !is_usable {
             continue;
         }
+        ctx.parts.divide(ctx.gpu, encoder);
         let input = current.as_ref().map_or(&input, |texture| &texture.view);
         let followed = followed.get(position).copied().flatten();
         let pass = FilterPass {

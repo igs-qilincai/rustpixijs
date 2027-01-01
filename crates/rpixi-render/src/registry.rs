@@ -18,7 +18,7 @@ use rpixi_core::shapes::Rectangle;
 
 use crate::batch::TargetFormat;
 use crate::filter::{FilterTools, FilterUniforms, Recording};
-use crate::gpu::{Gpu, PassTimes};
+use crate::gpu::{Gpu, Parts, PassTimes};
 use crate::mask::StencilUse;
 use crate::shader::Shaders;
 use crate::stats::RenderStats;
@@ -395,6 +395,7 @@ pub struct PipeContext<'a> {
     /// Compiled programs and what is bound to them.
     pub shaders: &'a mut Shaders,
     pub(crate) filters: &'a mut FilterTools,
+    pub(crate) parts: &'a mut Parts,
 }
 
 impl PipeContext<'_> {
