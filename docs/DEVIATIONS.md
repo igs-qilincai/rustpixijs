@@ -578,7 +578,9 @@ Every deviation is listed here and confirmed in review.
   child belongs to the same picture if it has the same mode, and so does the first child of that one. All other children
   get a picture of their own (`src/rendering/renderers/shared/blendModes/BlendModePipe.ts`, where `popBlendMode` uses the
   length of the name of the active mode as an index into its stack).
-- **rpixi:** every view is a picture of its own, and so is a cached group.
+- **rpixi:** every view is a picture of its own, and so is a cached group. In a rotated render group, the area of such a
+  picture is larger than upstream. That only shows where the backdrop is the content of a filter or a mask and
+  translucent, because it counts twice in the whole area, as it does upstream.
 - **Example:** a white sprite with `difference` and a white child above it. The child turns the inverted colors back.
   Upstream shows them inverted if it is the first child, and the original ones below the second child.
 - **Ported test:** none covers this. `views_are_blended_one_after_the_other` in
@@ -614,7 +616,8 @@ Every deviation is listed here and confirmed in review.
 ## Filters in and around cached groups
 
 - **Upstream:** `src/filters/FilterSystem.ts` leads what it measured in the coordinates of the world back into those of a
-  cached group. If that is rotated, the area of a filter in it gets larger than the content. `DisplacementFilter` turns
+  cached group. If that is rotated, the area of a filter in it gets larger than the content. Masks in rotated render
+  groups have the same effect on the filters around them. `DisplacementFilter` turns
   its directions with the whole transform of the sprite, and the texture of the group is turned again when it is drawn. If
   a cached group has a blend mode that reads the backdrop itself, the area begins at the origin of the group and not
   where its content begins. If it has an alpha mask and is not at the origin of the screen, it can disappear.
@@ -625,12 +628,13 @@ Every deviation is listed here and confirmed in review.
 - **Ported test:** none covers this. `cached_groups_are_blended_as_a_whole` in
   `crates/rpixi-render/tests/gpu/blends.rs` covers the blend mode.
 
-## Filters around empty render groups
+## Filters around empty render groups and masked nothing
 
 - **Upstream:** the empty bounds of a render group without content are infinite, and its transform makes them invalid
   (`src/scene/container/container-mixins/getFastGlobalBoundsMixin.ts`). A filter around a rotated one is left out. An
-  empty one with `cacheAsTexture` lets the content of the filter fill the screen.
-- **rpixi:** groups without content do not count.
+  empty one with `cacheAsTexture` lets the content of the filter fill the screen. An empty container with a mask counts
+  with the area of the mask.
+- **rpixi:** neither groups without content nor masks of nothing count.
 - **Example:** a container has a `ColorMatrixFilter`, something to show, and an empty container with `cacheAsTexture`.
 - **Ported test:** none covers this.
 
