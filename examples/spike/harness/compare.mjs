@@ -5,12 +5,13 @@
 // regular expression for names, BACKENDS a list. Other programs can disturb, see quiet.mjs.
 import { buildWeb } from './build.mjs';
 import { withChrome } from './chrome.mjs';
+import * as graphics from './page/scenes/graphics.mjs';
 import * as sprites from './page/scenes/sprites.mjs';
 import { withQuiet } from './quiet.mjs';
 import { withServer } from './server.mjs';
 
 /** The files of page/scenes, by their names. */
-const SCENES = { sprites };
+const SCENES = { sprites, graphics };
 const CASES = Object.fromEntries(
     Object.entries(SCENES).flatMap(([scene, { CASES }]) =>
         Object.entries(CASES).map(([name, options]) => [`${scene}: ${name}`, { scene, ...options }]),

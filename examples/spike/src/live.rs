@@ -2,6 +2,7 @@
 //!
 //! Each kind of scene has a module here and a file in `harness/page/scenes`, which also has the cases to measure.
 
+mod graphics;
 mod sprites;
 
 use js_sys::{Object, Reflect};
@@ -56,6 +57,7 @@ impl Live {
         let target = scene.textures.create_target(descriptor)?;
         let root = scene.create(NodeKind::Container);
         let content: Box<dyn Content> = match options.text("scene").as_deref() {
+            Some("graphics") => Box::new(graphics::ManyGraphics::new(&mut scene, root, options)?),
             Some("sprites") => Box::new(sprites::Sprites::new(&mut scene, root, options)?),
             other => return Err(format!("unknown scene {other:?}").into()),
         };
