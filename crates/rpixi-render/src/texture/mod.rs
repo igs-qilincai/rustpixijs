@@ -226,7 +226,8 @@ impl TextureStore {
         self.commands.drain(..)
     }
 
-    fn next_key(&mut self) -> BindingKey {
+    /// For a view and a sampler that do not belong to the store.
+    pub(crate) fn next_key(&mut self) -> BindingKey {
         self.last_key += 1;
         BindingKey(self.last_key)
     }

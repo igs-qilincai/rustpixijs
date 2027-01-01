@@ -1,8 +1,11 @@
 //! Nodes with `cacheAsTexture` in scenes: when their texture is drawn again, and what is in it. How it is made is tested
 //! in `groups`.
 
+use std::f32::consts::FRAC_PI_2;
+
 use rpixi_core::interface::{BlendMode, CacheOptions, FilterResolution, NodeId, ScaleMode};
 use rpixi_core::scene::{Scene, Sprite};
+use rpixi_render::RendererOptions;
 use rpixi_render::filter::{AlphaFilter, BlurFilter, blend_filter};
 use rpixi_render::wgpu::Backends;
 
@@ -267,7 +270,197 @@ async fn nothing_is_left_of_caches(backend: Backends) {
     assert!(after.iter().all(|count| *count == after[0]), "{after:?}");
 }
 
+/// Shows each scene with and without caches, which has to look the same, and returns the draw calls with them.
+async fn draws_with_caches(backend: Backends, build: impl Fn(&mut World) -> Vec<NodeId>) -> u32 {
+    let mut shown = Vec::new();
+    let mut draws = 0;
+    for is_cached in [false, true] {
+        let mut world = World::new(backend).await;
+        let nodes = build(&mut world);
+        for node in nodes.into_iter().filter(|_| is_cached) {
+            cache(&mut world.scene, node, CacheOptions::default());
+        }
+        for _ in 0..4 {
+            shown.push(world.capture(64, 64).await);
+            draws = world.renderer.stats().draw_calls;
+        }
+    }
+    for other in &shown[1..] {
+        let pairs = shown[0].pixels.iter().zip(&other.pixels);
+        let most = pairs.map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+        assert!(most <= 1, "differs by up to {most}");
+    }
+    draws
+}
+
+/// A cached group is like a sprite with its texture, as with the `BatchableSprite` of PixiJS.
+async fn caches_share_batches_with_sprites(backend: Backends) {
+    // Every picture covers a part of the one before, so the order matters.
+    let row = |world: &mut World, parent: NodeId, count: usize| -> Vec<NodeId> {
+        let place = |index: usize| ((index % 10) as f32 * 5.0, (index / 10) as f32 * 7.0);
+        (0..count)
+            .map(|index| {
+                let (x, y) = place(index);
+                world.rect(parent, [x, y, 6.0, 8.0], 0x00ff00 + index as u32 * 5);
+                let cached = world.container(parent, x + 3.0, y + 1.0);
+                world.rect(cached, [0.0, 0.0, 4.0, 4.0], 0xff0000 + index as u32 * 5);
+                world.rect(cached, [2.0, 2.0, 4.0, 4.0], 0x0000ff);
+                cached
+            })
+            .collect()
+    };
+    // One slot is for the sprites, which all have the same texture.
+    // So many batches are kept in a bundle.
+    for (count, expected) in [(1, 1), (15, 1), (16, 2), (40, 3), (200, 14)] {
+        let draws = draws_with_caches(backend, |world| {
+            let root = world.root;
+            row(world, root, count)
+        });
+        assert_eq!(draws.await, expected, "{count} caches");
+    }
+    // Other equations need other batches, and the group around may look different.
+    let draws = draws_with_caches(backend, |world| {
+        let around = world.container(world.root, 3.0, 2.0);
+        world.scene.set_render_group(around, true).unwrap();
+        world.scene.set_tint(around, [200, 100, 255]).unwrap();
+        world.scene.set_position(around, [60.0, 2.0]).unwrap();
+        world.scene.set_rotation(around, FRAC_PI_2).unwrap();
+        let nodes = row(world, around, 9);
+        world.scene.set_tint(nodes[2], [255, 77, 0]).unwrap();
+        world.scene.set_blend(nodes[4], BlendMode::Add).unwrap();
+        nodes
+    });
+    assert_eq!(draws.await, 3);
+}
+
+/// Moving the group around changes no vertices, and everything within it only its own.
+async fn caches_move_with_the_group_around(backend: Backends) {
+    let mut world = World::new(backend).await;
+    let around = world.container(world.root, 1.0, 0.0);
+    world.scene.set_render_group(around, true).unwrap();
+    world.rect(around, [0.0, 0.0, 1.0, 1.0], 0xff0000);
+    let cached = world.container(around, 1.0, 0.0);
+    world.rect(cached, [0.0, 0.0, 1.0, 1.0], 0x00ff00);
+    cache(&mut world.scene, cached, CacheOptions::default());
+    world.rect(around, [2.0, 0.0, 1.0, 1.0], 0x0000ff);
+    assert_eq!(rows(&world.capture(6, 1).await), [".RGB.."]);
+    // The first time without the pass for the texture, the uniforms are in another order.
+    for _ in 0..2 {
+        world.capture(6, 1).await;
+    }
+    assert_eq!(world.renderer.stats().buffer_uploads, 0);
+
+    world.scene.set_position(around, [2.0, 0.0]).unwrap();
+    assert_eq!(rows(&world.capture(6, 1).await), ["..RGB."]);
+    assert_eq!(world.renderer.stats().draw_calls, 1);
+    // The uniforms of the group, and then the corners of the quad.
+    assert_eq!(world.renderer.stats().buffer_uploads, 1);
+    world.scene.set_position(cached, [3.0, 0.0]).unwrap();
+    assert_eq!(rows(&world.capture(6, 1).await), ["..R.BG"]);
+    let stats = world.renderer.stats();
+    assert!(stats.buffer_uploads == 1 && stats.uploaded_bytes <= 256);
+
+    for (alpha, expected) in [(0.5, 64), (0.0, 0), (1.0, 128)] {
+        world.scene.set_alpha(around, alpha).unwrap();
+        world.scene.set_alpha(cached, 0.5).unwrap();
+        let shown = world.capture(6, 1).await;
+        let [.., alpha] = pixel(&shown, 5, 0);
+        assert!(alpha.abs_diff(expected) <= 1, "{alpha}");
+    }
+}
+
+/// The batches around a cached group never show a texture that is gone, or one of something else.
+async fn batches_follow_the_textures_of_caches(backend: Backends) {
+    let mut world = World::new(backend).await;
+    world.rect(world.root, [0.0, 0.0, 1.0, 1.0], 0xffffff);
+    let nodes = [1.0, 2.0].map(|x| {
+        let cached = world.container(world.root, x, 0.0);
+        let rect = world.rect(cached, [0.0, 0.0, 1.0, 1.0], 0xff0000);
+        cache(&mut world.scene, cached, CacheOptions::default());
+        (cached, rect)
+    });
+    world.rect(world.root, [3.0, 0.0, 1.0, 1.0], 0x0000ff);
+    let [(first, first_rect), (second, second_rect)] = nodes;
+    assert_eq!(rows(&world.capture(8, 1).await)[0], "WRRB....");
+    assert_eq!(world.renderer.stats().draw_calls, 3);
+
+    // The same texture with new content, and then a larger one.
+    world.scene.set_tint(first_rect, [0; 3]).unwrap();
+    world.scene.update_cache(first).unwrap();
+    assert_eq!(rows(&world.capture(8, 1).await)[0], "WKRB....");
+    world.scene.set_scale(second_rect, [40.0, 40.0]).unwrap();
+    world.scene.update_cache(second).unwrap();
+    assert_eq!(rows(&world.capture(8, 1).await)[0], "WKRBRRRR");
+    world.scene.set_scale(second_rect, [1.0, 1.0]).unwrap();
+    world.scene.update_cache(second).unwrap();
+    for _ in 0..2 {
+        assert_eq!(rows(&world.capture(8, 1).await)[0], "WKRB....");
+    }
+    assert_eq!(world.renderer.stats().draw_calls, 1);
+
+    // Nothing to show, and something again.
+    world.scene.set_visible(second_rect, false).unwrap();
+    world.scene.update_cache(second).unwrap();
+    assert_eq!(rows(&world.capture(8, 1).await)[0], "WK.B....");
+    world.scene.set_visible(second_rect, true).unwrap();
+    world.scene.update_cache(second).unwrap();
+    assert_eq!(rows(&world.capture(8, 1).await)[0], "WKRB....");
+
+    // Other blend modes, with and without the backdrop.
+    world.scene.set_position(second, [0.0, 0.0]).unwrap();
+    for (blend, expected, draws) in [
+        (BlendMode::Difference, [0, 255, 255, 255], 4),
+        (BlendMode::Add, WHITE, 3),
+        (BlendMode::Normal, RED, 1),
+    ] {
+        world.scene.set_blend(second, blend).unwrap();
+        let shown = world.capture(8, 1).await;
+        assert_eq!(pixel(&shown, 0, 0), expected, "{blend:?}");
+        assert_eq!(pixel(&shown, 3, 0), BLUE);
+        assert_eq!(world.renderer.stats().draw_calls, draws, "{blend:?}");
+    }
+
+    world.scene.destroy(first).unwrap();
+    assert_eq!(rows(&world.capture(8, 1).await)[0], "R..B....");
+}
+
+/// PixiJS only rounds the corners of views to whole pixels, whatever the renderer was told.
+async fn caches_are_between_pixels(backend: Backends) {
+    let mut world = World::with(RendererOptions {
+        round_pixels: true,
+        ..options(backend)
+    })
+    .await;
+    let cached = world.container(world.root, 0.25, 0.0);
+    let halves = [
+        ([0.0, 0.0, 1.0, 1.0], 0xff0000),
+        ([1.0, 0.0, 1.0, 1.0], 0x0000ff),
+    ];
+    world.rects(cached, &halves);
+    cache(&mut world.scene, cached, CacheOptions::default());
+    let shown = world.capture(4, 1).await;
+    assert_near(pixel(&shown, 1, 0), [64, 0, 191, 255], 2);
+}
+
+/// The root has no batches around it.
+async fn roots_can_be_cached(backend: Backends) {
+    let mut world = World::new(backend).await;
+    world.rect(world.root, [0.0, 0.0, 1.0, 1.0], 0xff0000);
+    let root = world.root;
+    cache(&mut world.scene, root, CacheOptions::default());
+    world.scene.set_position(root, [1.0, 0.0]).unwrap();
+    for passes in [2, 1] {
+        assert_eq!(rows(&world.capture(3, 1).await), [".R."]);
+        assert_eq!(world.renderer.stats().passes, passes);
+    }
+}
+
 on_all_backends!(
+    caches_share_batches_with_sprites,
+    caches_move_with_the_group_around,
+    batches_follow_the_textures_of_caches,
+    caches_are_between_pixels,
+    roots_can_be_cached,
     cached_containers_can_move,
     caches_are_sampled_as_asked,
     caches_keep_what_they_show,

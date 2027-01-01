@@ -536,6 +536,36 @@ async fn cached_groups_end_with_their_bounds(backend: Backends) {
     }
 }
 
+/// A cached group gets its texture before it is known whether anybody sees it. Its content comes when somebody does.
+async fn caches_wait_in_hidden_sections(backend: Backends) {
+    let mut stage = Stage::new(backend).await;
+    let node = stage.builder.node();
+    let around = stage.builder.node();
+    let cached = stage.builder.groups.insert(RenderGroup {
+        cache: Some(CacheOptions::default()),
+        ..RenderGroup::default()
+    });
+    for (alpha, width, expected) in [(0.0, 1.0, "...."), (0.0, 1.0, "...."), (1.0, 2.0, "GG..")] {
+        stage.group(cached).bounds = Bounds::new(0.0, 0.0, width, 1.0);
+        let green = colored(0, [0.0, 0.0, width, 1.0], GREEN_COLOR);
+        stage.write_group(cached, |writer| draw(writer, node, &[green]));
+        stage.write(|writer| {
+            writer.begin_node(NodeState { alpha, ..around });
+            writer.begin_section(SectionKind::Isolated {
+                blend: BlendMode::Normal,
+            })?;
+            writer.group(cached);
+            writer.end_section()
+        });
+        let set = &mut stage.root().instructions;
+        let (index, _) = set.sections_with_index().next().unwrap();
+        set.set_section_bounds(index, Bounds::new(0.0, 0.0, 4.0, 1.0), Bounds::default());
+        assert_eq!(rows(&stage.capture(4, 1).await), [expected]);
+        let passes = if alpha == 0.0 { 1 } else { 3 };
+        assert_eq!(stage.renderer.stats().passes, passes);
+    }
+}
+
 /// The tint and the alpha of a cached group apply to its texture, and not once more to what is in it.
 async fn cached_groups_have_their_colors_once(backend: Backends) {
     let mut stage = Stage::new(backend).await;
@@ -1095,6 +1125,7 @@ on_all_backends!(
     groups_can_be_drawn_in_new_places,
     recorded_groups_follow_what_is_around_them,
     cached_groups_are_textures,
+    caches_wait_in_hidden_sections,
     cached_groups_end_with_their_bounds,
     cached_groups_fade_like_in_pixi,
     cached_groups_have_their_colors_once,

@@ -8,6 +8,7 @@ use rpixi_core::interface::{
     VertexLayout,
 };
 use rpixi_core::math::Matrix;
+use rpixi_core::shapes::Rectangle;
 
 use super::pipeline::TEXTURE_CLASSES;
 use crate::gpu::Gpu;
@@ -108,6 +109,28 @@ pub(super) fn pack_default(element: &ElementRef<'_>, placement: &BatchPlacement,
             }
         }
     }
+}
+
+/// The vertices of an image that is no element, in the order of a quad. `uv` is its right bottom corner.
+pub(super) fn image_vertices(
+    rect: &Rectangle,
+    uv: [f32; 2],
+    transform: &Matrix,
+    (tint, alpha): ([u8; 3], f32),
+    slot: u16,
+) -> [Vertex; 4] {
+    let Matrix { a, b, c, d, tx, ty } = *transform;
+    let color = color_bytes([1.0; 4], tint, alpha);
+    [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)].map(|(right, bottom)| {
+        let (x, y) = (rect.x + rect.width * right, rect.y + rect.height * bottom);
+        Vertex {
+            position: [a * x + c * y + tx, b * x + d * y + ty],
+            uv: [uv[0] * right, uv[1] * bottom],
+            color,
+            round_pixels: 0,
+            slot,
+        }
+    })
 }
 
 /// A material with what was derived from it.

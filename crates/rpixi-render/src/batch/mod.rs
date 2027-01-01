@@ -8,11 +8,14 @@
 //! THIRD_PARTY_NOTICES.md).
 
 mod bundle;
+mod cached;
 #[cfg(debug_assertions)]
 mod command_list;
 mod group;
 mod material;
 mod pipeline;
+
+use std::ops::Range;
 
 use rpixi_core::bounds::Bounds;
 use rpixi_core::color::Color;
@@ -24,6 +27,7 @@ use rpixi_core::math::{Matrix, Point};
 use rpixi_core::shapes::Rectangle;
 
 pub(crate) use bundle::GroupGlobals;
+pub(crate) use cached::Around;
 use group::GroupGeometry;
 pub(crate) use material::vertex_format;
 use material::{BUILT_IN, Materials, Vertex};
@@ -35,6 +39,7 @@ use crate::gpu::Gpu;
 use crate::hash::IdMap;
 use crate::owner::PerOwner;
 use crate::registry::{Extensions, GpuResources};
+use crate::render_group::{CacheDefaults, Caches};
 use crate::shader::Blend;
 use crate::stats::RenderStats;
 use crate::texture::{BindingKey, TextureStore};
@@ -65,6 +70,10 @@ pub(crate) struct BatchContext<'a> {
     pub patches: &'a mut Patches,
     /// Whether all vertices snap to whole pixels.
     pub round_pixels: bool,
+    pub groups: &'a RenderGroups,
+    pub caches: &'a mut Caches,
+    pub cache_defaults: CacheDefaults,
+    pub around: Around,
 }
 
 /// What it takes to draw a group.
@@ -77,13 +86,12 @@ struct DrawContext<'a> {
     round: u32,
 }
 
-/// A part of an image that the renderer draws by itself, such as the texture of a cached group.
+/// A part of an image that the renderer draws by itself, such as what was composited on its own.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Quad {
     pub rect: Rectangle,
     /// Right and bottom of the image in texture coordinates. It starts at 0.
     pub uv: [f32; 2],
-    pub round_pixels: bool,
 }
 
 /// The vertices of all [`Quad`]s of a call.
@@ -116,7 +124,7 @@ impl Quads {
             ],
             uv: [if right { u } else { 0.0 }, if bottom { v } else { 0.0 }],
             color: [255; 4],
-            round_pixels: quad.round_pixels.into(),
+            round_pixels: 0,
             slot: 0,
         };
         let corners = [(false, false), (true, false), (true, true), (false, true)];
@@ -186,21 +194,21 @@ impl Batcher {
         geometry.bind(ctx, &mut self.pipelines)
     }
 
-    /// The batches of the `run`-th instruction that draws elements, and how many parts of it [`Batcher::blended`] has.
-    pub fn batches(&self, id: RenderGroupId, run: usize) -> (std::ops::Range<u32>, usize) {
-        let geometry = self.groups.get(&id);
-        geometry.map_or((0..0, 0), |geometry| geometry.batches_of(run))
+    /// Instructions that draw elements or cached groups form a run if nothing else comes between them. This is the position
+    /// of the last instruction of the `run`-th one, its batches, and how many parts of it [`Batcher::blended`] has.
+    pub fn run(&self, id: RenderGroupId, run: usize) -> Option<(usize, Range<u32>, usize)> {
+        self.groups.get(&id)?.run(run)
     }
 
-    /// The `index`-th part of the `run`-th instruction that draws elements that has to be blended with the backdrop: how,
-    /// its batches, and its bounds in the coordinates of the group.
+    /// The `index`-th part of the `run`-th run that has to be blended with the backdrop: how, its batches, and its bounds
+    /// in the coordinates of the group.
     pub fn blended(
         &mut self,
         id: RenderGroupId,
         set: &InstructionSet,
         run: usize,
         index: usize,
-    ) -> Option<(BlendMode, std::ops::Range<u32>, Bounds)> {
+    ) -> Option<(BlendMode, Range<u32>, Bounds)> {
         self.groups.get_mut(&id)?.blended(set, run, index)
     }
 
@@ -215,7 +223,7 @@ impl Batcher {
         pass: &mut wgpu::RenderPass<'_>,
         stats: &mut RenderStats,
         id: RenderGroupId,
-        batches: std::ops::Range<u32>,
+        batches: Range<u32>,
         target: &TargetFormat,
         globals: &GroupGlobals<'_>,
     ) {

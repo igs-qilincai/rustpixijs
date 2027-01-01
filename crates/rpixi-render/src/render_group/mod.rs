@@ -12,18 +12,17 @@ use std::ops::Range;
 
 use rpixi_core::bounds::Bounds;
 use rpixi_core::interface::{
-    BlendMode, Filter, Instruction, NodeSlot, RenderError, RenderFrame, RenderGroupId, Section,
-    SectionIndex, SectionKind,
+    BlendMode, Filter, Instruction, InstructionSet, NodeSlot, RenderError, RenderFrame,
+    RenderGroup, RenderGroupId, Section, SectionIndex, SectionKind,
 };
 use rpixi_core::math::{Matrix, Point};
 use rpixi_core::shapes::Rectangle;
 
-use cache::CachedImage;
-pub(crate) use cache::Caches;
+pub(crate) use cache::{CacheDefaults, Caches};
 use targets::Part;
 pub(crate) use targets::PlanTarget;
 
-use crate::batch::{BatchContext, Batcher, Quad, Quads};
+use crate::batch::{Around, BatchContext, Batcher, Quad, Quads};
 use crate::buffer::{MirroredBuffer, Patches};
 use crate::filter::{self, Area, Recording, Surroundings};
 use crate::gpu::Gpu;
@@ -235,8 +234,8 @@ struct Walk {
     group: RenderGroupId,
     /// The next instruction.
     next: usize,
-    /// How many of those before it draw elements.
-    runs: usize,
+    /// The next run of the batcher.
+    run: usize,
     transform: Matrix,
     /// Where the transforms of the groups in it lead to.
     base: Matrix,
@@ -248,8 +247,8 @@ struct Walk {
     skip: Option<Instruction>,
     /// The layer for which the uniforms below were made, and their offsets.
     globals: Option<(u32, u32, u32)>,
-    /// Set for the content of a cached group. The walk then has a layer of its own.
-    cached: Option<CachedImage>,
+    /// Whether it draws the content of a cached group, which has a layer of its own.
+    cached: bool,
 }
 
 /// The parts of the renderer that are needed to plan.
@@ -269,6 +268,19 @@ pub(crate) struct PlanContext<'a> {
     pub depth: bool,
     /// Whether filters get the padding that they ask for.
     pub pads_filters: bool,
+}
+
+impl PlanContext<'_> {
+    /// Gives a cached group the right texture.
+    fn prepare_cache(&mut self, id: RenderGroupId, group: &RenderGroup, resolution: f32) {
+        let defaults = CacheDefaults {
+            resolution,
+            antialias: self.antialias,
+        };
+        let (resources, store) = (&mut *self.resources, &mut *self.store);
+        self.caches
+            .prepare(self.gpu, resources, store, (id, group), &defaults);
+    }
 }
 
 #[derive(Default)]
@@ -353,9 +365,15 @@ impl Plan {
             .get(frame.root)
             .ok_or_else(|| missing(frame.root))?;
         let transform = transform.unwrap_or(root.transform);
+        if root.cache.is_some() {
+            ctx.prepare_cache(frame.root, root, resolution);
+        }
         self.enter(ctx, frame, frame.root, transform, transform)?;
         while !self.walks.is_empty() {
             self.advance(ctx, frame)?;
+        }
+        if root.cache.is_some() {
+            self.show_root(ctx, frame.root, root, transform);
         }
         self.close_layer(true, true);
         Ok(())
@@ -451,8 +469,8 @@ impl Plan {
         }
     }
 
-    /// Begins to walk a group, or shows its texture. `transform` is that of the group, `base` the one from which it was
-    /// computed.
+    /// Begins to walk a group. The content of a cached one is only needed if its texture is outdated, which is a part of the
+    /// batches around it. `transform` is that of the group, `base` the one from which it was computed.
     fn enter(
         &mut self,
         ctx: &mut PlanContext<'_>,
@@ -465,44 +483,22 @@ impl Plan {
         if self.walks.iter().any(|walk| walk.group == id) {
             return Err(RenderError::Gpu(format!("{id:?} contains itself")));
         }
-        let Some(options) = group.cache else {
+        if group.cache.is_none() {
             ctx.caches.remove(ctx.resources, id);
-            return self.walk(ctx, frame, id, transform, base, None);
-        };
-        let resolution = options.resolution.unwrap_or(frame.resolution);
-        if let Some(image) = ctx.caches.get(ctx.resources, id, &options, resolution) {
-            self.show_cached(
-                ctx,
-                &image,
-                transform,
-                (group.tint, group.alpha),
-                (group.blend, &group.bounds),
-            );
-            return Ok(());
+            return self.walk(ctx, frame, id, transform, base, false);
         }
-        let antialias = options.antialias.unwrap_or(ctx.antialias);
-        let caches = &mut *ctx.caches;
-        let image = caches.replace(
-            ctx.gpu,
-            ctx.resources,
-            ctx.store,
-            &mut ctx.batcher.pipelines,
-            id,
-            (options, resolution, antialias),
-            &group.bounds,
-        );
-        let Some((image, target)) = image else {
+        let Some((image, target)) = ctx.caches.begin(ctx.gpu, id) else {
             return Ok(());
         };
+        let (area, resolution) = (image.area, image.resolution);
         let space = Space {
-            viewport: image.area,
+            viewport: area,
             filter: None,
         };
         let target = PlanTarget::new(target);
-        let clear = Some([0.0; 4]);
-        self.open_layer(ctx, target, image.resolution, image.area, space, clear);
+        self.open_layer(ctx, target, resolution, area, space, Some([0.0; 4]));
         // Nothing outside may have an effect on the texture.
-        self.walk(ctx, frame, id, transform, Matrix::IDENTITY, Some(image))
+        self.walk(ctx, frame, id, transform, Matrix::IDENTITY, true)
     }
 
     fn walk(
@@ -512,9 +508,20 @@ impl Plan {
         id: RenderGroupId,
         transform: Matrix,
         base: Matrix,
-        cached: Option<CachedImage>,
+        cached: bool,
     ) -> Result<(), RenderError> {
         let group = frame.groups.get(id).ok_or_else(|| missing(id))?;
+        // Where the whole frame is does not matter, so moving it changes no vertices.
+        let mut inverse = Matrix::IDENTITY;
+        if !cached && transform != base {
+            inverse = group.transform;
+            inverse.invert();
+        }
+        let (tint, alpha) = if cached {
+            ([255; 3], 1.0)
+        } else {
+            (group.tint, group.alpha)
+        };
         let mut batches = BatchContext {
             gpu: ctx.gpu,
             resources: ctx.resources,
@@ -524,13 +531,24 @@ impl Plan {
             stats: ctx.stats,
             patches: ctx.patches,
             round_pixels: ctx.round_pixels,
+            groups: frame.groups,
+            caches: ctx.caches,
+            cache_defaults: CacheDefaults {
+                resolution: frame.resolution,
+                antialias: ctx.antialias,
+            },
+            around: Around {
+                inverse,
+                tint,
+                alpha,
+            },
         };
         ctx.batcher
             .synchronize(&mut batches, id, &group.instructions)?;
         self.walks.push(Walk {
             group: id,
             next: 0,
-            runs: 0,
+            run: 0,
             transform,
             base,
             tint: group.tint,
@@ -559,10 +577,6 @@ impl Plan {
             return self.leave(ctx, frame);
         };
         walk.next += 1;
-        let run = walk.runs;
-        if matches!(instruction, Instruction::Elements(_)) {
-            walk.runs += 1;
-        }
         if let Some(end) = &walk.skip {
             if end == instruction {
                 walk.skip = None;
@@ -571,25 +585,7 @@ impl Plan {
             }
         }
         match instruction {
-            Instruction::Elements(_) => {
-                let transform = walk.content_transform();
-                let (mut batches, parts) = ctx.batcher.batches(id, run);
-                for index in 0..parts {
-                    let blended = ctx.batcher.blended(id, set, run, index);
-                    let Some((blend, part, bounds)) = blended else {
-                        break;
-                    };
-                    self.push_batches(id, batches.start..part.start);
-                    batches.start = part.end;
-                    if part.is_empty() {
-                        continue;
-                    }
-                    let mut covered = Bounds::default();
-                    covered.add_bounds(&bounds, Some(&transform));
-                    self.blend(ctx, blend, &covered, |plan| plan.push_batches(id, part));
-                }
-                self.push_batches(id, batches);
-            }
+            Instruction::Elements(_) => self.end_run(ctx, set),
             Instruction::Custom(index) => {
                 let custom = set.customs().get(*index as usize);
                 let node = custom.and_then(|custom| set.nodes().get(custom.slot.index()));
@@ -643,7 +639,12 @@ impl Plan {
                 let base = walk.base;
                 let mut transform = base;
                 transform.append(&child_group.transform);
+                let depth = self.walks.len();
                 self.enter(ctx, frame, *child, transform, base)?;
+                // Otherwise this waits until the texture is complete.
+                if child_group.cache.is_some() && self.walks.len() == depth {
+                    self.end_run(ctx, set);
+                }
             }
             Instruction::Begin(index) => {
                 let closing = match set.section(*index) {
@@ -661,6 +662,43 @@ impl Plan {
             _ => {}
         }
         Ok(())
+    }
+
+    /// Draws the run of elements and cached groups that ends with the last instruction of the innermost group, if one does.
+    fn end_run(&mut self, ctx: &mut PlanContext<'_>, set: &InstructionSet) {
+        let Some(walk) = self.walks.last_mut() else {
+            return;
+        };
+        let id = walk.group;
+        let (run, mut batches, parts) = loop {
+            let Some((last, batches, parts)) = ctx.batcher.run(id, walk.run) else {
+                return;
+            };
+            if last >= walk.next {
+                return;
+            }
+            walk.run += 1;
+            // Those before it were left out.
+            if last + 1 == walk.next {
+                break (walk.run - 1, batches, parts);
+            }
+        };
+        let transform = walk.content_transform();
+        for index in 0..parts {
+            let blended = ctx.batcher.blended(id, set, run, index);
+            let Some((blend, part, bounds)) = blended else {
+                break;
+            };
+            self.push_batches(id, batches.start..part.start);
+            batches.start = part.end;
+            if part.is_empty() {
+                continue;
+            }
+            let mut covered = Bounds::default();
+            covered.add_bounds(&bounds, Some(&transform));
+            self.blend(ctx, blend, &covered, |plan| plan.push_batches(id, part));
+        }
+        self.push_batches(id, batches);
     }
 
     fn push_batches(&mut self, group: RenderGroupId, batches: Range<u32>) {
@@ -748,45 +786,45 @@ impl Plan {
         let Some(walk) = self.walks.pop() else {
             return Ok(());
         };
-        let group = frame
-            .groups
-            .get(walk.group)
-            .ok_or_else(|| missing(walk.group))?;
         while self.sections.len() > walk.sections {
             // Sections are always nested, so this only happens if an instruction set was built by hand.
             if let Some(Closing::Composite { .. } | Closing::Filter(_)) = self.sections.pop() {
                 self.close_layer(true, true);
             }
         }
-        if let Some(image) = walk.cached {
+        if walk.cached {
             self.close_layer(true, true);
-            let colors = (group.tint, group.alpha);
-            let bounds = &group.bounds;
-            self.show_cached(ctx, &image, walk.transform, colors, (group.blend, bounds));
+            if let Some(around) = self.walks.last() {
+                let group = frame.groups.get(around.group);
+                let group = group.ok_or_else(|| missing(around.group))?;
+                self.end_run(ctx, &group.instructions);
+            }
         }
         Ok(())
     }
 
-    fn show_cached(
+    /// Shows the texture of the root, if that is cached. There are no batches around it.
+    fn show_root(
         &mut self,
-        ctx: &PlanContext<'_>,
-        image: &CachedImage,
+        ctx: &mut PlanContext<'_>,
+        id: RenderGroupId,
+        group: &RenderGroup,
         transform: Matrix,
-        colors: ([u8; 3], f32),
-        (blend, bounds): (BlendMode, &Bounds),
     ) {
-        let Some(bind_group) = &image.bind_group else {
+        let Some(image) = ctx.caches.image(id) else {
             return;
         };
         let quad = Quad {
             rect: image.area,
             uv: image.uv,
-            round_pixels: ctx.round_pixels,
         };
-        let image = QuadImage::Bound(bind_group.clone());
+        let (view, sampler) = (&image.binding.view, &image.binding.sampler);
+        let bound = ctx.batcher.pipelines.bind_image(ctx.gpu, view, sampler);
         let mut covered = Bounds::default();
-        covered.add_bounds(bounds, Some(&transform));
-        self.push_blended_quad(ctx, &quad, image, (blend, &covered), &transform, colors);
+        covered.add_bounds(&group.bounds, Some(&transform));
+        let (blend, colors) = ((group.blend, &covered), (group.tint, group.alpha));
+        let image = QuadImage::Bound(bound);
+        self.push_blended_quad(ctx, &quad, image, blend, &transform, colors);
     }
 
     /// Draws a quad with any blend mode. The bounds are in the coordinates of the target.
@@ -1069,7 +1107,6 @@ impl Plan {
                 let quad = Quad {
                     rect: layer.area,
                     uv: [uv(layer.info.width, width), uv(layer.info.height, height)],
-                    round_pixels: false,
                 };
                 let image = QuadImage::Target(layer.target);
                 let mut bounds = Bounds::default();
@@ -1106,17 +1143,19 @@ impl Plan {
 impl Walk {
     /// From the coordinates of the group to those of the target.
     const fn content_transform(&self) -> Matrix {
-        match self.cached {
-            Some(_) => Matrix::IDENTITY,
-            None => self.transform,
+        if self.cached {
+            Matrix::IDENTITY
+        } else {
+            self.transform
         }
     }
 
     /// The tint and alpha for the content. Those of a cached group apply to its texture.
     const fn colors(&self) -> ([u8; 3], f32) {
-        match self.cached {
-            Some(_) => ([255; 3], 1.0),
-            None => (self.tint, self.alpha),
+        if self.cached {
+            ([255; 3], 1.0)
+        } else {
+            (self.tint, self.alpha)
         }
     }
 }

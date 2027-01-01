@@ -5,11 +5,13 @@ use std::ops::Range;
 use rpixi_core::bounds::Bounds;
 use rpixi_core::interface::{
     BatchPlacement, BlendMode, ElementKey, ElementRef, GeometryRef, Instruction, InstructionSet,
-    NodeSlot, PendingChanges, RenderError, Revision, SectionKind, TextureId, Topology,
+    NodeSlot, PendingChanges, RenderError, RenderGroupId, Revision, SectionKind, TextureId,
+    Topology,
 };
 
 use super::bundle::{self, Bundle, Bundles, GroupGlobals};
-use super::material::{Materials, pack_default};
+use super::cached::CachedQuad;
+use super::material::{BUILT_IN, Materials, pack_default};
 use super::pipeline::{BatchFormat, Pipelines, TargetFormat, texture_class};
 use super::{BatchContext, DrawContext, MAX_TEXTURES, key_of};
 use crate::buffer::MirroredBuffer;
@@ -26,8 +28,8 @@ struct Stream {
 
 /// Where an element is, and what decides about its batch.
 #[derive(Clone, Copy, Debug)]
-struct Placed {
-    first_vertex: u32,
+pub(super) struct Placed {
+    pub first_vertex: u32,
     vertex_count: u32,
     first_index: u32,
     index_count: u32,
@@ -37,7 +39,7 @@ struct Placed {
     batch: u32,
     /// Position in [`GroupGeometry::streams`], or [`NO_STREAM`] for elements that are left out.
     stream: u16,
-    slot: u8,
+    pub slot: u8,
     blend: BlendMode,
     topology: Topology,
     /// Whether the section around it is composited with the alpha of the node.
@@ -49,9 +51,29 @@ struct Placed {
 const NO_BATCH: u32 = u32::MAX;
 const NO_STREAM: u16 = u16::MAX;
 
+impl Placed {
+    /// For what is left out.
+    pub const NOWHERE: Self = Self {
+        first_vertex: 0,
+        vertex_count: 0,
+        first_index: 0,
+        index_count: 0,
+        texture: 0,
+        batch: NO_BATCH,
+        stream: NO_STREAM,
+        slot: 0,
+        blend: BlendMode::Normal,
+        topology: Topology::TriangleList,
+        isolated: false,
+        round: 0,
+    };
+}
+
 /// A texture of the group, or the white pixel.
 struct GroupTexture {
     id: Option<TextureId>,
+    /// Set if it is the texture of a cached group instead.
+    cached: Option<RenderGroupId>,
     /// How many elements show it.
     uses: u32,
     /// `None` if elements with it cannot be drawn.
@@ -73,20 +95,32 @@ struct Batch {
     bind_group: Option<wgpu::BindGroup>,
 }
 
-/// Elements that follow each other.
+/// Elements and cached groups that follow each other.
 #[derive(Default)]
 struct Run {
     elements: Range<u32>,
+    /// Positions in [`GroupGeometry::cached`].
+    cached: Range<u32>,
+    /// Position of the last instruction that belongs to it.
+    last: usize,
     batches: Range<u32>,
     /// Positions in [`GroupGeometry::blended`].
     blended: Range<u32>,
+}
+
+/// Who draws something that is blended with the backdrop.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Owner {
+    Node(NodeSlot),
+    /// Position in [`GroupGeometry::cached`].
+    Cached(u32),
 }
 
 /// What a node draws with a blend mode that reads the backdrop.
 ///
 /// PixiJS pushes and pops the blend mode of every view on its own, so each one is blended with what the one before left.
 struct Blended {
-    slot: NodeSlot,
+    owner: Owner,
     blend: BlendMode,
     elements: Range<u32>,
     batches: Range<u32>,
@@ -104,8 +138,11 @@ pub(super) struct GroupGeometry {
     positions: IdMap<Option<TextureId>, u32>,
     /// The position that was looked up last.
     last_texture: u32,
+    /// The cached groups in it, in the order in which they are drawn.
+    cached: Vec<CachedQuad>,
+    /// All groups in it, and whether they were cached when everything was read.
+    children: Vec<(RenderGroupId, bool)>,
     batches: Vec<Batch>,
-    /// One for each instruction that draws elements.
     runs: Vec<Run>,
     /// In the order in which they are drawn. Nearly always empty.
     blended: Vec<Blended>,
@@ -131,6 +168,8 @@ impl Default for GroupGeometry {
             textures: Vec::new(),
             positions: IdMap::default(),
             last_texture: 0,
+            cached: Vec::new(),
+            children: Vec::new(),
             batches: Vec::new(),
             runs: Vec::new(),
             blended: Vec::new(),
@@ -162,9 +201,9 @@ impl GroupGeometry {
         self.bundles.release_idle(now);
     }
 
-    pub fn batches_of(&self, run: usize) -> (Range<u32>, usize) {
-        let run = self.runs.get(run);
-        run.map_or((0..0, 0), |run| (run.batches.clone(), run.blended.len()))
+    pub fn run(&self, run: usize) -> Option<(usize, Range<u32>, usize)> {
+        let run = self.runs.get(run)?;
+        Some((run.last, run.batches.clone(), run.blended.len()))
     }
 
     /// The batches of the `index`-th part of a run that has to be blended with the backdrop, and its bounds in the
@@ -178,12 +217,18 @@ impl GroupGeometry {
         let mut range = self.runs.get(run)?.blended.clone();
         let part = range.nth(index)?;
         let part = self.blended.get_mut(part as usize)?;
-        let local = part
-            .bounds
-            .get_or_insert_with(|| bounds_of(set, part.elements.clone()));
-        let node = set.nodes().get(part.slot.index())?;
-        let mut bounds = Bounds::default();
-        bounds.add_bounds(local, Some(&node.transform));
+        let bounds = match part.owner {
+            Owner::Node(slot) => {
+                let local = part
+                    .bounds
+                    .get_or_insert_with(|| bounds_of(set, part.elements.clone()));
+                let node = set.nodes().get(slot.index())?;
+                let mut bounds = Bounds::default();
+                bounds.add_bounds(local, Some(&node.transform));
+                bounds
+            }
+            Owner::Cached(position) => self.cached.get(position as usize)?.bounds.clone(),
+        };
         Some((part.blend, part.batches.clone(), bounds))
     }
 
@@ -205,8 +250,24 @@ impl GroupGeometry {
     ) -> Result<(), RenderError> {
         let mut divide = false;
         self.round = self.round.wrapping_add(1);
+        // The instructions do not change with this, but what belongs together does.
+        let is_cached = |id| {
+            ctx.groups
+                .get(id)
+                .is_some_and(|group| group.cache.is_some())
+        };
+        if !self
+            .children
+            .iter()
+            .all(|(id, cached)| is_cached(*id) == *cached)
+        {
+            self.forget();
+        }
         match set.pending(self.seen) {
-            PendingChanges::Nothing => divide |= self.refresh_textures(ctx),
+            PendingChanges::Nothing => {
+                divide |= self.refresh_cached(ctx);
+                divide |= self.refresh_textures(ctx);
+            }
             PendingChanges::Changes(changes) => {
                 for &index in &changes.elements {
                     if let Some(element) = set.element(index) {
@@ -223,6 +284,7 @@ impl GroupGeometry {
                         }
                     }
                 }
+                divide |= self.refresh_cached(ctx);
                 divide |= self.refresh_textures(ctx);
             }
             PendingChanges::Everything => {
@@ -241,6 +303,12 @@ impl GroupGeometry {
             }
         }
         self.seen = Some(set.revision());
+        for quad in &self.cached {
+            let stream = self.streams.get_mut(usize::from(quad.placed.stream));
+            if let Some(stream) = stream.filter(|_| quad.placed.batch != NO_BATCH) {
+                quad.pack(&mut stream.vertices);
+            }
+        }
 
         let vertices = self.streams.iter_mut().map(|stream| &mut stream.vertices);
         for buffer in vertices.chain([&mut self.indices]) {
@@ -260,6 +328,7 @@ impl GroupGeometry {
         self.placed.clear();
         self.textures.clear();
         self.positions.clear();
+        self.last_texture = 0;
         self.runs.clear();
         self.reads_backdrop = false;
         self.indices.clear();
@@ -268,16 +337,59 @@ impl GroupGeometry {
         }
 
         let count = set.element_count();
+        self.find_groups(ctx, set, count as u32);
+        self.refresh_cached(ctx);
         self.placed.reserve(count);
-        self.indices.reserve(count * 6 * size_of::<u32>());
+        self.indices
+            .reserve((count + self.cached.len()) * 6 * size_of::<u32>());
+        let mut next = 0;
         for index in 0..count as u32 {
+            // The indices are in the order in which everything is drawn.
+            while self
+                .cached
+                .get(next)
+                .is_some_and(|quad| quad.before == index)
+            {
+                self.place_cached(ctx, materials, next);
+                next += 1;
+            }
             let placed = self.place(ctx, materials, set, index);
             self.placed.push(placed);
         }
+        for position in next..self.cached.len() {
+            self.place_cached(ctx, materials, position);
+        }
 
         let mut open = Vec::new();
-        for instruction in set.instructions() {
+        // Whether the last run goes on, and how many groups came before.
+        let (mut goes_on, mut cached, mut groups) = (false, 0, 0);
+        for (position, instruction) in set.instructions().iter().enumerate() {
+            let went_on = std::mem::take(&mut goes_on);
             match instruction {
+                Instruction::Group(_) => {
+                    let is_cached = self.children.get(groups).is_some_and(|(_, cached)| *cached);
+                    groups += 1;
+                    if !is_cached {
+                        continue;
+                    }
+                    goes_on = true;
+                    let before = self
+                        .cached
+                        .get(cached as usize)
+                        .map_or(0, |quad| quad.before);
+                    cached += 1;
+                    if let Some(run) = self.runs.last_mut().filter(|_| went_on) {
+                        run.cached.end = cached;
+                        run.last = position;
+                    } else {
+                        self.runs.push(Run {
+                            elements: before..before,
+                            cached: cached - 1..cached,
+                            last: position,
+                            ..Run::default()
+                        });
+                    }
+                }
                 Instruction::Elements(range) => {
                     let end = range.end.min(self.placed.len() as u32);
                     let range = range.start.min(end)..end;
@@ -289,10 +401,20 @@ impl GroupGeometry {
                                 .any(|(_, isolated)| slot.is_some() && *isolated == slot);
                         }
                     }
-                    self.runs.push(Run {
-                        elements: range,
-                        ..Run::default()
-                    });
+                    goes_on = true;
+                    let run = self.runs.last_mut();
+                    if let Some(run) = run.filter(|run| went_on && run.elements.end == range.start)
+                    {
+                        run.elements.end = range.end;
+                        run.last = position;
+                    } else {
+                        self.runs.push(Run {
+                            elements: range,
+                            cached: cached..cached,
+                            last: position,
+                            ..Run::default()
+                        });
+                    }
                 }
                 Instruction::Begin(section) => {
                     let isolated = set.section(*section).and_then(|section| {
@@ -311,6 +433,96 @@ impl GroupGeometry {
         // need it again.
     }
 
+    /// Lists the groups in this one.
+    fn find_groups(&mut self, ctx: &BatchContext<'_>, set: &InstructionSet, count: u32) {
+        self.cached.clear();
+        self.children.clear();
+        let mut before = 0;
+        for instruction in set.instructions() {
+            match instruction {
+                Instruction::Elements(range) => before = range.end.min(count),
+                Instruction::Group(id) => {
+                    let group = ctx.groups.get(*id);
+                    let is_cached = group.is_some_and(|group| group.cache.is_some());
+                    self.children.push((*id, is_cached));
+                    if is_cached {
+                        self.cached.push(CachedQuad::new(*id, before));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Gives cached groups their textures, and looks where they are. Returns whether the batches have to be divided
+    /// again.
+    fn refresh_cached(&mut self, ctx: &mut BatchContext<'_>) -> bool {
+        let mut divide = false;
+        for quad in &mut self.cached {
+            let blend = quad.refresh(ctx);
+            divide |= std::mem::replace(&mut quad.placed.blend, blend) != blend;
+            self.reads_backdrop |= blend.needs_backdrop();
+        }
+        divide
+    }
+
+    /// Finds room for the texture of a cached group and writes its indices.
+    fn place_cached(&mut self, ctx: &BatchContext<'_>, materials: &Materials, position: usize) {
+        let Some(loaded) = materials.get(BUILT_IN) else {
+            return;
+        };
+        const INDICES: [u32; 6] = [0, 1, 2, 0, 2, 3];
+        let stream = self.stream_of(BUILT_IN);
+        let vertices = &mut self.streams[stream].vertices;
+        let first_vertex = vertices.len() / loaded.stride;
+        let first_index = self.indices.len() / size_of::<u32>();
+        if u32::try_from((first_vertex + 4).max(first_index + INDICES.len())).is_err() {
+            log::error!("a cached group does not fit into 32-bit indices");
+            return;
+        }
+        vertices.append(4 * loaded.stride);
+        let first_vertex = first_vertex as u32;
+        let indices = INDICES.map(|index| first_vertex + index);
+        let out = self.indices.append(size_of_val(&indices));
+        out.copy_from_slice(bytemuck::cast_slice(&indices));
+        let Some(quad) = self.cached.get_mut(position) else {
+            return;
+        };
+        self.textures.push(GroupTexture {
+            id: None,
+            cached: Some(quad.group),
+            uses: 1,
+            state: ctx.caches.image(quad.group).map(|image| (image.key, false)),
+            batch: NO_BATCH,
+            slot: 0,
+        });
+        quad.placed = Placed {
+            first_vertex,
+            vertex_count: 4,
+            first_index: first_index as u32,
+            index_count: INDICES.len() as u32,
+            texture: self.textures.len() as u32 - 1,
+            stream: stream as u16,
+            blend: quad.placed.blend,
+            ..Placed::NOWHERE
+        };
+    }
+
+    /// The position of the stream for a material.
+    fn stream_of(&mut self, material: u16) -> usize {
+        let known = self
+            .streams
+            .iter()
+            .position(|stream| stream.material == material);
+        known.unwrap_or_else(|| {
+            self.streams.push(Stream {
+                material,
+                vertices: MirroredBuffer::new("vertices", wgpu::BufferUsages::VERTEX),
+            });
+            self.streams.len() - 1
+        })
+    }
+
     /// Finds room for an element and writes its indices.
     fn place(
         &mut self,
@@ -320,18 +532,9 @@ impl GroupGeometry {
         index: u32,
     ) -> Placed {
         let mut placed = Placed {
-            first_vertex: 0,
-            vertex_count: 0,
             first_index: (self.indices.len() / size_of::<u32>()) as u32,
-            index_count: 0,
-            texture: 0,
-            batch: NO_BATCH,
-            stream: NO_STREAM,
-            slot: 0,
-            blend: BlendMode::Normal,
-            topology: Topology::default(),
-            isolated: false,
             round: self.round,
+            ..Placed::NOWHERE
         };
         let Some(element) = set.element(index) else {
             return placed;
@@ -348,17 +551,7 @@ impl GroupGeometry {
             log_extras(element.key, element.extras.len(), expected);
             return placed;
         }
-        let known = self
-            .streams
-            .iter()
-            .position(|stream| stream.material == material);
-        let stream = known.unwrap_or_else(|| {
-            self.streams.push(Stream {
-                material,
-                vertices: MirroredBuffer::new("vertices", wgpu::BufferUsages::VERTEX),
-            });
-            self.streams.len() - 1
-        });
+        let stream = self.stream_of(material);
         let vertices = &mut self.streams[stream].vertices;
         let first_vertex = vertices.len() / loaded.stride;
         let indices = element.geometry.indices();
@@ -389,6 +582,7 @@ impl GroupGeometry {
         // Neighbors often share their texture.
         if let Some(texture) = self.textures.get_mut(self.last_texture as usize)
             && texture.id == id
+            && texture.cached.is_none()
             && texture.uses > 0
         {
             texture.uses += 1;
@@ -397,6 +591,7 @@ impl GroupGeometry {
         let position = *self.positions.entry(id).or_insert_with(|| {
             self.textures.push(GroupTexture {
                 id,
+                cached: None,
                 uses: 0,
                 state: None,
                 batch: NO_BATCH,
@@ -440,7 +635,10 @@ impl GroupGeometry {
                 }
                 continue;
             }
-            let state = key_of(ctx, texture.id);
+            let state = match texture.cached {
+                Some(group) => ctx.caches.image(group).map(|image| (image.key, false)),
+                None => key_of(ctx, texture.id),
+            };
             if texture.state != state {
                 let straight = |state: Option<(_, bool)>| state.map(|(_, straight)| straight);
                 divide |= straight(texture.state) != straight(state);
@@ -520,87 +718,71 @@ impl GroupGeometry {
             let mut open = false;
             // Whether the last element was blended with the backdrop.
             let mut in_blended = false;
-            for index in run.elements.clone() {
-                let placed = &mut self.placed[index as usize];
-                if self.reads_backdrop {
-                    let element = set.element(index);
-                    let element = element.filter(|_| placed.blend.needs_backdrop());
-                    let slot = element.map(|element| element.slot);
-                    let last = self.blended.last_mut().filter(|last| {
-                        in_blended && Some(last.slot) == slot && last.blend == placed.blend
-                    });
-                    if let Some(last) = last {
-                        last.elements.end = index + 1;
-                    } else {
-                        // What is blended with the backdrop has batches of its own.
-                        open &= !in_blended && slot.is_none();
-                        let current = self.batches.len() as u32;
-                        self.blended.extend(slot.map(|slot| Blended {
-                            slot,
-                            blend: placed.blend,
-                            elements: index..index + 1,
-                            batches: current..current,
-                            bounds: None,
-                        }));
+            let mut next = run.elements.start;
+            for position in run.cached.clone().map(Some).chain([None]) {
+                let quad = position.and_then(|position| self.cached.get_mut(position as usize));
+                let end = quad.as_ref().map_or(run.elements.end, |quad| quad.before);
+                for index in next..end.min(run.elements.end) {
+                    let placed = &mut self.placed[index as usize];
+                    if self.reads_backdrop {
+                        let element = set.element(index);
+                        let element = element.filter(|_| placed.blend.needs_backdrop());
+                        let owner = element.map(|element| Owner::Node(element.slot));
+                        let last = self.blended.last_mut().filter(|last| {
+                            in_blended && Some(last.owner) == owner && last.blend == placed.blend
+                        });
+                        if let Some(last) = last {
+                            last.elements.end = index + 1;
+                        } else {
+                            // What is blended with the backdrop has batches of its own.
+                            open &= !in_blended && owner.is_none();
+                            let current = self.batches.len() as u32;
+                            self.blended.extend(owner.map(|owner| Blended {
+                                owner,
+                                blend: placed.blend,
+                                elements: index..index + 1,
+                                batches: current..current,
+                                bounds: None,
+                            }));
+                        }
+                        in_blended = owner.is_some();
                     }
-                    in_blended = slot.is_some();
+                    let slot = placed.slot;
+                    let (batches, spare) = (&mut self.batches, &mut self.spare);
+                    open = join(batches, &mut self.textures, spare, placed, open);
+                    if placed.batch == NO_BATCH {
+                        continue;
+                    }
+                    if let Some(batch) = batches.last_mut() {
+                        batch.elements += 1;
+                    }
+                    if in_blended && let Some(part) = self.blended.last_mut() {
+                        part.batches.end = placed.batch + 1;
+                    }
+                    if placed.slot != slot {
+                        self.moved.push(index);
+                    }
                 }
-                if placed.stream == NO_STREAM {
-                    open = false;
-                    continue;
-                }
-                let texture = &mut self.textures[placed.texture as usize];
-                let Some((_, straight)) = texture.state else {
-                    placed.batch = NO_BATCH;
-                    open = false;
+                next = next.max(end);
+                let Some((position, quad)) = position.zip(quad) else {
                     continue;
                 };
-                let blend = Blend::new(placed.blend, straight);
-                let current = self.batches.len() as u32;
-                let fits = open
-                    && self.batches.last().is_some_and(|batch| {
-                        batch.stream == placed.stream
-                            && batch.blend == blend
-                            && batch.topology == placed.topology
-                            && batch.isolated == placed.isolated
-                            && (texture.batch == current - 1 || batch.textures.len() < MAX_TEXTURES)
-                    });
-                if !fits {
-                    let mut textures = self.spare.pop().unwrap_or_default();
-                    textures.clear();
-                    self.batches.push(Batch {
-                        stream: placed.stream,
+                let blend = quad.placed.blend;
+                let is_blended = blend.needs_backdrop();
+                open &= !in_blended && !is_blended;
+                in_blended = is_blended;
+                let (batches, spare) = (&mut self.batches, &mut self.spare);
+                let current = batches.len() as u32;
+                open = join(batches, &mut self.textures, spare, &mut quad.placed, open);
+                if is_blended {
+                    self.blended.push(Blended {
+                        owner: Owner::Cached(position),
                         blend,
-                        topology: placed.topology,
-                        isolated: placed.isolated,
-                        elements: 0,
-                        indices: placed.first_index..placed.first_index,
-                        textures,
-                        bind_group: None,
+                        elements: quad.before..quad.before,
+                        batches: current..batches.len() as u32,
+                        bounds: None,
                     });
                 }
-                let last = self.batches.len() - 1;
-                let batch = &mut self.batches[last];
-                if texture.batch != last as u32 {
-                    texture.batch = last as u32;
-                    texture.slot = batch.textures.len() as u8;
-                    batch.textures.push(placed.texture);
-                }
-                placed.batch = last as u32;
-                if in_blended && let Some(part) = self.blended.last_mut() {
-                    part.batches.end = last as u32 + 1;
-                }
-                if placed.slot != texture.slot {
-                    placed.slot = texture.slot;
-                    self.moved.push(index);
-                }
-                batch.elements += 1;
-                batch.indices.end = placed.first_index + placed.index_count;
-                // Strips would be connected with each other.
-                open = !matches!(
-                    placed.topology,
-                    Topology::LineStrip | Topology::TriangleStrip
-                );
             }
             run.batches = first_batch..self.batches.len() as u32;
             run.blended = first_blended as u32..self.blended.len() as u32;
@@ -682,10 +864,11 @@ impl GroupGeometry {
             bindings.clear();
             for &position in &batch.textures {
                 let texture = &self.textures[position as usize];
-                let known = texture
-                    .id
-                    .zip(texture.state)
-                    .and_then(|(id, (key, _))| Some((key, ctx.store.prepared(id)?)));
+                let binding = match texture.cached {
+                    Some(group) => ctx.caches.image(group).map(|image| &image.binding),
+                    None => texture.id.and_then(|id| ctx.store.prepared(id)),
+                };
+                let known = texture.state.and_then(|(key, _)| Some((key, binding?)));
                 let (key, binding) = known.unwrap_or((white_key, white));
                 keys.push(key);
                 bindings.push(binding);
@@ -818,6 +1001,66 @@ impl GroupGeometry {
         }
         (draw_calls, elements)
     }
+}
+
+/// Puts something into the last batch if that is `open` and it fits, or else into a new one. Returns whether the batch can
+/// take more. What cannot be drawn gets no batch.
+#[inline]
+fn join(
+    batches: &mut Vec<Batch>,
+    textures: &mut [GroupTexture],
+    spare: &mut Vec<Vec<u32>>,
+    placed: &mut Placed,
+    open: bool,
+) -> bool {
+    let texture = textures.get_mut(placed.texture as usize);
+    let texture = texture.filter(|_| placed.stream != NO_STREAM);
+    let Some((texture, straight)) =
+        texture.and_then(|texture| texture.state.map(|(_, straight)| (texture, straight)))
+    else {
+        placed.batch = NO_BATCH;
+        return false;
+    };
+    let blend = Blend::new(placed.blend, straight);
+    let current = batches.len() as u32;
+    let fits = open
+        && batches.last().is_some_and(|batch| {
+            batch.stream == placed.stream
+                && batch.blend == blend
+                && batch.topology == placed.topology
+                && batch.isolated == placed.isolated
+                && batch.indices.end == placed.first_index
+                && (texture.batch == current - 1 || batch.textures.len() < MAX_TEXTURES)
+        });
+    if !fits {
+        let mut textures = spare.pop().unwrap_or_default();
+        textures.clear();
+        batches.push(Batch {
+            stream: placed.stream,
+            blend,
+            topology: placed.topology,
+            isolated: placed.isolated,
+            elements: 0,
+            indices: placed.first_index..placed.first_index,
+            textures,
+            bind_group: None,
+        });
+    }
+    let last = batches.len() - 1;
+    let batch = &mut batches[last];
+    if texture.batch != last as u32 {
+        texture.batch = last as u32;
+        texture.slot = batch.textures.len() as u8;
+        batch.textures.push(placed.texture);
+    }
+    placed.batch = last as u32;
+    placed.slot = texture.slot;
+    batch.indices.end = placed.first_index + placed.index_count;
+    // Strips would be connected with each other.
+    !matches!(
+        placed.topology,
+        Topology::LineStrip | Topology::TriangleStrip
+    )
 }
 
 /// What elements cover, in the coordinates of their node.
