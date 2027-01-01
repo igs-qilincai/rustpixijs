@@ -27,6 +27,8 @@ pub enum SpineError {
     UnknownSlot(String),
     #[error("there is no bone {0:?}")]
     UnknownBone(String),
+    #[error("no {kind} was loaded as {name:?}")]
+    NotLoaded { kind: &'static str, name: String },
     /// The skeleton can be posed, but not drawn.
     #[error(
         "the atlas has no textures, add them with SpineAtlas::with_textures before loading the skeleton"

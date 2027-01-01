@@ -31,6 +31,27 @@ Spine and Spine Runtimes are products of Esoteric Software LLC, which is not inv
 
 Coordinates have y pointing down, like everything in rpixi. The skeleton's origin is at 0, 0.
 
+## In an application
+
+```rust
+rpixi_spine::install(cx); // once
+
+let files = [("hero", "hero.skel"), ("hero atlas", "hero.atlas")];
+cx.app.assets.load_all(files, LoadOptions::default());
+
+// Once both are there:
+let data = SpineData::from_assets(&cx.app.assets, "hero", "hero atlas")?;
+let mut spine = Spine::new(&data);
+spine.play(0, "walk", true)?;
+let node = cx.scene.create_view(spine);
+cx.scene.add_child(cx.app.stage(), node)?;
+rpixi_spine::auto_update(cx, node);
+```
+
+An atlas is loaded with its images and with what it says about them, such as filters. `SpineAtlasOptions` can replace
+images, and `scale` in the data of a skeleton makes it larger or smaller. Without `auto_update`, time only passes with
+`Spine::update`.
+
 ## Drawing
 
 `Spine` is a view, so `scene.create_view(Spine::new(&data))` makes a node. It draws one element for each visible slot, in

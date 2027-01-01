@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use rpixi_core::interface::{AlphaMode, SamplerStyle, ScaleMode, TextureId, WrapMode};
+use rpixi_core::interface::{AlphaMode, SamplerStyle, ScaleMode, Texture, TextureId, WrapMode};
 use spine2d::{Atlas, AtlasWrap, AttachmentData, Error, SkeletonData};
 
 use crate::SpineError;
@@ -56,6 +56,8 @@ pub struct SpineAtlas {
     pub(crate) inner: Arc<Atlas>,
     pages: Vec<AtlasPage>,
     textures: Vec<TextureId>,
+    /// Textures that go away with the asset.
+    pub(crate) owned: Vec<Texture>,
 }
 
 impl SpineAtlas {
@@ -83,6 +85,7 @@ impl SpineAtlas {
             inner: Arc::new(inner),
             pages,
             textures: Vec::new(),
+            owned: Vec::new(),
         })
     }
 
@@ -108,32 +111,26 @@ impl SpineAtlas {
     }
 }
 
-/// A loaded skeleton export. Cheap to clone and shared by any number of [`Spine`](crate::Spine)s.
+/// A skeleton export that has not been connected with its atlas yet. Cheap to clone.
 #[derive(Clone, Debug)]
-pub struct SpineData {
-    pub(crate) skeleton: Arc<SkeletonData>,
-    pub(crate) atlas: SpineAtlas,
-}
+pub struct SpineSkeleton(Arc<SkeletonData>);
 
-impl SpineData {
-    /// Loads a binary `.skel` export.
-    pub fn from_skel(bytes: &[u8], atlas: &SpineAtlas) -> Result<Self, SpineError> {
-        let loaded = SkeletonData::from_skel_bytes(bytes);
+impl SpineSkeleton {
+    /// Loads a binary `.skel` export. `scale` applies to all lengths.
+    pub fn from_skel(bytes: &[u8], scale: f32) -> Result<Self, SpineError> {
+        let loaded = SkeletonData::from_skel_bytes_with_scale(bytes, scale);
         if let (Err(_), Some(found)) = (&loaded, legacy_version(bytes)) {
             return Err(unsupported(found));
         }
-        Self::checked(loaded, atlas)
+        Self::checked(loaded)
     }
 
-    /// Loads a `.json` export.
-    pub fn from_json(text: &str, atlas: &SpineAtlas) -> Result<Self, SpineError> {
-        Self::checked(SkeletonData::from_json_str(text), atlas)
+    /// Loads a `.json` export. `scale` applies to all lengths.
+    pub fn from_json(text: &str, scale: f32) -> Result<Self, SpineError> {
+        Self::checked(SkeletonData::from_json_str_with_scale(text, scale))
     }
 
-    fn checked(
-        loaded: Result<Arc<SkeletonData>, Error>,
-        atlas: &SpineAtlas,
-    ) -> Result<Self, SpineError> {
+    fn checked(loaded: Result<Arc<SkeletonData>, Error>) -> Result<Self, SpineError> {
         let skeleton = loaded.map_err(|error| match error {
             Error::JsonSpineVersion { value } | Error::BinarySpineVersion { value } => {
                 unsupported(&value)
@@ -148,12 +145,36 @@ impl SpineData {
         {
             return Err(unsupported(version));
         }
+        Ok(Self(skeleton))
+    }
+}
+
+/// A skeleton with its images. Cheap to clone and shared by any number of [`Spine`](crate::Spine)s.
+#[derive(Clone, Debug)]
+pub struct SpineData {
+    pub(crate) skeleton: Arc<SkeletonData>,
+    pub(crate) atlas: SpineAtlas,
+}
+
+impl SpineData {
+    /// Fails if the atlas does not have all images that the skeleton needs.
+    pub fn new(skeleton: &SpineSkeleton, atlas: &SpineAtlas) -> Result<Self, SpineError> {
         let data = Self {
-            skeleton,
+            skeleton: Arc::clone(&skeleton.0),
             atlas: atlas.clone(),
         };
         data.check_regions()?;
         Ok(data)
+    }
+
+    /// Loads a binary `.skel` export.
+    pub fn from_skel(bytes: &[u8], atlas: &SpineAtlas) -> Result<Self, SpineError> {
+        Self::new(&SpineSkeleton::from_skel(bytes, 1.0)?, atlas)
+    }
+
+    /// Loads a `.json` export.
+    pub fn from_json(text: &str, atlas: &SpineAtlas) -> Result<Self, SpineError> {
+        Self::new(&SpineSkeleton::from_json(text, 1.0)?, atlas)
     }
 
     /// The runtime would silently leave out attachments without a region.

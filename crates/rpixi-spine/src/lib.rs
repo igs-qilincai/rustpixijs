@@ -27,6 +27,8 @@
 //!
 //! Skeletons with two-color tinting need [`register`] once for each renderer.
 
+mod app;
+mod assets;
 mod bounds;
 mod data;
 mod error;
@@ -36,7 +38,9 @@ mod spine;
 mod two_color;
 mod view;
 
-pub use data::{AtlasPage, SpineAtlas, SpineData};
+pub use app::{auto_update, install};
+pub use assets::{SpineAtlasOptions, SpineImage, add_parsers};
+pub use data::{AtlasPage, SpineAtlas, SpineData, SpineSkeleton};
 pub use error::SpineError;
 pub use meshes::SlotMesh;
 pub use slot_objects::SlotObjectOptions;

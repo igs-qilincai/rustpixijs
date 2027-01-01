@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 bytemuck.workspace = true
 log.workspace = true
+rpixi.workspace = true
 rpixi-core.workspace = true
 rpixi-render.workspace = true
 # Chosen in EVALUATION.md. Its types stay out of the public API so that it can be replaced.
@@ -19,6 +20,7 @@ spine2d = { version = "=0.7.1", default-features = false, features = ["binary", 
 thiserror.workspace = true
 
 [dev-dependencies]
+rpixi = { workspace = true, features = ["png"] }
 rpixi-render = { workspace = true, features = ["webgpu", "webgl"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
