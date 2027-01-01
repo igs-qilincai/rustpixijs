@@ -324,6 +324,10 @@ macro_rules! impl_view {
             fn removed(&mut self, _ctx: &mut RemoveContext<'_>) {
                 self.0.stop_observing();
             }
+
+            fn default_label(&self) -> Option<&'static str> {
+                Some(stringify!($name))
+            }
         }
     };
 }

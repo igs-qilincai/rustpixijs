@@ -2620,7 +2620,7 @@ milestone = "M2"
 handling = "partial"
 platform = "both"
 cases = 11
-note = "Pixel cases run offscreen and in the browser because upstream asserts them on both WebGL and WebGPU and the antialiasing is computed in the shader from its own vertex format; the instanceof/renderPipeId case becomes \"a smooth graphics node offers the Graphics drawing API, keeps default and custom labels, and is routed to the smooth pipeline\", and clone cases compare shared versus separate context handles. Left: of 'should be a Graphics with its own render pipe', the default label. Nodes of the kind Custom have none, because Scene::label only knows sprites and graphics."
+note = "Pixel cases run offscreen and in the browser because upstream asserts them on both WebGL and WebGPU and the antialiasing is computed in the shader from its own vertex format; the instanceof/renderPipeId case becomes \"a smooth graphics node offers the Graphics drawing API, keeps default and custom labels, and is routed to the smooth pipeline\", and clone cases compare shared versus separate context handles."
 
 [[test.drop]]
 cases = ["SmoothGraphics > should draw like a Graphics on the canvas renderer"]

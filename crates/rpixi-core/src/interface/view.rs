@@ -74,6 +74,12 @@ pub trait View: Any {
     /// `prepare`.
     fn removed(&mut self, _ctx: &mut RemoveContext<'_>) {}
 
+    /// What the node is called until it gets a label of its own, which is the name of the class in PixiJS. `None` leaves it
+    /// without one, like a container.
+    fn default_label(&self) -> Option<&'static str> {
+        None
+    }
+
     /// Whether the node is meant to have children. As in PixiJS, any other can have them, too: they are drawn after the
     /// view, and the scene logs a warning once.
     fn accepts_children(&self) -> bool {

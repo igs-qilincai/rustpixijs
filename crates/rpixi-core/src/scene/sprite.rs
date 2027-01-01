@@ -267,4 +267,8 @@ impl View for Sprite {
     fn removed(&mut self, _ctx: &mut RemoveContext<'_>) {
         self.stop_observing();
     }
+
+    fn default_label(&self) -> Option<&'static str> {
+        Some("Sprite")
+    }
 }

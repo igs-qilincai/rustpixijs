@@ -3,7 +3,7 @@
 
 use super::Scene;
 use super::node::{Flags, Node, Paint, State};
-use crate::interface::{EventMode, HitArea, NodeId, NodeKind, SceneError, View};
+use crate::interface::{EventMode, HitArea, NodeId, SceneError, View};
 use crate::math::{Matrix, Point};
 
 /// Coordinates. Views that place their children are prepared before if they changed.
@@ -110,18 +110,14 @@ impl Scene {
         Ok(())
     }
 
-    /// As in PixiJS, sprites and graphics without a label of their own are called like their type.
+    /// Without a label of its own, a node has the one of its view, see [`View::default_label`].
     pub fn label(&self, node: NodeId) -> Option<&str> {
         let node = self.nodes.get(node)?;
         let label = node
             .extras
             .as_ref()
             .and_then(|extras| extras.label.as_deref());
-        label.or(match node.kind {
-            NodeKind::Sprite(_) => Some("Sprite"),
-            NodeKind::Graphics(_) => Some("Graphics"),
-            _ => None,
-        })
+        label.or_else(|| node.kind.view()?.default_label())
     }
 
     /// The first child with a label. `deep` also looks below the children, but prefers those that are higher up.

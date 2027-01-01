@@ -216,8 +216,8 @@ fn lengths_of_dashes_are_read_when_drawing() {
     assert_eq!((customs(&stage).len(), stage.elements().len()), (0, 1));
 }
 
-/// From "should clone into a SmoothGraphics sharing the context" and "should keep the custom shader of the context in a
-/// deep clone". Copies are made of the context here.
+/// From "should be a Graphics with its own render pipe", "should clone into a SmoothGraphics sharing the context" and
+/// "should keep the custom shader of the context in a deep clone". Copies are made of the context here.
 #[test]
 fn smooth_graphics_are_copied_with_their_context() {
     let mut stage = Stage::new();
@@ -231,6 +231,7 @@ fn smooth_graphics_are_copied_with_their_context() {
     assert!(!deep_copy.context().same_as(graphics.context()));
 
     let node = stage.add(graphics);
+    assert_eq!(stage.scene.label(node), Some("SmoothGraphics"));
     stage.scene.set_label(node, "mine").unwrap();
     assert_eq!(stage.scene.label(node), Some("mine"));
     stage.frame();

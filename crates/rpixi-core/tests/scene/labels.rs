@@ -1,5 +1,6 @@
 // Ported from PixiJS v8.24.0 src/scene/container/__tests__/getChildByLabel.test.ts (MIT, see THIRD_PARTY_NOTICES.md).
 
+use rpixi_core::graphics::{Graphics, SmoothGraphics};
 use rpixi_core::scene::Sprite;
 
 use crate::support::World;
@@ -12,8 +13,45 @@ fn a_container_has_no_label() {
     assert_eq!(world.label(node), None);
     world.set_label(node, "foo").unwrap();
     assert_eq!(world.label(node), Some("foo"));
+}
+
+#[test]
+fn views_have_a_label_by_default() {
+    let mut world = World::new();
+    let plain = world.block(0.0, 0.0, 1.0, 1.0);
     let sprite = world.create(Sprite::default());
-    assert_eq!(world.label(sprite), Some("Sprite"));
+    let graphics = world.create(Graphics::new());
+    // Boxed, as views of other crates are.
+    let others = [
+        world.create_view(Graphics::new()),
+        world.create_view(SmoothGraphics::new()),
+    ];
+    let nodes = [plain, sprite, graphics, others[0], others[1]];
+    let labels = [
+        None,
+        Some("Sprite"),
+        Some("Graphics"),
+        Some("Graphics"),
+        Some("SmoothGraphics"),
+    ];
+    assert_eq!(nodes.map(|node| world.label(node)), labels);
+
+    let root = world.container();
+    world.add(root, nodes);
+    assert_eq!(
+        world.child_by_label(root, "SmoothGraphics", false),
+        Some(others[1])
+    );
+    assert_eq!(
+        world.children_by_label(root, "Graphics", false),
+        [graphics, others[0]]
+    );
+    world.set_label(graphics, "mine").unwrap();
+    assert_eq!(world.label(graphics), Some("mine"));
+    assert_eq!(
+        world.children_by_label(root, "Graphics", false),
+        [others[0]]
+    );
 }
 
 /// "should correctly find a child by its Label", "should correctly find a indirect child by its Label in deep search"
