@@ -86,6 +86,10 @@ pub async fn run(job: Job) -> Result<Value, Error> {
         let (prepared, mut idle) = wait_for(player.prepare(step), &mut under_way).await?;
         prepared?;
         under_way.make_room()?;
+        if !job.is_timed {
+            // What was drawn before, such as textures while loading, does not count.
+            draw_calls(&mut player.app().context());
+        }
         let drawing = Instant::now();
         player.frame()?;
         let drawn = milliseconds(drawing);

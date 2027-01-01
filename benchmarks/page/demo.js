@@ -85,7 +85,7 @@ async function run({ metric, engine, backend, first, last }, draws) {
         demo.frame();
         const drawn = now();
         underWay.push(gpu.finished());
-        if (draws && step >= first) counts.push(draws.counts);
+        if (draws && step >= first) counts.push({ ...draws.counts });
         await waiting.for(() => demo.settled(), 1);
         longestMs = Math.max(longestMs, now() - before - (waiting.ms - waitedBefore));
         if (step >= first) cpu.push(drawn - drawing);

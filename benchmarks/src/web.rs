@@ -89,7 +89,7 @@ impl Bench {
         self.with(Run::draw)?.map_err(to_js)
     }
 
-    /// Of the last frame, as the renderer counts them.
+    /// Since this was last asked, as the renderer counts them.
     #[wasm_bindgen(js_name = drawCalls)]
     pub fn draw_calls(&self) -> Result<Option<u32>, JsError> {
         self.with(|_, cx| draw_calls(cx))

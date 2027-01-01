@@ -17,7 +17,7 @@ import { OUTPUT } from '../../driver/paths.mjs';
 const ALL = Object.keys(GROUPS);
 /** Moves all the time, and loads pictures. */
 const DEMO = 'container_tinting';
-/** Each copy draws into a texture of its own, and then that texture. The desktop only counts the last drawing. */
+/** Each copy draws into a texture of its own, and then that texture. */
 const WITH_TEXTURE = 'rendering_render-texture_buffer';
 const WEB = join(OUTPUT, 'demos-web-debug');
 
@@ -54,7 +54,7 @@ test('all groups draw as many copies as they are told to', async () => {
     for (const copies of [1, 4]) {
         for (const group of ALL) {
             const { counts, stats } = await bench.run(group, { demo: withTexture, copies, metric: 'draws', steps: [3, 4] });
-            assert.equal(counts?.at(-1).all ?? stats.at(-1), (group === 'R-N' ? 1 : 2) * copies, `${group}, ${copies} copies`);
+            assert.equal(counts?.at(-1).all ?? stats.at(-1), 2 * copies, `${group}, ${copies} copies`);
         }
     }
 });

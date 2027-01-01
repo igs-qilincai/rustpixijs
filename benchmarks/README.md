@@ -57,8 +57,8 @@ desktop. So none disturbs another.
   ms more between the frames. Only with WebGPU. The desktop has to wait until `rpixi-render` can write timestamps. The
   feature `timestamp-query` is added to the request for the device. Apart from it, both sides get the same features and
   limits as without measuring, which a test confirms.
-- **Draw calls** (`draws`): `page/draws.js` counts what reaches the browser, with render bundles as often as they are
-  used. rpixi says how many it made, and both numbers have to be the same.
+- **Draw calls** (`draws`): `page/draws.js` counts what reaches the browser during a frame, with render bundles as often
+  as they are used. rpixi says how many it made, and both numbers have to be the same.
 - **Memory** (`memory`): what the system says about the process of the page and that of the GPU, after 30 frames and a
   garbage collection, and when it does not change any more: a program of the desktop has 170 MB more for a second or two
   after it has started. `performance.measureUserAgentSpecificMemory()` does not count WASM memory: 64 MB more changed

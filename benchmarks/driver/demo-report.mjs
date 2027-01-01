@@ -128,7 +128,6 @@ export function renderDemos(data, demos, ported) {
     const asTheyAre = rows.map((row) => [row.demo.id, ...pairCells(row.asIs, 'cpu'), cellOf(gapsOf(data, row.demo, 1, row.asIs))]);
     parts.push(table(['Demo', ...PAIR_HEAD, 'Notes'], asTheyAre), '');
     parts.push('## As they are: draw calls in the last step', '');
-    parts.push('What a demo draws into textures by itself is missing for R-N, because rpixi only counts the last drawing.', '');
     parts.push(table(['Demo', ...ALL], measured.map((demo) => [demo.id, ...ALL.map((group) => drawsOf(data, demo, group))])), '');
     parts.push(...disturbedRuns(data));
     if (missing.length > 0) {

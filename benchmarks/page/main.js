@@ -66,6 +66,7 @@ async function run() {
             const counts = [];
             for (let frame = 0; frame < job.frames; frame++) {
                 draws.reset();
+                bench.drawCalls?.(); // Starts counting again as well.
                 await measurement.frame();
                 counts.push({ ...draws.counts, stats: bench.drawCalls?.() });
             }

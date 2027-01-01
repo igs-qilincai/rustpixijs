@@ -148,9 +148,9 @@ impl Run {
     }
 }
 
-/// How often the renderer says that it has drawn something in the last frame.
+/// How often the renderer says that it has drawn something since this was last asked.
 pub fn draw_calls(cx: &mut Context<'_>) -> Option<u32> {
-    Some(cx.app.wgpu()?.stats().draw_calls)
+    Some(cx.app.wgpu()?.take_stats().draw_calls)
 }
 
 pub fn gpu_errors(cx: &mut Context<'_>) -> Vec<String> {

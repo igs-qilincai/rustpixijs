@@ -307,6 +307,8 @@ impl Bench {
     /// The draw calls of each frame, as the renderer counts them. In browsers, the page counts as well.
     fn draws(&mut self, frames: usize) -> Result<Value, Error> {
         let mut stats = Vec::new();
+        // What was drawn before the first frame does not count.
+        draw_calls(&mut self.app.context());
         for _ in 0..frames {
             self.frame()?;
             stats.push(draw_calls(&mut self.app.context()));
