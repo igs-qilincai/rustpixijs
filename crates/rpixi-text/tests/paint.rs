@@ -65,6 +65,18 @@ fn compositing(text: &str, style: &TextStyle) -> Compositing {
     layout.compositing(&mut fonts)
 }
 
+/// Gradients that span a line need the one that a glyph belongs to.
+#[test]
+fn images_name_their_line() {
+    let mut fonts = library();
+    let layout = layout_text(&mut fonts, "a\nb", &style()).unwrap();
+    let lines: Vec<_> = layout.draws(1.0).map(|draw| draw.line).collect();
+    assert_eq!(lines.len(), 2);
+    for (line, expected) in lines.into_iter().zip(&layout.lines) {
+        assert!(std::ptr::eq(line, expected));
+    }
+}
+
 #[test]
 fn separate_glyphs_are_drawn_directly() {
     // The boxes of some of these letters overlap, but not the letters.

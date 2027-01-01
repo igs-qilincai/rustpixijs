@@ -31,6 +31,8 @@ pub struct GlyphDraw<'a> {
     ///
     /// [`DropShadow::offset`]: crate::style::DropShadow::offset
     pub is_shadow: bool,
+    /// What [`TextLayout::resolve_gradient`] needs.
+    pub line: &'a TextLine,
     pub span: &'a TextSpan,
     pub style: &'a TextStyle,
 }
@@ -89,6 +91,7 @@ impl TextLayout {
                             y,
                             part,
                             is_shadow,
+                            line,
                             span,
                             style,
                         }

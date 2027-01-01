@@ -224,7 +224,7 @@ memory and does nothing if neither text, style nor font changed:
 | | `validate` | `TextLayout::compositing` says whether the text has to be drawn into a section of its own: never, if the inherited alpha or blend mode requires it, or always |
 | | `validate` | `TextLayout::draws(resolution)` lists every image in order: the key for the atlas, its place in whole pixels, whether it is fill, stroke or shadow, and the style with its color |
 | | `validate` | `raster::rasterize` makes the image of a key that the atlas lacks. `GlyphImage::content` tells masks, which take the color, from color glyphs, which only take its alpha |
-| | `validate` | `TextLayout::resolve_gradient` places a gradient for a line and a run |
+| | `validate` | `TextLayout::resolve_gradient` places a gradient for `GlyphDraw::line` and `span` |
 | SplitText | after `update` returned a change | `TextSplit::update`. Each character is a text of its own with `TextSplit::char_style` |
 | BitmapText | `prepare` | `BitmapTextLayout::update` with a `BitmapFace`, from a loaded `BitmapFontData` or a `DynamicBitmapFont` |
 | | `bounds` | `BitmapTextLayout::bounds` and `origin` for an anchor |
