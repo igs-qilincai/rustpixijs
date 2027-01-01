@@ -2200,7 +2200,7 @@ reason = "Checks the roundPixels flag on the Graphics node."
 cases = ["Round Pixels > Round pixels correctly on a TilingSprite"]
 owner = "W4a"
 milestone = "M6a"
-reason = "Checks the roundPixels flag on the TilingSprite node."
+reason = "rpixi-core/src/objects/tiling/tests.rs checks that the node retains the roundPixels flag after a scene update."
 
 [[test.deferred]]
 cases = ["Round Pixels > renderer round pixels should override batched items round pixels if false"]
@@ -2858,16 +2858,16 @@ milestone = "M6a"
 handling = "port"
 platform = "native"
 cases = 10
-note = "_childrenDirty is observed as whether RenderStats counts an upload of the static particle buffer on the next render, and the emptied _gpuData as live buffers returning to the previous count; the duplicate-removal case needs particles addressed by handle."
+note = "Native tests remove duplicate particles by handle. On all three backends rpixi-render/tests/gpu/particles.rs checks that position updates upload 8 bytes per instance, explicit updates also upload the 56 static bytes, and live buffers return to the previous count after destruction and collection."
 
 [[test]]
 path = "src/scene/particle-container/shared/__tests__/ParticleContainerWorldColor.test.ts"
 owner = "W4a"
 milestone = "M6a"
 handling = "port"
-platform = "native"
+platform = "both"
 cases = 3
-note = "Read the rendered pixel of a white particle instead of the uColor uniform."
+note = "rpixi-render/tests/gpu/particles.rs samples a white particle after changes to ancestor alpha, tint and container alpha, and again after device recovery."
 
 [[test]]
 path = "src/scene/particle-container/shared/__tests__/generateParticleUpdateFunction.test.ts"
@@ -2900,9 +2900,9 @@ path = "src/scene/sprite-nine-slice/__tests__/CanvasNineSliceSpritePipe.test.ts"
 owner = "W4a"
 milestone = "M6a"
 handling = "port"
-platform = "native"
+platform = "both"
 cases = 3
-note = "Upstream runs these on the excluded Canvas 2D renderer, but they assert only output pixels that a GPU nine-slice must also give, so render them offscreen through wgpu; a negative size draws mirrored outside the view, so only the sampled pixels must be clear."
+note = "The Canvas cases assert output pixels. rpixi-render/tests/gpu/nine_slice.rs samples the same regions offscreen through wgpu. A negative size draws mirrored outside the view, so only the sampled pixels must be clear."
 
 [[test]]
 path = "src/scene/sprite-nine-slice/__tests__/NineSliceSprite.test.ts"
@@ -2911,7 +2911,7 @@ milestone = "M6a"
 handling = "port"
 platform = "native"
 cases = 16
-note = "The onViewUpdate spy of the anchor case is replaced by checking that the bounds move after the anchor changes."
+note = "rpixi-core/src/objects/nine_slice/tests.rs checks that bounds move after anchor changes and inspects UV edges after trim, resizing and resolution changes."
 
 [[test]]
 path = "src/scene/sprite-tiling/__tests__/TilingSprite.test.ts"
@@ -2938,7 +2938,7 @@ cases = [
 ]
 owner = "W4a"
 milestone = "M6a"
-reason = "Destroys a NineSliceSprite."
+reason = "rpixi-core/src/objects/nine_slice/tests.rs destroys a NineSliceSprite with a live source and with a previously destroyed source."
 
 [[test.deferred]]
 cases = ["Sprite > destroy > should clean up correctly on the pipe and system when destroyed"]

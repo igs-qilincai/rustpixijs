@@ -108,6 +108,12 @@ if $is_macos; then
     step node tests/visual/run.mjs scenes --milestone M3
     step node tests/visual/run.mjs scenes --milestone M4
     step node tests/visual/run.mjs scenes --milestone M5
+    # M6a object scenes. The SVG round trip follows with the exporter.
+    step node tests/visual/run.mjs scenes --milestone M6a \
+        --scene particle --scene particle-filter \
+        --scene nine-slice --scene nine-slice-full-border --scene nine-slice-trim \
+        --scene tiling-sprite --scene tiling-sprite-clamp-offset --scene tiling-sprite-rotation \
+        --scene tiling-sprite-tile-position-resolution --scene tiling-sprite-translucent --scene tiling-sprite-uvs
     step node --test 'tests/demos/tests/*.test.mjs'
     # Only that a port can be built and drawn at all. Each is compared with PixiJS by whoever works on it.
     step node tests/demos/run.mjs build
@@ -120,6 +126,7 @@ else
     skip 'compare-svg.mjs: it needs Chrome for Testing and the fonts of macOS'
     skip 'the pixel tests of rpixi-render with WebGPU and WebGL2, also in check mode: they need Chrome for Testing on macOS'
     skip 'the visual scenes of M0 to M5, and run.mjs selftest: they need Metal and Chrome for Testing on macOS'
+    skip 'the M6a object scenes: they need Metal and Chrome for Testing on macOS'
     skip 'the self-tests of tests/demos, and drawing a port: they need Metal and Chrome for Testing on macOS'
     skip 'the tests of benchmarks that draw: they need Metal and Chrome for Testing on macOS'
 fi

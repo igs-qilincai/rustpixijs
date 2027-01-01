@@ -2051,6 +2051,7 @@ needs = "png loading, ColorMatrixFilter with filterArea, ParticleContainer"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
+note = "Nine particles share a container at (30, 30) with an explicit 80 by 80 filter area and a 90-degree hue shift."
 
 [[scene]]
 id = "particle"
@@ -2170,7 +2171,7 @@ needs = "generateTexture at resolution 1 and 2, TextureMatrix.clampOffset, Tilin
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
-note = "Sets textureMatrix.clampOffset by hand and calls update(); rpixi needs an equivalent setting."
+note = "At resolutions 1 and 2 the port sets TilingSprite.clamp_offset to half the generated texture width in physical pixels."
 
 [[scene]]
 id = "tiling-sprite-rotation"
@@ -2200,7 +2201,7 @@ needs = "translucent texture with a sub-frame and nearest scaling, TilingSprite 
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
-note = "The canvas source is made of plain rectangles; replace it with raw RGBA. Alpha 0.5 must be premultiplied as in the canvas."
+note = "The port reproduces the canvas rectangles as straight RGBA. Upload premultiplies the translucent pixels with alpha 128."
 
 [[scene]]
 id = "tiling-sprite-uvs"
