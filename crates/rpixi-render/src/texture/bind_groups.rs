@@ -72,6 +72,8 @@ impl<G: Clone> TextureBindGroups<G> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
 
     #[test]
     fn textures_that_are_new_every_time_do_not_pile_up() {
@@ -94,6 +96,17 @@ mod tests {
             groups.release_idle();
         }
         assert!(groups.cached.is_empty());
+
+        // The next frame needs just one of the swept bindings, twice.
+        for _ in 0..2 {
+            let group = groups.get(&[BindingKey(0)], || {
+                created += 1;
+                created
+            });
+            assert_eq!(group, 2);
+        }
+        assert_eq!(created, 2);
+        assert_eq!(groups.cached.len(), 1);
     }
 
     #[test]

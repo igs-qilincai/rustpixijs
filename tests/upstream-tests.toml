@@ -1395,7 +1395,7 @@ reason = "Compares the identity of cached GPUBindGroup objects and private cache
 cases = ["BindGroupSystem cache sweep > renders again after a sweep, rebuilding only what the frame needs"]
 owner = "W4a"
 milestone = "M6a"
-reason = "In rpixi-render/tests/gpu/gc.rs, transient_samples_and_sprite_bindings_return_after_collection checks identical pixels after three idle sweeps, two source uploads on reuse and none on the next frame."
+reason = "In rpixi-render/tests/gpu/gc.rs, transient_samples_and_sprite_bindings_return_after_collection checks identical pixels after three idle sweeps, two source uploads on reuse and none on the next frame. In src/texture/bind_groups.rs, textures_that_are_new_every_time_do_not_pile_up requests one swept binding twice and checks that only that binding is rebuilt, once."
 
 [[test]]
 path = "src/rendering/renderers/gpu/__tests__/GpuDeviceSystem.test.ts"
