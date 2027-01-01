@@ -134,6 +134,10 @@ fn inverse_masks_do_not_limit_bounds() {
             ..Mask::new(hole)
         };
         world.set_mask(content, Some(inverse)).unwrap();
+        // Preparing the hole can wait until a frame actually needs to draw it.
+        assert_local(&mut world, root, SQUARE);
+        assert_eq!(world.runs(content).prepare.get(), 1);
+        assert_eq!(world.runs(hole).prepare.get(), 0);
         for node in [root, content] {
             assert_global(&mut world, node, SQUARE);
             assert_local(&mut world, node, SQUARE);

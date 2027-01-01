@@ -35,6 +35,18 @@ fn filtered(world: &World) -> Vec<[f32; 4]> {
         .collect()
 }
 
+fn filter(world: &mut World, node: NodeId) {
+    let pipe = FilterProgram::Pipe {
+        pipe: PipeId("test"),
+        parameters: Payload::new(()),
+    };
+    let effects = Effects {
+        filters: Some([Filter::new(pipe)].into()),
+        ..Effects::default()
+    };
+    world.set_effects(node, effects).unwrap();
+}
+
 /// The bounds of everything that has an alpha mask, and those of the masks.
 fn masked(world: &World) -> Vec<[[f32; 4]; 2]> {
     sections(world)
@@ -56,15 +68,7 @@ fn filters_around_layers_know_what_these_draw() {
     world.add(root, [moved, outer]);
     world.move_to(moved, 8.0, 0.0);
     world.move_to(elsewhere, 0.0, 2.0);
-    let pipe = FilterProgram::Pipe {
-        pipe: PipeId("test"),
-        parameters: Payload::new(()),
-    };
-    let effects = Effects {
-        filters: Some([Filter::new(pipe)].into()),
-        ..Effects::default()
-    };
-    world.set_effects(filtered_node, effects).unwrap();
+    filter(&mut world, filtered_node);
     world.attach_to_layer(inner, block).unwrap();
     world.frame(root);
     assert_eq!(filtered(&world), [[0.0, 2.0, 4.0, 6.0]]);
@@ -90,6 +94,78 @@ fn filters_around_layers_know_what_these_draw() {
     let before = revisions(&world);
     world.frame(root);
     assert_eq!(revisions(&world), before);
+}
+
+/// Attaching a node rewrites the instructions of its group and the layer's group. The filters in
+/// the group above them also need to know where the node is drawn now.
+#[test]
+fn filter_bounds_follow_a_node_into_a_layer_and_back() {
+    let (mut world, layer, [left, right]) = start();
+    let (root, source, target) = (world.group(), world.group(), world.group());
+    let first = world.block(0.0, 0.0, 4.0, 4.0);
+    let middle = world.block(8.0, 0.0, 4.0, 4.0);
+    let last = world.block(16.0, 0.0, 4.0, 4.0);
+    world.add(root, [left, right]);
+    world.add(left, [source]);
+    world.add(right, [target]);
+    world.add(source, [first, middle]);
+    world.add(target, [layer, last]);
+    filter(&mut world, left);
+    filter(&mut world, right);
+    let original = [[0.0, 0.0, 12.0, 4.0], [16.0, 0.0, 20.0, 4.0]];
+    world.frame(root);
+    assert_eq!(filtered(&world), original);
+    world.attach_to_layer(layer, middle).unwrap();
+    world.frame(root);
+    assert_eq!(
+        filtered(&world),
+        [[0.0, 0.0, 4.0, 4.0], [8.0, 0.0, 20.0, 4.0]]
+    );
+    world.detach_from_layer(middle).unwrap();
+    world.frame(root);
+    assert_eq!(filtered(&world), original);
+}
+
+/// Hide the parent inside a separate group so showing it does not rebuild the filter's instructions.
+#[test]
+fn filter_bounds_notice_a_layer_child_becoming_visible_elsewhere() {
+    let (mut world, layer, [parent, holder]) = start();
+    let (root, source, target) = (world.group(), world.group(), world.group());
+    let first = world.block(0.0, 0.0, 4.0, 4.0);
+    let last = world.block(8.0, 0.0, 4.0, 4.0);
+    world.add(root, [source, holder]);
+    world.add(source, [parent]);
+    world.add(parent, [last]);
+    world.add(holder, [first, target]);
+    world.add(target, [layer]);
+    filter(&mut world, holder);
+    world.attach_to_layer(layer, last).unwrap();
+    world.set_visible(parent, false).unwrap();
+    world.frame(root);
+    assert_eq!(filtered(&world), [[0.0, 0.0, 4.0, 4.0]]);
+    world.set_visible(parent, true).unwrap();
+    world.frame(root);
+    assert_eq!(filtered(&world), [[0.0, 0.0, 12.0, 4.0]]);
+}
+
+/// A layer or one of its nodes can be a mask for somebody outside the filter.
+#[test]
+fn filter_bounds_skip_layers_and_layer_children_used_as_masks() {
+    for layer_is_mask in [false, true] {
+        let (mut world, layer, [holder, _]) = start();
+        let root = world.group();
+        let first = world.block(0.0, 0.0, 4.0, 4.0);
+        let shape = world.block(8.0, 0.0, 4.0, 4.0);
+        let user = world.square();
+        world.add(root, [holder, shape, user]);
+        world.add(holder, [first, layer]);
+        filter(&mut world, holder);
+        world.attach_to_layer(layer, shape).unwrap();
+        let mask = Mask::new(if layer_is_mask { layer } else { shape });
+        world.set_mask(user, Some(mask)).unwrap();
+        world.frame(root);
+        assert_eq!(filtered(&world), [[0.0, 0.0, 4.0, 4.0]]);
+    }
 }
 
 /// What has an alpha mask is drawn into a texture with the size of these bounds.
@@ -159,6 +235,20 @@ fn a_mask_of_a_layer_does_nothing() {
     world.frame(root);
     assert_eq!(world.count_nodes(root), 1);
     assert_eq!(world.state(node).node, node);
+}
+
+#[test]
+fn filter_bounds_ignore_the_mask_of_a_layer() {
+    let (mut world, layer, [root, holder]) = start();
+    let node = world.square();
+    let mask = world.block(0.0, 0.0, 4.0, 4.0);
+    world.add(root, [holder, node, mask]);
+    world.add(holder, [layer]);
+    filter(&mut world, holder);
+    world.attach_to_layer(layer, node).unwrap();
+    world.set_mask(layer, Some(Mask::new(mask))).unwrap();
+    world.frame(root);
+    assert_eq!(filtered(&world), [[0.0, 0.0, 100.0, 100.0]]);
 }
 
 /// "should add container to renderLayerChildren", "should not add same container twice",
@@ -659,15 +749,7 @@ fn filters_around_layers_find_nodes_of_other_groups() {
     world.add(holder, [layer]);
     world.move_to(source, 16.0, 0.0);
     world.move_to(target, 0.0, 8.0);
-    let pipe = FilterProgram::Pipe {
-        pipe: PipeId("test"),
-        parameters: Payload::new(()),
-    };
-    let effects = Effects {
-        filters: Some([Filter::new(pipe)].into()),
-        ..Effects::default()
-    };
-    world.set_effects(holder, effects).unwrap();
+    filter(&mut world, holder);
     world.attach_to_layer(layer, block).unwrap();
     world.frame(root);
     assert_eq!(filtered(&world), [[16.0, -8.0, 20.0, -4.0]]);
