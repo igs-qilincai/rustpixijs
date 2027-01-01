@@ -97,3 +97,54 @@ mod text {
         }
     }
 }
+
+/// A scene with the views that draw texts. The probe `scene` has none of them, to compare with.
+#[cfg(any(
+    probe = "scene",
+    probe = "bitmap_view",
+    probe = "text_view",
+    probe = "views"
+))]
+#[wasm_bindgen]
+pub fn scene(font: Vec<u8>, text: &str) -> usize {
+    use rpixi_core::interface::{FrameInput, NodeKind};
+    use rpixi_core::scene::Scene;
+
+    let mut scene = Scene::new();
+    let root = scene.create(NodeKind::Container);
+    #[cfg(feature = "bitmap-text")]
+    {
+        use rpixi_text::bitmap_font::BitmapFontData;
+        use rpixi_text::bitmap_library::BitmapFontLibrary;
+
+        let mut fonts = BitmapFontLibrary::new();
+        if let Ok(data) = BitmapFontData::parse(text) {
+            std::hint::black_box(data.chars.len());
+        }
+        std::hint::black_box(&mut fonts);
+        scene.resources.insert(fonts);
+        let view = rpixi_text::bitmap_text::BitmapText::new(text, Default::default());
+        let node = scene.create_view(view);
+        scene.add_child(root, node).ok();
+    }
+    #[cfg(feature = "text")]
+    {
+        use rpixi_text::font::{FontDescriptor, FontLibrary};
+
+        let mut fonts = FontLibrary::new();
+        fonts.add(font, &FontDescriptor::default()).ok();
+        scene.resources.insert(fonts);
+        scene.resources.insert(rpixi_text::atlas::GlyphAtlas::new());
+        let node = scene.create_view(rpixi_text::text::Text::new(text, Default::default()));
+        scene.add_child(root, node).ok();
+    }
+    #[cfg(not(feature = "text"))]
+    std::hint::black_box((font, text));
+    let input = FrameInput {
+        root,
+        resolution: 1.0,
+        delta_ms: 16.0,
+    };
+    std::hint::black_box(scene.update(&input));
+    std::mem::size_of_val(&scene)
+}

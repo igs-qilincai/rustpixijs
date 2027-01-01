@@ -4,11 +4,13 @@
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
+use std::marker::PhantomData;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
 
-use rpixi_core::interface::{FrameInput, NodeKind};
+use rpixi_core::interface::{FrameInput, NodeId, NodeKind, View};
 use rpixi_core::scene::Scene;
+use rpixi_text::atlas::GlyphAtlas;
 use rpixi_text::bitmap_font::BitmapFace;
 use rpixi_text::bitmap_layout::BitmapTextLayout;
 use rpixi_text::bitmap_library::BitmapFontLibrary;
@@ -17,7 +19,10 @@ use rpixi_text::dynamic_font::{DynamicBitmapFont, DynamicFontOptions};
 use rpixi_text::font::{FontDescriptor, FontLibrary};
 use rpixi_text::layout::TextLayout;
 use rpixi_text::split::TextSplit;
-use rpixi_text::style::{LineBreak, StrokeStyle, TagStyle, TextAlign, TextStyle};
+use rpixi_text::style::{
+    DropShadow, FillStyle, LineBreak, StrokeStyle, TagStyle, TextAlign, TextStyle,
+};
+use rpixi_text::text::Text;
 
 /// Counts calls that get memory, including those that enlarge a buffer.
 struct Counting;
@@ -221,7 +226,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         visit(&layout, font.face());
     });
 
-    in_a_scene(fonts, &style)?;
+    in_a_scene(&style)?;
+    pages_of_an_interface(&style)?;
 
     let mut fonts = library_of(&["RpixiTestSans.ttf", "RpixiTestTC.otf"])?;
     println!("Bitmap fonts from vector fonts, per glyph");
@@ -252,67 +258,183 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// Whole frames without a renderer, per text.
-fn in_a_scene(fonts: FontLibrary, style: &TextStyle) -> Result<(), Box<dyn std::error::Error>> {
+/// Many nodes of one kind.
+struct Crowd<T> {
+    scene: Scene,
+    input: FrameInput,
+    nodes: Vec<NodeId>,
+    kind: PhantomData<T>,
+}
+
+impl<T: View> Crowd<T> {
     const TEXTS: usize = 1000;
 
-    println!("{TEXTS} texts in a scene, per text");
-    let mut scene = Scene::new();
-    scene.resources.insert(fonts);
-    scene.resources.insert(BitmapFontLibrary::new());
-    let root = scene.create(NodeKind::Container);
-    let mut nodes = Vec::new();
-    for index in 0..TEXTS {
-        let node = scene.create_view(BitmapText::new(index, style.clone()));
-        scene.add_child(root, node)?;
-        nodes.push(node);
+    fn new(files: &[&str], view: impl Fn(usize) -> T) -> Result<Self, Box<dyn std::error::Error>> {
+        let mut scene = Scene::new();
+        scene.resources.insert(library_of(files)?);
+        scene.resources.insert(BitmapFontLibrary::new());
+        scene.resources.insert(GlyphAtlas::new());
+        let root = scene.create(NodeKind::Container);
+        let mut nodes = Vec::new();
+        for index in 0..Self::TEXTS {
+            let node = scene.create_view(view(index));
+            scene.add_child(root, node)?;
+            nodes.push(node);
+        }
+        let input = FrameInput {
+            root,
+            resolution: 1.0,
+            delta_ms: 16.0,
+        };
+        Ok(Self {
+            scene,
+            input,
+            nodes,
+            kind: PhantomData,
+        })
     }
-    let input = FrameInput {
-        root,
-        resolution: 1.0,
-        delta_ms: 16.0,
-    };
-    let mut frames = |name: &str, change: &mut dyn FnMut(&mut Scene, usize)| {
+
+    /// Whole frames without a renderer, per text.
+    fn measure(&mut self, name: &str, mut change: impl FnMut(&mut T, usize)) {
+        self.measure_nodes(name, |scene, node, step| {
+            if let Some(text) = scene.view_mut::<T>(node) {
+                change(text, step);
+            }
+        });
+    }
+
+    fn measure_nodes(&mut self, name: &str, mut change: impl FnMut(&mut Scene, NodeId, usize)) {
         let (mut fastest, mut allocations) = (f64::INFINITY, 0);
-        for frame in 0..200 {
+        // The first change may be none.
+        for frame in 1..=200 {
             let (before, start) = (COUNT.load(Relaxed), Instant::now());
-            change(&mut scene, frame);
-            black_box(scene.update(&input));
+            for (index, node) in self.nodes.iter().enumerate() {
+                change(&mut self.scene, *node, index + frame);
+            }
+            black_box(self.scene.update(&self.input));
             fastest = fastest.min(start.elapsed().as_secs_f64());
             allocations = COUNT.load(Relaxed) - before;
         }
         println!(
             "{name:<46} {:>8.2} µs {:>8.3} allocations",
-            fastest * 1e6 / TEXTS as f64,
-            allocations as f64 / TEXTS as f64
+            fastest * 1e6 / Self::TEXTS as f64,
+            allocations as f64 / Self::TEXTS as f64
         );
+    }
+
+    fn measure_nothing(&mut self, name: &str) {
+        self.measure_nodes(name, |_, _, _| {});
+    }
+}
+
+/// A number with five digits, which is hardly ever the same.
+const fn number(step: usize) -> usize {
+    10_000 + step * 31 % 90_000
+}
+
+fn in_a_scene(style: &TextStyle) -> Result<(), Box<dyn std::error::Error>> {
+    const FILES: [&str; 1] = ["RpixiTestSans.ttf"];
+
+    println!("1000 texts in a scene, per text");
+    let mut texts = Crowd::new(&FILES, |index| BitmapText::new(index, style.clone()))?;
+    texts.measure_nothing("BitmapText, nothing changed");
+    texts.measure("BitmapText, new number, \"Score: 12345\"", |text, step| {
+        text.set_text(format_args!("Score: {}", number(step)));
+    });
+    texts.measure("BitmapText, new size", |text, step| {
+        text.style_mut().font_size = 10.0 + (step % 50) as f32;
+    });
+    texts.measure("BitmapText, new length", |text, step| {
+        text.set_text(&"1234567890"[..1 + step % 10]);
+    });
+
+    let score = |index| format!("Score: {}", number(index));
+    let mut texts = Crowd::new(&FILES, |index| Text::new(score(index), style.clone()))?;
+    texts.measure_nothing("Text, nothing changed");
+    texts.measure("Text, new number, \"Score: 12345\"", |text, step| {
+        text.set_text(format_args!("Score: {}", number(step)));
+    });
+    texts.measure("Text, one of 100 numbers, \"Score: 42\"", |text, step| {
+        text.set_text(format_args!("Score: {}", step % 100));
+    });
+    texts.measure("Text, one of 50 sizes", |text, step| {
+        text.style_mut().font_size = 10.0 + (step % 50) as f32;
+    });
+    let black = FillStyle {
+        color: [0.0; 3],
+        ..FillStyle::default()
     };
-    frames("BitmapText, nothing changed", &mut |_, _| {});
-    frames(
-        "BitmapText, \"Score: 12345\", new number",
-        &mut |scene, frame| {
-            for (index, node) in nodes.iter().enumerate() {
-                if let Some(text) = scene.view_mut::<BitmapText>(*node) {
-                    let number = 10_000 + (index * 31 + frame * 7) % 90_000;
-                    text.set_text(format_args!("Score: {number}"));
-                }
-            }
+    let covered = TextStyle {
+        stroke: Some(StrokeStyle {
+            fill: black,
+            width: 3.0,
+            ..StrokeStyle::default()
+        }),
+        drop_shadow: Some(DropShadow::default()),
+        ..style.clone()
+    };
+    let mut texts = Crowd::new(&FILES, |index| Text::new(score(index), covered.clone()))?;
+    texts.measure_nodes("Text with a shadow, new alpha", |scene, node, step| {
+        scene
+            .set_alpha(node, (step % 100) as f32 / 100.0)
+            .unwrap_or_default();
+    });
+    texts.measure("the same, transparent, new number", |text, step| {
+        text.set_text(format_args!("Score: {}", number(step)));
+    });
+    texts.measure(
+        "the same with a blurred shadow, new number",
+        |text, step| {
+            let shadow = text.style_mut().drop_shadow.as_mut();
+            shadow.into_iter().for_each(|shadow| shadow.blur = 2.0);
+            text.set_text(format_args!("Score: {}", number(step)));
         },
     );
-    frames("BitmapText, new size", &mut |scene, frame| {
-        for node in &nodes {
-            if let Some(text) = scene.view_mut::<BitmapText>(*node) {
-                text.style_mut().font_size = 10.0 + (frame % 50) as f32;
-            }
+    Ok(())
+}
+
+/// What the glyphs of an interface take.
+fn pages_of_an_interface(style: &TextStyle) -> Result<(), Box<dyn std::error::Error>> {
+    const CHARACTERS: &str = include_str!("../tests/fonts/characters-tc.txt");
+
+    println!("Pages for 500 Chinese characters in the sizes 14, 18 and 24");
+    let text: String = CHARACTERS
+        .chars()
+        .filter(|character| ('\u{4E00}'..='\u{9FFF}').contains(character))
+        .take(500)
+        .collect();
+    for resolution in [1.0, 2.0, 3.0] {
+        let mut scene = Scene::new();
+        scene.resources.insert(library_of(&["RpixiTestTC.otf"])?);
+        scene.resources.insert(GlyphAtlas::new());
+        let root = scene.create(NodeKind::Container);
+        for font_size in [14.0, 18.0, 24.0] {
+            let style = TextStyle {
+                font_size,
+                ..style.clone()
+            };
+            let node = scene.create_view(Text::new(&text, style));
+            scene.add_child(root, node)?;
         }
-    });
-    frames("BitmapText, new length", &mut |scene, frame| {
-        for (index, node) in nodes.iter().enumerate() {
-            if let Some(text) = scene.view_mut::<BitmapText>(*node) {
-                text.set_text(&"1234567890"[..1 + (index + frame) % 10]);
-            }
-        }
-    });
+        let start = Instant::now();
+        let report = scene.update(&FrameInput {
+            root,
+            resolution,
+            delta_ms: 16.0,
+        });
+        let time = start.elapsed().as_secs_f64() * 1000.0;
+        let sizes = scene.textures.iter().map(|(_, source)| {
+            let descriptor = source.descriptor();
+            (descriptor.width, descriptor.height)
+        });
+        let sizes: Vec<_> = sizes.collect();
+        let pixels: u32 = sizes.iter().map(|(width, height)| width * height).sum();
+        println!(
+            "resolution {resolution}: {} glyphs in {time:.1} ms, pages {sizes:?}, {:.1} MB",
+            report.counters.glyph_rasterizations,
+            f64::from(pixels) * 4.0 / 1e6,
+        );
+    }
     Ok(())
 }
 

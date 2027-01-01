@@ -14,7 +14,7 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target}/text-size"
 
 # The name of the probe and the features of the crate.
 for entry in none: bitmap_font:bitmap-text bitmap_text:bitmap-text layout:text text:text both:bitmap-text,text \
-    fields:distance-fields; do
+    fields:distance-fields scene: bitmap_view:bitmap-text text_view:text views:bitmap-text,text; do
     probe=${entry%%:*}
     out="$CARGO_TARGET_DIR/$probe"
     RUSTFLAGS="--cfg probe=\"$probe\"" cargo build --locked --quiet --profile wasm-size \
