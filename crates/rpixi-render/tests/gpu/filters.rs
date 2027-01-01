@@ -323,6 +323,70 @@ async fn uniforms_of_filters_can_have_any_size(backend: Backends) {
     assert_eq!(pixel(&world.capture(16, 8).await, 4, 4), [0; 4]);
 }
 
+/// The same uniforms at another binding need another bind group.
+async fn filters_can_share_uniforms(backend: Backends) {
+    let color = UniformGroup::new([("uColor", UniformValue::Vec4([0.0, 1.0, 0.0, 1.0]))]);
+    let mut world = World::new(backend).await;
+    for binding in [0_u8, 1] {
+        let wgsl = format!(
+            "struct Look {{ uColor: vec4f }}
+            @group(1) @binding({binding}) var<uniform> look: Look;
+            @fragment fn mainFragment(@location(0) uv: vec2f) -> @location(0) vec4f {{
+                return textureSample(uTexture, uSampler, uv) * look.uColor;
+            }}"
+        );
+        let source = fragment_source(format!("at {binding}"), &wgsl);
+        let shader = Shader::new(source).with("look", ShaderResource::Uniforms(color.clone()));
+        let node = world.rect(world.root, [binding.into(), 0.0, 1.0, 1.0], 0xffffff);
+        world.filter(node, [Filter::new(FilterProgram::Shader(shader))]);
+    }
+    assert_eq!(rows(&world.capture(3, 1).await), ["GG."]);
+}
+
+/// Gives its shader more uniforms than that has, as many bytes as the parameters say.
+struct Padded(Shader);
+
+impl FilterPipe for Padded {
+    fn apply(
+        &mut self,
+        ctx: &mut PipeContext<'_>,
+        encoder: &mut CommandEncoder,
+        pass: &FilterPass<'_>,
+    ) -> Result<(), RenderError> {
+        let mut floats = vec![0.0_f32; pass.parameters.get::<usize>().copied().unwrap_or(4)];
+        floats[1] = 1.0;
+        floats[3] = 1.0;
+        let inputs = [("look", ShaderInput::Uniforms(bytemuck::cast_slice(&floats)))];
+        ctx.draw_filter(encoder, pass, &self.0, pass.filter.blend, &inputs)
+    }
+
+    fn reset(&mut self) {}
+}
+
+/// Uniforms of a frame share a buffer. Close to its end, there is only room for a binding that is not too large.
+async fn uniforms_of_different_sizes_share_a_buffer(backend: Backends) {
+    let wgsl = "struct Look { uColor: vec4f }
+        @group(1) @binding(0) var<uniform> look: Look;
+        @fragment fn mainFragment(@location(0) uv: vec2f) -> @location(0) vec4f {
+            return textureSample(uTexture, uSampler, uv) * look.uColor;
+        }";
+    let pipe = PipeId("padded");
+    let mut world = World::new(backend).await;
+    let padded = Padded(Shader::new(fragment_source("padded", wgsl)));
+    world.renderer.extensions().add_filter(pipe, padded);
+    for (x, floats) in [(0.0, 4096_usize), (1.0, 4096), (2.0, 4096), (3.0, 4)] {
+        let parameters = Payload::new(floats);
+        let node = world.rect(world.root, [x, 0.0, 1.0, 1.0], 0xffffff);
+        world.filter(
+            node,
+            [Filter::new(FilterProgram::Pipe { pipe, parameters })],
+        );
+    }
+    for _ in 0..2 {
+        assert_eq!(rows(&world.capture(5, 1).await), ["GGGG."]);
+    }
+}
+
 async fn filters_see_what_is_just_outside(backend: Backends) {
     // The square ends outside of the picture. Its blur at the border is that of the whole square, because the padding
     // is added after the square was cut off.
@@ -1000,6 +1064,8 @@ on_all_backends!(
     uniforms_describe_input_and_output,
     shaders_of_pixi_work_as_they_are,
     uniforms_of_filters_can_have_any_size,
+    filters_can_share_uniforms,
+    uniforms_of_different_sizes_share_a_buffer,
     filters_see_what_is_just_outside,
     filters_can_show_what_is_outside,
     filters_cover_what_layers_draw,

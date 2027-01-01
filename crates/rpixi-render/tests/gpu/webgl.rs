@@ -109,6 +109,43 @@ fn random_calls_have_the_same_effect() {
     assert!(arrived_attachments < attachments * 0.8, "{totals:?}");
 }
 
+/// The random calls rarely get to these places. Calls that fail change nothing, and after a flush, others can use the
+/// context, even if the submission goes on.
+#[wasm_bindgen_test]
+fn failures_and_flushes_leave_no_wrong_record() {
+    use WebGl2RenderingContext as Gl;
+    let context = context(&OffscreenCanvas::new(4, 4).unwrap());
+    // Goes around the filter, like the calls of others.
+    let disable = Reflect::get(&context, &"disable".into()).unwrap();
+    let disable: Function = disable.unchecked_into();
+    let (texture, framebuffer) = (context.create_texture(), context.create_framebuffer());
+    for function in [&INSTALL, &BEGIN_SUBMISSION] {
+        function.with(|function| function.call1(&JsValue::NULL, &context).unwrap());
+    }
+    context.use_program(None);
+
+    let (target, point) = (Gl::FRAMEBUFFER, Gl::COLOR_ATTACHMENT0);
+    context.bind_texture(Gl::TEXTURE_2D, texture.as_ref());
+    context.bind_framebuffer(target, framebuffer.as_ref());
+    context.framebuffer_texture_2d(target, point, Gl::TEXTURE_2D, texture.as_ref(), 0);
+    context.framebuffer_renderbuffer(target, point, Gl::RGBA, None);
+    context.framebuffer_renderbuffer(target, point, Gl::RENDERBUFFER, None);
+    let kind = Gl::FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE;
+    let attached = context.get_framebuffer_attachment_parameter(target, point, kind);
+    assert_eq!(attached.unwrap(), JsValue::from(Gl::NONE));
+    assert_eq!(context.get_error(), Gl::INVALID_ENUM);
+
+    context.use_program(None);
+    context.enable(Gl::BLEND);
+    context.flush();
+    disable.call1(&context, &Gl::BLEND.into()).unwrap();
+    context.enable(Gl::BLEND);
+    assert!(context.is_enabled(Gl::BLEND));
+    for function in [&END_SUBMISSION, &UNINSTALL] {
+        function.with(|function| function.call1(&JsValue::NULL, &context).unwrap());
+    }
+}
+
 /// How often the browser is called for each additional batch.
 async fn calls_per_batch(filter: bool, describe: fn(&mut ElementDesc<'static>, usize)) -> [f64; 4] {
     const BATCHES: usize = 20;

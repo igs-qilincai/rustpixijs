@@ -249,11 +249,11 @@ impl Buffers {
     }
 }
 
-/// For how many calls of the renderer bind groups with views are kept. Views can be new every time.
+/// For how many calls of the renderer bind groups with given views or samplers are kept. Those can be new every time.
 const MAX_IDLE_CALLS: u32 = 16;
 
-struct CachedBindGroup {
-    bind_group: wgpu::BindGroup,
+struct CachedBindGroup<G> {
+    bind_group: G,
     last_used_ms: f64,
     last_call: u32,
 }
@@ -271,20 +271,24 @@ pub(super) struct BindGroupKey {
 /// Stands for a view or a sampler among the entries of a key.
 pub(super) const GIVEN: u64 = u64::MAX;
 
-#[derive(Default)]
-pub(super) struct BindGroups {
-    cached: HashMap<BindGroupKey, CachedBindGroup>,
+/// Tests use something simpler than bind groups.
+pub(super) struct BindGroups<G = wgpu::BindGroup> {
+    cached: HashMap<BindGroupKey, CachedBindGroup<G>>,
     /// Counts the calls of the renderer.
     call: u32,
 }
 
-impl BindGroups {
-    pub fn get(
-        &mut self,
-        key: &BindGroupKey,
-        now_ms: f64,
-        create: impl FnOnce() -> wgpu::BindGroup,
-    ) -> wgpu::BindGroup {
+impl<G> Default for BindGroups<G> {
+    fn default() -> Self {
+        Self {
+            cached: HashMap::default(),
+            call: 0,
+        }
+    }
+}
+
+impl<G: Clone> BindGroups<G> {
+    pub fn get(&mut self, key: &BindGroupKey, now_ms: f64, create: impl FnOnce() -> G) -> G {
         if let Some(cached) = self.cached.get_mut(key) {
             cached.last_used_ms = now_ms;
             cached.last_call = self.call;
@@ -306,7 +310,8 @@ impl BindGroups {
         let call = self.call;
         if call.is_multiple_of(MAX_IDLE_CALLS) {
             self.cached.retain(|key, cached| {
-                key.views.is_empty() || call.wrapping_sub(cached.last_call) <= MAX_IDLE_CALLS
+                !key.entries.contains(&GIVEN)
+                    || call.wrapping_sub(cached.last_call) <= MAX_IDLE_CALLS
             });
         }
     }
@@ -315,5 +320,47 @@ impl BindGroups {
     pub fn release_idle(&mut self, before_ms: f64) {
         self.cached
             .retain(|_, cached| cached.last_used_ms >= before_ms);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(entry: u64) -> BindGroupKey {
+        BindGroupKey {
+            entries: vec![entry, GIVEN],
+            ..BindGroupKey::default()
+        }
+    }
+
+    #[test]
+    fn bind_groups_stay_as_long_as_they_are_used() {
+        let mut groups = BindGroups::<u64>::default();
+        let numbered = BindGroupKey {
+            entries: vec![7],
+            ..BindGroupKey::default()
+        };
+        groups.get(&numbered, 0.0, || 7);
+        let mut most = 0;
+        for call in 0..200_u32 {
+            let now = f64::from(call);
+            // Every other call needs it, and a new one every time.
+            if call % 2 == 0 {
+                let group = groups.get(&key(1), now, || {
+                    assert_eq!(call, 0, "created again");
+                    1
+                });
+                assert_eq!(group, 1);
+            }
+            groups.get(&key(u64::from(call) + 100), now, || 2);
+            groups.end_call();
+            most = most.max(groups.cached.len());
+        }
+        assert!(most <= 2 + 2 * MAX_IDLE_CALLS as usize, "{most}");
+        // Those that only have numbers wait for the time.
+        groups.get(&numbered, 300.0, || unreachable!("created again"));
+        groups.release_idle(300.0);
+        assert_eq!(groups.cached.len(), 1);
     }
 }
