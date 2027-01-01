@@ -18,6 +18,7 @@ mod masks;
 mod points;
 mod properties;
 mod random;
+mod random_sprites;
 mod render_groups;
 mod sorting;
 mod sprites;

@@ -11,6 +11,7 @@ use std::rc::Rc;
 use rpixi_core::interface::testing::{RecordingRenderer, Step};
 use rpixi_core::interface::{
     BlendMode, CacheOptions, EventMode, FrameReport, HitArea, Mask, MaskMethod, NodeId, NodeKind,
+    TextureId,
 };
 use rpixi_core::math::Point;
 use rpixi_core::scene::{NodeEvent, NodeEventKind, RenderLayer};
@@ -37,9 +38,14 @@ fn area(random: &mut Random) -> Rectangle {
     Rectangle::new(x - 16.0, y - 16.0, width, height)
 }
 
-/// A new scene with the same content, and its nodes in the same order. Only uses what the public interface tells.
-fn copy(old: &World, nodes: &[NodeId]) -> (World, Vec<NodeId>) {
-    let mut new = World::new();
+/// Gives a new scene the same content, and returns its nodes in the same order. Only uses what the public interface
+/// tells. `view` creates the same view again.
+pub fn copy(
+    old: &World,
+    nodes: &[NodeId],
+    new: &mut World,
+    mut view: impl FnMut(&mut World, NodeId) -> NodeId,
+) -> Vec<NodeId> {
     let copies: Vec<_> = nodes
         .iter()
         .map(|&node| match old.kind(node).unwrap() {
@@ -48,10 +54,7 @@ fn copy(old: &World, nodes: &[NodeId]) -> (World, Vec<NodeId>) {
             }
             NodeKind::RenderLayer(_) => new.create(RenderLayer::new()),
             NodeKind::Container => new.container(),
-            _ => {
-                let area = old.view::<Block>(node).unwrap().area;
-                new.block(area.x, area.y, area.width, area.height)
-            }
+            _ => view(new, node),
         })
         .collect();
     let find = |node: &NodeId| copies[nodes.iter().position(|other| other == node).unwrap()];
@@ -106,13 +109,14 @@ fn copy(old: &World, nodes: &[NodeId]) -> (World, Vec<NodeId>) {
             new.set_child_order(copy, &order).unwrap();
         }
     }
-    (new, copies)
+    copies
 }
 
-/// What a new renderer draws after a frame, with nodes as their position in the list.
-fn describe(world: &mut World, nodes: &[NodeId]) -> Vec<String> {
+/// What a new renderer draws after a frame, with nodes and textures as their positions in the lists.
+pub fn describe(world: &mut World, nodes: &[NodeId], textures: &[TextureId]) -> Vec<String> {
     let steps = world.record().steps;
     let index = |node: NodeId| nodes.iter().position(|other| *other == node).unwrap();
+    let texture = |id: TextureId| textures.iter().position(|other| *other == id).unwrap();
     let owner = |group| {
         let mut owners = nodes.iter();
         owners.position(|node| world.render_group(*node) == Some(group))
@@ -121,7 +125,11 @@ fn describe(world: &mut World, nodes: &[NodeId]) -> Vec<String> {
         Step::Element(element) => {
             let (node, blend) = (index(element.node), element.blend);
             let (positions, colors) = (element.positions, element.colors);
-            format!("element {node} {positions:?} {colors:?} {blend:?}")
+            let texture = element.texture.map(texture);
+            // Nobody sees the texture coordinates of an empty quad.
+            let is_empty = positions.iter().all(|position| *position == positions[0]);
+            let uvs = (!is_empty).then_some(element.uvs);
+            format!("element {node} {positions:?} {colors:?} {blend:?} {texture:?} {uvs:?}")
         }
         Step::BeginSection {
             node,
@@ -146,6 +154,16 @@ fn describe(world: &mut World, nodes: &[NodeId]) -> Vec<String> {
         step => format!("{step:?}"),
     });
     steps.collect()
+}
+
+#[track_caller]
+pub fn assert_same(actual: &[String], expected: &[String]) {
+    if actual != expected {
+        let differs = actual.iter().zip(expected).position(|(a, b)| a != b);
+        let at = differs.unwrap_or(actual.len().min(expected.len()));
+        let (actual, expected) = (actual.get(at), expected.get(at));
+        panic!("step {at}\n     is {actual:?}\n not as {expected:?}");
+    }
 }
 
 impl Run {
@@ -416,7 +434,11 @@ impl Run {
             self.nodes[0]
         };
         self.trace.push(format!("compare {root:?}"));
-        let (mut new, copies) = copy(&self.world, &self.nodes);
+        let mut new = World::new();
+        let copies = copy(&self.world, &self.nodes, &mut new, |new, node| {
+            let area = self.world.view::<Block>(node).unwrap().area;
+            new.block(area.x, area.y, area.width, area.height)
+        });
         let index = self.nodes.iter().position(|node| *node == root);
         let new_root = copies[index.unwrap()];
         if self.random.one_in(2) {
@@ -424,14 +446,8 @@ impl Run {
         }
         self.world.frame(root);
         new.frame(new_root);
-        let actual = describe(&mut self.world, &self.nodes);
-        let expected = describe(&mut new, &copies);
-        if actual != expected {
-            let differs = actual.iter().zip(&expected).position(|(a, b)| a != b);
-            let at = differs.unwrap_or(actual.len().min(expected.len()));
-            let (actual, expected) = (actual.get(at), expected.get(at));
-            panic!("step {at}\n     is {actual:?}\n not as {expected:?}");
-        }
+        let actual = describe(&mut self.world, &self.nodes, &[]);
+        assert_same(&actual, &describe(&mut new, &copies, &[]));
         // This one finds out itself whether all changes were listed.
         self.world.draw(&mut self.renderer);
         let groups = |world: &World| world.render_groups().len();
@@ -515,7 +531,7 @@ impl Run {
     }
 }
 
-fn seeds() -> Range<u64> {
+pub fn seeds() -> Range<u64> {
     let seeds = std::env::var("RPIXI_SEEDS").unwrap_or_default();
     let bounds = seeds.split_once("..");
     let bounds = bounds.and_then(|(from, to)| Some(from.parse().ok()?..to.parse().ok()?));
