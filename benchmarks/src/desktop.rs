@@ -155,7 +155,11 @@ pub fn count_times(times: &[f64]) -> Vec<(u64, usize)> {
     counts.into_iter().collect()
 }
 
+/// Not a number if there are none, as in `page/measure.js`.
 fn median(times: &[f64]) -> f64 {
+    if times.is_empty() {
+        return f64::NAN;
+    }
     let mut times = times.to_vec();
     times.sort_by(f64::total_cmp);
     let middle = times.len() / 2;
