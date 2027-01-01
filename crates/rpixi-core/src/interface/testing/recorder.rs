@@ -691,6 +691,15 @@ impl Renderer for RecordingRenderer {
         options: &RenderOptions,
     ) -> Result<(), RenderError> {
         self.check_usable()?;
+        if let RenderTarget::Attachments {
+            id,
+            mip_level,
+            layer,
+            ..
+        } = options.target
+        {
+            frame.textures.render_attachments(id, mip_level, layer)?;
+        }
         if let RenderTarget::Texture { id, .. } = options.target {
             let source = frame.textures.get(id);
             if !source.is_some_and(|source| *source.content() == TextureContent::Gpu) {

@@ -4,7 +4,10 @@ use std::rc::Weak;
 
 use slotmap::SlotMap;
 
-use super::{AlphaMode, SamplerStyle, Texture, TextureFormat, TextureLayout, TextureShape};
+use super::{
+    AlphaMode, AttachmentSet, AttachmentSetId, SamplerStyle, Texture, TextureFormat, TextureLayout,
+    TextureShape,
+};
 use crate::interface::group::Identity;
 use crate::interface::revision::ChangeLog;
 use crate::interface::{ContentId, Pending, Revision, TextureId};
@@ -34,6 +37,8 @@ pub enum TextureError {
     Resolution(f32),
     #[error("a 3D texture cannot be multisampled")]
     MultisampledVolume,
+    #[error("depth and stencil need a GPU-only 2D target without automatic mipmaps")]
+    DepthStencil,
     #[error("{expected} bytes expected, got {actual}")]
     DataLength { expected: usize, actual: usize },
     #[error("{expected} mipmap levels expected, got {actual}")]
@@ -139,6 +144,13 @@ impl TextureDescriptor {
         if self.antialias && matches!(shape, TextureShape::D3 { .. }) {
             return Err(TextureError::MultisampledVolume);
         }
+        if self.format == TextureFormat::Depth24PlusStencil8
+            && (shape != TextureShape::D2
+                || self.generate_mipmaps
+                || self.antialias && self.mip_level_count > 1)
+        {
+            return Err(TextureError::DepthStencil);
+        }
         let largest = match shape {
             TextureShape::D3 { depth } => width.max(height).max(depth),
             _ => width.max(height),
@@ -154,6 +166,9 @@ impl TextureDescriptor {
     }
 
     fn check_pixels(&self, levels: &[Vec<u8>]) -> Result<(), TextureError> {
+        if self.format == TextureFormat::Depth24PlusStencil8 {
+            return Err(TextureError::DepthStencil);
+        }
         // Nobody can draw into compressed textures.
         let generated =
             self.generate_mipmaps && self.format.compression().is_none() && levels.len() == 1;
@@ -288,6 +303,7 @@ impl TextureSource {
 pub struct TextureLibrary {
     identity: Identity,
     sources: SlotMap<TextureId, TextureSource>,
+    pub(super) attachments: HashMap<AttachmentSetId, AttachmentSet>,
     last_sizes: LastSizes,
     /// Textures that got another size or were destroyed.
     layouts: ChangeLog<TextureId>,
@@ -324,6 +340,7 @@ impl Default for TextureLibrary {
         Self {
             identity: Identity::default(),
             sources: SlotMap::with_key(),
+            attachments: HashMap::new(),
             last_sizes: LastSizes::default(),
             layouts: ChangeLog::new(),
             release_revision: Revision::next(),

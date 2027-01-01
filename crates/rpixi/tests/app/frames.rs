@@ -51,6 +51,53 @@ fn drawn(cx: &mut Context<'_>) -> Vec<NodeId> {
 }
 
 #[test]
+fn attachment_sets_choose_the_frame_resolution_before_callbacks() {
+    use rpixi_core::interface::{
+        AttachmentSet, ColorAttachment, DepthStencilAttachment, TextureFormat,
+    };
+    let mut stand = Stand::new();
+    stand.app.with(|cx| {
+        let root = cx.app.stage();
+        let log = watch(cx.scene, root, "stage");
+        let color = target(cx.scene, 2.);
+        let depth = cx
+            .scene
+            .textures
+            .create_target(TextureDescriptor {
+                format: TextureFormat::Depth24PlusStencil8,
+                resolution: 3.,
+                ..TextureDescriptor::new(16, 16)
+            })
+            .unwrap();
+        let id = cx.scene.textures.create_attachment_set(AttachmentSet {
+            colors: vec![ColorAttachment::new(color)],
+            depth_stencil: None,
+        });
+        let options = RenderOptions {
+            target: RenderTarget::attachments(id),
+            ..Default::default()
+        };
+        cx.render(root, &options).unwrap();
+        cx.scene
+            .textures
+            .attachment_set_mut(id)
+            .unwrap()
+            .depth_stencil = Some(DepthStencilAttachment::new(depth));
+        assert!(cx.render(root, &options).is_err());
+        cx.scene
+            .textures
+            .attachment_set_mut(id)
+            .unwrap()
+            .colors
+            .clear();
+        cx.render(root, &options).unwrap();
+        cx.scene.textures.destroy(depth);
+        assert!(cx.render(root, &options).is_err());
+        assert_eq!(log.take(), [("stage", 0., 2.), ("stage", 0., 3.)]);
+    });
+}
+
+#[test]
 fn the_stage_is_drawn_after_the_callbacks() {
     let mut stand = Stand::new();
     let log = Log::default();

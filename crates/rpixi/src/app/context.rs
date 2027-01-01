@@ -210,6 +210,18 @@ impl Context<'_> {
             self.app.drawn = Some(node);
         }
         let resolution = match options.target {
+            RenderTarget::Attachments {
+                id,
+                mip_level,
+                layer,
+                ..
+            } => {
+                self.scene
+                    .textures
+                    .render_attachments(id, mip_level, layer)?
+                    .1
+                    .resolution
+            }
             RenderTarget::Texture { id, .. } => {
                 let source = self.scene.textures.get(id);
                 let source = source.ok_or(RenderError::Target(id))?;

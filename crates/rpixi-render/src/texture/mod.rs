@@ -463,6 +463,9 @@ impl TextureStore {
                     descriptor.shape
                 ));
             }
+            if generates_mipmaps(descriptor) && format.is_depth_stencil_format() {
+                return Err("cannot generate mipmaps of a depth texture".into());
+            }
             if generates_mipmaps(descriptor) && integer_format(format) {
                 return Err(format!("integer mipmaps must be supplied for {format:?}"));
             }
@@ -573,7 +576,9 @@ impl TextureStore {
             .ok_or_else(error)?;
         let entry = self.copies.entries.get_mut(&id).ok_or_else(error)?;
         let drawable = wgpu::TextureUsages::RENDER_ATTACHMENT;
-        if !entry.allocation.usage.contains(drawable) {
+        if !entry.allocation.usage.contains(drawable)
+            || entry.allocation.format.is_depth_stencil_format()
+        {
             return Err(error());
         }
         self.drawn_into = Some(id);
@@ -653,7 +658,7 @@ pub(crate) fn integer_format(format: wgpu::TextureFormat) -> bool {
 /// Integer texels always use nearest filtering, including when the style changes after upload.
 /// In particular a WebGL2 texture with a linear sampler would be incomplete even for texelFetch.
 fn texture_style(mut style: SamplerStyle, format: wgpu::TextureFormat) -> SamplerStyle {
-    if integer_format(format) {
+    if integer_format(format) || (format.is_depth_stencil_format() && style.compare.is_none()) {
         style.mag_filter = ScaleMode::Nearest;
         style.min_filter = ScaleMode::Nearest;
         style.mipmap_filter = ScaleMode::Nearest;
@@ -720,7 +725,11 @@ impl Allocation {
                 .map(|label| &**label),
             size: self.size,
             mip_level_count: self.mip_level_count,
-            sample_count: 1,
+            sample_count: if self.format.is_depth_stencil_format() && descriptor.antialias {
+                4
+            } else {
+                1
+            },
             dimension: self.dimension,
             texture_binding_view_dimension: self.binding_dimension,
             format: self.format,
@@ -776,13 +785,32 @@ fn allocation(
         ));
     }
     let allowed = gpu.format_features(format).allowed_usages;
-    let mut usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
+    let mut usage = wgpu::TextureUsages::TEXTURE_BINDING;
+    if format.is_depth_stencil_format() {
+        usage |= wgpu::TextureUsages::RENDER_ATTACHMENT;
+        if descriptor.antialias {
+            if !gpu
+                .format_features(format)
+                .flags
+                .contains(wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X4)
+            {
+                return Err(format!("cannot multisample {format:?}"));
+            }
+            if gpu.is_gl() {
+                usage.remove(wgpu::TextureUsages::TEXTURE_BINDING);
+            }
+        }
+    } else {
+        usage |= wgpu::TextureUsages::COPY_DST;
+    }
     if !allowed.contains(usage) {
         return Err(format!("{format:?} is not supported by the GPU"));
     }
-    usage |= wgpu::TextureUsages::COPY_SRC & allowed;
+    if !format.is_depth_stencil_format() {
+        usage |= wgpu::TextureUsages::COPY_SRC & allowed;
+    }
     let drawn = *content == TextureContent::Gpu;
-    if drawn || generates_mipmaps(descriptor) {
+    if !format.is_depth_stencil_format() && (drawn || generates_mipmaps(descriptor)) {
         usage |= MIPMAP_USAGES & allowed;
     }
     Ok(Allocation {

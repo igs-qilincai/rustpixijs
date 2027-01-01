@@ -241,6 +241,63 @@ fn a_capture_does_not_hold_up_the_renderer() {
 }
 
 #[test]
+fn rendering_an_attachment_set_checks_its_current_sources() {
+    use crate::interface::{AttachmentSet, ColorAttachment, DepthStencilAttachment, TextureFormat};
+    let (mut stage, _, pixels) = textured_stage();
+    let library = &mut stage.scene.textures;
+    let depth = library
+        .create_target(TextureDescriptor {
+            format: TextureFormat::Depth24PlusStencil8,
+            ..TextureDescriptor::new(4, 4)
+        })
+        .unwrap();
+    let id = library.create_attachment_set(AttachmentSet::default());
+    let options = RenderOptions {
+        target: RenderTarget::attachments(id),
+        ..RenderOptions::default()
+    };
+    stage.update();
+    let render = |stage: &mut Stage| {
+        let mut frame = stage.scene.render_frame().unwrap();
+        stage.renderer.render(&mut frame, &options)
+    };
+    assert!(matches!(
+        render(&mut stage),
+        Err(RenderError::Attachment(_))
+    ));
+    stage
+        .scene
+        .textures
+        .attachment_set_mut(id)
+        .unwrap()
+        .depth_stencil = Some(DepthStencilAttachment::new(depth));
+    render(&mut stage).unwrap();
+    stage
+        .scene
+        .textures
+        .attachment_set_mut(id)
+        .unwrap()
+        .colors
+        .push(ColorAttachment::new(pixels));
+    assert!(matches!(
+        render(&mut stage),
+        Err(RenderError::Attachment(_))
+    ));
+    stage
+        .scene
+        .textures
+        .attachment_set_mut(id)
+        .unwrap()
+        .colors
+        .clear();
+    stage.scene.textures.destroy(depth);
+    assert!(matches!(
+        render(&mut stage),
+        Err(RenderError::Attachment(_))
+    ));
+}
+
+#[test]
 fn only_targets_can_be_drawn_into() {
     let (mut stage, node, texture) = textured_stage();
     let descriptor = TextureDescriptor::new(4, 4);

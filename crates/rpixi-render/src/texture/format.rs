@@ -19,6 +19,7 @@ pub fn gpu_format(format: TextureFormat) -> Option<wgpu::TextureFormat> {
         TextureFormat::Rgba32Float => wgpu::TextureFormat::Rgba32Float,
         TextureFormat::Rgba8Snorm => wgpu::TextureFormat::Rgba8Snorm,
         TextureFormat::Rg11b10Ufloat => wgpu::TextureFormat::Rg11b10Ufloat,
+        TextureFormat::Depth24PlusStencil8 => wgpu::TextureFormat::Depth24PlusStencil8,
         TextureFormat::R8Uint => wgpu::TextureFormat::R8Uint,
         TextureFormat::R8Sint => wgpu::TextureFormat::R8Sint,
         TextureFormat::Rg8Uint => wgpu::TextureFormat::Rg8Uint,

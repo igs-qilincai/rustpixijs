@@ -1,11 +1,13 @@
 //! Textures: pixels on the CPU side, and the parts of them that are shown.
 
+mod attachments;
 mod format;
 mod frame;
 mod library;
 mod matrix;
 mod region;
 
+pub use attachments::{AttachmentSet, AttachmentSetId, ColorAttachment, DepthStencilAttachment};
 pub use format::{
     AlphaMode, AstcBlock, BlockSize, CompareFunction, SamplerStyle, ScaleMode, TextureCompression,
     TextureFormat, TextureShape, WrapMode,

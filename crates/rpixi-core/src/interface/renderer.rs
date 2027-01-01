@@ -3,7 +3,8 @@ use std::pin::Pin;
 use std::time::Duration;
 
 use super::{
-    Counters, RenderGroupId, RenderGroups, Texture, TextureCompression, TextureId, TextureLibrary,
+    AttachmentSetId, Counters, RenderGroupId, RenderGroups, Texture, TextureCompression, TextureId,
+    TextureLibrary,
 };
 use crate::math::Matrix;
 use crate::shapes::Rectangle;
@@ -84,9 +85,38 @@ pub enum RenderTarget {
         /// PixiJS.
         frame: Option<Rectangle>,
     },
+    /// A set of textures drawn into together. Each target is checked when drawing.
+    Attachments {
+        id: AttachmentSetId,
+        /// The same mipmap level for all color attachments.
+        mip_level: u32,
+        /// The same array layer, cube face or volume slice for all colors.
+        layer: u32,
+        /// The same coordinates and clipping as [`Self::Texture`].
+        frame: Option<Rectangle>,
+        /// Flip the projection vertically and reverse the front face for this draw.
+        flip_y: bool,
+        /// Whether to clear depth. By default follows [`RenderOptions::clear`].
+        clear_depth: Option<bool>,
+        /// Whether to clear stencil. By default follows [`RenderOptions::clear`].
+        clear_stencil: Option<bool>,
+    },
 }
 
 impl RenderTarget {
+    /// The full size of the first mipmap level of an attachment set.
+    pub const fn attachments(id: AttachmentSetId) -> Self {
+        Self::Attachments {
+            id,
+            mip_level: 0,
+            layer: 0,
+            frame: None,
+            flip_y: false,
+            clear_depth: None,
+            clear_stencil: None,
+        }
+    }
+
     /// All of the first mipmap level.
     pub const fn texture(id: TextureId) -> Self {
         Self::Texture {
@@ -172,6 +202,8 @@ pub enum RenderError {
     Hidden,
     #[error("{0:?} is no texture that can be drawn into")]
     Target(TextureId),
+    #[error("invalid render attachment: {0}")]
+    Attachment(String),
     #[error("an image of {width}x{height} pixels is not possible")]
     Size { width: u32, height: u32 },
     #[error("the GPU did not answer within {0:?}")]

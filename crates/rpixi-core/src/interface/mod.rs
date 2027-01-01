@@ -63,10 +63,11 @@ pub use style::{
 };
 pub use texture::TextureMatrix;
 pub use texture::{
-    AlphaMode, AstcBlock, BlockSize, CompareFunction, SamplerStyle, ScaleMode, Texture,
-    TextureBorders, TextureCompression, TextureContent, TextureDescriptor, TextureError,
-    TextureFormat, TextureFrame, TextureLayout, TextureLibrary, TextureRegion, TextureShape,
-    TextureSource, WrapMode, texel_range_regions,
+    AlphaMode, AstcBlock, AttachmentSet, AttachmentSetId, BlockSize, ColorAttachment,
+    CompareFunction, DepthStencilAttachment, SamplerStyle, ScaleMode, Texture, TextureBorders,
+    TextureCompression, TextureContent, TextureDescriptor, TextureError, TextureFormat,
+    TextureFrame, TextureLayout, TextureLibrary, TextureRegion, TextureShape, TextureSource,
+    WrapMode, texel_range_regions,
 };
 pub(crate) use view::{ChildEmitter, ViewInputs, ViewServices};
 pub use view::{

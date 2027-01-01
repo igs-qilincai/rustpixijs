@@ -21,6 +21,9 @@ pub enum TextureFormat {
     Rgba8Snorm,
     /// Packed unsigned floating point. Red and green take eleven bits each, blue takes ten.
     Rg11b10Ufloat,
+    /// A GPU-only depth and stencil attachment. Its nominal four-byte size does not
+    /// describe a CPU transfer format. The device chooses the depth representation.
+    Depth24PlusStencil8,
     // Integer data is used verbatim, including the fourth component.
     R8Uint,
     R8Sint,
@@ -182,6 +185,7 @@ impl TextureFormat {
             | Self::R32Uint
             | Self::R32Sint
             | Self::Rg11b10Ufloat
+            | Self::Depth24PlusStencil8
             | Self::Rgba8UnormSrgb
             | Self::Rgba8Snorm
             | Self::Bgra8Unorm
