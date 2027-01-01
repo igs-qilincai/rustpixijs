@@ -1,8 +1,8 @@
 // Containers with filters. rpixi.rs has the same with rpixi.
 
-import { Random } from '/page/random.js';
-import { SIZE } from '/page/size.js';
-import { sheet } from '/page/textures.js';
+import { Random } from '../../page/random.js';
+import { SIZE } from '../../page/size.js';
+import { sheet } from '../../page/textures.js';
 
 const COLUMNS = 5;
 const ROWS = 4;
@@ -11,9 +11,12 @@ const STEP = 20;
 /** How far the containers move to each side. */
 const REACH = 32;
 
-export function create({ PIXI, stage }, { count, params: { filters } }) {
+export function create({ PIXI, stage }, { count, params: { filters, maskRadius } }) {
     const textures = sheet(PIXI, 16);
     const size = [COLUMNS * STEP, ROWS * STEP];
+    const circle = maskRadius == null
+        ? undefined
+        : new PIXI.GraphicsContext().circle(size[0] / 2, size[1] / 2, maskRadius).fill(0xffffff);
     const blur = new PIXI.BlurFilter({ strength: 4 });
     const colored = (index) => {
         const filter = new PIXI.ColorMatrixFilter();
@@ -31,6 +34,7 @@ export function create({ PIXI, stage }, { count, params: { filters } }) {
         }
         container.filterArea = new PIXI.Rectangle(0, 0, ...size);
         container.filters = filters.map((name) => ({ blur: () => blur, color: () => colored(index) })[name]());
+        if (circle) container.mask = container.addChild(new PIXI.Graphics(circle));
         const x = random.between(REACH, SIZE[0] - size[0] - REACH);
         const y = random.between(0, SIZE[1] - size[1]);
         container.position.set(x, y);

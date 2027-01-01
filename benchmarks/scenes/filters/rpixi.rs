@@ -1,7 +1,8 @@
 //! Containers with filters. `pixi.js` has the same with PixiJS.
 
 use rpixi::app::Context;
-use rpixi_core::interface::{Effects, NodeId, NodeKind};
+use rpixi_core::graphics::{Graphics, GraphicsContext};
+use rpixi_core::interface::{Effects, Mask, NodeId, NodeKind};
 use rpixi_core::math::Point;
 use rpixi_core::scene::Sprite;
 use rpixi_core::shapes::Rectangle;
@@ -22,8 +23,10 @@ const STEP: f32 = 20.0;
 const REACH: u32 = 32;
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Params {
     filters: Vec<Kind>,
+    mask_radius: Option<f32>,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -46,9 +49,19 @@ fn create(
     stage: NodeId,
     options: &Options,
 ) -> Result<Box<dyn Content>, Error> {
-    let Params { filters } = options.params()?;
+    let Params {
+        filters,
+        mask_radius,
+    } = options.params()?;
     let textures = sheet(&mut cx.scene.textures, 16)?;
     let size = [COLUMNS as f32 * STEP, ROWS as f32 * STEP];
+    let circle = mask_radius.map(|radius| {
+        let shape = GraphicsContext::new();
+        shape
+            .circle(size[0] / 2.0, size[1] / 2.0, radius)
+            .fill(0xffffff);
+        shape
+    });
     let blur = BlurFilter::new(4.0);
     let colored = |index: usize| {
         let filter = ColorMatrixFilter::new();
@@ -77,6 +90,11 @@ fn create(
             ..Effects::default()
         };
         cx.scene.set_effects(container, effects)?;
+        if let Some(shape) = &circle {
+            let mask = cx.scene.create(Graphics::from_context(shape.clone()));
+            cx.scene.add_child(container, mask)?;
+            cx.scene.set_mask(container, Some(Mask::new(mask)))?;
+        }
         let reach = f64::from(REACH);
         let place = Place {
             container,

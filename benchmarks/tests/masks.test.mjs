@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { casesOf, readScenes } from '../driver/cases.mjs';
+import { create as createFilters } from '../scenes/filters/pixi.js';
 import { create } from '../scenes/masks/pixi.js';
 
 class Container {
@@ -46,6 +47,8 @@ const PIXI = {
     BufferImageSource: Options,
     Texture: Options,
     Rectangle: class {},
+    BlurFilter: Options,
+    ColorMatrixFilter: class { hue(angle) { this.angle = angle; } },
 };
 
 const scenes = readScenes();
@@ -86,3 +89,32 @@ for (const kind of ['rectangle', 'circle', 'sprite']) {
         }
     });
 }
+
+test('stacked applies color and blur in order and clips the result with a circle', () => {
+    const cases = casesOf(scenes, ['filters/stacked']);
+    assert.deepEqual(cases.map((one) => one.count), [1, 10, 100]);
+    const stage = new Container();
+    const change = createFilters({ PIXI, stage }, cases[1]);
+    assert.equal(stage.children.length, 10);
+    const [first, second] = stage.children;
+    assert.equal(first.mask.context, second.mask.context);
+    assert.deepEqual(first.mask.context.circleArgs, [50, 40, 40]);
+    for (const [i, container] of stage.children.entries()) {
+        assert.equal(container.children.length, 21);
+        assert.equal(container.children[20], container.mask);
+        assert.equal(container.filters.length, 2);
+        const [color, blur] = container.filters;
+        assert.equal(color.angle, ((i + 1) * 36) % 360);
+        assert.equal(blur, first.filters[1]);
+        assert.equal(blur.strength, 4);
+    }
+    const [x, y] = first.at;
+    change(30);
+    assert.deepEqual(first.at, [x - 2, y]);
+    for (const variant of ['color', 'blur']) {
+        const plain = new Container();
+        createFilters({ PIXI, stage: plain }, casesOf(scenes, [`filters/${variant}/1`])[0]);
+        assert.equal(plain.children[0].mask, undefined);
+        assert.equal(plain.children[0].filters.length, 1);
+    }
+});

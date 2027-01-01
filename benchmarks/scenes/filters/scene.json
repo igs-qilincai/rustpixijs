@@ -1,6 +1,6 @@
 {
     "title": "Filters",
-    "measures": "Containers with 20 sprites each, which move. Each filter draws them into a texture first, and needs passes of its own: one for colors, eight for the blur.",
+    "measures": "Moving containers of 20 sprites each. After drawing the sprites into a texture, color takes one pass and blur takes eight. Stacked applies both in order and clips the result to a circle.",
     "counts": [
         1,
         10,
@@ -22,6 +22,16 @@
                 "filters": [
                     "blur"
                 ]
+            },
+            "bracket": []
+        },
+        "stacked": {
+            "params": {
+                "filters": [
+                    "color",
+                    "blur"
+                ],
+                "maskRadius": 40
             },
             "bracket": []
         }

@@ -31,6 +31,7 @@ const KNOWN_DRAWS = {
     'blending/advanced': 31,
     'filters/color': 2,
     'filters/blur': 9,
+    'filters/stacked': 12,
     // A stencil mask draws the shape twice. rpixi clips rectangles with a scissor.
     'masks/rectangle': [30, 10],
     'masks/circle': 30,
@@ -44,6 +45,7 @@ const KNOWN_DRAWS = {
 /** WebGPU passes on the last frame, once the target has any stencil buffer it needs. */
 const KNOWN_PASSES = {
     'blending/advanced': [21, 30],
+    'filters/stacked': [11, 11],
     'masks/rectangle': [1, 1],
     'masks/circle': [1, 1],
     'masks/sprite': [21, 21],
