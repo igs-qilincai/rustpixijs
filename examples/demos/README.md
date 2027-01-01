@@ -118,10 +118,13 @@ Priorities are in `rpixi::app`, events in `rpixi::events`, `EventMode` and `HitA
 | `setTimeout(callback, 500)`, `setInterval`, `clearTimeout(id)` | `demo.set_timeout(500.0, callback)`, `demo.set_interval`, `demo.clear_timer(id)` |
 | `node.eventMode = 'static'` | `cx.scene.set_event_mode(node, EventMode::Static)` |
 | `node.hitArea = new Rectangle(0, 0, 9, 9)` | `cx.scene.set_hit_area(node, Some(HitArea::Rectangle(Rectangle::new(0.0, 0.0, 9.0, 9.0))))` |
-| `node.on('pointerdown', callback)` | `cx.scene.on(node, EventType::PointerDown, callback)`, with the trait `SceneEvents`. The callback returns nothing, so `demo::report` has to log its errors |
-| `node.once(…)`, `node.on('pointerdowncapture', …)` | `cx.scene.on_with(node, EventType::PointerDown, ListenerOptions { once: true, capture: false }, callback)` |
-| `node.off('pointerdown', callback)` | `cx.scene.off(node, id)`, with the result of `on` |
+| `node.on('pointerdown', callback)` | `demo.on_event(cx, node, EventType::PointerDown, callback)` |
+| `node.once(…)`, `node.on('pointerdowncapture', …)` | `cx.scene.on_with(node, EventType::PointerDown, ListenerOptions { once: true, capture: false }, callback)`, with the trait `SceneEvents`. The callback returns nothing, so `demo::report` has to log its errors |
+| `node.off('pointerdown', callback)` | `cx.scene.off(node, id)`, with the result of `on_event` |
 | `event.global`, `event.getLocalPosition(node)` | `event.global`, `cx.scene.to_local(node, event.global, None)` |
+| `event.target`, `event.currentTarget` | `event.target`, `event.current_target` |
+| `node.cursor = 'pointer'` | `cx.scene.set_cursor(node, "pointer")`, with the trait `SceneEvents` |
+| `app.renderer.events.cursorStyles.hover = "url('a.png'), auto"` | `cx.app.events.cursor_styles.insert("hover".into(), "url('a.png'), auto".into())` |
 
 ### Masks and filters
 
@@ -156,8 +159,8 @@ itself.
 | `new FillGradient({ … })` | `Gradient::new(GradientKind::Linear { start, end }, stops, GradientOptions::default())` with `ColorStop { offset, color: [r, g, b, a] }` |
 | `new GraphicsContext()`, `new Graphics(context)` | `GraphicsContext::new()`, `Graphics::from_context(context.clone())`. Clones are the same context |
 
-There are no nodes yet for text, meshes, particles, and animated, tiling and nine-slice sprites, and no cursor and none
-of the filters of PixiJS. Whoever adds them adds their rows here.
+There are no nodes yet for text, meshes, particles, and animated, tiling and nine-slice sprites, and none of the
+filters of PixiJS. Whoever adds them adds their rows here.
 
 ## Rules that are easy to miss
 
@@ -192,6 +195,5 @@ These parts of rpixi do not exist yet. Whoever adds one connects it here, in one
 | Missing | Where it belongs |
 |---|---|
 | Nodes with text | `text_of` in `src/player/texts.rs`, which describes a node. Hiding and comparing follow from it |
-| Events of nodes | `apply` in `src/player/input.rs`: `Down`, `Up`, `Tap`, and also `Move` |
 | Videos | `Player::prepare`, which has to seek them after the input |
 | HTML of demos with `page = true` | `web/page.js`, which makes the page and shows what the input sets. `on_control` gets that already |

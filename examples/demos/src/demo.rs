@@ -1,14 +1,16 @@
 //! What a demo is, and what it can use besides rpixi.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::error::Error;
 use std::rc::Rc;
 
 use rpixi::app::{Context, Tick, TickerId, UpdatePriority};
-use rpixi_core::interface::NodeId;
+use rpixi::events::{EventType, FederatedEvent, ListenerId, SceneEvents};
+use rpixi_core::interface::{NodeId, SceneError};
 use rpixi_core::math::Point;
 use rpixi_core::shapes::Rectangle;
 
+use crate::player::input::Mouse;
 use crate::player::random::Random;
 use crate::player::timers::{TimerId, Timers};
 
@@ -89,6 +91,7 @@ pub(crate) type ControlListener = Box<dyn FnMut(&mut Context<'_>, &str) -> DemoR
 pub(crate) struct Shared {
     pub random: Random,
     pub timers: RefCell<Timers>,
+    pub pointer: Cell<Mouse>,
     pub mouse: RefCell<Vec<MouseListener>>,
     pub controls: RefCell<Vec<(String, ControlListener)>>,
 }
@@ -171,6 +174,20 @@ impl DemoApp {
         let stage = self.stage;
         cx.app.ticker.add_with(priority, move |cx, tick| {
             report(on_stage(stage, cx, |cx| callback(cx, tick)));
+        })
+    }
+
+    /// `node.on`, for listeners that can fail. `cx.scene.off` removes them.
+    pub fn on_event(
+        &self,
+        cx: &mut Context<'_>,
+        node: NodeId,
+        kind: EventType,
+        mut listener: impl FnMut(&mut Context<'_>, &mut FederatedEvent) -> DemoResult + 'static,
+    ) -> Result<ListenerId, SceneError> {
+        let stage = self.stage;
+        cx.scene.on(node, kind, move |cx, event| {
+            report(on_stage(stage, cx, |cx| listener(cx, event)));
         })
     }
 

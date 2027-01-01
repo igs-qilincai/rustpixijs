@@ -4,7 +4,7 @@
 pub mod input;
 pub mod random;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 pub mod texts;
 pub mod timers;
 

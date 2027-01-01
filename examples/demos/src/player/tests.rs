@@ -1,5 +1,8 @@
 use rpixi::app::testing::TestRenderer;
+use rpixi::events::EventType;
+use rpixi_core::interface::{EventMode, TextureDescriptor};
 use rpixi_core::math::Point;
+use rpixi_core::scene::Sprite;
 
 use super::*;
 use crate::demo::DemoResult;
@@ -20,7 +23,7 @@ fn take_notes() -> Vec<String> {
     LOG.with(|log| log.take())
 }
 
-fn open(start: Start, copies: u32, input: Vec<InputEvent>) -> Player {
+pub(crate) fn open(start: Start, copies: u32, input: Vec<InputEvent>) -> Player {
     let clock = Rc::new(StepClock::default());
     let mut app = App::with_renderer(TestRenderer::new(), Rc::<StepClock>::clone(&clock));
     app.context().app.ticker.start();
@@ -30,13 +33,13 @@ fn open(start: Start, copies: u32, input: Vec<InputEvent>) -> Player {
     player
 }
 
-fn step(player: &mut Player, number: u32) {
+pub(crate) fn step(player: &mut Player, number: u32) {
     pollster::block_on(player.prepare(number)).unwrap();
     player.frame().unwrap();
     pollster::block_on(player.settled());
 }
 
-fn event(step: u32, kind: InputKind, place: Option<[f64; 2]>) -> InputEvent {
+pub(crate) fn event(step: u32, kind: InputKind, place: Option<[f64; 2]>) -> InputEvent {
     InputEvent {
         step,
         until: None,
@@ -263,6 +266,62 @@ fn input_comes_with_the_stage_of_the_first_copy() {
         player.shared.mouse.borrow_mut().push(Box::new(listener));
         step(&mut player, 1);
         assert_eq!(take_notes(), stages[..1]);
+    }
+}
+
+/// The mouse enters the canvas with its first movement, and events keep the fractions of their places.
+#[test]
+fn nodes_get_the_input() {
+    let start = |cx: &mut Context<'_>, demo: &DemoApp| {
+        let descriptor = TextureDescriptor::new(1, 1);
+        let texture = cx.scene.textures.create(descriptor, vec![255; 4])?;
+        let node = cx.scene.create(Sprite::new(texture));
+        cx.scene.set_scale(node, [100.0; 2])?;
+        cx.scene.set_event_mode(node, EventMode::Static)?;
+        cx.scene.add_child(demo.stage(), node)?;
+        for kind in [
+            EventType::PointerOver,
+            EventType::PointerMove,
+            EventType::PointerDown,
+            EventType::PointerUp,
+            EventType::Click,
+            EventType::PointerOut,
+        ] {
+            let stage = demo.stage();
+            demo.on_event(cx, node, kind, move |cx, event| {
+                assert_eq!(cx.app.stage(), stage);
+                let (place, buttons) = (event.global, event.buttons);
+                note(format!("{} {} {buttons}", kind.name(), place.x));
+                Ok(())
+            })?;
+        }
+        Ok(())
+    };
+    let input = vec![
+        event(2, InputKind::Tap, Some([20.5, 20.0])),
+        event(3, InputKind::Down, None),
+        event(4, InputKind::Move, Some([30.0, 20.0])),
+        event(5, InputKind::Up, None),
+        event(6, InputKind::Move, Some([600.0, 20.0])),
+    ];
+    for (copies, scale) in [(1, 1.0), (4, 0.5)] {
+        let mut player = open(start, copies, input.clone());
+        let notes = [1, 2, 3, 4, 5, 6].map(|number| {
+            step(&mut player, number);
+            take_notes()
+        });
+        let [first, second, last] = [20.5, 30.0, 600.0].map(|x| x * scale);
+        assert_eq!(notes[0], [""; 0]);
+        let tap = ["pointerover", "pointermove", "pointerdown", "pointerup"];
+        let mut tap: Vec<_> = tap.iter().map(|name| format!("{name} {first} 0")).collect();
+        tap[2] = format!("pointerdown {first} 1");
+        tap.push(format!("click {first} 0"));
+        assert_eq!(notes[1], tap);
+        assert_eq!(notes[2], [format!("pointerdown {first} 1")]);
+        assert_eq!(notes[3], [format!("pointermove {second} 1")]);
+        let released = ["pointerup", "click"].map(|name| format!("{name} {second} 0"));
+        assert_eq!(notes[4], released);
+        assert_eq!(notes[5], [format!("pointerout {last} 0")]);
     }
 }
 
