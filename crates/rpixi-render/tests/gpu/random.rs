@@ -8,10 +8,10 @@
 use rpixi_core::bounds::Bounds;
 use rpixi_core::interface::testing::FrameBuilder;
 use rpixi_core::interface::{
-    AlphaMode, BatchMaterial, BatchPlacement, BlendMode, ContractError, ElementColor, ElementDesc,
-    ElementKey, ElementRef, GeometryRef, InstructionWriter, MaterialId, NodeSlot, NodeState,
-    Payload, RenderGroupId, Renderer, SectionKind, TextureDescriptor, TextureId, Topology,
-    VertexFormat, VertexLayout,
+    AlphaMode, BatchMaterial, BatchPlacement, BlendMode, CaptureOptions, ContractError,
+    ElementColor, ElementDesc, ElementKey, ElementRef, GeometryRef, InstructionWriter, MaterialId,
+    NodeSlot, NodeState, Payload, RenderGroupId, Renderer, SectionKind, TextureDescriptor,
+    TextureId, Topology, VertexFormat, VertexLayout,
 };
 use rpixi_core::math::Matrix;
 use rpixi_core::shapes::Rectangle;
@@ -384,7 +384,10 @@ impl Play {
         if random.chance(30) {
             let group = random.pick(&self.groups);
             let x = random.below(6) as f32;
-            self.stage.group(group).transform = Matrix::new(1.0, 0.0, 0.0, 1.0, x, 0.0);
+            let alpha = random.pick(&[1.0, 1.0, 0.6]);
+            let group = self.stage.group(group);
+            group.transform = Matrix::new(1.0, 0.0, 0.0, 1.0, x, 0.0);
+            group.alpha = alpha;
         }
     }
 }
@@ -416,6 +419,10 @@ async fn play(backends: Backends, seed: u32) -> Vec<(Vec<u8>, u32)> {
         sprites: Vec::new(),
         mesh: meshes::first_corner(),
     };
+    let smooth_image = CaptureOptions {
+        antialias: true,
+        ..image(SIZE, SIZE)
+    };
     let mut pictures = Vec::new();
     for step in 0..STEPS {
         for group in play.groups {
@@ -432,14 +439,20 @@ async fn play(backends: Backends, seed: u32) -> Vec<(Vec<u8>, u32)> {
         let second = stage.capture(SIZE, SIZE).await.pixels;
         assert!(first == second, "seed {seed}, step {step}: drawn again");
         assert_eq!(stage.renderer.stats().draw_calls, draw_calls);
+        let smooth = stage.capture_with(&smooth_image).await.pixels;
 
         let new = new_renderer(backends).await;
         let old = std::mem::replace(&mut stage.renderer, new);
         let expected = stage.capture(SIZE, SIZE).await.pixels;
+        let expected_smooth = stage.capture_with(&smooth_image).await.pixels;
         let mut new = std::mem::replace(&mut stage.renderer, old);
         assert!(
             first == expected,
             "seed {seed}, step {step}: a new renderer"
+        );
+        assert!(
+            smooth == expected_smooth,
+            "seed {seed}, step {step}: a new renderer with antialiasing"
         );
         assert_eq!(new.stats().draw_calls, draw_calls);
         new.destroy();
