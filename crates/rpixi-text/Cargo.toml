@@ -83,6 +83,10 @@ name = "pixi"
 required-features = ["bitmap-text", "text"]
 
 [[test]]
+name = "random_texts"
+required-features = ["bitmap-text", "text"]
+
+[[test]]
 name = "split"
 required-features = ["bitmap-text", "text"]
 

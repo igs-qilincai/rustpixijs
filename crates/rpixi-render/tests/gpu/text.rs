@@ -20,6 +20,7 @@ use crate::harness::*;
 use crate::loss::Device;
 #[cfg(target_arch = "wasm32")]
 use crate::loss::restore;
+use crate::random::Random;
 
 /// The fonts are those of the tests of `rpixi-text`.
 fn add_fonts(play: &mut Play) {
@@ -307,7 +308,57 @@ async fn texts_come_back_with_a_new_device(backend: Backends) {
     }
 }
 
+fn change_text(random: &mut Random, text: &mut BitmapText) {
+    match random.below(6) {
+        0 => text.set_text(random.pick(&["", "Hamburg", "new 123", "Ag😀"])),
+        1 => text.style_mut().font_size = random.pick(&[12.0, 20.0, 30.0]),
+        2 => text.style_mut().fill.color = random.pick(&[[1.0; 3], [1.0, 0.0, 0.5]]),
+        3 => text.style_mut().letter_spacing = random.pick(&[0.0, 4.0]),
+        4 => text.set_style(outlined()),
+        _ => text.set_style(style(24.0)),
+    }
+}
+
+/// Two scenes with the same changes, one of which loses its device all the time.
+async fn changed_texts_survive_losses(backend: Backends) {
+    for seed in 0..4 {
+        let device = Device::new();
+        let options = RendererOptions {
+            screen: device.screen(),
+            width: 4.0,
+            height: 4.0,
+            ..options(backend)
+        };
+        let mut play = Play::with(WgpuRenderer::new(options).await.unwrap());
+        let mut other = Play::new(backend).await;
+        add_fonts(&mut play);
+        add_fonts(&mut other);
+        let nodes = [add_texts(&mut play), add_texts(&mut other)];
+        let (mut random, mut same) = (Random::new(seed), Random::new(seed));
+        for step in 0..8 {
+            if step % 3 == seed as usize % 3 {
+                #[cfg(not(target_arch = "wasm32"))]
+                device.lose(&play.renderer);
+                #[cfg(target_arch = "wasm32")]
+                restore(device.lose(&play.renderer).await).await;
+                play.renderer.reopen(device.screen()).await.unwrap();
+            }
+            let mut images = Vec::new();
+            for (play, nodes, random) in [
+                (&mut play, &nodes[0], &mut random),
+                (&mut other, &nodes[1], &mut same),
+            ] {
+                let node = random.pick(nodes);
+                change_text(random, play.scene.view_mut::<BitmapText>(node).unwrap());
+                images.push(play.capture().await);
+            }
+            assert_eq!(different(&images[0], &images[1]), 0, "{seed}, {step}");
+        }
+    }
+}
+
 on_all_backends!(
+    changed_texts_survive_losses,
     distance_fields_become_edges,
     texts_with_distance_fields_keep_their_resources,
     texts_fade_evenly,

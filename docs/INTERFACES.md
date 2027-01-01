@@ -236,6 +236,16 @@ memory and does nothing if neither text, style nor font changed:
 
 `BitmapText` without a fill is white, other text black. Pages with distance fields must not be multiplied by alpha.
 
+`rpixi_text::bitmap_text::BitmapText` is the view for bitmap texts. It looks for its font in `BitmapFontLibrary`, a shared
+resource:
+
+- **Loaded and installed fonts** are found by the names in `font_family`. Loading a font with `Assets`, or
+  `BitmapFontLibrary::install`, adds them.
+- **Other fonts** are made in `prepare` from the vector fonts of `FontLibrary`, one for all texts that look alike. Views
+  count as their users until `removed`, and `maintain` frees the oldest ones without any, except for eight.
+- **New characters** are added to the pages in `prepare`. Nothing that is there moves.
+- **Distance fields** are drawn with `MaterialId::DISTANCE_FIELD`, which `rpixi-render/src/text` has.
+
 ## Sketches of the other views
 
 All in `contract/paper`, none needed a change of the interface: `graphics.rs` (a context shared by several nodes,

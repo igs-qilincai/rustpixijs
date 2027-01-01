@@ -7,8 +7,12 @@ use std::hint::black_box;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
 
+use rpixi_core::interface::{FrameInput, NodeKind};
+use rpixi_core::scene::Scene;
 use rpixi_text::bitmap_font::BitmapFace;
 use rpixi_text::bitmap_layout::BitmapTextLayout;
+use rpixi_text::bitmap_library::BitmapFontLibrary;
+use rpixi_text::bitmap_text::BitmapText;
 use rpixi_text::dynamic_font::{DynamicBitmapFont, DynamicFontOptions};
 use rpixi_text::font::{FontDescriptor, FontLibrary};
 use rpixi_text::layout::TextLayout;
@@ -217,6 +221,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         visit(&layout, font.face());
     });
 
+    in_a_scene(fonts, &style)?;
+
+    let mut fonts = library_of(&["RpixiTestSans.ttf", "RpixiTestTC.otf"])?;
     println!("Bitmap fonts from vector fonts, per glyph");
     const LETTERS: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
     for (name, text) in [("62 Latin letters", LETTERS), ("Chinese", CHINESE)] {
@@ -242,6 +249,72 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         #[cfg(feature = "distance-fields")]
         distance_fields(&mut fonts, &style, name, text);
     }
+    Ok(())
+}
+
+/// Whole frames without a renderer, per text.
+fn in_a_scene(fonts: FontLibrary, style: &TextStyle) -> Result<(), Box<dyn std::error::Error>> {
+    const TEXTS: usize = 1000;
+
+    println!("{TEXTS} texts in a scene, per text");
+    let mut scene = Scene::new();
+    scene.resources.insert(fonts);
+    scene.resources.insert(BitmapFontLibrary::new());
+    let root = scene.create(NodeKind::Container);
+    let mut nodes = Vec::new();
+    for index in 0..TEXTS {
+        let node = scene.create_view(BitmapText::new(index, style.clone()));
+        scene.add_child(root, node)?;
+        nodes.push(node);
+    }
+    let input = FrameInput {
+        root,
+        resolution: 1.0,
+        delta_ms: 16.0,
+    };
+    let mut frames = |name: &str, change: &mut dyn FnMut(&mut Scene, usize)| {
+        let mut frame = 0;
+        let (mut fastest, mut allocations) = (f64::INFINITY, 0);
+        for _ in 0..200 {
+            let (before, start) = (COUNT.load(Relaxed), Instant::now());
+            change(&mut scene, frame);
+            black_box(scene.update(&input));
+            fastest = fastest.min(start.elapsed().as_secs_f64());
+            allocations = COUNT.load(Relaxed) - before;
+            frame += 1;
+        }
+        println!(
+            "{name:<46} {:>8.2} µs {:>8.3} allocations",
+            fastest * 1e6 / TEXTS as f64,
+            allocations as f64 / TEXTS as f64
+        );
+    };
+    frames("BitmapText, nothing changed", &mut |_, _| {});
+    frames(
+        "BitmapText, \"Score: 12345\", new number",
+        &mut |scene, frame| {
+            for (index, node) in nodes.iter().enumerate() {
+                if let Some(text) = scene.view_mut::<BitmapText>(*node) {
+                    let number = 10_000 + (index * 31 + frame * 7) % 90_000;
+                    text.set_text(format_args!("Score: {number}"));
+                }
+            }
+        },
+    );
+    frames("BitmapText, new size", &mut |scene, frame| {
+        for node in &nodes {
+            if let Some(text) = scene.view_mut::<BitmapText>(*node) {
+                text.style_mut().font_size = 10.0 + (frame % 50) as f32;
+            }
+        }
+    });
+    frames("BitmapText, new length", &mut |scene, frame| {
+        for (index, node) in nodes.iter().enumerate() {
+            if let Some(text) = scene.view_mut::<BitmapText>(*node) {
+                text.set_text(&"1234567890"[..1 + (index + frame) % 10]);
+            }
+        }
+    });
     Ok(())
 }
 

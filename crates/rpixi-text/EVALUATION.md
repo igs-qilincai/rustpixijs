@@ -442,8 +442,12 @@ One update of a text that is kept, on the desktop. Memory is reused, so most upd
 | `BitmapText`, "Score: 12345" with a new number, layout and reading every image | 0.21 µs | 0 |
 | the same, and looking for characters that the font lacks | 0.26 µs | 0 |
 | a number in front of 172 characters | 3.0 µs | 0 |
+| 1,000 `BitmapText` views in a scene, nothing changed, time of `Scene::update` for each | less than 0.005 µs | 0 |
+| all of them with a new number, "Score: 12345" | 0.69 µs | 2 |
+| all of them with another font size | 0.67 µs | 2 |
 
-Fastest of three runs at a load average of 6. The time of `Text` does not include masks for digits in a new size or place. What allocates is shaping new words, tags, and Unicode breaks.
+Fastest of three runs at a load average of 6. The time of `Text` does not include masks for digits in a new size or place. What allocates is shaping new words, tags, and Unicode breaks. In a scene, the two allocations are the lists of the
+resources that a view reads, one for `prepare` and one for `validate`.
 Words of fonts with optical sizes are new at every size that is inside of the axis, and are shaped twice.
 
 ## Bitmap fonts

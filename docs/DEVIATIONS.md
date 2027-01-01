@@ -628,6 +628,8 @@ Every deviation is listed here and confirmed in review.
     language. rpixi has no such setting, so letters have the shapes for other languages, and so do digits and "…" in the
     same word. Without letters, these have the default shapes. In Noto Sans TC, the "…" of "x…" is 0.06 em wider and lower
     than on a page in Chinese,
+  - the height of a line comes from the letters of "|ÉqÅ" that the font has. Chrome takes those that it lacks from a font
+    of the system, and lines get as high as these,
   - hyphens that the first font lacks (U+2010 and U+2011) come from the next one that has them. Chrome draws the "-" of the
     first font,
   - variable fonts only follow the weight and the size. Chrome also sets the axis `wdth` to 100, if a font has it. That
@@ -636,7 +638,8 @@ Every deviation is listed here and confirmed in review.
     it measures with ligatures. That only differs in fonts whose ligatures are not as wide as their letters.
 - **Examples:** at 26 px, 繁體中文，測試「標點」。 is 312 px wide. Upstream measures 299 px. A Latin "A" and a Cyrillic "Т" in
   Inter take 24.4 px at 20 px, and 26.2 px upstream. With a letter spacing of -1, "office" in Roboto Flex at 20 px and a
-  weight of 550 is 45.7 px wide, and 44.8 px upstream.
+  weight of 550 is 45.7 px wide, and 44.8 px upstream. In a font of 100 px that only has capitals without accents, 70 px
+  high, lines are 70 px high, and 105 px upstream on macOS.
 - **Ported test:** none expects exact widths. `crates/rpixi-text/tests/pixi.rs` compares rpixi with a recording of PixiJS in
   Chrome, and `crates/rpixi-text/EVALUATION.md` has the results.
 
@@ -690,6 +693,17 @@ are in between. 100,000 such characters take up to 26 seconds. Most other lines 
   errors, which are up to 1/2,500,000 em.
 - **Example:** in a font of 400 px that was made from a variable one, "gÅ" is 2.3 % of an em wider upstream than in rpixi.
 - **Ported test:** none covers this.
+
+## Bitmap fonts that nobody uses any more
+
+- **Upstream:** `BitmapFontManager` makes a font for the style of a bitmap text if none is installed under its name, and
+  keeps it for good (`src/scene/text-bitmap/BitmapFontManager.ts`). Every other stroke, shadow or size of a text with a
+  stroke needs another one. It warns when there are more than 50.
+- **rpixi:** gives the same warning, but removes fonts that it made by itself when no text uses them any more, except for
+  the last eight. Installed and loaded ones stay.
+- **Example:** a text with a stroke whose size changes in every frame. Upstream needs at least 1 MB more for each size.
+- **Ported test:** none covers this. `fonts_with_strokes_have_their_own_colors` in
+  `crates/rpixi-text/tests/bitmap_text.rs` does.
 
 ## Bitmap fonts made of ideographs
 
