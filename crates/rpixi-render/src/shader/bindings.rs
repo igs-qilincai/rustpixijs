@@ -239,7 +239,7 @@ impl Buffers {
                 .as_ref()
                 .is_some_and(|source| !source.is_alive());
             let is_idle =
-                max_idle_ms.is_some_and(|max| resources.buffers.is_idle(copy.handle, max));
+                max_idle_ms.is_some_and(|max| resources.buffers.collectable(copy.handle, max));
             if is_gone || is_idle {
                 resources.release_buffer(copy.handle);
             }
@@ -327,9 +327,10 @@ impl<G: Clone> BindGroups<G> {
     }
 
     /// Keys never come back once a buffer or texture was replaced, so all of them go sooner or later.
-    pub fn release_idle(&mut self, before_ms: f64) {
-        self.cached
-            .retain(|_, cached| cached.last_used_ms >= before_ms);
+    pub fn release_idle(&mut self, now_ms: f64, max_idle_ms: f64) {
+        self.cached.retain(|_, cached| {
+            !crate::registry::expired(now_ms, cached.last_used_ms, max_idle_ms)
+        });
     }
 }
 
@@ -370,7 +371,7 @@ mod tests {
         assert!(most <= 2 + 2 * MAX_IDLE_CALLS as usize, "{most}");
         // Those that only have numbers wait for the time.
         groups.get(&numbered, 300.0, || unreachable!("created again"));
-        groups.release_idle(300.0);
+        groups.release_idle(300.0, 0.0);
         assert_eq!(groups.cached.len(), 1);
     }
 

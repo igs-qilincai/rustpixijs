@@ -193,9 +193,9 @@ impl Shaders {
     pub(crate) fn release_idle(&mut self, resources: &mut GpuResources, max_idle_ms: Option<f64>) {
         self.buffers.release_idle(resources, max_idle_ms);
         if let Some(max) = max_idle_ms {
-            let before = resources.time().now_ms() - max;
-            self.bind_groups.release_idle(before);
-            self.programs.release_idle(before);
+            let now = resources.time().now_ms();
+            self.bind_groups.release_idle(now, max);
+            self.programs.release_idle(now, max);
         }
     }
 

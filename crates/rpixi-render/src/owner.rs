@@ -69,6 +69,19 @@ impl<T: Default> PerOwner<T> {
             .map(|(_, data)| data)
     }
 
+    /// Between frames even the last scene or texture library can be gone.
+    pub fn abandoned(&mut self) -> impl Iterator<Item = T> {
+        let selected = self
+            .owner
+            .as_ref()
+            .is_some_and(|owner| owner.alive.strong_count() == 0)
+            .then(|| {
+                self.owner = None;
+                std::mem::take(&mut self.selected)
+            });
+        selected.into_iter().chain(self.orphans())
+    }
+
     /// The data of all owners.
     pub fn all(&mut self) -> impl Iterator<Item = &mut T> {
         let others = self.others.iter_mut().map(|(_, data)| data);
@@ -105,5 +118,8 @@ mod tests {
         select(&mut data, &second);
         assert!(data.orphans().eq([vec![1]]));
         assert_eq!((data.all().count(), &**data), (1, &[2][..]));
+        drop(second);
+        assert!(data.abandoned().eq([vec![2]]));
+        assert!(data.abandoned().next().is_none());
     }
 }

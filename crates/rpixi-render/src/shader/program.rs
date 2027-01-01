@@ -404,8 +404,9 @@ impl Programs {
         (program, &mut self.next_layout)
     }
 
-    pub fn release_idle(&mut self, before_ms: f64) {
-        self.programs
-            .retain(|_, program| program.last_used_ms >= before_ms);
+    pub fn release_idle(&mut self, now_ms: f64, max_idle_ms: f64) {
+        self.programs.retain(|_, program| {
+            !crate::registry::expired(now_ms, program.last_used_ms, max_idle_ms)
+        });
     }
 }

@@ -228,8 +228,28 @@ impl Batcher {
             }
         }
         let geometry = self.groups.entry(id).or_default();
+        geometry.last_used_ms = ctx.resources.time().now_ms();
         geometry.synchronize(ctx, &mut self.materials, set)?;
         geometry.bind(ctx, &mut self.pipelines)
+    }
+
+    /// The scene still owns its instruction sets. A group can rebuild its
+    /// streams and bind groups when the renderer sees it again.
+    pub fn release_idle(&mut self, resources: &mut GpuResources, max_idle_ms: f64) {
+        let now = resources.time().now_ms();
+        for mut geometry in self.groups.abandoned().flat_map(IdMap::into_values) {
+            geometry.release(resources);
+        }
+        for groups in self.groups.all() {
+            groups.retain(|_, geometry| {
+                if crate::registry::expired(now, geometry.last_used_ms, max_idle_ms) {
+                    geometry.release(resources);
+                    false
+                } else {
+                    true
+                }
+            });
+        }
     }
 
     /// Instructions that draw elements or cached groups form a run if nothing else comes between them. This is the position

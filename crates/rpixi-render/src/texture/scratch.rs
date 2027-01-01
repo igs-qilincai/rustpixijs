@@ -185,11 +185,11 @@ impl ScratchPool {
         }
     }
 
-    /// Frees what was not used for longer than `max_idle_ms`.
+    /// Frees what reached the idle limit.
     pub fn release_idle(&mut self, resources: &mut GpuResources, max_idle_ms: f64) {
         for textures in self.free.values_mut() {
             textures.retain(|texture| {
-                let idle = resources.textures.is_idle(texture.handle, max_idle_ms);
+                let idle = resources.textures.collectable(texture.handle, max_idle_ms);
                 if idle {
                     resources.release_texture(texture.handle);
                 }

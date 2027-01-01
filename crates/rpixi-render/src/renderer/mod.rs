@@ -62,7 +62,7 @@ pub struct RendererOptions<'a> {
     /// Uses the device of another renderer instead of opening one, see [`Gpu::share`]. `gpu` then only matters for
     /// [`WgpuRenderer::reopen`], which opens a device of its own.
     pub share: Option<&'a Gpu>,
-    /// Frees textures that were not drawn for so long, if the library has their pixels. `None` keeps all.
+    /// Frees idle copies of resources that can be rebuilt. `None` disables automatic collection.
     pub max_idle_ms: Option<f64>,
     pub clock: Rc<dyn Clock>,
 }
@@ -116,10 +116,10 @@ impl GenerateTextureOptions {
     }
 }
 
-/// How often to look for textures that are no longer used.
+/// How often to look for resources that are no longer used.
 const IDLE_CHECK_MS: f64 = 30_000.0;
 
-/// What does not change after the renderer was created.
+/// Settings preserved when the device is replaced.
 struct Settings {
     antialias: bool,
     depth: bool,
@@ -127,6 +127,8 @@ struct Settings {
     auto_present: bool,
     format: Option<wgpu::TextureFormat>,
     max_idle_ms: Option<f64>,
+    gc_frequency_ms: f64,
+    gc_enabled: bool,
     gpu: GpuOptions,
 }
 
@@ -207,6 +209,7 @@ impl WgpuRenderer {
         let surface = surface.filter(|_| options.screen.is_some());
         let screen = surface.map(|surface| ScreenSurface::new(&gpu, surface, options.format, size));
         let mut resources = GpuResources::new(options.clock);
+        let now = resources.time().now_ms();
         let mut store = TextureStore::default();
         store.scratch.set_screen(&mut resources, size, resolution);
         let mut extensions = Extensions::default();
@@ -224,7 +227,9 @@ impl WgpuRenderer {
                 round_pixels: options.round_pixels,
                 auto_present: options.auto_present,
                 format: options.format,
-                max_idle_ms: options.max_idle_ms,
+                max_idle_ms: options.max_idle_ms.filter(|ms| ms.is_finite() && *ms >= 0.),
+                gc_frequency_ms: IDLE_CHECK_MS,
+                gc_enabled: true,
                 gpu: options.gpu,
             },
             screen: screen.transpose()?,
@@ -244,7 +249,7 @@ impl WgpuRenderer {
             stats: RenderStats::default(),
             earlier_stats: RenderStats::default(),
             released: Released::default(),
-            last_idle_check_ms: 0.0,
+            last_idle_check_ms: now,
             known_failures: 0,
             unknown_pipes: HashSet::new(),
             pads_filters: true,
@@ -384,6 +389,7 @@ impl WgpuRenderer {
     /// gets another size, and freed when it was not drawn for a while.
     pub fn texture(&mut self, library: &TextureLibrary, id: TextureId) -> Option<wgpu::Texture> {
         self.gpu.check().ok()?;
+        self.resources.time().advance();
         self.store.select(&mut self.resources, library);
         self.store
             .prepare(&self.gpu, &mut self.resources, library, &mut self.stats, id)?;
@@ -640,18 +646,112 @@ impl WgpuRenderer {
         Ok(readback)
     }
 
-    /// Frees what was not used for a while.
-    fn release_idle(&mut self) {
-        let now = self.resources.time().now_ms();
-        if now - self.last_idle_check_ms < IDLE_CHECK_MS {
+    /// Idle time before a resource can be collected, 60 seconds by default.
+    /// `None` disables time-based collection.
+    pub const fn max_idle_ms(&self) -> Option<f64> {
+        self.settings.max_idle_ms
+    }
+
+    /// Changes the idle limit or disables collection. An invalid value is
+    /// rejected without changing the schedule. A zero limit still protects
+    /// resources used at the current timestamp.
+    pub fn set_max_idle_ms(&mut self, limit: Option<f64>) -> bool {
+        if limit.is_some_and(|ms| !ms.is_finite() || ms < 0.) {
+            return false;
+        }
+        if self.settings.max_idle_ms.is_some() != limit.is_some() {
+            self.resources.time().advance();
+            self.last_idle_check_ms = self.resources.time().now_ms();
+        }
+        self.settings.max_idle_ms = limit;
+        true
+    }
+
+    /// Whether the renderer schedules checks, including notifications
+    /// to custom pipes. Enabled by default.
+    pub const fn gc_enabled(&self) -> bool {
+        self.settings.gc_enabled
+    }
+
+    /// Suspends or restarts scheduled checks. Like PixiJS GCSystem.enabled,
+    /// leaves explicit collection available. Calling twice with the same
+    /// value leaves the time of the next check alone.
+    pub fn set_gc_enabled(&mut self, enabled: bool) {
+        if self.settings.gc_enabled != enabled {
+            self.settings.gc_enabled = enabled;
+            if enabled {
+                self.resources.time().advance();
+                self.last_idle_check_ms = self.resources.time().now_ms();
+            }
+        }
+    }
+
+    /// Time between automatic checks, 30 seconds by default.
+    pub const fn gc_frequency_ms(&self) -> f64 {
+        self.settings.gc_frequency_ms
+    }
+
+    /// Restarts the schedule with this interval. Zero checks at the end
+    /// of each call. Invalid intervals are rejected.
+    pub fn set_gc_frequency_ms(&mut self, interval: f64) -> bool {
+        if !interval.is_finite() || interval < 0. {
+            return false;
+        }
+        self.resources.time().advance();
+        self.last_idle_check_ms = self.resources.time().now_ms();
+        self.settings.gc_frequency_ms = interval;
+        true
+    }
+
+    /// Lets the GPU copy of one source survive idle time. Set `enabled`
+    /// to true to allow collection again. The setting belongs to this
+    /// renderer and library and survives a change of device. Explicit
+    /// unloads still apply. Returns false for a deleted source.
+    pub fn set_texture_auto_gc(
+        &mut self,
+        library: &TextureLibrary,
+        id: TextureId,
+        enabled: bool,
+    ) -> bool {
+        if !library.contains(id) {
+            return false;
+        }
+        self.store.select(&mut self.resources, library);
+        self.store.set_auto_gc(&mut self.resources, id, enabled);
+        true
+    }
+
+    /// Collects idle resources now, using the same clock and limit as the
+    /// scheduler. Has no effect when the idle limit is `None`.
+    pub fn collect_garbage(&mut self) {
+        if self.settings.max_idle_ms.is_none() {
             return;
         }
+        self.resources.time().advance();
+        self.released.free(&mut self.resources);
+        self.collect_at(self.resources.time().now_ms());
+        self.stats.finish(&self.resources);
+    }
+
+    fn release_idle(&mut self) {
+        if !self.settings.gc_enabled {
+            return;
+        }
+        let now = self.resources.time().now_ms();
+        if now - self.last_idle_check_ms < self.settings.gc_frequency_ms {
+            return;
+        }
+        self.collect_at(now);
+    }
+
+    fn collect_at(&mut self, now: f64) {
         self.last_idle_check_ms = now;
         self.batcher.pipelines.bind_groups.release_idle();
         let max = self.settings.max_idle_ms;
         self.shaders.release_idle(&mut self.resources, max);
         self.extensions.release_idle(&mut self.resources, max);
         if let Some(max) = max {
+            self.batcher.release_idle(&mut self.resources, max);
             self.store.release_idle(&mut self.resources, max);
         }
     }

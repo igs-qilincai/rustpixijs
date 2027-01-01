@@ -103,6 +103,8 @@ struct Copies {
     released: Option<Revision>,
     /// Textures that cannot be used, each of which is only logged once.
     reported: HashSet<TextureId>,
+    /// Source settings outlive an individual allocation on the device.
+    retained: HashSet<TextureId>,
 }
 
 impl Copies {
@@ -176,6 +178,23 @@ impl TextureStore {
         });
         copies.external.retain(|id, _| library.contains(*id));
         copies.reported.retain(|id| library.contains(*id));
+        copies.retained.retain(|id| library.contains(*id));
+    }
+
+    pub(crate) fn set_auto_gc(
+        &mut self,
+        resources: &mut GpuResources,
+        id: TextureId,
+        enabled: bool,
+    ) {
+        if enabled {
+            self.copies.retained.remove(&id);
+        } else {
+            self.copies.retained.insert(id);
+        }
+        if let Some(handle) = self.copies.entries.get(&id).and_then(|entry| entry.handle) {
+            resources.textures.set_auto_gc(handle, enabled);
+        }
     }
 
     /// Shows `texture`, which other code draws, wherever the selected library has `id`. The id comes from
@@ -202,24 +221,37 @@ impl TextureStore {
         Some(texture)
     }
 
-    /// Frees textures that were not used for longer than `max_idle_ms`, except those whose content is only here.
+    /// Frees idle textures, except those whose content is only here.
     pub(crate) fn release_idle(&mut self, resources: &mut GpuResources, max_idle_ms: f64) {
+        for copies in self.copies.abandoned() {
+            for entry in copies.entries.into_values() {
+                entry.release(resources);
+            }
+        }
         for copies in self.copies.all() {
             copies.release_if(resources, |resources, _, entry| {
                 entry.replaceable
                     && entry
                         .handle
-                        .is_some_and(|handle| resources.textures.is_idle(handle, max_idle_ms))
+                        .is_some_and(|handle| resources.textures.collectable(handle, max_idle_ms))
             });
         }
         self.scratch.release_idle(resources, max_idle_ms);
     }
 
-    /// Forgets everything, because all resources are gone.
+    /// Forgets device resources while retaining the settings of live sources.
     pub(crate) fn clear(&mut self) {
         let mut scratch = std::mem::take(&mut self.scratch);
         scratch.clear();
+        let mut copies = std::mem::take(&mut self.copies);
+        for library in copies.all() {
+            *library = Copies {
+                retained: std::mem::take(&mut library.retained),
+                ..Copies::default()
+            };
+        }
         *self = Self {
+            copies,
             scratch,
             ..Self::default()
         };
@@ -438,6 +470,9 @@ impl TextureStore {
                 Some(texture) => (None, texture),
                 None => {
                     let handle = resources.create_texture(gpu, &allocation.descriptor(descriptor));
+                    if self.copies.retained.contains(&id) {
+                        resources.textures.set_auto_gc(handle, false);
+                    }
                     (Some(handle), resources.textures.get(handle)?.clone())
                 }
             };

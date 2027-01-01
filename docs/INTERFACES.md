@@ -347,7 +347,7 @@ Other lines only write pipes, filters and materials against it, from W3 on:
   can do it at once, because all commands were submitted:
   - `end` comes after every call, also without an instruction for the pipe and after an error. That is the place to free
     what belongs to content that is gone, as graphics do with the drawings of contexts that nobody has any more.
-  - `release_idle` follows it about every 30 seconds, for what was not used for `RendererOptions::max_idle_ms`.
+  - `release_idle` follows it about every 30 seconds by default, for what was not used for `RendererOptions::max_idle_ms`.
 
   Calls that cannot begin, for example without a device or with an image that is too large, call nothing.
 - **Pipes and lost devices:** if the device is lost during a call, that call still goes on to `end`. From then on, no
@@ -423,6 +423,24 @@ Shaders and pipelines:
   PixiJS does. Sprites with the same source repeat at their edges from then on.
 - **Two random tests** compare changed drawings with new ones, `changed_graphics_look_like_new_ones` in
   `rpixi-core/tests/scene` and `random_graphics.rs` in `rpixi-render/tests/gpu`. `RPIXI_SEEDS=0..400` takes more scenes.
+
+### Idle resources
+
+The renderer checks for idle copies after submitting a frame. It uses `RendererOptions::clock` and checks every
+30 seconds by default. With `WgpuRenderer::set_gc_frequency_ms(0.)` it checks after every call.
+`set_gc_enabled(false)` suspends these checks, including those of custom pipes. Enabling starts a fresh interval.
+`collect_garbage()` checks immediately even if the schedule is suspended. `set_max_idle_ms(None)` disables removal
+by age but still lets scheduled pipe callbacks release resources whose owners are gone.
+
+The default idle limit is 60 seconds. At that age, copies that can be rebuilt are released. Resources touched at
+the current timestamp stay even if the limit is zero. The renderer keeps the content of render targets that exists
+only on the GPU. `set_texture_auto_gc(&library, source, false)` keeps a source's copy in that renderer across idle
+periods. Explicit unloads, deletion and device loss still invalidate it. The setting applies to new copies too.
+
+Custom pipes can use `ResourceTable::collect_idle` to visit old entries. It invalidates each handle before calling
+the pipe with the value, skips entries the callback removed, touched or protected with `set_auto_gc`, and leaves
+new entries for a later call. Recursive collection of the same table does nothing. The separate `idle` and
+`is_idle` queries still report ages strictly over the limit, regardless of protection.
 
 ## The application
 

@@ -6,7 +6,7 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::marker::PhantomData;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use rpixi_core::bounds::Bounds;
 use rpixi_core::interface::{
@@ -134,6 +134,18 @@ impl<T> Handle<T> {
 struct Entry<T> {
     value: T,
     last_used_ms: f64,
+    auto_gc: bool,
+}
+
+/// PixiJS 8.24.0 GCSystem.ts collects at the limit, but a zero limit
+/// must still leave resources used by this frame alone.
+pub(crate) fn expired(now: f64, used: f64, limit: f64) -> bool {
+    now.is_finite()
+        && used.is_finite()
+        && limit.is_finite()
+        && limit >= 0.0
+        && used < now
+        && now - used >= limit
 }
 
 struct Slot<T> {
@@ -150,13 +162,17 @@ pub struct FrameTime {
 
 impl FrameTime {
     pub fn new(clock: Rc<dyn Clock>) -> Self {
-        let now_ms = Rc::new(Cell::new(clock.now_ms()));
+        let now = clock.now_ms();
+        let now_ms = Rc::new(Cell::new(if now.is_finite() { now } else { 0. }));
         Self { clock, now_ms }
     }
 
     /// Begins a frame.
     pub fn advance(&self) {
-        self.now_ms.set(self.clock.now_ms());
+        let now = self.clock.now_ms();
+        if now.is_finite() {
+            self.now_ms.set(now);
+        }
     }
 
     pub fn now_ms(&self) -> f64 {
@@ -173,6 +189,8 @@ pub struct ResourceTable<T> {
     slots: Vec<Slot<T>>,
     free: Vec<u32>,
     time: FrameTime,
+    /// Alive only during the outermost sweep, even if a callback unwinds.
+    sweep: Weak<()>,
 }
 
 impl<T> ResourceTable<T> {
@@ -181,6 +199,7 @@ impl<T> ResourceTable<T> {
             slots: Vec::new(),
             free: Vec::new(),
             time,
+            sweep: Weak::new(),
         }
     }
 
@@ -189,6 +208,7 @@ impl<T> ResourceTable<T> {
         let entry = Some(Entry {
             value,
             last_used_ms: self.time.now_ms(),
+            auto_gc: true,
         });
         let index = match self.free.pop() {
             Some(index) => {
@@ -236,6 +256,72 @@ impl<T> ResourceTable<T> {
 
     pub fn last_used_ms(&self, handle: Handle<T>) -> Option<f64> {
         self.entry(handle).map(|entry| entry.last_used_ms)
+    }
+
+    /// Changes whether automatic collection may remove this entry. Returns
+    /// false if the handle is no longer valid. Explicit removal still works.
+    pub fn set_auto_gc(&mut self, handle: Handle<T>, enabled: bool) -> bool {
+        let Some(slot) = self.slots.get_mut(handle.index as usize) else {
+            return false;
+        };
+        let Some(entry) = slot
+            .entry
+            .as_mut()
+            .filter(|_| slot.generation == handle.generation)
+        else {
+            return false;
+        };
+        entry.auto_gc = enabled;
+        true
+    }
+
+    /// Whether the copy can be discarded now. Unlike [`Self::is_idle`],
+    /// collection uses the inclusive age limit and respects opt-outs.
+    pub(crate) fn collectable(&self, handle: Handle<T>, max_idle_ms: f64) -> bool {
+        self.entry(handle).is_none_or(|entry| {
+            entry.auto_gc && expired(self.time.now_ms(), entry.last_used_ms, max_idle_ms)
+        })
+    }
+
+    /// Removes entries whose age has reached the limit. The callback gets
+    /// the invalidated handle and its former value. It can remove, touch or
+    /// insert other entries. A nested collection does nothing and new entries
+    /// wait until the next call. Returns how many entries this call removed.
+    ///
+    /// Like the renderer, keeps entries used at the current timestamp even
+    /// when the limit is zero. Negative or non-finite limits disable collection.
+    pub fn collect_idle(
+        &mut self,
+        max_idle_ms: f64,
+        mut unload: impl FnMut(&mut Self, Handle<T>, T),
+    ) -> usize {
+        if self.sweep.strong_count() != 0 {
+            return 0;
+        }
+        let guard = Rc::new(());
+        self.sweep = Rc::downgrade(&guard);
+        let now = self.time.now_ms();
+        let due = |entry: &Entry<T>| entry.auto_gc && expired(now, entry.last_used_ms, max_idle_ms);
+        let snapshot: Vec<_> = (0..)
+            .zip(&self.slots)
+            .filter_map(|(index, slot)| {
+                due(slot.entry.as_ref()?).then_some(Handle {
+                    index,
+                    generation: slot.generation,
+                    kind: PhantomData,
+                })
+            })
+            .collect();
+        let mut removed = 0;
+        for handle in snapshot {
+            if self.entry(handle).is_some_and(due)
+                && let Some(value) = self.remove(handle)
+            {
+                removed += 1;
+                unload(self, handle, value);
+            }
+        }
+        removed
     }
 
     pub fn remove(&mut self, handle: Handle<T>) -> Option<T> {
@@ -805,6 +891,144 @@ mod tests {
         assert!(table.idle(110.0).eq([]));
         assert!(table.idle(5.0).eq([a, b]));
         assert!(table.is_idle(b, 50.0) && !table.is_idle(a, 50.0));
+    }
+
+    #[test]
+    fn collection_includes_the_limit_and_protects_this_frame() {
+        let clock = ManualClock::default();
+        let time = FrameTime::new(Rc::new(clock.clone()));
+        let mut table = ResourceTable::new(time.clone());
+        let old = table.insert("old");
+        let used = table.insert("used");
+        clock.advance(59_999.0);
+        time.advance();
+        assert_eq!(table.collect_idle(60_000.0, |_, _, _| unreachable!()), 0);
+        clock.advance(1.0);
+        time.advance();
+        assert_eq!(table.touch(used), Some(&"used"));
+        assert!(!table.is_idle(old, 60_000.0));
+        assert_eq!(table.idle(60_000.0).count(), 0);
+        let removed = table.collect_idle(60_000.0, |table, handle, value| {
+            assert_eq!((handle, value), (old, "old"));
+            assert_eq!(table.get(handle), None);
+        });
+        assert_eq!(removed, 1);
+        assert_eq!(table.collect_idle(0.0, |_, _, _| unreachable!()), 0);
+        assert_eq!(table.get(used), Some(&"used"));
+        clock.advance(0.25);
+        time.advance();
+        assert_eq!(table.collect_idle(0.0, |_, _, _| {}), 1);
+    }
+
+    #[test]
+    fn large_timestamps_and_bad_clock_readings() {
+        let start = 2_f64.powi(53);
+        assert!(expired(start + 2., start, 2.));
+        assert!(!expired(start + 2., start, 2.01));
+        assert!(!expired(start, start, 0.));
+        assert!(!expired(start, start + 2., 0.));
+        for bad in [f64::NAN, f64::NEG_INFINITY, f64::INFINITY] {
+            assert!(!expired(bad, 0., 1.));
+            assert!(!expired(10., bad, 1.));
+            assert!(!expired(10., 0., bad));
+            let clock = ManualClock::default();
+            clock.advance(5.);
+            let time = FrameTime::new(Rc::new(clock.clone()));
+            clock.advance(bad);
+            time.advance();
+            assert_eq!(time.now_ms(), 5.);
+            assert_eq!(FrameTime::new(Rc::new(clock)).now_ms(), 0.);
+        }
+        assert!(!expired(10., 0., -1.));
+    }
+
+    #[test]
+    fn collection_rechecks_touches_opt_out_and_dependent_removals() {
+        let clock = ManualClock::default();
+        let time = FrameTime::new(Rc::new(clock.clone()));
+        let mut table = ResourceTable::new(time.clone());
+        let [a, b, c, d, e, f, g] = [1, 2, 3, 4, 5, 6, 7].map(|value| table.insert(value));
+        assert!(table.set_auto_gc(a, false));
+        clock.advance(30.);
+        time.advance();
+        assert!(table.is_idle(a, 10.));
+        assert!(!table.collectable(a, 10.));
+        let mut unloaded = Vec::new();
+        let count = table.collect_idle(10., |table, handle, value| {
+            unloaded.push(value);
+            if handle == b {
+                assert_eq!(table.remove(a), Some(1));
+                assert_eq!(table.remove(d), Some(4));
+                assert_eq!(table.touch(c), Some(&3));
+                assert!(table.set_auto_gc(e, false));
+                assert_eq!(table.remove(handle), None);
+                assert_eq!(table.collect_idle(0., |_, _, _| unreachable!()), 0);
+            }
+        });
+        assert_eq!((count, unloaded), (3, vec![2, 6, 7]));
+        assert!(table.get(f).is_none() && table.get(g).is_none());
+        assert_eq!(table.len(), 2);
+        assert!(table.set_auto_gc(e, true));
+        assert_eq!(
+            table.collect_idle(10., |_, handle, value| assert_eq!((handle, value), (e, 5))),
+            1
+        );
+        assert_eq!(table.get(c), Some(&3));
+    }
+
+    #[test]
+    fn new_and_reused_entries_wait_until_the_next_sweep() {
+        let clock = ManualClock::default();
+        let time = FrameTime::new(Rc::new(clock.clone()));
+        let mut table = ResourceTable::new(time.clone());
+        let [a, b, c] = ['a', 'b', 'c'].map(|value| table.insert(value));
+        clock.advance(1.);
+        time.advance();
+        let mut replacements = Vec::new();
+        let count = table.collect_idle(1., |table, handle, value| {
+            assert_eq!((handle, value), (a, 'a'));
+            let revived = table.insert(value);
+            assert_ne!(revived, a);
+            assert_eq!(table.remove(b), Some('b'));
+            let reused = table.insert('d');
+            assert_ne!(reused, b);
+            assert!(!table.set_auto_gc(b, false));
+            assert!(table.touch(b).is_none());
+            replacements.extend([revived, reused, table.insert('e')]);
+            assert_eq!(table.remove(c), Some('c'));
+        });
+        assert_eq!(count, 1);
+        assert_eq!(
+            replacements
+                .into_iter()
+                .map(|handle| *table.get(handle).unwrap())
+                .collect::<String>(),
+            "ade"
+        );
+        clock.advance(1.);
+        time.advance();
+        assert_eq!(table.collect_idle(1., |table, _, _| table.clear()), 1);
+        assert!(table.is_empty());
+    }
+
+    #[cfg(panic = "unwind")]
+    #[test]
+    fn an_interrupted_sweep_can_resume() {
+        let clock = ManualClock::default();
+        let time = FrameTime::new(Rc::new(clock.clone()));
+        let mut table = ResourceTable::new(time.clone());
+        table.insert(1);
+        table.insert(2);
+        clock.advance(1.);
+        time.advance();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            table.collect_idle(1., |_, _, _| panic!("interrupted"))
+        }));
+        assert!(result.is_err());
+        assert_eq!(
+            table.collect_idle(1., |_, _, value| assert_eq!(value, 2)),
+            1
+        );
     }
 
     #[test]

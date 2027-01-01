@@ -129,6 +129,7 @@ struct Blended {
 }
 
 pub(super) struct GroupGeometry {
+    pub last_used_ms: f64,
     /// `None` if everything has to be read again.
     seen: Option<Revision>,
     streams: Vec<Stream>,
@@ -162,6 +163,7 @@ impl Default for GroupGeometry {
     fn default() -> Self {
         Self {
             seen: None,
+            last_used_ms: 0.0,
             streams: Vec::new(),
             indices: MirroredBuffer::new("indices", wgpu::BufferUsages::INDEX),
             placed: Vec::new(),

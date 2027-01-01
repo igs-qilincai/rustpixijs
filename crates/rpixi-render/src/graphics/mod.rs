@@ -268,8 +268,10 @@ impl CustomPipe for GraphicsPipe {
     fn release_idle(&mut self, resources: &mut GpuResources, max_idle_ms: Option<f64>) {
         self.pipelines.bind_groups.release_idle();
         if let Some(max) = max_idle_ms {
-            let limit = resources.time().now_ms() - max;
-            self.release_if(resources, |drawing| drawing.last_used_ms < limit);
+            let now = resources.time().now_ms();
+            self.release_if(resources, |drawing| {
+                crate::registry::expired(now, drawing.last_used_ms, max)
+            });
         }
     }
 
