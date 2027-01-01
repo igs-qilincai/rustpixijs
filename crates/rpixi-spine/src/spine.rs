@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 use rpixi_core::bounds::Bounds;
@@ -53,6 +54,34 @@ pub struct KeyedEvent {
     pub balance: f32,
 }
 
+#[derive(Default)]
+struct PendingEvents {
+    // The runtime appends a whole batch to a Vec before returning.
+    incoming: Vec<AnimationEventRecord>,
+    queue: VecDeque<AnimationEventRecord>,
+    dropped: u64,
+}
+
+impl PendingEvents {
+    fn collect(&mut self) {
+        for event in self.incoming.drain(..) {
+            if self.queue.len() == Spine::MAX_PENDING_EVENTS {
+                if self.dropped == 0 {
+                    log::warn!(
+                        "Spine event queue full, discarding oldest events. Call Spine::drain_events regularly."
+                    );
+                }
+                self.dropped = self.dropped.saturating_add(1);
+                self.queue.pop_front();
+            }
+            self.queue.push_back(event);
+        }
+        if self.incoming.capacity() > Spine::MAX_PENDING_EVENTS {
+            self.incoming = Vec::new();
+        }
+    }
+}
+
 /// A posed instance of a skeleton together with its animation tracks.
 ///
 /// It is a [`View`](rpixi_core::interface::View), so `scene.create_view(Spine::new(&data))` makes a node that shows it,
@@ -61,7 +90,7 @@ pub struct Spine {
     pub(crate) data: SpineData,
     pub(crate) skeleton: Skeleton,
     state: AnimationState,
-    records: Vec<AnimationEventRecord>,
+    events: PendingEvents,
     pub(crate) two_color: bool,
     /// Of the present pose unless `is_outdated`.
     pub(crate) meshes: Meshes,
@@ -73,6 +102,9 @@ pub struct Spine {
 }
 
 impl Spine {
+    /// Maximum number of unread animation events per skeleton. New events replace the oldest when full.
+    pub const MAX_PENDING_EVENTS: usize = 1024;
+
     /// Starts in the setup pose with the default skin.
     pub fn new(data: &SpineData) -> Self {
         let mut skeleton = Skeleton::new(Arc::clone(&data.skeleton));
@@ -81,7 +113,7 @@ impl Spine {
             data: data.clone(),
             skeleton,
             state: AnimationState::new(AnimationStateData::new(Arc::clone(&data.skeleton))),
-            records: Vec::new(),
+            events: PendingEvents::default(),
             two_color: data.has_dark_tint(),
             meshes: Meshes::default(),
             is_outdated: true,
@@ -155,12 +187,7 @@ impl Spine {
 
     /// Plays an animation now, replacing whatever the track plays or has queued.
     pub fn play(&mut self, track: usize, animation: &str, looping: bool) -> Result<(), SpineError> {
-        self.state
-            .capture_events(&mut self.records, |state| {
-                state.set_animation(track, animation, looping)
-            })
-            .map(drop)
-            .map_err(invalid)
+        self.change_track(|state| state.set_animation(track, animation, looping))
     }
 
     /// Plays an animation after the last one of the track. A positive delay counts from the start of that one. Zero or
@@ -172,23 +199,22 @@ impl Spine {
         looping: bool,
         delay: f32,
     ) -> Result<(), SpineError> {
-        self.state
-            .capture_events(&mut self.records, |state| {
-                state.add_animation(track, animation, looping, delay)
-            })
-            .map(drop)
-            .map_err(invalid)
+        self.change_track(|state| state.add_animation(track, animation, looping, delay))
     }
 
     /// Fades the track back to the setup pose over the given seconds. That is an animation of its own, called
     /// `<empty>` in the events it causes.
     pub fn stop(&mut self, track: usize, seconds: f32) -> Result<(), SpineError> {
-        self.state
-            .capture_events(&mut self.records, |state| {
-                state.set_empty_animation(track, seconds)
-            })
-            .map(drop)
-            .map_err(invalid)
+        self.change_track(|state| state.set_empty_animation(track, seconds))
+    }
+
+    fn change_track<T>(
+        &mut self,
+        change: impl FnOnce(&mut AnimationState) -> Result<T, Error>,
+    ) -> Result<(), SpineError> {
+        let result = self.state.capture_events(&mut self.events.incoming, change);
+        self.events.collect();
+        result.map(drop).map_err(invalid)
     }
 
     /// Advances animations and physics and computes the pose. Time that is negative or not finite counts as none.
@@ -198,14 +224,16 @@ impl Spine {
         } else {
             0.0
         };
-        self.state.update_with_events(seconds, &mut self.records);
+        self.state
+            .update_with_events(seconds, &mut self.events.incoming);
         self.skeleton.update(seconds);
         if let Err(error) = self
             .state
-            .try_apply_with_events(&mut self.skeleton, &mut self.records)
+            .try_apply_with_events(&mut self.skeleton, &mut self.events.incoming)
         {
             log::error!("cannot apply Spine animations: {error}");
         }
+        self.events.collect();
         self.skeleton.update_world_transform(Physics::Update);
         self.changed();
     }
@@ -230,9 +258,15 @@ impl Spine {
         elements.filter(|element| element.texture.is_some())
     }
 
-    /// Takes the events since the last call, in order. They are kept until then, so call this regularly.
+    /// Number of unread events discarded due to overflow since this skeleton was created. Saturates at `u64::MAX`.
+    pub const fn dropped_events(&self) -> u64 {
+        self.events.dropped
+    }
+
+    /// Takes the most recent [`Self::MAX_PENDING_EVENTS`] unread events, oldest first. This skeleton logs a warning
+    /// the first time it runs out of space. Draining leaves [`Self::dropped_events`] unchanged.
     pub fn drain_events(&mut self) -> impl Iterator<Item = SpineEvent> {
-        self.records.drain(..).map(|record| SpineEvent {
+        self.events.queue.drain(..).map(|record| SpineEvent {
             track: record.track_index,
             animation: record.animation_name().to_owned(),
             kind: match &record.event {
@@ -321,5 +355,57 @@ fn invalid(error: Error) -> SpineError {
         Error::UnknownAnimation { name } => SpineError::UnknownAnimation(name),
         Error::UnknownSkin { name } => SpineError::UnknownSkin(name),
         error => SpineError::InvalidArgument(error.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+
+    struct Warnings(AtomicUsize);
+
+    impl log::Log for Warnings {
+        fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
+            metadata.level() == log::Level::Warn && metadata.target() == "rpixi_spine::spine"
+        }
+
+        fn log(&self, record: &log::Record<'_>) {
+            if self.enabled(record.metadata()) {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+
+        fn flush(&self) {}
+    }
+
+    #[test]
+    fn a_burst_warns_once_releases_temporary_storage_and_saturates_the_count() {
+        static WARNINGS: Warnings = Warnings(AtomicUsize::new(0));
+        log::set_logger(&WARNINGS).expect("test logger");
+        log::set_max_level(log::LevelFilter::Warn);
+        let mut events = PendingEvents::default();
+        let mut state = AnimationState::new(AnimationStateData::new(Default::default()));
+        state
+            .capture_events(&mut events.incoming, |state| {
+                state.set_animation(0, spine2d::Animation::new("idle"), true)
+            })
+            .expect("animation");
+        let start = events.incoming.pop().expect("start");
+        events.incoming = vec![start.clone(); Spine::MAX_PENDING_EVENTS];
+        events.collect();
+        assert_eq!(WARNINGS.0.load(Ordering::Relaxed), 0);
+        events.incoming = vec![start.clone(); Spine::MAX_PENDING_EVENTS + 2];
+        events.collect();
+        assert_eq!(events.queue.len(), Spine::MAX_PENDING_EVENTS);
+        assert_eq!(events.dropped, Spine::MAX_PENDING_EVENTS as u64 + 2);
+        assert!(events.incoming.capacity() <= Spine::MAX_PENDING_EVENTS);
+        assert_eq!(WARNINGS.0.load(Ordering::Relaxed), 1);
+        events.dropped = u64::MAX - 1;
+        events.incoming.extend([start.clone(), start]);
+        events.collect();
+        assert_eq!(events.dropped, u64::MAX);
+        assert_eq!(WARNINGS.0.load(Ordering::Relaxed), 1);
     }
 }

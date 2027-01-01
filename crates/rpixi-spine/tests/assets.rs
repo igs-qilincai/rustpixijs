@@ -364,6 +364,43 @@ fn applications_play_skeletons_on_their_own() {
 }
 
 #[test]
+fn automatic_playback_bounds_unread_events() {
+    let clock = ManualClock::default();
+    let mut app = App::with_renderer(TestRenderer::new(), Rc::new(clock.clone()));
+    let data = SpineData::from_json(SKELETON, &common::atlas()).expect("a skeleton");
+    let node = app.with(|cx| {
+        cx.app.ticker.set_speed(10.0);
+        cx.app.ticker.start();
+        let mut spine = Spine::new(&data);
+        spine.play(0, "swap", true).expect("an animation");
+        let node = cx.scene.create_view(spine);
+        auto_update(cx, node);
+        node
+    });
+    // One keyed event and one completion per second. Each tick advances half a second.
+    for _ in 0..1100 {
+        clock.advance(50.0);
+        app.frame().expect("a frame");
+    }
+    let spine = app
+        .context()
+        .scene
+        .view_mut::<Spine>(node)
+        .expect("a skeleton");
+    assert_eq!(
+        spine.dropped_events(),
+        1101 - Spine::MAX_PENDING_EVENTS as u64
+    );
+    assert_eq!(spine.drain_events().count(), Spine::MAX_PENDING_EVENTS);
+    spine.update(0.5);
+    assert_eq!(spine.drain_events().count(), 1);
+    assert_eq!(
+        spine.dropped_events(),
+        1101 - Spine::MAX_PENDING_EVENTS as u64
+    );
+}
+
+#[test]
 fn installing_makes_files_known() {
     let mut app = App::with_renderer(TestRenderer::new(), Rc::new(ManualClock::default()));
     app.with(install);

@@ -315,6 +315,30 @@ fn animations_move_reorder_and_report_events() {
     assert_eq!(spine.drain_events().count(), 0);
 }
 
+#[test]
+fn track_commands_keep_the_latest_events_even_without_an_update() {
+    let mut spine = spine();
+    let limit = Spine::MAX_PENDING_EVENTS;
+    assert_eq!(limit, 1024);
+    for track in 0..limit {
+        spine.play(track, "swap", true).expect("known animation");
+    }
+    assert_eq!(spine.dropped_events(), 0);
+    spine.queue(limit, "wave", false, 0.0).expect("empty track");
+    assert_eq!(spine.dropped_events(), 1);
+    spine.stop(limit + 1, 0.0).expect("empty track");
+    assert_eq!(spine.dropped_events(), 2);
+    spine
+        .play(limit + 2, "swap", true)
+        .expect("known animation");
+    assert_eq!(spine.dropped_events(), 3);
+    let events: Vec<_> = spine.drain_events().collect();
+    assert_eq!(events.len(), limit);
+    assert!(events.iter().map(|event| event.track).eq(3..limit + 3));
+    assert_eq!(spine.drain_events().count(), 0);
+    assert_eq!(spine.dropped_events(), 3);
+}
+
 /// Plays the one second long "swap" with "wave" queued behind it and returns when that starts.
 fn queued_start(mix: f32, delay: f32) -> f32 {
     const STEP: f32 = 1.0 / 64.0;

@@ -52,6 +52,10 @@ An atlas is loaded with its images and with what it says about them, such as fil
 images, and `scale` in the data of a skeleton makes it larger or smaller. Without `auto_update`, time only passes with
 `Spine::update`.
 
+Call `Spine::drain_events` regularly to read animation events in order. Each skeleton keeps the latest 1,024 unread
+events, including during automatic playback. It logs a warning on the first overflow. `Spine::dropped_events` reports
+the total number discarded due to overflow over the skeleton's lifetime.
+
 ## Drawing
 
 `Spine` is a view, so `scene.create_view(Spine::new(&data))` makes a node. It draws one element for each visible slot, in
