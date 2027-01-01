@@ -126,6 +126,8 @@ but each can start at any of its three corners. Rectangular regions can use eith
 and texture coordinates at the center agree. When clipping subdivides a slot differently, the comparison checks coverage
 and the interpolated texture coordinates at each triangle intersection. With one of the atlases, both sides also have
 nodes in some slots, including the first active slot after each clipping outline.
+The [comparison notes](compare/README.md) explain how the tool detects and records a stale slot mask on the
+official first draw.
 
 ```sh
 scripts/fetch-reference.sh pixijs npm

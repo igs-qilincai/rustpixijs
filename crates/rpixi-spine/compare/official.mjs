@@ -6,6 +6,7 @@ import {
 } from '@esotericsoftware/spine-pixi-v8';
 
 import { areaOf, packShots } from './shots.mjs';
+import { referenceShot } from './reference.mjs';
 
 const BLENDS = ['normal', 'add', 'multiply', 'screen'];
 const surface = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
@@ -106,9 +107,10 @@ globalThis.draw = async ({ step, size, background, runs, ...files }, upload) => 
         addObjects(spine, run);
         stage.addChild(spine);
         const shots = [];
-        advance(spine, run, step, () => {
-            renderer.render(stage);
-            shots.push({ width: size, height: size, pixels: readPixels(size), ...geometryOf(spine, pages) });
+        advance(spine, run, step, (number) => {
+            const draw = () => renderer.render(stage);
+            const capture = () => ({ width: size, height: size, pixels: readPixels(size), ...geometryOf(spine, pages) });
+            shots.push(referenceShot(spine, run.objects, number, draw, capture));
         });
         const { ok, status } = await fetch(`${upload}/${index}`, { method: 'POST', body: packShots(shots) });
         if (!ok) throw new Error(`the upload failed with status ${status}`);

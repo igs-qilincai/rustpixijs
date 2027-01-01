@@ -1318,5 +1318,9 @@ These compare `rpixi-spine` with the official runtime for PixiJS, `spine-pixi-v8
 - **Clipped nodes in slots:** if a clipping attachment starts while another one still has an effect, upstream ignores it for
   the meshes, but not for the nodes in the slots that follow (`updateAndSetPixiMask` in `src/Spine.ts`). rpixi ignores it
   for both. Inverse clipping attachments do not clip nodes at all, where upstream shows the wrong side.
+- **First draw of a masked slot object** can differ when the upstream Spine pipe adds its mask after PixiJS has
+  updated the transforms. The mask still has the identity transform while its parent has already moved. rpixi applies
+  the parent transform immediately. The [comparison](../crates/rpixi-spine/compare/README.md) records both the original
+  and the corrected upstream draw of that same pose and reports the original comparison separately.
 - **Mipmaps:** an atlas can ask for the nearest mipmap with names like `MipMapLinearNearest`. Upstream always mixes two of
   them (`src/SpineTexture.ts`), rpixi follows the atlas.

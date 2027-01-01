@@ -11,6 +11,8 @@
  * @property {Slot[]} slots - what is drawn, back to front
  * @property {Uint8ClampedArray} pixels - RGBA, not premultiplied
  * @property {Float32Array} points - x, y, u and v of all vertices of all slots
+ * @property {object} [maskTrace] - only when the first official draw used a stale slot mask
+ * @property {Uint8ClampedArray} [firstPixels] - pixels before that mask acquired its parent's transform
  *
  * @typedef {object} Slot
  * @property {number} slot - its index in the skeleton
@@ -28,11 +30,16 @@
 
 /** Joins shots: for each the length of its description, the description as JSON, the pixels and the points. */
 export function packShots(shots) {
-    const parts = shots.flatMap(({ pixels, points, ...description }) => {
+    const parts = shots.flatMap(({ pixels, points, firstPixels, ...description }) => {
         const text = new TextEncoder().encode(JSON.stringify(description));
         const length = new Uint8Array(4);
         new DataView(length.buffer).setUint32(0, text.length, true);
-        return [length, text, pixels, new Uint8Array(points.buffer, points.byteOffset, points.byteLength)];
+        const parts = [length, text, pixels, new Uint8Array(points.buffer, points.byteOffset, points.byteLength)];
+        if (description.maskTrace) {
+            if (firstPixels?.length !== pixels.length) throw new Error('missing original mask picture');
+            parts.push(firstPixels);
+        }
+        return parts;
     });
     return new Blob(parts);
 }
@@ -53,7 +60,10 @@ export function unpackShots(bytes) {
     const shots = [];
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     // Copies, since numbers have to be aligned.
-    const take = (from, length) => Uint8Array.from(bytes.subarray(from, from + length));
+    const take = (from, length) => {
+        if (from + length > bytes.length) throw new Error('incomplete shot');
+        return Uint8Array.from(bytes.subarray(from, from + length));
+    };
     for (let at = 0; at < bytes.length; ) {
         const length = view.getUint32(at, true);
         const description = JSON.parse(new TextDecoder().decode(take(at + 4, length)));
@@ -64,7 +74,12 @@ export function unpackShots(bytes) {
         const count = slots.reduce((sum, { vertices }) => sum + vertices, 0) * 4;
         const points = new Float32Array(take(at, count * 4).buffer);
         at += count * 4;
-        shots.push({ ...description, pixels, points });
+        const shot = { ...description, pixels, points };
+        if (description.maskTrace) {
+            shot.firstPixels = new Uint8ClampedArray(take(at, pixels.length).buffer);
+            at += pixels.length;
+        }
+        shots.push(shot);
     }
     return shots;
 }

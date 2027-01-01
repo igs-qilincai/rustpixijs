@@ -252,6 +252,20 @@ function pictureOf({ width, height, pixels }) {
     return { width, height, pixels, plain: pixels, texts: [], background: [...BACKGROUND, 255] };
 }
 
+function original(shot) {
+    return shot.maskTrace ? { ...shot, pixels: shot.firstPixels } : shot;
+}
+
+function comparePixels(cell, shot, gl, gpu) {
+    const references = cell === 'r_gl' ? [gl, gpu] : [gpu];
+    const result = compare(references[0], pictureOf(shot), references[1]);
+    // There are no texts, so that it says everything twice.
+    result.failures = result.failures.filter((text) => {
+        return !text.startsWith('without texts') && !(text.includes('only one color') && hasOneColor(gpu));
+    });
+    return result;
+}
+
 /** Portals, for example, hide everything at first. */
 function hasOneColor({ pixels: { buffer } }) {
     const colors = new Uint32Array(buffer);
@@ -262,6 +276,7 @@ function hasOneColor({ pixels: { buffer } }) {
 async function judge(name, job, results, cells, { keep, includeDisputed }) {
     const summary = {
         shots: 0, slots: 0, bones: 0, empty: 0, still: 0, disputed: 0, failures: [], worst: {}, geometry: 0, pose: 0,
+        redraws: 0, firstChecks: 0, firstFailures: 0,
     };
     for (const [i, run] of job.runs.entries()) {
         const disputed = DISPUTED.find(({ skeleton, animation }) => {
@@ -276,6 +291,18 @@ async function judge(name, job, results, cells, { keep, includeDisputed }) {
             const [p_gl, p_gpu] = ['p_gl', 'p_gpu'].map((cell) => results[cell][i][j]);
             const [gl, gpu] = [p_gl, p_gpu].map(pictureOf);
             const what = `${run.animation}${run.skins.length > 0 ? ` with ${run.skins}` : ''}, update ${number}`;
+            const directory = join(OUTPUT, 'pictures', name, `${run.animation}-${number}`.replaceAll('/', '_'));
+            const traces = {};
+            const initial = {};
+            for (const [cell, shot] of [['p_gl', p_gl], ['p_gpu', p_gpu]]) {
+                if (!shot.maskTrace) continue;
+                if (number !== 0 || !shot.firstPixels) throw new Error('unexpected first-draw trace');
+                summary.redraws++;
+                traces[cell] = shot.maskTrace;
+                await mkdir(directory, { recursive: true });
+                await writeFile(join(directory, `${cell}-first.png`), encodePng(original(shot)));
+            }
+            const wasRedrawn = Object.keys(traces).length > 0;
             summary.shots++;
             summary.slots += p_gpu.slots.length;
             summary.bones += p_gpu.bones.length;
@@ -285,12 +312,13 @@ async function judge(name, job, results, cells, { keep, includeDisputed }) {
             if (before && compare(gpu, pictureOf(before)).failures.length === 0) summary.still++;
             for (const cell of cells) {
                 const shot = results[cell][i][j];
-                const references = cell === 'r_gl' ? [gl, gpu] : [gpu];
-                const { failures, differing, allowed } = compare(references[0], pictureOf(shot), references[1]);
-                // There are no texts, so that it says everything twice.
-                const problems = failures.filter((text) => {
-                    return !text.startsWith('without texts') && !(isEmpty && text.includes('only one color'));
-                });
+                if (p_gpu.maskTrace || (cell === 'r_gl' && p_gl.maskTrace)) {
+                    const raw = comparePixels(cell, shot, pictureOf(original(p_gl)), pictureOf(original(p_gpu)));
+                    initial[cell] = raw;
+                    summary.firstChecks++;
+                    summary.firstFailures += Number(raw.failures.length !== 0);
+                }
+                const { failures: problems, differing, allowed } = comparePixels(cell, shot, gl, gpu);
                 summary.worst[cell] = Math.max(summary.worst[cell] ?? 0, differing / allowed);
                 const pose = comparePose(p_gpu, shot);
                 const geometry = compareGeometry(p_gpu, shot);
@@ -298,12 +326,16 @@ async function judge(name, job, results, cells, { keep, includeDisputed }) {
                 summary.geometry = Math.max(summary.geometry, geometry.distance * run.transform[0]);
                 problems.push(...pose.failures, ...geometry.failures);
                 if (problems.length > 0) summary.failures.push({ what: `${cell} ${what}`, problems });
-                if (problems.length === 0 && !keep) continue;
-                const directory = join(OUTPUT, 'pictures', name, `${run.animation}-${number}`.replaceAll('/', '_'));
+                if (problems.length === 0 && !keep && !wasRedrawn) continue;
                 await mkdir(directory, { recursive: true });
                 for (const [cell_, picture] of [['p_gl', p_gl], ['p_gpu', p_gpu], [cell, shot]]) {
                     await writeFile(join(directory, `${cell_}.png`), encodePng(picture));
                 }
+            }
+            if (wasRedrawn) {
+                const detail = Object.entries(initial).map(([cell, raw]) => `${cell} ${raw.differing}/${raw.allowed}`);
+                console.log(`mask redraw ${name} ${what} (${Object.keys(traces)}), first differing/allowed: ${detail.join(', ')}`);
+                await writeFile(join(directory, 'mask-trace.json'), JSON.stringify({ traces, initial }, null, 2));
             }
         }
     }
@@ -357,6 +389,7 @@ async function main() {
     console.log(
         `${all.length} skeletons with one atlas each, ${sum('shots')} shots of ${sum('bones')} bones and ${sum('slots')} slots, ` +
             `${sum('empty')} without anything to see, ` +
+            `${sum('redraws')} official mask redraws (${sum('firstFailures')}/${sum('firstChecks')} initial comparisons failed), ` +
             `${sum('still')} like the one before, ${sum('disputed')} disputed, ${failures} failures in ${Math.round((performance.now() - start) / 1000)} s`,
     );
     return failures === 0;
