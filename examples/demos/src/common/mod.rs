@@ -30,3 +30,8 @@ fn check_filter_shader(fragment: &str) {
         .validate(&module)
         .unwrap();
 }
+
+mod dust;
+mod setup;
+pub use dust::{DustMotesFilter, DustMotesOptions};
+pub use setup::{ASSET_BASE, DESIGN_H, DESIGN_W, STANDARD_SETUP, get_asset_url, setup};

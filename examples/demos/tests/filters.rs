@@ -2,10 +2,12 @@
 
 use std::time::Duration;
 
-use demos::common::DropShadowFilter;
+use demos::common::{DropShadowFilter, DustMotesFilter, DustMotesOptions};
 use rpixi::app::{App, AppOptions};
 use rpixi_core::graphics::Graphics;
-use rpixi_core::interface::{CaptureOptions, CapturedImage, Effects, Filter};
+use rpixi_core::interface::{
+    CaptureOptions, CapturedImage, Effects, Filter, FilterAntialias, FilterResolution,
+};
 use rpixi_render::RendererOptions;
 use rpixi_render::filter::AlphaFilter;
 use rpixi_render::gpu::GpuOptions;
@@ -72,7 +74,7 @@ fn square() -> Graphics {
     shape
 }
 
-async fn shadows(backends: Backends) {
+async fn filters(backends: Backends) {
     let mut app = open(backends).await;
     let simple = DropShadowFilter {
         offset: [14., 0.],
@@ -142,23 +144,76 @@ async fn shadows(backends: Backends) {
             );
         }
     }
+
+    dust_and_shadow(&mut app).await;
+}
+
+async fn dust_and_shadow(app: &mut App) {
+    let dust = DustMotesFilter::new(DustMotesOptions {
+        size: 0.12,
+        color: [255, 0, 0],
+        ..Default::default()
+    });
+    let mut lights = dust.filter();
+    lights.resolution = FilterResolution::Inherit;
+    lights.antialias = FilterAntialias::On;
+    let mut shadow = DropShadowFilter {
+        blur: 4.,
+        quality: 10,
+        ..Default::default()
+    }
+    .filter();
+    shadow.antialias = FilterAntialias::On;
+    let stack = vec![lights, shadow];
+    let shape = || {
+        let shape = Graphics::new();
+        shape.rect(16., 12., 64., 40.).fill(0);
+        shape
+    };
+    let before = capture(app, shape(), stack.clone()).await;
+    dust.set_time(1.25).unwrap();
+    let after = capture(app, shape(), stack).await;
+
+    // The hash uses sin, so the exact positions can vary between backends.
+    // Check the chosen channel, coverage, movement and shadow instead.
+    let mut lit = [0; 2];
+    let mut changed = 0;
+    for y in 12..52 {
+        for x in 16..80 {
+            let pair = [pixel(&before, x, y), pixel(&after, x, y)];
+            for (i, [red, green, blue, alpha]) in pair.into_iter().enumerate() {
+                assert_eq!([green, blue, alpha], [0, 0, 255]);
+                lit[i] += usize::from(red != 0);
+            }
+            changed += usize::from(pair[0] != pair[1]);
+        }
+    }
+    assert!(
+        lit.into_iter().all(|n| n > 10) && changed > 10,
+        "{lit:?} lit, {changed} changed"
+    );
+    for image in [&before, &after] {
+        let [r, g, b, a] = pixel(image, 81, 32);
+        assert_eq!([r, g, b], [0; 3]);
+        assert!(a > 0 && a < 128);
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[cfg_attr(not(target_os = "macos"), ignore = "needs a GPU")]
 fn native() {
-    pollster::block_on(shadows(Backends::all()));
+    pollster::block_on(filters(Backends::all()));
 }
 
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen_test::wasm_bindgen_test]
 async fn webgpu() {
-    shadows(Backends::BROWSER_WEBGPU).await;
+    filters(Backends::BROWSER_WEBGPU).await;
 }
 
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen_test::wasm_bindgen_test]
 async fn webgl2() {
-    shadows(Backends::GL).await;
+    filters(Backends::GL).await;
 }
