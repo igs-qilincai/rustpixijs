@@ -59,16 +59,21 @@ impl Parts {
     }
 }
 
+/// In browsers, the standard library uses this crate as well, but computes one after the other. That takes twice as long.
+#[inline]
+fn sin_cos(angle: f64) -> (f64, f64) {
+    // Most nodes are not turned.
+    if angle == 0.0 {
+        return (angle, 1.0);
+    }
+    #[cfg(target_arch = "wasm32")]
+    return libm::sincos(angle);
+    #[cfg(not(target_arch = "wasm32"))]
+    angle.sin_cos()
+}
+
 impl Axes {
     fn of(parts: &Parts) -> Self {
-        // Most nodes are not turned.
-        let sin_cos = |angle: f64| {
-            if angle == 0.0 {
-                (angle, 1.0)
-            } else {
-                angle.sin_cos()
-            }
-        };
         let rotation = f64::from(parts.rotation);
         let angle_x = rotation - f64::from(parts.skew.x);
         let angle_y = rotation + f64::from(parts.skew.y);
@@ -963,5 +968,64 @@ impl Scene {
                 _ => false,
             });
         debug_assert!(!self.callbacks.iter().any(|id| id.is_null()));
+    }
+}
+
+#[cfg(all(test, target_arch = "wasm32"))]
+mod tests {
+    use std::f64::consts::{FRAC_PI_4, SQRT_2};
+
+    use wasm_bindgen_test::wasm_bindgen_test as test;
+
+    use super::sin_cos;
+
+    #[track_caller]
+    fn check(angle: f64) {
+        let bits = |(sin, cos): (f64, f64)| {
+            // Any of them will do.
+            [sin, cos].map(|value| (!value.is_nan()).then_some(value.to_bits()))
+        };
+        assert_eq!(bits(sin_cos(angle)), bits(angle.sin_cos()), "{angle:?}");
+    }
+
+    /// Otherwise the same scene could look different from what the rest of the crate computes.
+    #[test]
+    fn sines_and_cosines_are_those_of_the_standard_library() {
+        let limits = [
+            0.0,
+            1.0,
+            f64::MIN_POSITIVE,
+            f64::MAX,
+            f64::INFINITY,
+            f64::NAN,
+        ];
+        let small =
+            (-30..-20).flat_map(|power| [1.0, SQRT_2].map(|value| value * 2_f64.powi(power)));
+        // Where another part of the circle begins, and where much of the angle cancels out.
+        let turns = (1..1000).map(|count| f64::from(count) * FRAC_PI_4);
+        for angle in limits.into_iter().chain(small).chain(turns) {
+            for angle in [angle.next_down(), angle, angle.next_up()] {
+                check(angle);
+                check(-angle);
+                check(f64::from(angle as f32));
+            }
+        }
+
+        let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut random = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 32) as u32
+        };
+        for _ in 0..20_000 {
+            for range in [0.1, 3.2, 7.0, 1000.0] {
+                let mut angle = || (random() as f32 / u32::MAX as f32 * 2.0 - 1.0) * range;
+                let (rotation, skew) = (f64::from(angle()), f64::from(angle()));
+                check(rotation);
+                check(rotation + skew);
+            }
+            check(f64::from(f32::from_bits(random())));
+        }
     }
 }

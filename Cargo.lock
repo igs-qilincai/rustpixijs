@@ -2584,6 +2584,7 @@ version = "0.1.0"
 dependencies = [
  "bitflags 2.13.4",
  "bytemuck",
+ "libm",
  "log",
  "slotmap",
  "thiserror 2.0.28",
