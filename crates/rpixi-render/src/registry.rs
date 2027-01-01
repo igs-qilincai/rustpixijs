@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::marker::PhantomData;
 use std::rc::Rc;
 
+use rpixi_core::bounds::Bounds;
 use rpixi_core::interface::{
     BatchMaterial, Custom, Filter, MaterialId, NodeState, Payload, PipeId, RenderError, TextureId,
     TextureLibrary,
@@ -490,6 +491,13 @@ pub trait CustomPipe {
     fn clears(&self, custom: &Custom) -> bool {
         _ = custom;
         false
+    }
+
+    /// What the instruction covers, in the coordinates of its node. Needed for blend modes that read the backdrop: with
+    /// `None`, they read all of it.
+    fn bounds(&self, custom: &Custom) -> Option<Bounds> {
+        _ = custom;
+        None
     }
 
     /// A call of the renderer begins that draws at least one instruction of the pipe.

@@ -6,9 +6,9 @@ use rpixi_core::interface::{
 use rpixi_core::math::Matrix;
 use rpixi_core::shapes::Rectangle;
 
-use super::{FilterUniforms, Recording, usable};
+use super::{FilterUniforms, Recording, blend_filters, usable};
 use crate::registry::{Extensions, FilterPass, PipeContext, ScratchTexture, TargetInfo};
-use crate::render_group::{FilterJob, PlanTarget};
+use crate::render_group::{FilterJob, FilterSource, PlanTarget};
 use crate::target::Attachments;
 use crate::texture::ScratchPool;
 
@@ -32,13 +32,23 @@ pub(crate) fn run(
     let output = targets
         .get_mut(job.output)
         .and_then(|target| target.attach(ctx.gpu, ctx.resources, &mut ctx.store.scratch));
-    let group = frame.groups.get(job.group);
-    let section = group.and_then(|group| group.instructions.section(job.section));
-    let (Some(input), Some(output), Some(section)) = (input, output, section) else {
+    let (Some(input), Some(output)) = (input, output) else {
         return nothing;
     };
-    let SectionKind::Filter { filters } = &section.kind else {
-        return nothing;
+    let blend;
+    let (filters, followed): (&[Filter], &[Option<Matrix>]) = match job.source {
+        FilterSource::Section(group, section) => {
+            let group = frame.groups.get(group);
+            let section = group.and_then(|group| group.instructions.section(section));
+            match section.map(|section| (&section.kind, &section.followed)) {
+                Some((SectionKind::Filter { filters }, followed)) => (filters, followed),
+                _ => return nothing,
+            }
+        }
+        FilterSource::Blend(mode) => {
+            blend = blend_filters(mode).unwrap_or_default();
+            (&blend, &[])
+        }
     };
     let Some(last) = usable(extensions, filters)
         .map(|(position, ..)| position)
@@ -94,7 +104,7 @@ pub(crate) fn run(
             continue;
         }
         let input = current.as_ref().map_or(&input, |texture| &texture.view);
-        let followed = section.followed.get(position).copied().flatten();
+        let followed = followed.get(position).copied().flatten();
         let pass = FilterPass {
             filter,
             followed: followed.map(|followed| {

@@ -12,7 +12,7 @@ use std::ops::Range;
 
 use rpixi_core::bounds::Bounds;
 use rpixi_core::interface::{
-    BlendMode, Instruction, NodeSlot, RenderError, RenderFrame, RenderGroupId, Section,
+    BlendMode, Filter, Instruction, NodeSlot, RenderError, RenderFrame, RenderGroupId, Section,
     SectionIndex, SectionKind,
 };
 use rpixi_core::math::{Matrix, Point};
@@ -149,11 +149,17 @@ pub(crate) struct Pass {
     pub steps: Vec<Step>,
 }
 
-/// Runs the filters of a section, after the pass that drew their input.
+/// Which filters to run.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum FilterSource {
+    Section(RenderGroupId, SectionIndex),
+    Blend(BlendMode),
+}
+
+/// Runs filters after the pass that drew their input.
 #[derive(Debug)]
 pub(crate) struct FilterJob {
-    pub group: RenderGroupId,
-    pub section: SectionIndex,
+    pub source: FilterSource,
     /// Position of the input in [`Plan::targets`]. Nobody else needs its content.
     pub input: usize,
     /// The used part of the input in pixels, which starts at its top left corner.
@@ -468,7 +474,7 @@ impl Plan {
                 &image,
                 transform,
                 (group.tint, group.alpha),
-                group.blend,
+                (group.blend, &group.bounds),
             );
             return Ok(());
         }
@@ -564,16 +570,23 @@ impl Plan {
         }
         match instruction {
             Instruction::Elements(_) => {
-                let batches = ctx.batcher.batches(id, run);
-                if !batches.is_empty() {
-                    let (globals, isolated) = self.globals();
-                    self.push(Step::Batches {
-                        group: id,
-                        batches,
-                        globals,
-                        isolated,
-                    });
+                let transform = walk.content_transform();
+                let mut batches = ctx.batcher.batches(id, run);
+                for index in 0.. {
+                    let blended = ctx.batcher.blended(id, set, run, index);
+                    let Some((blend, part, bounds)) = blended else {
+                        break;
+                    };
+                    self.push_batches(id, batches.start..part.start);
+                    batches.start = part.end;
+                    if part.is_empty() {
+                        continue;
+                    }
+                    let mut covered = Bounds::default();
+                    covered.add_bounds(&bounds, Some(&transform));
+                    self.blend(ctx, blend, &covered, |plan| plan.push_batches(id, part));
                 }
+                self.push_batches(id, batches);
             }
             Instruction::Custom(index) => {
                 let custom = set.customs().get(*index as usize);
@@ -591,7 +604,7 @@ impl Plan {
                 let pipe = ctx.extensions.pipes.get(&custom.pipe);
                 let uses_depth = pipe.is_some_and(|pipe| pipe.uses_depth(custom));
                 let clears = pipe.is_some_and(|pipe| pipe.clears(custom));
-                self.push(Step::Custom(CustomStep {
+                let step = CustomStep {
                     group: id,
                     index: *index,
                     transform,
@@ -600,12 +613,27 @@ impl Plan {
                     }),
                     alpha: if is_isolated { 1.0 } else { alpha * node.alpha },
                     clears,
-                }));
-                if let Some(layer) = self.layers.last_mut() {
-                    layer.clears |= clears;
-                    if uses_depth {
-                        layer.info.depth_stencil = Some(DEPTH_STENCIL);
+                };
+                let push = |plan: &mut Self| {
+                    plan.push(Step::Custom(step));
+                    if let Some(layer) = plan.layers.last_mut() {
+                        layer.clears |= clears;
+                        if uses_depth {
+                            layer.info.depth_stencil = Some(DEPTH_STENCIL);
+                        }
                     }
+                };
+                // Something that clears is not a picture to blend with.
+                if custom.blend.needs_backdrop() && !clears {
+                    let local = pipe.and_then(|pipe| pipe.bounds(custom));
+                    let mut covered = Bounds::default();
+                    match local {
+                        Some(local) => covered.add_bounds(&local, Some(&transform)),
+                        None => covered.add_rect(&self.viewport(), None),
+                    }
+                    self.blend(ctx, custom.blend, &covered, push);
+                } else {
+                    push(self);
                 }
             }
             Instruction::Group(child) => {
@@ -625,12 +653,65 @@ impl Plan {
             Instruction::End(index) => {
                 let is_own = self.sections.len() > walk.sections;
                 if let Some(closing) = self.sections.pop().filter(|_| is_own) {
-                    self.end_section(id, *index, closing);
+                    self.end_section(ctx, id, *index, closing);
                 }
             }
             _ => {}
         }
         Ok(())
+    }
+
+    fn push_batches(&mut self, group: RenderGroupId, batches: Range<u32>) {
+        if !batches.is_empty() {
+            let (globals, isolated) = self.globals();
+            self.push(Step::Batches {
+                group,
+                batches,
+                globals,
+                isolated,
+            });
+        }
+    }
+
+    /// The visible part of the frame, or what the cached group around covers.
+    fn viewport(&self) -> Rectangle {
+        let layer = self.layers.last();
+        layer.map_or_else(Rectangle::default, |layer| layer.space.viewport)
+    }
+
+    /// The area for the input of filters. `bounds` are those of the content in the coordinates of the target.
+    fn measure<'f>(
+        &self,
+        gpu: &Gpu,
+        filters: impl Iterator<Item = (&'f Filter, f32)>,
+        bounds: &Bounds,
+    ) -> Option<Area> {
+        let layer = self.layers.last()?;
+        let around = Surroundings {
+            viewport: layer.space.viewport,
+            resolution: layer.info.resolution,
+            antialias: layer.info.sample_count > 1,
+            max_size: gpu.max_texture_size(),
+        };
+        filter::measure(filters, bounds, &around)
+    }
+
+    /// Draws something with a blend mode that reads the backdrop. `bounds` are in the coordinates of the target.
+    fn blend(
+        &mut self,
+        ctx: &PlanContext<'_>,
+        mode: BlendMode,
+        bounds: &Bounds,
+        draw: impl FnOnce(&mut Self),
+    ) {
+        let filters = filter::blend_filters(mode).unwrap_or_default();
+        let filters = filters.iter().map(|filter| (filter, filter.padding));
+        // Otherwise nothing of it is visible.
+        if let Some(area) = self.measure(ctx.gpu, filters, bounds) {
+            self.open_filter(ctx, &area);
+            draw(self);
+            self.close_filter(FilterSource::Blend(mode), area);
+        }
     }
 
     /// The offsets of the uniforms of the innermost group: the usual ones, and those without its alpha.
@@ -678,7 +759,8 @@ impl Plan {
         if let Some(image) = walk.cached {
             self.close_layer(true, true);
             let colors = (group.tint, group.alpha);
-            self.show_cached(ctx, &image, walk.transform, colors, group.blend);
+            let bounds = &group.bounds;
+            self.show_cached(ctx, &image, walk.transform, colors, (group.blend, bounds));
         }
         Ok(())
     }
@@ -689,7 +771,7 @@ impl Plan {
         image: &CachedImage,
         transform: Matrix,
         colors: ([u8; 3], f32),
-        blend: BlendMode,
+        (blend, bounds): (BlendMode, &Bounds),
     ) {
         let Some(bind_group) = &image.bind_group else {
             return;
@@ -699,9 +781,29 @@ impl Plan {
             uv: image.uv,
             round_pixels: ctx.round_pixels,
         };
-        let blend = Blend::new(blend, false);
         let image = QuadImage::Bound(bind_group.clone());
-        self.push_quad(&quad, image, blend, &transform, colors);
+        let mut covered = Bounds::default();
+        covered.add_bounds(bounds, Some(&transform));
+        self.push_blended_quad(ctx, &quad, image, (blend, &covered), &transform, colors);
+    }
+
+    /// Draws a quad with any blend mode. The bounds are in the coordinates of the target.
+    fn push_blended_quad(
+        &mut self,
+        ctx: &PlanContext<'_>,
+        quad: &Quad,
+        image: QuadImage,
+        (mode, bounds): (BlendMode, &Bounds),
+        transform: &Matrix,
+        colors: ([u8; 3], f32),
+    ) {
+        let blend = Blend::new(mode, false);
+        let push = |plan: &mut Self| plan.push_quad(quad, image, blend, transform, colors);
+        if mode.needs_backdrop() {
+            self.blend(ctx, mode, bounds, push);
+        } else {
+            push(self);
+        }
     }
 
     fn push_quad(
@@ -784,16 +886,10 @@ impl Plan {
             SectionKind::Filter { filters } => {
                 let mut bounds = Bounds::default();
                 bounds.add_bounds(&section.bounds, Some(&walk.content_transform()));
-                let around = Surroundings {
-                    viewport: layer.space.viewport,
-                    resolution: layer.info.resolution,
-                    antialias: layer.info.sample_count > 1,
-                    max_size: ctx.gpu.max_texture_size(),
-                };
                 let usable = filter::usable(ctx.extensions, filters);
                 let usable = usable.map(|(_, filter, padding)| (filter, padding));
                 // PixiJS leaves out filters without an area, but not their content.
-                let Some(area) = filter::measure(usable, &bounds, &around) else {
+                let Some(area) = self.measure(ctx.gpu, usable, &bounds) else {
                     return Ok(Closing::Nothing);
                 };
                 self.open_filter(ctx, &area);
@@ -905,7 +1001,53 @@ impl Plan {
         true
     }
 
-    fn end_section(&mut self, group: RenderGroupId, section: SectionIndex, closing: Closing) {
+    /// Runs filters on what was drawn since [`Plan::open_filter`].
+    fn close_filter(&mut self, source: FilterSource, area: Area) {
+        let Some(layer) = self.close_layer(true, true) else {
+            return;
+        };
+        let transform = self
+            .walks
+            .last()
+            .map_or(Matrix::IDENTITY, Walk::content_transform);
+        self.end_pass(area.backdrop, false);
+        let ([width, height, resolution], frame_size) = (self.whole, self.frame_size);
+        let Some(below) = self.layers.last_mut() else {
+            return;
+        };
+        let (offset, resolution) = match below.space.filter {
+            Some((Point { x, y }, resolution)) => {
+                let Rectangle {
+                    x: left, y: top, ..
+                } = below.space.viewport;
+                ([x - left, y - top], resolution)
+            }
+            None => ([0.0; 2], resolution),
+        };
+        let [x, y] = offset;
+        below.last_job = Some(self.jobs.len());
+        self.jobs.push(Job::Filter(FilterJob {
+            source,
+            input: layer.target,
+            size: [layer.info.width, layer.info.height],
+            area,
+            transform,
+            output: below.target,
+            target: below.info,
+            origin: below.origin,
+            global_frame: [x, y, width, height].map(|length| length * resolution),
+            frame_size,
+            resolve: false,
+        }));
+    }
+
+    fn end_section(
+        &mut self,
+        ctx: &PlanContext<'_>,
+        group: RenderGroupId,
+        section: SectionIndex,
+        closing: Closing,
+    ) {
         match closing {
             Closing::Nothing => {}
             Closing::WriteMask(mask) => {
@@ -926,47 +1068,13 @@ impl Plan {
                     round_pixels: false,
                 };
                 let image = QuadImage::Target(layer.target);
-                let blend = Blend::new(blend, false);
-                self.push_quad(&quad, image, blend, &Matrix::IDENTITY, ([255; 3], alpha));
+                let mut bounds = Bounds::default();
+                bounds.add_rect(&layer.area, None);
+                let (place, colors) = (Matrix::IDENTITY, ([255; 3], alpha));
+                self.push_blended_quad(ctx, &quad, image, (blend, &bounds), &place, colors);
             }
             Closing::Filter(area) => {
-                let Some(layer) = self.close_layer(true, true) else {
-                    return;
-                };
-                let transform = self
-                    .walks
-                    .last()
-                    .map_or(Matrix::IDENTITY, Walk::content_transform);
-                self.end_pass(area.backdrop, false);
-                let ([width, height, resolution], frame_size) = (self.whole, self.frame_size);
-                let Some(below) = self.layers.last_mut() else {
-                    return;
-                };
-                let (offset, resolution) = match below.space.filter {
-                    Some((Point { x, y }, resolution)) => {
-                        let Rectangle {
-                            x: left, y: top, ..
-                        } = below.space.viewport;
-                        ([x - left, y - top], resolution)
-                    }
-                    None => ([0.0; 2], resolution),
-                };
-                let [x, y] = offset;
-                below.last_job = Some(self.jobs.len());
-                self.jobs.push(Job::Filter(FilterJob {
-                    group,
-                    section,
-                    input: layer.target,
-                    size: [layer.info.width, layer.info.height],
-                    area,
-                    transform,
-                    output: below.target,
-                    target: below.info,
-                    origin: below.origin,
-                    global_frame: [x, y, width, height].map(|length| length * resolution),
-                    frame_size,
-                    resolve: false,
-                }));
+                self.close_filter(FilterSource::Section(group, section), area);
             }
         }
     }

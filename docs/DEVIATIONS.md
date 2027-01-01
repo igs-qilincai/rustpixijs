@@ -469,6 +469,18 @@ Every deviation is listed here and confirmed in review.
 - **Example:** `sprite.blendMode = 'add'` shows at once, whether the sprite is a render group or not.
 - **Ported test:** none covers this. The tests in `crates/rpixi-core/tests/scene/render_groups.rs` do.
 
+## Blend modes that read the backdrop
+
+- **Upstream:** a view with a mode such as `difference` is drawn into a texture and blended as one picture. Its first
+  child belongs to the same picture if it has the same mode, and so does the first child of that one. All other children
+  get a picture of their own (`src/rendering/renderers/shared/blendModes/BlendModePipe.ts`, where `popBlendMode` uses the
+  length of the name of the active mode as an index into its stack).
+- **rpixi:** every view is a picture of its own, and so is a cached group.
+- **Example:** a white sprite with `difference` and a white child above it. The child turns the inverted colors back.
+  Upstream shows them inverted if it is the first child, and the original ones below the second child.
+- **Ported test:** none covers this. `views_are_blended_one_after_the_other` in
+  `crates/rpixi-render/tests/gpu/blends.rs` does.
+
 ## Soft light on WebGPU
 
 - **Upstream:** the WGSL version of `SoftLightBlend` (`src/advanced-blend-modes/SoftLightBlend.ts`) has the first two

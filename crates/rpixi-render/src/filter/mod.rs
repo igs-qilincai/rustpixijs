@@ -5,6 +5,7 @@
 
 mod alpha;
 mod area;
+mod blend;
 mod blur;
 mod color_matrix;
 mod displacement;
@@ -22,6 +23,8 @@ pub use displacement::DisplacementFilter;
 pub use noise::NoiseFilter;
 
 pub(crate) use area::{Area, Surroundings, measure};
+pub use blend::blend_filter;
+pub(crate) use blend::blend_filters;
 pub(crate) use pass::{FilterTools, Recording};
 pub(crate) use run::run;
 pub use uniforms::{FILTER_WGSL, FilterUniforms, fragment_source};

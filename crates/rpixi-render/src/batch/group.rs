@@ -2,9 +2,10 @@
 
 use std::ops::Range;
 
+use rpixi_core::bounds::Bounds;
 use rpixi_core::interface::{
-    BatchPlacement, BlendMode, ElementKey, ElementRef, Instruction, InstructionSet, PendingChanges,
-    RenderError, Revision, SectionKind, TextureId, Topology,
+    BatchPlacement, BlendMode, ElementKey, ElementRef, GeometryRef, Instruction, InstructionSet,
+    NodeSlot, PendingChanges, RenderError, Revision, SectionKind, TextureId, Topology,
 };
 
 use super::bundle::{self, Bundle, Bundles, GroupGlobals};
@@ -72,6 +73,27 @@ struct Batch {
     bind_group: Option<wgpu::BindGroup>,
 }
 
+/// Elements that follow each other.
+#[derive(Default)]
+struct Run {
+    elements: Range<u32>,
+    batches: Range<u32>,
+    /// Positions in [`GroupGeometry::blended`].
+    blended: Range<u32>,
+}
+
+/// What a node draws with a blend mode that reads the backdrop.
+///
+/// PixiJS pushes and pops the blend mode of every view on its own, so each one is blended with what the one before left.
+struct Blended {
+    slot: NodeSlot,
+    blend: BlendMode,
+    elements: Range<u32>,
+    batches: Range<u32>,
+    /// In the coordinates of the node, as soon as somebody asked for them.
+    bounds: Option<Bounds>,
+}
+
 pub(super) struct GroupGeometry {
     /// `None` if everything has to be read again.
     seen: Option<Revision>,
@@ -83,8 +105,12 @@ pub(super) struct GroupGeometry {
     /// The position that was looked up last.
     last_texture: u32,
     batches: Vec<Batch>,
-    /// The elements and the batches of each instruction that draws elements.
-    runs: Vec<(Range<u32>, Range<u32>)>,
+    /// One for each instruction that draws elements.
+    runs: Vec<Run>,
+    /// In the order in which they are drawn. Nearly always empty.
+    blended: Vec<Blended>,
+    /// Whether a blend mode of an element reads the backdrop.
+    reads_backdrop: bool,
     /// Whether all batches have a bind group.
     bound: bool,
     bundles: Bundles,
@@ -107,6 +133,8 @@ impl Default for GroupGeometry {
             last_texture: 0,
             batches: Vec::new(),
             runs: Vec::new(),
+            blended: Vec::new(),
+            reads_backdrop: false,
             bound: false,
             bundles: Bundles::default(),
             round: 0,
@@ -135,9 +163,37 @@ impl GroupGeometry {
     }
 
     pub fn batches_of(&self, run: usize) -> Range<u32> {
-        self.runs
-            .get(run)
-            .map_or(0..0, |(_, batches)| batches.clone())
+        self.runs.get(run).map_or(0..0, |run| run.batches.clone())
+    }
+
+    /// The batches of the `index`-th part of a run that has to be blended with the backdrop, and its bounds in the
+    /// coordinates of the group.
+    pub fn blended(
+        &mut self,
+        set: &InstructionSet,
+        run: usize,
+        index: usize,
+    ) -> Option<(BlendMode, Range<u32>, Bounds)> {
+        let mut range = self.runs.get(run)?.blended.clone();
+        let part = range.nth(index)?;
+        let part = self.blended.get_mut(part as usize)?;
+        let local = part
+            .bounds
+            .get_or_insert_with(|| bounds_of(set, part.elements.clone()));
+        let node = set.nodes().get(part.slot.index())?;
+        let mut bounds = Bounds::default();
+        bounds.add_bounds(local, Some(&node.transform));
+        Some((part.blend, part.batches.clone(), bounds))
+    }
+
+    /// An element may have another shape now.
+    fn forget_bounds(&mut self, element: u32) {
+        let after = self
+            .blended
+            .partition_point(|part| part.elements.end <= element);
+        if let Some(part) = self.blended.get_mut(after) {
+            part.bounds = None;
+        }
     }
 
     pub fn synchronize(
@@ -154,6 +210,7 @@ impl GroupGeometry {
                 for &index in &changes.elements {
                     if let Some(element) = set.element(index) {
                         divide |= self.change_texture(ctx, &element, index);
+                        self.forget_bounds(index);
                         self.pack(ctx, materials, &element, index);
                     }
                 }
@@ -169,7 +226,7 @@ impl GroupGeometry {
             }
             PendingChanges::Everything => {
                 self.read(ctx, materials, set);
-                self.divide();
+                self.divide(set);
                 self.moved.clear();
                 for index in 0..self.placed.len() as u32 {
                     self.pack_again(ctx, materials, set, index);
@@ -177,7 +234,7 @@ impl GroupGeometry {
             }
         }
         if divide {
-            self.divide();
+            self.divide(set);
             for index in std::mem::take(&mut self.moved) {
                 self.pack_again(ctx, materials, set, index);
             }
@@ -203,6 +260,7 @@ impl GroupGeometry {
         self.textures.clear();
         self.positions.clear();
         self.runs.clear();
+        self.reads_backdrop = false;
         self.indices.clear();
         for stream in &mut self.streams {
             stream.vertices.clear();
@@ -230,7 +288,10 @@ impl GroupGeometry {
                                 .any(|(_, isolated)| slot.is_some() && *isolated == slot);
                         }
                     }
-                    self.runs.push((range, 0..0));
+                    self.runs.push(Run {
+                        elements: range,
+                        ..Run::default()
+                    });
                 }
                 Instruction::Begin(section) => {
                     let isolated = set.section(*section).and_then(|section| {
@@ -317,6 +378,7 @@ impl GroupGeometry {
         placed.texture = self.use_texture(ctx, element.texture);
         placed.stream = stream as u16;
         placed.blend = element.blend;
+        self.reads_backdrop |= element.blend.needs_backdrop();
         placed.topology = element.topology;
         placed
     }
@@ -440,21 +502,48 @@ impl GroupGeometry {
     }
 
     /// Divides the elements into batches. Lists those that got another slot in `moved`.
-    fn divide(&mut self) {
+    fn divide(&mut self, set: &InstructionSet) {
         for batch in self.batches.drain(..) {
             self.spare.push(batch.textures);
         }
         self.bound = false;
         self.moved.clear();
+        self.blended.clear();
         for texture in &mut self.textures {
             texture.batch = NO_BATCH;
         }
-        for (elements, batches) in &mut self.runs {
+        for run in &mut self.runs {
             let first_batch = self.batches.len() as u32;
+            let first_blended = self.blended.len();
             // Whether the last batch can take more elements.
             let mut open = false;
-            for index in elements.clone() {
+            // Whether the last element was blended with the backdrop.
+            let mut in_blended = false;
+            for index in run.elements.clone() {
                 let placed = &mut self.placed[index as usize];
+                if self.reads_backdrop {
+                    let element = set.element(index);
+                    let element = element.filter(|_| placed.blend.needs_backdrop());
+                    let slot = element.map(|element| element.slot);
+                    let last = self.blended.last_mut().filter(|last| {
+                        in_blended && Some(last.slot) == slot && last.blend == placed.blend
+                    });
+                    if let Some(last) = last {
+                        last.elements.end = index + 1;
+                    } else {
+                        // What is blended with the backdrop has batches of its own.
+                        open &= !in_blended && slot.is_none();
+                        let current = self.batches.len() as u32;
+                        self.blended.extend(slot.map(|slot| Blended {
+                            slot,
+                            blend: placed.blend,
+                            elements: index..index + 1,
+                            batches: current..current,
+                            bounds: None,
+                        }));
+                    }
+                    in_blended = slot.is_some();
+                }
                 if placed.stream == NO_STREAM {
                     open = false;
                     continue;
@@ -497,6 +586,9 @@ impl GroupGeometry {
                     batch.textures.push(placed.texture);
                 }
                 placed.batch = last as u32;
+                if in_blended && let Some(part) = self.blended.last_mut() {
+                    part.batches.end = last as u32 + 1;
+                }
                 if placed.slot != texture.slot {
                     placed.slot = texture.slot;
                     self.moved.push(index);
@@ -509,7 +601,8 @@ impl GroupGeometry {
                     Topology::LineStrip | Topology::TriangleStrip
                 );
             }
-            *batches = first_batch..self.batches.len() as u32;
+            run.batches = first_batch..self.batches.len() as u32;
+            run.blended = first_blended as u32..self.blended.len() as u32;
         }
     }
 
@@ -724,6 +817,25 @@ impl GroupGeometry {
         }
         (draw_calls, elements)
     }
+}
+
+/// What elements cover, in the coordinates of their node.
+fn bounds_of(set: &InstructionSet, elements: Range<u32>) -> Bounds {
+    let mut bounds = Bounds::default();
+    for element in elements.filter_map(|index| set.element(index)) {
+        match element.geometry {
+            GeometryRef::Quad { rect, .. } => bounds.add_rect(&rect, None),
+            GeometryRef::Mesh { positions, .. } => {
+                for [x, y] in positions {
+                    bounds.min_x = bounds.min_x.min(*x);
+                    bounds.min_y = bounds.min_y.min(*y);
+                    bounds.max_x = bounds.max_x.max(*x);
+                    bounds.max_y = bounds.max_y.max(*y);
+                }
+            }
+        }
+    }
+    bounds
 }
 
 fn log_extras(key: ElementKey, actual: usize, expected: usize) {

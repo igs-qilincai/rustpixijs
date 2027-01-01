@@ -179,7 +179,8 @@ struct Sprite {
     slot: Option<NodeSlot>,
     elements: Vec<Element>,
     section: Option<SectionKind>,
-    has_mesh: bool,
+    /// The blend mode of the mesh after the first element.
+    mesh: Option<BlendMode>,
 }
 
 impl Sprite {
@@ -195,9 +196,9 @@ impl Sprite {
         }
         for (key, element) in self.elements.iter().enumerate() {
             element.describe(key, textures, |element| writer.element(element))?;
-            if key == 0 && self.has_mesh {
+            if let Some(blend) = self.mesh.filter(|_| key == 0) {
                 let payload = Payload::new(mesh.clone());
-                writer.custom(ElementKey(99), meshes::ID, BlendMode::Normal, payload)?;
+                writer.custom(ElementKey(99), meshes::ID, blend, payload)?;
             }
         }
         if self.section.is_some() {
@@ -256,9 +257,18 @@ const BLEND_MODES: [BlendMode; 7] = [
     BlendMode::Max,
 ];
 
+/// Some of those that read the backdrop. Each element with one of them is drawn on its own.
+const BACKDROP_MODES: [BlendMode; 4] = [
+    BlendMode::Difference,
+    BlendMode::Overlay,
+    BlendMode::Negation,
+    BlendMode::HardLight,
+];
+
 fn new_scene(stage: &mut Stage, random: &mut Random, textures: usize) -> Vec<Sprite> {
     // Many batches without anything between them can be drawn in another way.
     let has_many_batches = random.chance(40);
+    let backdrop_share = random.pick(&[0, 0, 10, 40]);
     let (mut blend, mut is_sliced) = (BlendMode::Normal, false);
     // Neighbors share some textures, so that there are batches with all numbers of them.
     let (mut first, mut near) = (0, 1);
@@ -271,7 +281,9 @@ fn new_scene(stage: &mut Stage, random: &mut Random, textures: usize) -> Vec<Spr
             change_node(random, &mut node);
             let elements = (0..1 + random.below(2)).map(|_| {
                 if random.chance(if has_many_batches { 70 } else { 12 }) {
-                    blend = random.pick(&BLEND_MODES);
+                    let reads_backdrop = random.chance(backdrop_share);
+                    let modes = [&BLEND_MODES[..], &BACKDROP_MODES];
+                    blend = random.pick(modes[usize::from(reads_backdrop)]);
                 }
                 is_sliced ^= random.chance(10);
                 let [x, y] = [(); 2].map(|()| random.below(8) as f32);
@@ -295,8 +307,11 @@ fn new_scene(stage: &mut Stage, random: &mut Random, textures: usize) -> Vec<Spr
                 SectionKind::ColorMask {
                     channels: [true, false, true, true],
                 },
+                SectionKind::Isolated {
+                    blend: BlendMode::Difference,
+                },
             ];
-            let section = &sections[random.below(2)];
+            let section = &sections[random.below(3)];
             let is_alone = has_many_batches && random.chance(90);
             Sprite {
                 node,
@@ -304,7 +319,9 @@ fn new_scene(stage: &mut Stage, random: &mut Random, textures: usize) -> Vec<Spr
                 slot: None,
                 elements,
                 section: (!is_alone && random.chance(8)).then(|| section.clone()),
-                has_mesh: !is_alone && random.chance(8),
+                mesh: (!is_alone && random.chance(8)).then(|| {
+                    random.pick(&[BlendMode::Normal, BlendMode::Normal, BlendMode::Exclusion])
+                }),
             }
         })
         .collect()

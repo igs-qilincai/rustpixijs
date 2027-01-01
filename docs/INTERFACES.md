@@ -290,6 +290,11 @@ Shaders and pipelines:
 - **Constants:** `Shader::overrides` replaces the values of `override` declarations in WGSL, for filters and meshes that
   come in several variants. Every set of values has its own pipeline, so they are not for what changes all the time.
   An unknown name or a value that is not finite is an error of the draw call.
+- **Blend modes that read the backdrop:** `BlendMode::needs_backdrop` tells which. Nobody has to do anything for elements
+  of batches. Every view with such a mode becomes a part of its own, which is drawn into a texture that is as large as the
+  view and then blended by a filter. Custom instructions are treated alike. `CustomPipe::bounds` can tell how large they
+  are, otherwise the texture is as large as the target. `filter::blend_filter` returns the filter of a mode for a node
+  whose children have to be blended as one picture.
 - **Uniforms:** WebGL2 only takes uniform structs whose size is a multiple of 16 bytes. On every backend, the renderer
   makes the last member of other structs larger before it compiles a shader. Nothing moves, buffers that end with the
   last member are enough, and errors have the line of the original source. Numbers and vectors that are not in a struct

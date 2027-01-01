@@ -14,9 +14,11 @@ mod group;
 mod material;
 mod pipeline;
 
+use rpixi_core::bounds::Bounds;
 use rpixi_core::color::Color;
 use rpixi_core::interface::{
-    InstructionSet, RenderError, RenderGroupId, RenderGroups, TextureId, TextureLibrary, Topology,
+    BlendMode, InstructionSet, RenderError, RenderGroupId, RenderGroups, TextureId, TextureLibrary,
+    Topology,
 };
 use rpixi_core::math::{Matrix, Point};
 use rpixi_core::shapes::Rectangle;
@@ -188,6 +190,18 @@ impl Batcher {
     pub fn batches(&self, id: RenderGroupId, run: usize) -> std::ops::Range<u32> {
         let geometry = self.groups.get(&id);
         geometry.map_or(0..0, |geometry| geometry.batches_of(run))
+    }
+
+    /// The `index`-th part of the `run`-th instruction that draws elements that has to be blended with the backdrop: how,
+    /// its batches, and its bounds in the coordinates of the group.
+    pub fn blended(
+        &mut self,
+        id: RenderGroupId,
+        set: &InstructionSet,
+        run: usize,
+        index: usize,
+    ) -> Option<(BlendMode, std::ops::Range<u32>, Bounds)> {
+        self.groups.get_mut(&id)?.blended(set, run, index)
     }
 
     /// Draws some batches of a group. Everything that was bound to the pass can be something else afterwards.
