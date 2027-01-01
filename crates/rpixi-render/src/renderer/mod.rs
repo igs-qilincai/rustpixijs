@@ -48,7 +48,7 @@ pub struct RendererOptions<'a> {
     pub antialias: bool,
     /// Gives every target a depth buffer. Without it, only targets with something that needs one get it.
     pub depth: bool,
-    /// Lets all vertices of batched elements and of graphics snap to whole pixels.
+    /// Lets all vertices of batched elements, meshes and graphics snap to whole pixels.
     pub round_pixels: bool,
     /// Shows the screen after every call that draws into it. The next call then starts with an empty image.
     ///
@@ -214,6 +214,7 @@ impl WgpuRenderer {
         store.scratch.set_screen(&mut resources, size, resolution);
         let mut extensions = Extensions::default();
         graphics::register(&mut extensions, options.round_pixels);
+        crate::mesh::register(&mut extensions, options.round_pixels);
         filter::register(&mut extensions);
         crate::text::register(&mut extensions);
         crate::tiling::register(&mut extensions, &gpu);

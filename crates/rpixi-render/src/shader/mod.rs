@@ -45,7 +45,7 @@ struct GlobalUniforms {
 @group(0) @binding(0) var<uniform> globalUniforms: GlobalUniforms;
 ";
 
-const fn columns(matrix: &Matrix) -> [[f32; 4]; 3] {
+pub(crate) const fn columns(matrix: &Matrix) -> [[f32; 4]; 3] {
     [
         [matrix.a, matrix.b, 0.0, 0.0],
         [matrix.c, matrix.d, 0.0, 0.0],

@@ -1,0 +1,202 @@
+// Includes checks from PixiJS v8.24.0 src/scene/mesh/__tests__/Mesh.test.ts
+// (MIT, see THIRD_PARTY_NOTICES.md).
+
+use std::rc::Rc;
+
+use rpixi_core::interface::{
+    AlphaMode, Geometry, NodeId, Renderer, Shader, ShaderResource, Texture, TextureFrame, Topology,
+    UniformGroup, UniformValue, View,
+};
+use rpixi_core::math::Point;
+use rpixi_core::objects::{Mesh, MeshBatchMode, mesh_geometry};
+use rpixi_core::shapes::Rectangle;
+use rpixi_render::registry::ManualClock;
+use rpixi_render::wgpu::Backends;
+use rpixi_render::{RendererOptions, WgpuRenderer};
+
+use crate::harness::*;
+use crate::meshes::source;
+use crate::random::replace_device;
+use crate::world::World;
+
+fn add(world: &mut World, mesh: Mesh) -> NodeId {
+    let node = world.scene.create_view(mesh);
+    world.scene.add_child(world.root, node).unwrap();
+    node
+}
+
+fn quad() -> Geometry {
+    mesh_geometry(
+        &[[0., 0.], [2., 0.], [0., 2.], [2., 2.]],
+        &[[0., 0.], [1., 0.], [0., 1.], [1., 1.]],
+        Some(&[0, 1, 2, 2, 1, 3]),
+    )
+}
+
+/// Four counterexamples to PixiJS 8.24.0 Mesh.containsPoint, each checked with both drawing paths.
+async fn hits_follow_the_drawn_triangles(backend: Backends) {
+    let mut world = World::new(backend).await;
+    let white = texture(&mut world.scene.textures, 1, &[WHITE]);
+    let list = [
+        [0., 0.],
+        [10., 0.],
+        [0., 10.],
+        [30., 0.],
+        [40., 0.],
+        [30., 10.],
+    ];
+    let strip = [[0., 0.], [10., 0.], [0., 10.], [10., 10.]];
+    for (topology, positions, x, y, expected) in [
+        (Topology::TriangleList, &list[..], 15, 2, false),
+        (Topology::TriangleStrip, &strip[..], 8, 8, true),
+    ] {
+        let order: Vec<_> = (0..positions.len() as u32).collect();
+        for indices in [None, Some(order.as_slice())] {
+            let mut geometry = mesh_geometry(positions, &vec![[0., 0.]; positions.len()], indices);
+            geometry.topology = topology;
+            let node = add(&mut world, Mesh::new(geometry, white));
+            for mode in [MeshBatchMode::Auto, MeshBatchMode::NoBatch] {
+                let mesh = world.scene.view_mut::<Mesh>(node).unwrap();
+                mesh.batch_mode = mode;
+                let hit = mesh.contains_point(Point::new(x as f32 + 0.5, y as f32 + 0.5));
+                assert_eq!(hit, expected);
+                let image = world.capture(40, 10).await;
+                assert_eq!(pixel(&image, 1, 1), WHITE);
+                assert_eq!(pixel(&image, x, y), if hit { WHITE } else { [0; 4] });
+                assert_eq!(world.renderer.stats().elements, 1);
+            }
+            world.scene.destroy(node).unwrap();
+        }
+    }
+}
+
+async fn bad_indices_and_collapsed_faces_leave_no_pixels(backend: Backends) {
+    let mut world = World::new(backend).await;
+    let white = texture(&mut world.scene.textures, 1, &[WHITE]);
+    let geometry = quad();
+    let indices = geometry.indices.as_ref().unwrap().clone();
+    let node = add(&mut world, Mesh::new(geometry, white));
+    for mode in [MeshBatchMode::Auto, MeshBatchMode::NoBatch] {
+        world.scene.view_mut::<Mesh>(node).unwrap().batch_mode = mode;
+        for order in [[0_u32, 1, 2, 1, 2, 4], [0, 1, 0, 1, 1, 2]] {
+            indices.write(0, bytemuck::bytes_of(&order)).unwrap();
+            assert_eq!(rows(&world.capture(2, 2).await), ["..", ".."]);
+        }
+        indices
+            .write(0, bytemuck::bytes_of(&[0_u32, 1, 2, 2, 1, 3]))
+            .unwrap();
+        assert_eq!(rows(&world.capture(2, 2).await), ["WW", "WW"]);
+    }
+}
+
+async fn both_paths_follow_the_atlas_and_straight_alpha(backend: Backends) {
+    let mut world = World::new(backend).await;
+    let id = texture(&mut world.scene.textures, 2, &[RED, [0, 255, 0, 128]]);
+    world
+        .scene
+        .textures
+        .set_alpha_mode(id, AlphaMode::Straight)
+        .unwrap();
+    let image = Texture::from(id);
+    let node = add(&mut world, Mesh::new(quad(), image.clone()));
+    let right = add(&mut world, Mesh::new(quad(), image.clone()));
+    world.scene.set_position(right, [2., 0.]).unwrap();
+    assert_eq!(rows(&world.capture(4, 2).await), ["RgRg"; 2]);
+    assert_eq!(world.renderer.stats().draw_calls, 1);
+    world.scene.view_mut::<Mesh>(right).unwrap().batch_mode = MeshBatchMode::NoBatch;
+    assert_eq!(rows(&world.capture(4, 2).await), ["RgRg"; 2]);
+    assert_eq!(world.renderer.stats().draw_calls, 2);
+    image.set_frame(TextureFrame {
+        frame: Some(Rectangle::new(1., 0., 1., 1.)),
+        ..TextureFrame::default()
+    });
+    assert_eq!(rows(&world.capture(4, 2).await), ["gggg"; 2]);
+    world.scene.textures.destroy(id);
+    assert_eq!(rows(&world.capture(4, 2).await), ["...."; 2]);
+    world.scene.destroy(node).unwrap();
+    world.scene.destroy(right).unwrap();
+}
+
+async fn mesh_shaders_share_geometry_and_follow_their_group(backend: Backends) {
+    let clock = ManualClock::default();
+    let mut world = World::with(RendererOptions {
+        clock: Rc::new(clock.clone()),
+        max_idle_ms: None,
+        ..options(backend)
+    })
+    .await;
+    let shader=source("
+        @group(2) @binding(0) var<uniform> color:vec4f;
+        @vertex
+        fn vs_main(@location(0) aPosition:vec2f)->@builtin(position) vec4f {
+            let v=globalUniforms.uProjectionMatrix * localUniforms.uTransformMatrix * vec3f(aPosition,1.0);
+            return vec4f(v.xy,0.0,1.0);
+        }
+        @fragment
+        fn fs_main()->@location(0) vec4f { return localUniforms.uColor * color; }
+    ");
+    let tint = UniformGroup::new([("color", UniformValue::from([1.; 4]))]);
+    let shader = Shader::new(shader).with("color", ShaderResource::Uniforms(tint.clone()));
+    let geometry = quad();
+    let weak = geometry.attributes[0].buffer.downgrade();
+    let group = world.container(world.root, 1., 0.);
+    world.scene.set_render_group(group, true).unwrap();
+    world.scene.set_tint(group, [255, 255, 0]).unwrap();
+    let first = world
+        .scene
+        .create_view(Mesh::with_shader(geometry.clone(), shader.clone()));
+    world.scene.add_child(group, first).unwrap();
+    let second = add(&mut world, Mesh::with_shader(geometry, shader));
+    world.scene.set_position(second, [3., 0.]).unwrap();
+    tint.set("color", [1., 0., 1., 1.]).unwrap();
+    world.scene.set_tint(second, [0, 0, 255]).unwrap();
+    assert_eq!(rows(&world.capture(5, 2).await), [".RRBB"; 2]);
+    tint.set("color", [0., 1., 1., 1.]).unwrap();
+    assert_eq!(rows(&world.capture(5, 2).await), [".GGBB"; 2]);
+    replace_device(&mut world, 2).await;
+    assert_eq!(rows(&world.capture(5, 2).await), [".GGBB"; 2]);
+    world.scene.destroy(first).unwrap();
+    assert!(weak.is_alive());
+    assert_eq!(rows(&world.capture(5, 2).await), ["...BB"; 2]);
+    let live = world.renderer.stats().live_buffers;
+    world.scene.destroy(second).unwrap();
+    clock.advance(31_000.0);
+    assert_eq!(rows(&world.capture(5, 2).await), ["....."; 2]);
+    assert!(!weak.is_alive());
+    // The shader uses aPosition and indices, but not the aUV attribute.
+    assert!(world.renderer.stats().live_buffers + 2 <= live);
+}
+
+async fn a_fresh_renderer_draws_an_unbatched_mesh_after_the_first_is_destroyed(backend: Backends) {
+    let mut world = World::new(backend).await;
+    let white = texture(&mut world.scene.textures, 1, &[WHITE]);
+    let mut mesh = Mesh::new(quad(), white);
+    mesh.batch_mode = MeshBatchMode::NoBatch;
+    let node = add(&mut world, mesh);
+    world.scene.set_tint(node, [255, 0, 0]).unwrap();
+    assert_eq!(rows(&world.capture(2, 2).await), ["RR"; 2]);
+    let clock = ManualClock::default();
+    let second = WgpuRenderer::new(RendererOptions {
+        clock: Rc::new(clock.clone()),
+        max_idle_ms: None,
+        ..options(backend)
+    })
+    .await
+    .unwrap();
+    world.renderer.destroy();
+    world.renderer = second;
+    assert_eq!(rows(&world.capture(2, 2).await), ["RR"; 2]);
+    let live = world.renderer.stats().live_buffers;
+    world.scene.destroy(node).unwrap();
+    clock.advance(31_000.0);
+    assert_eq!(rows(&world.capture(2, 2).await), [".."; 2]);
+    assert!(world.renderer.stats().live_buffers + 3 <= live);
+}
+
+on_all_backends!(
+    hits_follow_the_drawn_triangles,
+    bad_indices_and_collapsed_faces_leave_no_pixels,
+    both_paths_follow_the_atlas_and_straight_alpha,
+    mesh_shaders_share_geometry_and_follow_their_group,
+    a_fresh_renderer_draws_an_unbatched_mesh_after_the_first_is_destroyed,
+);

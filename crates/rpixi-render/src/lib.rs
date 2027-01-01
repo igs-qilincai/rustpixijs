@@ -11,6 +11,7 @@ pub mod gpu;
 pub mod graphics;
 mod hash;
 pub mod mask;
+mod mesh;
 mod owner;
 mod particles;
 pub mod prepare;

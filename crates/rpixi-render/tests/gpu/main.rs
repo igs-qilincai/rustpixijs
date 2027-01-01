@@ -23,6 +23,7 @@ mod harness;
 mod layers;
 mod loss;
 mod masks;
+mod mesh_views;
 mod meshes;
 mod nine_slice;
 mod owners;

@@ -373,7 +373,27 @@ type:
 - **What a whole frame costs:** `WgpuRenderer::stats` is about the last call, `WgpuRenderer::take_stats` about all since it
   was last asked.
 
-Shaders and pipelines:
+### Meshes
+
+`Mesh::new(mesh_geometry(&positions, &uvs, indices), texture)` takes local positions, normalized UVs and
+optional `u32` indices. Add it with `Scene::create_view`. Its buffers are shared and observable. Replacing
+the geometry through `Scene::view_mut` moves the subscriptions to the new buffers. The texture material
+uses `TextureMatrix` for the current frame, including trim, rotation and source resolution.
+
+`MeshBatchMode::Auto` batches ordinary textured triangles up to and including 100 vertices. `Batch` removes
+the size limit and `NoBatch` keeps the vertices on the GPU. Depth testing, culling, instances and custom
+shaders use the mesh pipe. `Mesh::start` and `Mesh::count` select the part to draw. The hit test follows the
+selected triangles in local `aPosition` coordinates, before transforms introduced by vertex shaders or
+instance attributes. Bounds use the whole position buffer.
+
+`Mesh::with_shader(geometry, shader)` matches the attributes and the shader resources by name. Supply the
+textures on the shader. Each shader controls its own UV mapping. The declarations in
+`GLOBAL_UNIFORMS_WGSL` and `LOCAL_UNIFORMS_WGSL` are optional. The mesh pipe supplies the projection in
+group 0, the full node transform, premultiplied tint and alpha, and the pixel rounding flag in group 1.
+Set `Mesh::straight_alpha` for a custom fragment shader returning straight colors. A texture material
+reads the current alpha mode from the source on every draw.
+
+### Shaders and pipelines
 
 - **Constants:** `Shader::overrides` replaces the values of `override` declarations in WGSL, for filters and meshes that
   come in several variants. Every set of values has its own pipeline, so they are not for what changes all the time.

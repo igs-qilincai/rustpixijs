@@ -108,7 +108,9 @@ Two examples reproduce the error with consecutive indices or without an index bu
 | Triangle strip | (0,0), (10,0), (0,10), (10,10) | (8.5,8.5) | no | yes, in the second triangle |
 
 `crates/rpixi-core/src/objects/mesh/tests.rs` covers both examples, collapsed triangles, invalid indices,
-draw ranges, interleaved vertex data and primitive restart.
+draw ranges, interleaved vertex data and primitive restart. In
+`crates/rpixi-render/tests/gpu/mesh_views.rs`, `hits_follow_the_drawn_triangles` checks those pixel centers
+against the hit test in both the batcher and the mesh pipe.
 
 ## Depth without a depth test
 
