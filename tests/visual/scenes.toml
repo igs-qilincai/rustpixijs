@@ -1980,8 +1980,9 @@ needs = "text rendered to a texture, MeshRope"
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "self"
 max_diff = 100
+strict = { tolerance = 4, max_diff = 1 }
 reason = "Both rope textures are text rasterized by the browser in Arial."
-note = "Uses renderer.canvasText.getTexture; rpixi needs a text-to-texture function. The first text uses fontWeight 100."
+note = "Rendered with generate_texture and Rpixi Test Sans. The first text uses fontWeight 100. A small UV shift on either rope fits within the original limit."
 
 [[scene]]
 id = "meshplane"

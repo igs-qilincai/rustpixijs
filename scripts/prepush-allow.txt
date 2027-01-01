@@ -191,3 +191,4 @@ be477db485fb1bf993bb974d49e198ea67fd84b7 tests/visual/scenes/m4/baselines/m4-tex
 bff1ef62e534ea47990a53be87e1ed0042a972db tests/visual/scenes/m4/baselines/m4-text-word-wrap-tagged.png: drawn by rpixi: text in the fonts of our own tests, and colors of the scene
 b5320faa3061e8b19bd8ab314da359a558b13754 tests/visual/scenes/m4/baselines/m4-text-word-wrap.png: drawn by rpixi: text in the fonts of our own tests, and colors of the scene
 6dd8d767ac11a5f34c751187be16e8c1d0980dbe tests/visual/scenes/m5/svg_decimal_resolution.rs: MIT scene port with a handwritten 80x80 SVG of a white circle with a red stroke at two resolutions
+ac7e3fd87852dedde1d31ad03cc931c865d15b46 tests/visual/scenes/m6b/baselines/mesh-textures.png: drawn by rpixi on Metal using two circular ropes and text in our own Rpixi Test Sans

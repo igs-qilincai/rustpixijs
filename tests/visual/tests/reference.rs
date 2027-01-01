@@ -62,7 +62,7 @@ const CALIBRATED: [(&str, u8, u32); 8] = [
 ];
 
 /// Strict limits below the default number of pixels, without which more shapes could be missing.
-const TIGHTENED: [(&str, u32); 53] = [
+const TIGHTENED: [(&str, u32); 54] = [
     ("cache-as-texture", 10),
     ("display-status-visual", 10),
     ("visible-stage-control", 10),
@@ -73,6 +73,7 @@ const TIGHTENED: [(&str, u32); 53] = [
     ("graphics-v7-compatibility-simple", 80),
     ("graphics-svg-export-roundtrip", 8),
     ("graphics-svg-fill-rule-comparison", 90),
+    ("mesh-textures", 1),
     ("sprite-asset-sheet", 40),
     ("sprite-trim", 50),
     ("tiling-sprite-uvs", 50),
