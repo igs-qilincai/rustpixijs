@@ -49,23 +49,37 @@ export function compareGeometry(reference, candidate) {
             fail(`has an area of ${found.area} instead of ${expected.area}`);
         }
         const sameCounts = found.vertices === expected.vertices && found.indices === expected.indices;
-        let [far, farUv] = sameCounts ? distanceInOrder(a, b) : [Infinity, Infinity];
-        const changed = far > LIMIT.position || farUv > LIMIT.uv;
-        if (expected.clipped === true && (changed || !sameTriangles(expected, found))) {
-            if (!expected.triangles || !found.triangles) {
-                fail('has no triangles to verify the clipping');
+        const clipped = expected.clipped === true;
+        if (!sameCounts && !clipped) {
+            fail('has different vertex or index counts');
+            continue;
+        }
+        let [far, farUv] = [Infinity, Infinity];
+        if (expected.region === true && !clipped) {
+            const region = compareRegion(a, b, expected.triangles, found.triangles);
+            if (!region) {
+                fail('does not form a region from two triangles sharing a diagonal');
                 continue;
             }
+            [far, farUv] = region;
+        } else if (sameCounts) {
+            if (sameTriangles(expected.triangles, found.triangles)) {
+                // At equal barycentric coordinates the error cannot exceed the largest corner error.
+                [far, farUv] = distanceInOrder(a, b);
+            } else if (!clipped) {
+                fail('draws different triangles or draws them in a different order');
+                continue;
+            }
+            if (clipped && far > LIMIT.position) {
+                // After clipping the same triangles may use different vertex numbers.
+                [far, farUv] = trianglesInOrder(a, b, expected.triangles, found.triangles);
+            }
+        }
+        if (clipped && far > LIMIT.position) {
             const result = compareClipped(a, b, expected.triangles, found.triangles);
             if (!(result.missed <= tolerance)) fail(`has a clipped coverage error of ${result.missed}`);
             far = result.distance;
             farUv = result.uv;
-        } else if (!sameCounts) {
-            fail('has different vertex or index counts');
-            continue;
-        } else if (changed) {
-            // Unclipped rectangles can start at another corner. Keep each UV with its position.
-            [far, farUv] = distanceOfSets(a, b);
         }
         if (!(far <= LIMIT.position)) fail(`has vertices that are ${far.toFixed(3)} away`);
         if (!(farUv <= LIMIT.uv)) fail(`has texture coordinates that are ${farUv.toFixed(5)} away`);
@@ -81,12 +95,22 @@ function validSlot({ vertices, indices, triangles, area }, points) {
     return Number.isSafeInteger(vertices) && vertices >= 0 && points.length === 4 * vertices
         && Number.isSafeInteger(indices) && indices >= 0 && indices % 3 === 0
         && Number.isFinite(area) && area >= 0 && points.every(Number.isFinite)
-        && (triangles === undefined || (Array.isArray(triangles) && triangles.length === indices
-            && triangles.every((i) => Number.isSafeInteger(i) && i >= 0 && i < vertices)));
+        && Array.isArray(triangles) && triangles.length === indices
+        && triangles.every((i) => Number.isSafeInteger(i) && i >= 0 && i < vertices);
 }
 
+/** Keep the draw order of overlapping triangles, allowing each to start at any of its corners. */
 function sameTriangles(a, b) {
-    return a.triangles && b.triangles && a.triangles.every((index, i) => index === b.triangles[i]);
+    for (let i = 0; i < a.length; i += 3) {
+        const x = b[i];
+        const y = b[i + 1];
+        const z = b[i + 2];
+        if (a[i] === x && a[i + 1] === y && a[i + 2] === z) continue;
+        if (a[i] === y && a[i + 1] === z && a[i + 2] === x) continue;
+        if (a[i] === z && a[i + 1] === x && a[i + 2] === y) continue;
+        return false;
+    }
+    return true;
 }
 
 /** The largest differences between positions and between texture coordinates. */
@@ -99,19 +123,63 @@ function distanceInOrder(a, b) {
     return distance;
 }
 
-/** The same, if every vertex is compared with the closest one of the other side. */
-function distanceOfSets(a, b) {
-    const distance = [0, 0];
-    for (const [from, to] of [[a, b], [b, a]]) {
-        for (let i = 0; i < from.length; i += 4) {
-            let best = [Infinity, Infinity];
-            for (let j = 0; j < to.length; j += 4) {
-                const found = distanceInOrder(from.subarray(i, i + 4), to.subarray(j, j + 4));
-                if (found[0] + found[1] < best[0] + best[1]) best = found;
+/** A cyclic correspondence of three or four corners, keeping each UV with its position. */
+function distanceWithRotation(a, b, left, right) {
+    let best = Infinity;
+    let result;
+    for (let offset = 0; offset < left.length; offset++) {
+        const distance = [0, 0];
+        for (const [i, index] of left.entries()) {
+            const other = right[(i + offset) % right.length];
+            for (let k = 0; k < 4; k++) {
+                const kind = k < 2 ? 0 : 1;
+                distance[kind] = Math.max(distance[kind], Math.abs(a[4 * index + k] - b[4 * other + k]));
             }
-            distance[0] = Math.max(distance[0], best[0]);
-            distance[1] = Math.max(distance[1], best[1]);
         }
+        const score = Math.max(distance[0] / LIMIT.position, distance[1] / LIMIT.uv);
+        if (score < best) {
+            best = score;
+            result = distance;
+        }
+    }
+    return result;
+}
+
+function trianglesInOrder(a, b, left, right) {
+    const distance = [0, 0];
+    for (let i = 0; i < left.length; i += 3) {
+        const pair = distanceWithRotation(a, b, left.slice(i, i + 3), right.slice(i, i + 3));
+        distance[0] = Math.max(distance[0], pair[0]);
+        distance[1] = Math.max(distance[1], pair[1]);
+    }
+    return distance;
+}
+
+/** In a region the four vertices run around the perimeter. The triangles must share two opposite corners. */
+function diagonal(triangles) {
+    const first = new Set(triangles.slice(0, 3));
+    const second = new Set(triangles.slice(3));
+    const common = [...first].filter((i) => second.has(i));
+    if (first.size !== 3 || second.size !== 3 || common.length !== 2 || Math.abs(common[0] - common[1]) !== 2) {
+        return undefined;
+    }
+    return common;
+}
+
+function compareRegion(a, b, left, right) {
+    if (a.length !== 16 || left.length !== 6) return undefined;
+    const x = diagonal(left);
+    const y = diagonal(right);
+    if (!x || !y) return undefined;
+    const corners = [0, 1, 2, 3];
+    const distance = distanceWithRotation(a, b, corners, corners);
+    // Both diagonals split the local unit square into four triangles. The two interpolants are affine on each.
+    // Their largest difference is at a corner or at the center, even when a bone squashes a region flat.
+    for (let i = 0; i < 4; i++) {
+        const first = (a[4 * x[0] + i] + a[4 * x[1] + i]) / 2;
+        const second = (b[4 * y[0] + i] + b[4 * y[1] + i]) / 2;
+        const kind = i < 2 ? 0 : 1;
+        distance[kind] = Math.max(distance[kind], Math.abs(first - second));
     }
     return distance;
 }

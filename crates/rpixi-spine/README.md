@@ -89,10 +89,11 @@ node tests/visual/run.mjs test -p rpixi-spine --test gpu
 with Metal, WebGPU and WebGL2. It compares the pictures with those of PixiJS and `spine-pixi-v8` 4.3.17, by the rules of
 `tests/demos`: where the two differ by more than 4 in a channel, at most 0.6 % of the pixels that are not background may,
 and at most a quarter of any block of 32 × 32. Slot order, blend modes and colors must agree. Each vertex must match
-in both position (within 0.05 units) and texture coordinates (within 0.0001). When the official runtime clips a slot,
-the two sides can split it into different triangles. In that case the comparison checks how much of the slot each
-triangle covers and the interpolated texture coordinates at the corners of each intersection. With one of the atlases,
-both sides also have nodes in some slots, except for skeletons with clipping.
+in both position (within 0.05 units) and texture coordinates (within 0.0001). Mesh triangles must match in draw order,
+but each can start at any of its three corners. Rectangular regions can use either diagonal if the interpolated position
+and texture coordinates at the center agree. When clipping subdivides a slot differently, the comparison checks coverage
+and the interpolated texture coordinates at each triangle intersection. With one of the atlases, both sides also have
+nodes in some slots, except for skeletons with clipping.
 
 ```sh
 scripts/fetch-reference.sh pixijs npm

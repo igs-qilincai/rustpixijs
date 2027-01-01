@@ -17,7 +17,8 @@
  * @property {number} vertices - their number
  * @property {number} indices - their number
  * @property {boolean} [clipped] - whether the official runtime clipped this slot
- * @property {number[]} [triangles] - local indices, needed to compare clipped triangles
+ * @property {boolean} [region] - whether the official attachment is a rectangular region
+ * @property {number[]} triangles - local indices in draw order
  * @property {number} area - of all triangles together
  */
 

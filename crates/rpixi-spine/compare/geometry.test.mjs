@@ -24,11 +24,69 @@ function differs(a, b) {
     assert.ok(compareGeometry(a, b).failures.length > 0);
 }
 
+function region(corners = square) {
+    const reference = shot(corners);
+    reference.slots[0].region = true;
+    return reference;
+}
+
 test('a rectangle can start at another corner, with each UV still at its own position', () => {
-    matches(shot(), shot([square[3], ...square.slice(0, 3)]));
+    matches(region(), shot([square[3], ...square.slice(0, 3)]));
+    matches(region(), shot(square, [0, 1, 3, 1, 2, 3]));
+    const flat = square.map(([x, , u, v]) => [x, 0, u, v]);
+    matches(region(flat), shot([flat[3], ...flat.slice(0, 3)]));
     const mirror = square.map(([x, y, u, v]) => [x, y, 1 - u, v]);
+    differs(region(), shot(mirror));
     differs(shot(), shot(mirror));
     differs(shot(square, undefined, true), shot(mirror));
+});
+
+test('unclipped meshes must retain the triangles of the original attachment', () => {
+    differs(shot(), shot(square, [0, 1, 2, 1, 2, 3]));
+    const missing = shot();
+    delete missing.slots[0].triangles;
+    differs(missing, shot());
+    differs(shot(), missing);
+});
+
+test('an unclipped region cannot contain overlapping triangles instead of a diagonal', () => {
+    differs(region(), shot(square, [0, 1, 2, 1, 2, 3]));
+});
+
+test('changing the diagonal must preserve the UV at the crossing even without clipping', () => {
+    const warped = square.map((corner) => [...corner]);
+    warped[2][2] = 0.75;
+    const alternate = shot(warped, [0, 1, 3, 1, 2, 3]);
+    differs(shot(warped), alternate);
+    differs(region(warped), alternate);
+});
+
+test('a corner rotation on a folded mesh keeps its two UV layers distinct', () => {
+    const layer = square.slice(0, 3);
+    const folded = [...layer, ...layer.map(([x, y, u, v]) => [x, y, u + 0.25, v])];
+    for (const clipped of [true, false]) {
+        const reference = shot(folded, [0, 1, 2, 3, 4, 5], clipped);
+        matches(reference, shot(folded, [1, 2, 0, 3, 4, 5]));
+        differs(reference, shot(folded, [3, 4, 5, 1, 2, 0]));
+    }
+    const reordered = [...folded.slice(3), ...folded.slice(0, 3)];
+    matches(shot(folded, [0, 1, 2, 3, 4, 5], true), shot(reordered, [3, 4, 5, 0, 1, 2]));
+});
+
+test('a large mesh is checked through the final triangle, including its draw order', () => {
+    const corners = [];
+    const triangles = [];
+    const rotated = [];
+    for (let i = 0; i < 4096; i++) {
+        const n = corners.length;
+        corners.push([i, 0, 0, 0], [i + 1, 0, 1, 0], [i, 1, 0, 1]);
+        triangles.push(n, n + 1, n + 2);
+        rotated.push(n + 1, n + 2, n);
+    }
+    const reference = shot(corners, triangles);
+    matches(reference, shot(corners, rotated));
+    rotated.splice(-3, 3, 0, 1, 2);
+    differs(reference, shot(corners, rotated));
 });
 
 test('non-finite geometry fails on either side, even after JSON turns NaN into null', () => {

@@ -137,7 +137,8 @@ function geometryOf(spine) {
             vertices: count,
             indices: indices.length,
             clipped: Boolean(data.clipped),
-            triangles: data.clipped ? Array.from(indices) : undefined,
+            region: attachment instanceof RegionAttachment,
+            triangles: Array.from(indices),
             area: areaOf(own, indices),
         });
     }
