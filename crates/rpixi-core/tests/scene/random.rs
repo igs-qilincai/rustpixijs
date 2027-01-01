@@ -8,10 +8,11 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
+use rpixi_core::graphics::GraphicsDrawing;
 use rpixi_core::interface::testing::{RecordingRenderer, Step};
 use rpixi_core::interface::{
-    BlendMode, CacheOptions, EventMode, FrameReport, HitArea, Mask, MaskMethod, NodeId, NodeKind,
-    TextureId,
+    BlendMode, CacheOptions, ElementDesc, EventMode, FrameReport, HitArea, Mask, MaskMethod,
+    NodeId, NodeKind, Payload, TextureId,
 };
 use rpixi_core::math::Point;
 use rpixi_core::scene::{NodeEvent, NodeEventKind, RenderLayer};
@@ -116,12 +117,38 @@ pub fn copy(
 pub fn describe(world: &mut World, nodes: &[NodeId], textures: &[TextureId]) -> Vec<String> {
     let steps = world.record().steps;
     let index = |node: NodeId| nodes.iter().position(|other| *other == node).unwrap();
-    let texture = |id: TextureId| textures.iter().position(|other| *other == id).unwrap();
+    // Nothing for those of gradients.
+    let texture = |id: TextureId| textures.iter().position(|other| *other == id);
     let owner = |group| {
         let mut owners = nodes.iter();
         owners.position(|node| world.render_group(*node) == Some(group))
     };
+    let custom = |group, node, blend, payload: &Payload| {
+        let group = world.render_groups().get(group).unwrap();
+        let mut states = group.instructions.nodes().iter();
+        let state = states.find(|state| state.node == node).unwrap();
+        let look = (state.transform, state.tint, state.alpha);
+        let drawing = payload.get::<GraphicsDrawing>().unwrap();
+        let dash = drawing.dash_line().map(|line| (line.dash(), line.gap()));
+        let mut text = format!("custom {} {look:?} {blend:?} {dash:?}", index(node));
+        drawing.elements(|element| {
+            let image = element.texture.map(texture);
+            let element = ElementDesc {
+                texture: None,
+                ..*element
+            };
+            text += &format!(" {image:?} {element:?}");
+        });
+        text
+    };
+    let mut groups = Vec::new();
     let steps = steps.into_iter().map(|step| match step {
+        Step::Custom {
+            node,
+            blend,
+            payload,
+            ..
+        } => custom(*groups.last().unwrap(), node, blend, &payload),
         Step::Element(element) => {
             let (node, blend) = (index(element.node), element.blend);
             let (positions, colors) = (element.positions, element.colors);
@@ -141,7 +168,12 @@ pub fn describe(world: &mut World, nodes: &[NodeId], textures: &[TextureId]) -> 
             let node = index(node);
             format!("section {node} {kind:?} {bounds:?} {mask_bounds:?}")
         }
+        Step::EndGroup => {
+            groups.pop();
+            "end of group".into()
+        }
         Step::BeginGroup(id) => {
+            groups.push(id);
             let group = world.render_groups().get(id).unwrap();
             let own = (group.transform, group.tint, group.alpha);
             format!("group {:?} {own:?}", owner(id))

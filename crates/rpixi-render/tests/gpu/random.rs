@@ -92,10 +92,10 @@ impl BatchMaterial for Sliced {
     }
 }
 
-struct Random(u32);
+pub struct Random(u32);
 
 impl Random {
-    fn new(seed: u32) -> Self {
+    pub fn new(seed: u32) -> Self {
         let mut random = Self(seed.wrapping_add(1).wrapping_mul(0x9E37_79B9) | 1);
         for _ in 0..8 {
             random.next();
@@ -110,15 +110,15 @@ impl Random {
         self.0
     }
 
-    fn below(&mut self, end: usize) -> usize {
+    pub fn below(&mut self, end: usize) -> usize {
         (self.next() >> 7) as usize % end
     }
 
-    fn chance(&mut self, percent: usize) -> bool {
+    pub fn chance(&mut self, percent: usize) -> bool {
         self.below(100) < percent
     }
 
-    fn pick<T: Copy>(&mut self, list: &[T]) -> T {
+    pub fn pick<T: Copy>(&mut self, list: &[T]) -> T {
         list[self.below(list.len())]
     }
 }
@@ -462,7 +462,7 @@ async fn play(backends: Backends, seed: u32) -> Vec<(Vec<u8>, u32)> {
     pictures
 }
 
-fn seeds(range: Option<&str>) -> std::ops::Range<u32> {
+pub fn seeds(range: Option<&str>) -> std::ops::Range<u32> {
     let range = range.unwrap_or("0..8");
     let (start, end) = range.split_once("..").expect("a range like 0..400");
     start.parse().unwrap()..end.parse().unwrap()

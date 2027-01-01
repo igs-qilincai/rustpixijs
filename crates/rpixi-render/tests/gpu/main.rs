@@ -18,6 +18,7 @@ mod loss;
 mod meshes;
 mod owners;
 mod random;
+mod random_graphics;
 mod shaders;
 mod targets;
 mod textures;
