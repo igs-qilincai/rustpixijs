@@ -637,6 +637,7 @@ impl Changer {
                     transform: Matrix::new(1.0, 0.0, 0.0, 1.0, self.rng.position(), 0.0),
                     alpha: self.rng.pick(&ALPHAS),
                     visible: self.rng.chance(80),
+                    ..Placement::default()
                 }
             }
             _ => self.toggle_read(plan),

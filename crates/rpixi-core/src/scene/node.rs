@@ -436,6 +436,7 @@ impl Node {
             && let Some(extras) = &self.extras
         {
             paint.alpha *= extras.placement.alpha;
+            paint.tint = multiply(paint.tint, extras.placement.tint);
         }
         State {
             transform: self.placed_transform(),

@@ -199,7 +199,7 @@ which `callbacks.rs` and `removal.rs` test.
 | 10 | Access to the concrete type | `Scene::view`, `Scene::view_mut` |
 | 11 | Time in `onRender` | `OnRenderContext::delta_ms` |
 | 12 | Premultiplied pages, filters, wrapping per axis | `AlphaMode`, `SamplerStyle` |
-| 13 | Placing children | `PrepareContext::place_child`; the own transform, alpha and visibility of the child apply on top |
+| 13 | Placing children | `PrepareContext::place_child` combines the child's own transform, tint, alpha and visibility with those of its placement. The placement tint defaults to white. |
 | 14 | Polygon mask around a child | `EmitContext::begin_polygon_mask`, points updated by key |
 | 15 | World transform in `prepare` | `ViewContext::world_transform`, computed on demand |
 | 16 | Notification on removal | `View::removed` |

@@ -183,6 +183,7 @@ impl<T: 'static> View for Sketch<T> {
 /// Places its children side by side, 10 units apart, and draws nothing itself.
 pub struct Row {
     pub log: Log,
+    pub tint: [u8; 3],
     pub alpha: f32,
     pub visible: bool,
 }
@@ -191,6 +192,7 @@ impl Row {
     pub fn new(log: &Log) -> Self {
         Self {
             log: log.clone(),
+            tint: [255; 3],
             alpha: 1.0,
             visible: true,
         }
@@ -203,6 +205,7 @@ impl View for Row {
         for (index, child) in ctx.children().iter().enumerate() {
             let placement = Placement {
                 transform: Matrix::new(1.0, 0.0, 0.0, 1.0, index as f32 * 10.0, 0.0),
+                tint: self.tint,
                 alpha: self.alpha,
                 visible: self.visible,
             };

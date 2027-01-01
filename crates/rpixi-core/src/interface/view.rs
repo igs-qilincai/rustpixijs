@@ -202,12 +202,14 @@ impl<'a> ViewContext<'a> {
     }
 }
 
-/// Where a view puts one of its children. The own transform and alpha of the child apply on top of it, and the
+/// Where a view puts one of its children. The own transform, tint and alpha of the child apply on top of it, and the
 /// child is only visible if both agree.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Placement {
     /// From the coordinates around the child to those of the view.
     pub transform: Matrix,
+    /// Multiplies the tint of the child, white by default.
+    pub tint: [u8; 3],
     pub alpha: f32,
     pub visible: bool,
 }
@@ -216,6 +218,7 @@ impl Default for Placement {
     fn default() -> Self {
         Self {
             transform: Matrix::IDENTITY,
+            tint: [255; 3],
             alpha: 1.0,
             visible: true,
         }

@@ -112,6 +112,7 @@ impl View for Spine {
                     transform: Matrix::new(1.0, 0.0, 0.0, 1.0, x, 0.0),
                     alpha: slot.alpha,
                     visible: slot.alpha > 0.0,
+                    ..Placement::default()
                 };
                 if let Err(error) = ctx.place_child(child, placement) {
                     ctx.report(error);

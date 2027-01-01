@@ -92,6 +92,40 @@ fn a_child_that_leaves_forgets_its_place() {
 }
 
 #[test]
+fn a_placement_multiplies_tint_until_the_child_leaves() {
+    for groups in [false, true] {
+        let mut stage = Stage::new();
+        let (row, [node, _]) = row(&mut stage, &Log::default());
+        let child = square(&mut stage, node);
+        for id in [row, node] {
+            stage.scene.set_render_group(id, groups).unwrap();
+            stage.scene.set_alpha(id, 0.5).unwrap();
+        }
+        stage.scene.set_tint(row, [128, 255, 255]).unwrap();
+        stage.scene.set_tint(node, [255, 128, 255]).unwrap();
+        stage.scene.set_tint(child, [255, 255, 128]).unwrap();
+        stage.frame();
+        assert_eq!(stage.scene.drawn_tint(child), Some([128; 3]));
+        for (placed, expected) in [([128, 200, 0], [64, 100, 0]), ([255; 3], [128; 3])] {
+            stage.scene.view_mut::<Row>(row).unwrap().tint = placed;
+            assert!(!stage.frame());
+            assert_eq!(stage.scene.tint(node), [255, 128, 255]);
+            assert_eq!(stage.scene.global_tint(child).unwrap(), expected);
+            assert_eq!(stage.scene.drawn_tint(child), Some(expected));
+            let [r, g, b, a] = stage.element(child, 0).colors[0];
+            assert_eq!([r, g, b], expected.map(|c| f32::from(c) / 255.0));
+            assert_eq!(a, 0.25);
+        }
+        stage.scene.view_mut::<Row>(row).unwrap().tint = [0; 3];
+        stage.frame();
+        assert_eq!(stage.scene.drawn_tint(child), Some([0; 3]));
+        stage.scene.add_child(stage.root, node).unwrap();
+        stage.frame();
+        assert_eq!(stage.scene.drawn_tint(child), Some([255, 128, 128]));
+    }
+}
+
+#[test]
 fn the_view_around_the_root_has_no_say() {
     let mut stage = Stage::new();
     let (row, [_, node]) = row(&mut stage, &Log::default());

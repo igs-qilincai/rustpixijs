@@ -41,6 +41,7 @@ impl SlotObject {
             transform: bone_matrix(bone),
             alpha,
             visible: alpha > 0.0 && (has_attachment || !self.options.follow_attachment),
+            ..Placement::default()
         }
     }
 }
