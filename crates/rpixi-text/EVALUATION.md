@@ -18,7 +18,7 @@ same result on desktop and in WASM, and what does that mean for the shared inter
 5. Rasterize glyphs directly into an atlas and draw them as quads. Two cases need something else: text whose
    parts overlap while it is translucent has to be composited first, and very large text suits the vector
    pipeline better.
-6. Text adds about 529 KB to a gzipped WASM build, bitmap text alone about 42 KB. Each has a Cargo feature, `text`
+6. Text adds about 547 KB to a gzipped WASM build, bitmap text alone about 42 KB. Each has a Cargo feature, `text`
    and `bitmap-text`. Making distance fields has another one, `distance-fields`, which is off by default.
 7. A real Traditional Chinese font confirms these results. Its glyphs are complete, correct and not clipped,
    and loading it takes no noticeable time, even with all 20,950 glyphs.
@@ -50,7 +50,7 @@ Measured on an Apple M4 Pro with macOS 26.4 and Rust 1.101.0.
 
 ## Native against WASM
 
-`eval/cases.rs` runs in both builds: 42 cases, 150 lines, 1,844 glyphs and 3,279 glyph images, covering
+`eval/cases.rs` runs in both builds: 42 cases, 150 lines, 1,844 glyphs and 3,281 glyph images, covering
 Latin, Traditional Chinese, Hebrew, emoji sequences, both line breaking modes, all whitespace modes,
 alignment, strokes, a variable font and synthetic styles.
 
@@ -396,18 +396,18 @@ One update of a text that is kept, on the desktop. Memory is reused, so most upd
 | --- | --- | --- |
 | `Text`, nothing changed, 172 characters | 0.02 µs | 0 |
 | only the color changed | 0.02 µs | 0 |
-| reading the key and place of every image | 1.3 µs | 0 |
-| "Score: 12345" with a number that is always new | 2.1 µs | 23 |
+| reading the key and place of every image | 1.4 µs | 0 |
+| "Score: 12345" with a number that is always new | 2.0 µs | 23 |
 | "Score: 42" with one of 100 numbers | 0.17 µs | 0 |
 | a number in front of 172 characters, wrapped and centered | 5.8 µs | 0 |
 | the same with two tags | 6.8 µs | 7 |
 | a number in front of 47 Chinese characters, Unicode breaks | 2.4 µs | 5 |
 | cutting 172 characters into lines, words and characters | 4.6 µs | 19 |
 | `BitmapText`, "Score: 12345" with a new number, layout and reading every image | 0.21 µs | 0 |
-| the same, and looking for characters that the font lacks | 0.25 µs | 0 |
-| a number in front of 172 characters | 3.1 µs | 0 |
+| the same, and looking for characters that the font lacks | 0.26 µs | 0 |
+| a number in front of 172 characters | 3.0 µs | 0 |
 
-Fastest of three runs at a load average of 10 to 11. The time of `Text` does not include masks for digits in a new size or place. What allocates is shaping new words, tags, and Unicode breaks.
+Fastest of three runs at a load average of 6. The time of `Text` does not include masks for digits in a new size or place. What allocates is shaping new words, tags, and Unicode breaks.
 
 ## Bitmap fonts
 
@@ -473,10 +473,10 @@ The code is not taken from another project. At 100 px, a glyph takes
 | --- | --- | --- | --- | --- |
 | `bitmap-text` | Parser of bitmap fonts | 59,184 | 25,496 | 21,514 |
 | | Everything | 101,969 | 42,313 | 33,999 |
-| `text` | Layout | 1,029,546 | 421,341 | 332,083 |
-| | Everything | 1,285,773 | 528,997 | 418,742 |
-| both | Everything | 1,354,415 | 559,359 | 443,582 |
-| `distance-fields` | Everything | 1,389,582 | 574,988 | 455,937 |
+| `text` | Layout | 1,070,340 | 440,119 | 347,338 |
+| | Everything | 1,327,767 | 547,196 | 433,877 |
+| both | Everything | 1,396,128 | 579,024 | 460,108 |
+| `distance-fields` | Everything | 1,431,232 | 593,916 | 472,429 |
 
 About 10 KB of `bitmap-text`, gzipped, are the tables of `unicode-segmentation`, which are needed to split emoji and
 letters with accents as PixiJS does.
@@ -492,7 +492,7 @@ What can be removed:
   0.50, and Cargo picks the newest. `cargo update -p skrifa@0.50.0 --precise 0.40.0` left one version, removed
   nine packages and saved 19 KB gzipped. The evaluation report stayed byte-identical. Only the lock file records
   this, so a later `cargo update` undoes it, and `scripts/check.sh` fails when a second version appears.
-- **Text itself**, for games that only use bitmap fonts. Without the feature `text` a build is about 517 KB
+- **Text itself**, for games that only use bitmap fonts. Without the feature `text` a build is about 537 KB
   smaller after gzip.
 - **cosmic-text.** Calling `harfrust` and `unicode-bidi` directly would remove roughly 80 KB of code before
   compression and the `cosmic-text` traps above, at the cost of owning run splitting and reordering. Estimated from

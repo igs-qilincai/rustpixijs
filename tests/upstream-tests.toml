@@ -3302,7 +3302,7 @@ milestone = "M4"
 handling = "partial"
 platform = "native"
 cases = 90
-note = "Widths are recomputed with fixed test fonts, and the cases comparing cached objects for different texts or fonts are rephrased to assert that each result belongs to its own text or font."
+note = "Widths are recomputed with fixed test fonts, and the cases comparing cached objects for different texts or fonts are rephrased to assert that each result belongs to its own text or font. wordWrapSplit and graphemeSegmenter are private, so the lines of a word that breaks everywhere are checked instead. The cases about Unicode and emoji use characters that the test fonts have."
 
 [[test.drop]]
 cases = [
