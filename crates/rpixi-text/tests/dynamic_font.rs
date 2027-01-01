@@ -355,6 +355,36 @@ fn strokes_and_shadows_get_room() {
 }
 
 #[test]
+fn shadows_are_as_translucent_as_what_casts_them() {
+    let mut fonts = library();
+    let mut alpha_of = |fill: f32, stroke: Option<f32>, is_tintable| {
+        let mut style = shadowed(3.0);
+        style.drop_shadow.as_mut().unwrap().alpha = 0.5;
+        style.fill.alpha = fill;
+        style.stroke = stroke.map(|alpha| {
+            let mut stroke = stroked(2.0).stroke.unwrap();
+            stroke.fill.alpha = alpha;
+            stroke
+        });
+        let options = DynamicFontOptions {
+            is_tintable: Some(is_tintable),
+            ..DynamicFontOptions::default()
+        };
+        let mut font = DynamicBitmapFont::for_all_sizes(&mut fonts, &style, options).unwrap();
+        let cells = font.ensure_characters(&mut fonts, "a").unwrap();
+        let draw = cells[0].draws().next().unwrap();
+        assert!(draw.is_shadow);
+        draw.style.drop_shadow.as_ref().unwrap().alpha
+    };
+    assert_eq!(alpha_of(1.0, None, false), 0.5);
+    assert_eq!(alpha_of(0.5, None, false), 0.25);
+    assert_eq!(alpha_of(0.5, Some(1.0), false), 0.5);
+    assert_eq!(alpha_of(1.0, Some(0.25), false), 0.125);
+    // White letters get the alpha of the text together with their shadow.
+    assert_eq!(alpha_of(0.5, None, true), 0.5);
+}
+
+#[test]
 fn italics_get_more_room() {
     let mut fonts = library();
     let italic = TextStyle {

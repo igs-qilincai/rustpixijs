@@ -190,6 +190,17 @@ impl DynamicBitmapFont {
                 ..FillStyle::default()
             };
         }
+        // The shadow is that of the first thing that is drawn, so it is as translucent.
+        let has_stroke = style.stroke_width() > 0.0;
+        let caster = match &style.stroke {
+            Some(stroke) if has_stroke => &stroke.fill,
+            _ => &style.fill,
+        };
+        if let Some(shadow) = &mut style.drop_shadow
+            && matches!(caster.paint, Paint::Solid)
+        {
+            shadow.alpha *= caster.alpha.clamp(0.0, 1.0);
+        }
         style.font_size = BASE_SIZE;
         style.word_wrap = false;
         style.tag_styles = None;
