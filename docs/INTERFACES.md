@@ -261,6 +261,11 @@ The application inserts both.
   images until `removed`.
 - **Filters** of the style are not applied yet.
 
+`rpixi_text::split_text::SplitText` and `SplitBitmapText` are no views, but own nodes: a container with one container for each
+line, in these one for each word, and in these a `Text` or `BitmapText` for each character. `node`, `lines`, `words` and
+`chars` return them, and they can be moved and faded like all others. What changes the text takes the `Scene`, because it
+makes and destroys nodes.
+
 Memory of the atlas:
 
 - The first page has 512 × 512 pixels (1 MB), all others 1024 × 1024 (4 MB). Textures keep their pixels on the CPU, for

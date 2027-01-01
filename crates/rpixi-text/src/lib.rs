@@ -44,6 +44,8 @@ mod picture;
 pub mod raster;
 #[cfg(any(feature = "bitmap-text", feature = "text"))]
 pub mod split;
+#[cfg(any(feature = "bitmap-text", feature = "text"))]
+pub mod split_text;
 pub mod style;
 #[cfg(feature = "text")]
 pub mod tagged;

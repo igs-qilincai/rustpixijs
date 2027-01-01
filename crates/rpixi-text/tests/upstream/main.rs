@@ -11,6 +11,8 @@ mod canvas_text_metrics;
 #[path = "../common/mod.rs"]
 mod common;
 mod parse_tagged_text;
+#[cfg(feature = "bitmap-text")]
+mod segmented_text;
 mod tagged;
 #[cfg(feature = "bitmap-text")]
 mod text;

@@ -95,6 +95,10 @@ name = "split"
 required-features = ["bitmap-text", "text"]
 
 [[test]]
+name = "split_text"
+required-features = ["bitmap-text", "text"]
+
+[[test]]
 name = "regressions"
 required-features = ["bitmap-text", "text"]
 
