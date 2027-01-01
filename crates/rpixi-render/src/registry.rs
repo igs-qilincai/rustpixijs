@@ -617,7 +617,7 @@ impl FilterPass<'_> {
             wgpu::LoadOp::Load
         };
         let store = wgpu::StoreOp::Store;
-        let times = self.gpu.pass_times();
+        let times = self.gpu.time_next_pass();
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("filter"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {

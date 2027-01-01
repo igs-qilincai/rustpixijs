@@ -58,9 +58,10 @@ impl Gpu {
         can_time
     }
 
-    /// For the next pass, if they are timed. All passes of the renderer use it. Pipes that begin some by themselves
-    /// should do so as well, or these are missing.
-    pub fn pass_times(&self) -> Option<PassTimes> {
+    /// Where the next pass has to write, if they are timed. Each call counts as one pass, so it has to get what this
+    /// returns. All passes of the renderer do. Pipes that begin some by themselves should call this as well, or these
+    /// are missing.
+    pub fn time_next_pass(&self) -> Option<PassTimes> {
         if cfg!(target_arch = "wasm32") {
             return None;
         }

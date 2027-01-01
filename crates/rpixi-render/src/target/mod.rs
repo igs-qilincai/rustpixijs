@@ -434,7 +434,7 @@ impl Attachments {
         self.stencil_kept = if is_attached { keep } else { stencil_kept };
         self.samples_kept = self.multisampled.is_some() && keep;
         self.drawn = true;
-        let times = gpu.pass_times();
+        let times = gpu.time_next_pass();
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("rpixi"),
             color_attachments: &[Some(color)],

@@ -136,7 +136,7 @@ impl Blitter {
                 },
             ],
         });
-        let times = gpu.pass_times();
+        let times = gpu.time_next_pass();
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("blit"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {

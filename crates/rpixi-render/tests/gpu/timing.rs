@@ -42,7 +42,7 @@ fn every_pass_has_its_times() {
         let id = world.target(16, 16);
         let gpu = gpu(&world.renderer);
         world.render_to(id).unwrap();
-        assert!(gpu.pass_times().is_none());
+        assert!(gpu.time_next_pass().is_none());
         assert_eq!(gpu.take_pass_times().unwrap(), [[0.0; 2]; 0]);
 
         // More than fit into one set of queries.
@@ -125,7 +125,7 @@ fn passes_that_were_not_submitted_have_no_times() {
         let gpu = gpu(&world.renderer);
         assert!(gpu.time_passes());
         world.render_to(id).unwrap();
-        assert!(gpu.pass_times().is_some());
+        assert!(gpu.time_next_pass().is_some());
         let error = gpu.take_pass_times().unwrap_err();
         assert!(error.to_string().contains("not submitted"), "{error}");
         assert_eq!(gpu.take_errors(), [""; 0]);
@@ -147,11 +147,11 @@ fn passes_after_the_limit_are_not_timed() {
         let gpu = gpu(&world.renderer);
         assert!(gpu.time_passes());
         while gpu.timed_passes() < Gpu::MOST_TIMED_PASSES - 1 {
-            assert!(gpu.pass_times().is_some());
+            assert!(gpu.time_next_pass().is_some());
         }
         world.render_to(id).unwrap();
         assert_eq!(gpu.timed_passes(), Gpu::MOST_TIMED_PASSES);
-        assert!(gpu.pass_times().is_none());
+        assert!(gpu.time_next_pass().is_none());
         // All sets can be read, although most of them are empty.
         let error = gpu.take_pass_times().unwrap_err();
         assert!(error.to_string().contains("not submitted"), "{error}");

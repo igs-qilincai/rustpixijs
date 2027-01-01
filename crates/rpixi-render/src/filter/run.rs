@@ -360,7 +360,7 @@ fn backdrop(
                 store: wgpu::StoreOp::Store,
             },
         };
-        let times = ctx.gpu.pass_times();
+        let times = ctx.gpu.time_next_pass();
         encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("clear backdrop"),
             color_attachments: &[Some(attachment)],
