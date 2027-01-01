@@ -510,6 +510,16 @@ Every deviation is listed here and confirmed in review.
 - **Example:** "a   b" with `wordWrap`. Upstream throws a `TypeError`.
 - **Ported test:** none covers this. The tests in `crates/rpixi-text/tests/split.rs` do.
 
+## Newlines of two characters in bitmap text
+
+- **Upstream:** `getBitmapTextLayout` divides the text into grapheme clusters, and `\r\n` is a single one that it does not
+  take for a newline (`src/scene/text-bitmap/utils/getBitmapTextLayout.ts`). It is a space, or nothing if the font does
+  not have it.
+- **rpixi:** it ends the line, as `\n` does, and as both do in `Text`.
+- **Example:** "a\r\nb" has one line upstream.
+- **Ported test:** none covers this. `newlines_of_two_characters_end_lines` in `crates/rpixi-text/tests/bitmap_layout.rs`
+  does.
+
 ## Bitmap fonts made of ideographs
 
 - **Upstream:** `DynamicBitmapFont` measures the kerning between all characters that a font has
@@ -517,6 +527,20 @@ Every deviation is listed here and confirmed in review.
 - **rpixi:** leaves out pairs of two ideographs, which have none.
 - **Example:** adding 200 Chinese characters takes 40,000 measurements upstream.
 - **Ported test:** none covers this. `crates/rpixi-text/tests/pixi.rs` compares the kerning of other pairs.
+
+## Texts that look odd, as upstream
+
+These are no deviations. They look like mistakes of PixiJS, but correcting them would make texts look different, so rpixi
+does the same:
+
+- **Kerning in bitmap fonts made from vector fonts** also applies to both letters in reverse order, unless a text that
+  was set later needed that pair (`src/scene/text-bitmap/DynamicBitmapFont.ts`).
+- **Gradients** ignore the alpha of their stops and of the fill, and radial ones also `scale` and `rotation`
+  (`src/scene/text/canvas/utils/getCanvasFillStyle.ts`).
+- **A newline at the end** of a tagged text adds no empty line, but does in other texts
+  (`src/scene/text/canvas/utils/measureTaggedText.ts`).
+- **Characters of a split tagged text** begin at the top of their line, so that different sizes have no common baseline
+  (`src/scene/text/utils/canvasTextSplit.ts`).
 
 ## Loading before Assets.init is done
 

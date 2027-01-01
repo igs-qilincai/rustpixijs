@@ -240,8 +240,7 @@ impl BitmapTextLayout {
     }
 }
 
-/// Visits the grapheme clusters of `text` after collapsing whitespace. As upstream, `\r\n` is a single one and no
-/// newline.
+/// Visits the grapheme clusters of `text` after collapsing whitespace. Unlike upstream, `\r\n` is a newline.
 fn for_each_character<'a>(text: &'a str, white_space: WhiteSpace, mut visit: impl FnMut(&'a str)) {
     let (collapse_spaces, collapse_newlines) = (
         white_space.collapses_spaces(),
@@ -249,10 +248,10 @@ fn for_each_character<'a>(text: &'a str, white_space: WhiteSpace, mut visit: imp
     );
     let mut after_space = collapse_spaces;
     for mut text in text.graphemes(true) {
-        if matches!(text, "\n" | "\r") {
+        if matches!(text, "\n" | "\r" | "\r\n") {
             if !collapse_newlines {
                 after_space = collapse_spaces;
-                visit(text);
+                visit("\n");
                 continue;
             }
             text = " ";

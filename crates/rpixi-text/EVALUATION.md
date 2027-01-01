@@ -97,8 +97,8 @@ Same font bytes in Chrome, 16 strings at three sizes for widths:
 
 PixiJS in Chrome therefore draws such text up to half an em narrower for each pair. The sum of the characters
 measured one by one equals the width in rpixi. The earlier generated font had no `halt` feature and hid this.
-Matching it needs a table of the affected pairs and shaping those characters with `halt`. It is not
-implemented; the recommendation is an option in the text line, off by default. Other browsers were not tested.
+Matching it needs a table of the affected pairs and shaping those characters with `halt`. Decided: it is not
+implemented. Other browsers were not tested.
 
 Pixel comparison with upstream text scenes therefore cannot work even with identical fonts.
 
@@ -410,8 +410,9 @@ differ:
 - `whiteSpace` also applies without `wordWrap`. It collapses only spaces and tabs, while other text also
   collapses the wider Unicode spaces.
 - Every whitespace character separates words, even U+00A0.
-- Characters that the font lacks are left out. That includes `\r\n`, which is one grapheme cluster and
-  therefore does not start a line, unlike `\n`.
+- Characters that the font lacks are left out.
+
+Unlike upstream, `\r\n` starts a line, see `docs/DEVIATIONS.md`.
 
 ### Made from vector fonts
 

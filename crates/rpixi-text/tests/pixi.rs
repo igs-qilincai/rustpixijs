@@ -645,6 +645,10 @@ fn bitmap_fonts() {
         comparison.end(errors, &case);
 
         for case in layouts {
+            if text(&case["text"]).contains("\r\n") {
+                // No newline in PixiJS.
+                continue;
+            }
             let errors = comparison.errors.len();
             let style = self::style(&case["style"]);
             if case["trimEnd"] == true {

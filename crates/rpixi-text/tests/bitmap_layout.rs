@@ -258,8 +258,27 @@ fn white_space_modes() {
             white_space,
             ..style()
         };
-        assert_eq!(lines(&face, &layout(&face, text, &style)), expected);
+        for newline in ["\n", "\r", "\r\n"] {
+            let text = text.replace('\n', newline);
+            assert_eq!(lines(&face, &layout(&face, &text, &style)), expected);
+        }
     }
+}
+
+/// Dynamic fonts have a glyph for it, as in PixiJS, which shows it as a space.
+#[test]
+fn newlines_of_two_characters_end_lines() {
+    let mut face = face("AB");
+    face.insert(BitmapGlyph {
+        text: "\r\n".into(),
+        image: None,
+        x_offset: 0.0,
+        y_offset: 0.0,
+        x_advance: 20.0,
+    });
+    let layout = layout(&face, "A\r\nB\r\n\r\nAB", &style());
+    assert_eq!(lines(&face, &layout), ["A", "B", "", "AB"]);
+    assert_eq!(widths(&layout), [20.0, 20.0, 0.0, 40.0]);
 }
 
 #[test]
