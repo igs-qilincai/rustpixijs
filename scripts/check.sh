@@ -99,6 +99,7 @@ if $is_macos; then
     step env RPIXI_WEBGL_CALLS=check node tests/visual/run.mjs test --locked -p rpixi-render --test gpu -- --skip webgpu::
     step node tests/visual/run.mjs selftest
     step node tests/visual/run.mjs scenes --milestone M1
+    step node tests/visual/run.mjs scenes --milestone M2
     step node --test 'tests/demos/tests/*.test.mjs'
     # Only that a port can be built and drawn at all. Each is compared with PixiJS by whoever works on it.
     step node tests/demos/run.mjs build
@@ -109,7 +110,7 @@ else
     skip 'the tests of rpixi on wasm32: they need Chrome for Testing on macOS'
     skip 'compare-svg.mjs: it needs Chrome for Testing and the fonts of macOS'
     skip 'the pixel tests of rpixi-render with WebGPU and WebGL2, also in check mode: they need Chrome for Testing on macOS'
-    skip 'the visual scenes of M0 and M1, and run.mjs selftest: they need Metal and Chrome for Testing on macOS'
+    skip 'the visual scenes of M0, M1 and M2, and run.mjs selftest: they need Metal and Chrome for Testing on macOS'
     skip 'the self-tests of tests/demos, and drawing a port: they need Metal and Chrome for Testing on macOS'
 fi
 
