@@ -15,7 +15,7 @@ use rpixi_core::shapes::Rectangle;
 use rpixi_render::RendererOptions;
 use rpixi_render::filter::{
     AlphaFilter, BlurFilter, ColorMatrixFilter, DisplacementFilter, FilterUniforms, NoiseFilter,
-    fragment_source,
+    blend_filter, fragment_source,
 };
 use rpixi_render::registry::{FilterPass, FilterPipe, PipeContext};
 use rpixi_render::shader::ShaderInput;
@@ -510,32 +510,39 @@ async fn blurs_do_not_read_what_others_left(backend: Backends) {
     }
 }
 
-/// An antialiased edge between two pixels of a coarse target reads a little more of the backdrop.
+/// Textures are often larger than what was copied into them, but the pixel next to it can count as well.
 async fn backdrops_do_not_read_what_others_left(backend: Backends) {
-    let draw = |world: &mut World, area, color| {
-        let coarse = world.container(world.root, 0.0, 0.0);
-        world.rect(coarse, [0.0, 0.0, 32.0, 32.0], color);
-        let node = world.rect(coarse, area, 0x000000);
-        world.scene.set_blend(node, BlendMode::Difference).unwrap();
-        let keep = Filter {
-            resolution: FilterResolution::Fixed(0.5),
-            antialias: FilterAntialias::On,
-            ..AlphaFilter::new(1.0).filter()
-        };
-        world.filter(coarse, [keep]);
-        coarse
+    let with = |filter, resolution| Filter {
+        resolution: FilterResolution::Fixed(resolution),
+        antialias: FilterAntialias::On,
+        ..filter
     };
-    let small = [5.0, 5.0, 10.0, 10.0];
-    let mut world = World::new(backend).await;
-    // Needs textures of the same size, and more of them.
-    let old = draw(&mut world, [4.0, 4.0, 16.0, 16.0], 0xff0000);
-    world.capture(32, 32).await;
-    world.scene.destroy(old).unwrap();
-    draw(&mut world, small, 0x0000ff);
-    let used = world.capture(32, 32).await;
-
-    // The difference to black is what was there.
-    assert_eq!(rows(&used), [&*"B".repeat(32); 32]);
+    let keep = || AlphaFilter::new(1.0).filter();
+    let difference = || blend_filter(BlendMode::Difference).unwrap();
+    // The edge is within a pixel of the target, for which the shader runs as well. Or the copy is magnified for another
+    // filter, which mixes two pixels.
+    for (around, filters, start) in [
+        (1.5, vec![with(difference(), 1.0)], 5.0),
+        (1.0, vec![with(difference(), 2.0), with(keep(), 2.0)], 4.0),
+    ] {
+        let draw = |world: &mut World, [start, length]: [f32; 2], color| {
+            let parent = world.container(world.root, 0.0, 0.0);
+            world.rect(parent, [0.0, 0.0, 32.0, 32.0], color);
+            let node = world.rect(parent, [start, start, length, length], 0x000000);
+            world.filter(node, filters.clone());
+            world.filter(parent, [with(keep(), around)]);
+            parent
+        };
+        let mut world = World::new(backend).await;
+        // Needs textures of the same size, and more of them.
+        let old = draw(&mut world, [4.0, 16.0], 0xff0000);
+        world.capture(32, 32).await;
+        world.scene.destroy(old).unwrap();
+        draw(&mut world, [start, 10.0], 0x0000ff);
+        let used = world.capture(32, 32).await;
+        // The difference to black is what was there.
+        assert_eq!(rows(&used), [&*"B".repeat(32); 32], "{around}");
+    }
 }
 
 async fn blurs_can_repeat_the_edge(backend: Backends) {
