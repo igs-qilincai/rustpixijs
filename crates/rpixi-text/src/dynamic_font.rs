@@ -340,7 +340,9 @@ impl DynamicBitmapFont {
             if self.y + self.row_height > page_size {
                 self.page_count += 1;
                 self.y = 0.0;
-                self.row_height = 0.0;
+                // Upstream forgets the height of this glyph. If it is the only one before a blank that does not fit next
+                // to it, the next glyph would be drawn over it.
+                self.row_height = if is_blank { 0.0 } else { height.ceil() };
             }
         }
 

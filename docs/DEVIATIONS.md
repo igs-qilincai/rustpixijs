@@ -713,6 +713,17 @@ are in between. 100,000 such characters take up to 26 seconds. Most other lines 
 - **Example:** adding 200 Chinese characters takes 40,000 measurements upstream.
 - **Ported test:** none covers this. `crates/rpixi-text/tests/pixi.rs` compares the kerning of other pairs.
 
+## Bitmap fonts with large shadows
+
+- **Upstream:** `DynamicBitmapFont` forgets the height of a row when it begins a page
+  (`src/scene/text-bitmap/DynamicBitmapFont.ts`). If the next character is a blank for which the row has no room, the one
+  after it is drawn over the first letter of the page, and both look like the two together.
+- **rpixi:** every letter has a place of its own.
+- **Example:** "字型 123" at 8 px with a shadow at a distance of 6.5 px. Upstream shows "型" and "1" on top of each other, at
+  both places.
+- **Ported test:** none covers this. `a_blank_does_not_hide_the_first_letter_of_a_page` in
+  `crates/rpixi-text/tests/dynamic_font.rs` does.
+
 ## Texts that look odd, as upstream
 
 These are no deviations. They look like mistakes of PixiJS, but correcting them would make texts look different, so rpixi

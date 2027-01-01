@@ -431,6 +431,21 @@ fn full_pages_are_followed_by_others() {
 }
 
 #[test]
+fn a_blank_does_not_hide_the_first_letter_of_a_page() {
+    let mut fonts = library();
+    // The shadow leaves room for one letter in a row, and not even for a blank next to it.
+    let mut font = DynamicBitmapFont::for_all_sizes(
+        &mut fonts,
+        &shadowed(15.0),
+        DynamicFontOptions::default(),
+    )
+    .unwrap();
+    let cells = font.ensure_characters(&mut fonts, "ab c").unwrap();
+    assert_eq!(cells.len(), 3);
+    assert_apart(&cells);
+}
+
+#[test]
 fn text_is_as_wide_as_with_the_vector_font() {
     let mut fonts = library();
     let options = DynamicFontOptions::default();
