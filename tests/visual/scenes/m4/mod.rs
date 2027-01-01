@@ -1,7 +1,7 @@
 //! M4: text.
 //!
 //! The scenes with pictures of their own only use the fonts of the tests of `rpixi-text`, and colors instead of images:
-//! nothing that belongs to PixiJS may be in the repository. Those in [`prebuilt`] are compared with upstream and load
+//! nothing that belongs to PixiJS may be in the repository. Those in `prebuilt` are compared with upstream and load
 //! the same files.
 
 use std::fmt::Write;
