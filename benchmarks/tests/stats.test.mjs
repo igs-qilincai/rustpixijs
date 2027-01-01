@@ -55,6 +55,27 @@ test('the mean of many frames is more precise than the clock', () => {
     assert.equal(compare(around(0.005), around(0.04)).ratio, 8);
 });
 
+test('a CPU gap of exactly 20 µs is within the clock in either order', () => {
+    const clock = { clockMs: CLOCK_MS };
+    const short = around(350 / 1000);
+    const limit = around(370 / 1000);
+    const above = around(medianOf([[370, 1], [371, 1]]) / 1000);
+    assert.equal(compare(short, limit, clock).verdict, 'same');
+    assert.equal(compare(limit, short, clock).verdict, 'same');
+    assert.equal(compare(short, limit).verdict, 'faster');
+    assert.equal(compare(short, above, clock).verdict, 'faster');
+    assert.equal(compare(above, short, clock).verdict, 'slower');
+    assert.equal(compare(short, around(0.370000000001), clock).verdict, 'faster');
+});
+
+test('exactly 5 % counts as a difference in either order', () => {
+    for (const rule of [{}, { clockMs: CLOCK_MS }]) {
+        assert.equal(compare(around(0.8), around(0.84), rule).verdict, 'faster');
+        assert.equal(compare(around(0.84), around(0.8), rule).verdict, 'slower');
+        assert.equal(compare(around(0.8), around(0.839999999999), rule).verdict, 'same');
+    }
+});
+
 test('quantiles of counted times are those of all of them', () => {
     const counted = [[5, 3], [10, 1], [20, 4], [90, 1]];
     const all = counted.flatMap(([time, count]) => new Array(count).fill(time));

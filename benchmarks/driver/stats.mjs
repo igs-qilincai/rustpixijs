@@ -2,6 +2,8 @@
 
 /** Results that are closer than this are not told apart. */
 export const SAME = 0.05;
+/** Upper end of the range where enlarged demos need more repetitions. */
+const CLOSE = 0.15;
 /**
  * Two steps up and two down of the clock that browsers have. Medians of single frames that differ by up to this are not
  * told apart either.
@@ -71,6 +73,22 @@ export function summarize(values) {
     return { median: median(values), min: Math.min(...values), max: Math.max(...values), count: values.length };
 }
 
+/** The same boundaries decide both the verdict and whether to measure a demo again. */
+export function timeGap(ours, theirs, clockMs = 0) {
+    const difference = Math.abs(theirs.median - ours.median);
+    const shorter = Math.min(ours.median, theirs.median);
+    // Subtraction can make the gap between 350 and 370 µs look larger than 0.02 ms.
+    // Allow for rounding of the two medians and the percentage of the shorter time.
+    const rounding = 2 * Number.EPSILON * Math.max(ours.median, theirs.median);
+    return {
+        difference,
+        overlaps: ours.min <= theirs.max && theirs.min <= ours.max,
+        withinClock: clockMs > 0 && difference <= clockMs + rounding,
+        atLeastFivePercent: difference >= shorter * SAME - rounding,
+        atMostFifteenPercent: difference <= shorter * CLOSE + rounding,
+    };
+}
+
 /**
  * Compares two results of `summarize`, where less is better.
  *
@@ -81,10 +99,8 @@ export function summarize(values) {
  */
 export function compare(ours, theirs, { clockMs = 0 } = {}) {
     const ratio = theirs.median / ours.median;
-    const overlaps = ours.min <= theirs.max && theirs.min <= ours.max;
-    const difference = Math.abs(theirs.median - ours.median);
-    const isClose = Math.max(ratio, 1 / ratio) - 1 < SAME || difference <= clockMs;
-    const verdict = overlaps || isClose ? 'same' : ratio > 1 ? 'faster' : 'slower';
+    const { difference, overlaps, withinClock, atLeastFivePercent } = timeGap(ours, theirs, clockMs);
+    const verdict = overlaps || withinClock || !atLeastFivePercent ? 'same' : ratio > 1 ? 'faster' : 'slower';
     const isShort = clockMs > 0 && Math.min(theirs.median, ours.median) < SHORT_MS;
     return { ratio: isShort ? undefined : ratio, difference, overlaps, verdict };
 }

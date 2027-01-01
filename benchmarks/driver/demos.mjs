@@ -18,7 +18,7 @@ import { GROUPS, PAIRS, isNative } from './groups.mjs';
 import { runNative } from './measure.mjs';
 import { HERE, OUTPUT, REFERENCE, ROOT } from './paths.mjs';
 import { Recorder, inTurn } from './recorder.mjs';
-import { CLOCK_MS, SAME, compare, medianOf, summarize } from './stats.mjs';
+import { CLOCK_MS, medianOf, summarize, timeGap } from './stats.mjs';
 import { withoutSecrets } from './store.mjs';
 
 /**
@@ -44,8 +44,6 @@ const SAME_IN_PARTS = 0.03;
 export const CELLS = { 'P-GPU': 'p_gpu', 'P-GL': 'p_gl', 'R-GPU': 'r_gpu', 'R-GL': 'r_gl', 'R-N': 'r_n' };
 /** There are as many copies as it takes to need so long for a frame. */
 export const ENOUGH_MS = 4;
-/** Results that are apart by less than this, or that overlap, are measured more often. */
-const CLOSE = 0.15;
 /** PixiJS decides how many copies there are, and may not take longer. What rpixi takes is measured, however long it is. */
 const TIMEOUT = { pixi: 3 * 60_000, rpixi: 30 * 60_000 };
 
@@ -94,11 +92,10 @@ export function canRun(demo, group, ported) {
 export function isClose(ours, theirs) {
     return Object.entries(DEMO_VALUES).some(([name, valueOf]) => {
         const [left, right] = [ours, theirs].map((results) => summarize(results.map(valueOf)));
-        const { overlaps, difference } = compare(left, right);
+        const gap = timeGap(left, right, name === 'cpu' ? CLOCK_MS : 0);
         // The clock cannot tell them apart, however often they are measured.
-        if (name === 'cpu' && difference <= CLOCK_MS) return false;
-        const apart = Math.max(left.median, right.median) / Math.min(left.median, right.median) - 1;
-        return overlaps || (apart >= SAME && apart <= CLOSE);
+        if (gap.withinClock) return false;
+        return gap.overlaps || (gap.atLeastFivePercent && gap.atMostFifteenPercent);
     });
 }
 

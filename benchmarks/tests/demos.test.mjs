@@ -156,6 +156,21 @@ test('results are close if they overlap or are apart by 5 to 15 %', () => {
     assert.equal(isClose(...lists([5, 10], [0.1, 0.11])), false);
 });
 
+test('extra demo measurements include both percentage limits and exclude CPU gaps of 20 µs', () => {
+    const needsMore = (left, right) => {
+        const runs = (ms, cpu) => Array.from({ length: 3 }, () => resultOf(ms, cpu));
+        return isClose(runs(5, left), runs(10, right));
+    };
+    assert.equal(needsMore(0.35, 0.37), false);
+    assert.equal(needsMore(0.371, 0.35), true);
+    assert.equal(needsMore(0.8, 0.839), false);
+    assert.equal(needsMore(0.8, 0.84), true);
+    assert.equal(needsMore(0.7, 0.805), true);
+    assert.equal(needsMore(0.7, 0.806), false);
+    // The clock rule does not apply to the mean of many frames.
+    assert.equal(isClose([resultOf(0.35, 1)], [resultOf(0.37, 2)]), true);
+});
+
 test('everything is measured three times, and only close comparisons of enlarged demos more often', async () => {
     const bench = new FakeBench();
     // Both pairs are close with one copy, but that decides nothing.

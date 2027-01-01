@@ -155,6 +155,15 @@ test('the step of the clock hides differences between single frames, but not bet
     assert.match(cpu, /\| 1000 \| .* \| no significant difference \|/);
 });
 
+test('the report treats 350 and 370 µs as the same main thread time', () => {
+    const runs = (group, us) => runsOf(1000, group, 5).map((run) => ({
+        ...run, result: { ...run.result, cpuUs: [[us, 120]] },
+    }));
+    const report = (us) => renderReport(exportData([...runs('P-GPU', us), ...runs('R-GPU', 350)]), SCENES);
+    assert.match(report(370), /0\.370 \(0\.370–0\.370\) \| 0\.350 \(0\.350–0\.350\) \| no significant difference/);
+    assert.match(report(371), /0\.371 \(0\.371–0\.371\) \| 0\.350 \(0\.350–0\.350\) \| \*\*1\.06× faster/);
+});
+
 test('nothing is concluded from a part of the repetitions, and the report says what is missing', () => {
     const failed = { problem: 'the page crashed', result: undefined };
     const runs = [
