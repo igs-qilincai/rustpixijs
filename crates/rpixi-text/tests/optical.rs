@@ -228,6 +228,39 @@ fn the_extent_of_small_capitals_has_no_small_letters() {
     }
 }
 
+/// The marks are glyphs of their own, because the fonts have no such letters.
+#[test]
+fn letters_with_marks_are_kerned() {
+    let mut fonts = library();
+    for (families, weight, text, expected) in [
+        // Shaping leaves out fractions of the kerning.
+        (
+            &["Optical"][..],
+            700,
+            "A\u{301}V\u{301}A\u{301}V\u{301}",
+            231.189,
+        ),
+        (&["Optical"], 700, "AV\u{308}A", 175.645),
+        // The first font has the "T" and an "o", but not this mark.
+        (&["Optical", "Sans"], 400, "To\u{302}", 103.1884),
+        (&["Optical", "Sans"], 700, "To\u{302}", 109.7964),
+        // The "F" is closer to the "Å" of its font than to the "A". Only the last mark is missing.
+        (&["Optical", "Sans"], 400, "FA\u{30A}\u{303}", 96.2379),
+        (&["Optical", "Sans"], 700, "FA\u{30A}\u{303}", 104.2109),
+        // The first letter is from the second font, which does not get to see the other one.
+        (&["Optical", "Sans"], 400, "\u{C0}V\u{308}", 113.231),
+        (&["Optical", "Sans"], 700, "\u{C0}V\u{308}", 123.2898),
+        (&["Optical", "Sans"], 400, "V\u{303}A\u{301}", 109.8386),
+    ] {
+        let style = TextStyle {
+            font_weight: weight,
+            ..style(families, 100.0)
+        };
+        let width = measure_advance(&mut fonts, text, &style).unwrap();
+        assert_near(width, expected, &format!("{text} {weight}"));
+    }
+}
+
 /// The weight is between two coordinates of the font. Chrome kerns at the upper one, but has the letters of the lower one.
 #[test]
 fn kerning_has_coordinates_of_its_own() {

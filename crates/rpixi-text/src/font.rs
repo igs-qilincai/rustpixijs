@@ -1210,7 +1210,8 @@ impl FontLibrary {
             self.add_fractions(&mut word, &text[mark.len()..], scale);
         }
         let mut kept = Vec::new();
-        for pair in items.windows(2) {
+        // A face only gets to see what those before it lack.
+        for pair in items.windows(2).filter(|pair| pair[0].1 < pair[1].1) {
             let (before, after) = (&text[pair[0].0.clone()], &text[pair[1].0.clone()]);
             let face = &chain[pair[0].1];
             let kerning = self.kept_kerning(before, after, face, size, spaced) * scale;
@@ -1249,13 +1250,19 @@ impl FontLibrary {
     ) -> f32 {
         let last = before.graphemes(true).next_back().unwrap_or_default();
         let next = after.graphemes(true).next().unwrap_or_default();
-        let mut chars = next.chars();
-        let Some(letter) = chars.next() else {
+        let mut marks = next.chars();
+        let Some(mut letter) = marks.next() else {
             return 0.0;
         };
-        let has_marks = chars.any(|c| !is_ignorable(c)) && !wants_color(next);
-        if !has_marks || face.font.as_swash().charmap().map(letter) == 0 {
+        let charmap = face.font.as_swash().charmap();
+        let has_marks = marks.clone().any(|c| !is_ignorable(c)) && !wants_color(next);
+        if !has_marks || charmap.map(letter) == 0 {
             return 0.0;
+        }
+        // Shaping composes them as far as the face has the result.
+        for mark in marks {
+            let whole = char::compose(letter, mark).filter(|whole| charmap.map(*whole) != 0);
+            letter = whole.unwrap_or(letter);
         }
         let pair = format!("{last}{letter}");
         let mut width = |text: &str| {
@@ -1292,8 +1299,10 @@ impl FontLibrary {
                     .filter(|_| has_other_spaces)
                     .and_then(|text| text.chars().next())
                     .and_then(|c| made_space(font.as_ref()?, variations.as_ref(), c));
-                let rest = if let Some(variations) = &variations {
-                    // To the left if the text runs from right to left. Marks have no advance.
+                // Marks have no advance, whatever the font says.
+                let has_width = glyph.advance != 0.0 || space.is_some();
+                let rest = if let Some(variations) = variations.as_ref().filter(|_| has_width) {
+                    // To the left if the text runs from right to left.
                     let is_mark =
                         |other: &&ShapedGlyph| other.start == glyph.start && other.advance == 0.0;
                     let next = if glyph.runs_to_the_left {
