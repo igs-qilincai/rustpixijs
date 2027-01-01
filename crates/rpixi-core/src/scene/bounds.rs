@@ -566,7 +566,8 @@ impl Scene {
                 child.is_some_and(|child| child.is_visible() && !child.has(Flags::IS_MASK))
             }));
             if node.has(Flags::MASKED)
-                && let Some(mask) = self.mask(id).map(|mask| mask.node)
+                && let Some(mask) = self.mask(id).filter(|mask| !mask.inverse)
+                && let mask = mask.node
                 && seen_masks.insert(mask)
             {
                 // It can be anywhere.
