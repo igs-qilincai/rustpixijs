@@ -285,11 +285,17 @@ class Subject {
         this.framebuffer = gl.createFramebuffer();
     }
 
-    /** The kinds 0 and 1 are the same. The others have other units, another buffer or a uniform that changes. */
+    /**
+     * The kinds 0 and 1 are the same. The others have other units, another buffer or a uniform that changes, of which 5
+     * already has a value.
+     */
     link(kind) {
         const { gl } = this;
         const program = gl.createProgram();
-        const source = kind === 3 ? VERTEX : VERTEX.replace(/uniform uint first;/, '').replace('float(first)', '0.0');
+        const source =
+            kind === 3 ? VERTEX
+            : kind === 5 ? VERTEX.replace('uniform uint', 'uniform int')
+            : VERTEX.replace(/uniform uint first;/, '').replace('float(first)', '0.0');
         for (const [type, text] of [[gl.VERTEX_SHADER, source], [gl.FRAGMENT_SHADER, FRAGMENT]]) {
             const shader = gl.createShader(type);
             gl.shaderSource(shader, text);
@@ -305,7 +311,12 @@ class Subject {
         });
         gl.uniformBlockBinding(program, gl.getUniformBlockIndex(program, 'Globals'), kind === 4 ? 1 : 0);
         this.programs.push(program);
-        this.firsts.push(gl.getUniformLocation(program, 'first'));
+        const first = gl.getUniformLocation(program, 'first');
+        if (kind === 5) {
+            first.isSigned = true;
+            gl.uniform1i(first, 1);
+        }
+        this.firsts.push(first);
     }
 
     /** The same for the same object of another context. */
@@ -402,7 +413,7 @@ export function compareRandomCalls(install, uninstall, seed, steps) {
             throw new Error([...history.slice(-60), states[1], 'instead of', states[0]].join('\n'));
         }
     };
-    for (const kind of [0, 1, 2, 3, 4]) both((subject) => subject.link(kind));
+    for (const kind of [0, 1, 2, 3, 4, 5, 5]) both((subject) => subject.link(kind));
 
     const { gl } = reference;
     const of = (list) => {
@@ -423,7 +434,8 @@ export function compareRandomCalls(install, uninstall, seed, steps) {
     const draw = () => {
         if (current !== null) {
             const first = random(3);
-            call('uniform1ui', (subject) => subject.firsts[current], first);
+            const name = reference.firsts[current]?.isSigned ? 'uniform1i' : 'uniform1ui';
+            call(name, (subject) => subject.firsts[current], first);
         }
         // Nothing is read from textures that may be incomplete, and every program needs its uniform buffer.
         if (random(2)) call('drawElementsInstanced', gl.POINTS, 3, gl.UNSIGNED_SHORT, random(4) * 2, 1);
@@ -496,9 +508,9 @@ export function compareRandomCalls(install, uninstall, seed, steps) {
     /** What may only happen between submissions. */
     const outside = [
         () => {
-            const kind = random(5);
+            const kind = random(6);
             history.push(`link(${kind})`);
-            if (reference.programs.length < 8) both((subject) => subject.link(kind));
+            if (reference.programs.length < 10) both((subject) => subject.link(kind));
             current = reference.programs.length - 1;
         },
         // Code that knows nothing of the filter.

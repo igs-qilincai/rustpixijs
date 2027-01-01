@@ -134,11 +134,19 @@ export function install(gl) {
     const groups = new Map();
     /** `undefined` if the filter was not there all the time. */
     const buildOf = (program) => (program[BUILD]?.groups === groups ? program[BUILD] : undefined);
-    const addStep = (program, step) => {
-        const build = buildOf(program);
-        if (build === undefined) return;
+    /** The program that was asked for last, if another one is in use instead. */
+    let replaced;
+    const addStep = (changed, step) => {
+        if (replaced !== undefined) {
+            // The two may no longer be the same.
+            program = replaced;
+            replaced = undefined;
+            base.useProgram.call(gl, program);
+        }
+        const build = buildOf(changed);
+        if (build === undefined || build.openUniforms === Infinity) return;
         if (build.twins !== undefined) {
-            build.twins.splice(build.twins.indexOf(program), 1);
+            build.twins.splice(build.twins.indexOf(changed), 1);
             if (build.twins.length === 0) groups.delete(build.steps);
             build.twins = undefined;
         }
@@ -161,13 +169,15 @@ export function install(gl) {
     // WebAssembly passes `undefined` instead of `null`.
     const filter = {
         useProgram(next = null) {
+            replaced = undefined;
             if (next === null) {
                 clearRecord();
                 isRecording = true;
             } else if (isRecording) {
-                next = firstTwin(next);
-                if (next === program) return;
-                program = next;
+                const twin = firstTwin(next);
+                if (twin !== next) replaced = next;
+                if (twin === program) return;
+                program = next = twin;
             }
             base.useProgram.call(gl, next);
         },
@@ -351,9 +361,15 @@ export function install(gl) {
         uniform1i(location, value) {
             const uniform = location?.[UNIFORM];
             if (uniform !== undefined) {
-                addStep(uniform.program, `${uniform.name} = ${value}`);
-                if (uniform.isOpen) uniform.program[BUILD].openUniforms--;
-                uniform.isOpen = false;
+                const build = uniform.program[BUILD];
+                if (uniform.isOpen && !isRecording) {
+                    addStep(uniform.program, `${uniform.name} = ${value}`);
+                    build.openUniforms--;
+                    uniform.isOpen = false;
+                } else if (build.openUniforms !== Infinity) {
+                    addStep(uniform.program, 'changes');
+                    build.openUniforms = Infinity;
+                }
             }
             base.uniform1i.call(gl, location, value);
         },
