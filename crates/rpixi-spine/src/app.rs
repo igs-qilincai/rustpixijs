@@ -16,16 +16,16 @@ pub fn install(cx: &mut Context<'_>) {
     }
 }
 
-/// Calls [`Spine::update`] with the time of every frame, for as long as the node has a skeleton. To stop earlier, remove the
+/// Calls [`Spine::update_in_scene`] with the time of every frame, for as long as the node has a skeleton. To stop earlier, remove the
 /// callback from the ticker.
 pub fn auto_update(cx: &mut Context<'_>, node: NodeId) -> TickerId {
     let own_id = Rc::new(Cell::new(None));
     let id = cx.app.ticker.add({
         let own_id = Rc::clone(&own_id);
         move |cx, tick| {
-            if let Some(spine) = cx.scene.view_mut::<Spine>(node) {
-                spine.update((tick.delta_ms / 1000.0) as f32);
-            } else if let Some(id) = own_id.get() {
+            if Spine::update_in_scene(cx.scene, node, (tick.delta_ms / 1000.0) as f32).is_err()
+                && let Some(id) = own_id.get()
+            {
                 cx.app.ticker.remove(id);
             }
         }

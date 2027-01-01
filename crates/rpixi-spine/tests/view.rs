@@ -126,6 +126,88 @@ fn near(actual: &[[f32; 2]], expected: &[[f32; 2]]) -> bool {
     actual.len() == expected.len() && pairs.all(|(a, b)| (a - b).abs() < 1e-3)
 }
 
+/// Cross-check the scene integration against explicit movement in skeleton space.
+fn compare_physics(stage: &mut Stage, control: &mut Spine, x: f32, y: f32, degrees: f32) {
+    let dt = 1.0 / 60.0;
+    Spine::update_in_scene(&mut stage.scene, stage.spine, dt).unwrap();
+    control.physics_translate(x, y);
+    control.physics_rotate(0.0, 0.0, degrees);
+    control.update(dt);
+    let position = |spine: &Spine| {
+        let bone = spine.bone_transform(2).unwrap();
+        [bone.tx, bone.ty]
+    };
+    let actual = position(stage.view());
+    let expected = position(control);
+    assert!(near(&[actual], &[expected]), "{actual:?} != {expected:?}");
+}
+
+#[test]
+fn physics_uses_the_current_skeleton_axes_and_shortest_turn() {
+    let mut stage = Stage::new();
+    let mut control = Spine::new(stage.view().data());
+    let (root, node) = (stage.root, stage.spine);
+    let mut check =
+        |stage: &mut Stage, x, y, angle| compare_physics(stage, &mut control, x, y, angle);
+    stage.scene.set_scale(root, (2.0, 4.0)).unwrap();
+    stage
+        .scene
+        .set_rotation(root, std::f32::consts::FRAC_PI_2)
+        .unwrap();
+    stage.scene.set_position(root, (8.0, 5.0)).unwrap();
+    stage.view().set_physics_inheritance(0.5, 2.0, 0.0).unwrap();
+    check(&mut stage, 0.0, 0.0, 0.0);
+    stage.scene.set_position(root, (-32.0, 29.0)).unwrap();
+    check(&mut stage, 6.0, 20.0, 0.0);
+    stage.scene.set_rotation(node, 80f32.to_radians()).unwrap();
+    stage.view().set_physics_inheritance(0.5, 2.0, 0.5).unwrap();
+    check(&mut stage, 0.0, 0.0, 0.0);
+    // World angle changes from 170 to -170 degrees including the skew.
+    stage
+        .scene
+        .set_rotation(node, (-265f32).to_radians())
+        .unwrap();
+    stage
+        .scene
+        .set_skew(node, (0.0, 10f32.to_radians()))
+        .unwrap();
+    check(&mut stage, 0.0, 0.0, 10.0);
+}
+
+#[test]
+fn physics_ignores_teleports_and_singular_transforms() {
+    let mut stage = Stage::new();
+    let mut control = Spine::new(stage.view().data());
+    let (root, node) = (stage.root, stage.spine);
+    let mut at_rest = |stage: &mut Stage, x| {
+        stage.scene.set_position(root, (x, 0.0)).unwrap();
+        compare_physics(stage, &mut control, 0.0, 0.0, 0.0);
+    };
+    at_rest(&mut stage, 0.0);
+    at_rest(&mut stage, 100.0);
+    stage.view().set_physics_inheritance(1.0, 1.0, 1.0).unwrap();
+    at_rest(&mut stage, 200.0);
+    stage.view().reset_physics_transform();
+    stage.scene.set_rotation(node, 1.0).unwrap();
+    at_rest(&mut stage, 0.0);
+    stage.scene.set_scale(root, (0.0, 0.0)).unwrap();
+    at_rest(&mut stage, 800.0);
+    stage.scene.set_scale(root, (1.0, 1.0)).unwrap();
+    at_rest(&mut stage, 100.0);
+    stage.view().set_physics_inheritance(0.0, 0.0, 0.0).unwrap();
+    stage.view().set_physics_inheritance(1.0, 1.0, 1.0).unwrap();
+    at_rest(&mut stage, 400.0);
+    assert!(
+        stage
+            .view()
+            .set_physics_inheritance(f32::NAN, 0.0, 0.0)
+            .is_err()
+    );
+    assert!(Spine::update_in_scene(&mut stage.scene, root, 0.0).is_err());
+    stage.scene.destroy(node).unwrap();
+    assert!(Spine::update_in_scene(&mut stage.scene, node, 0.0).is_err());
+}
+
 #[test]
 fn every_slot_becomes_an_element() {
     let mut stage = Stage::new();

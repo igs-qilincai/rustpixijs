@@ -33,6 +33,7 @@ mod bounds;
 mod data;
 mod error;
 mod meshes;
+mod movement;
 mod slot_objects;
 mod spine;
 mod two_color;

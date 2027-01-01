@@ -56,6 +56,15 @@ Call `Spine::drain_events` regularly to read animation events in order. Each ske
 events, including during automatic playback. It logs a warning on the first overflow. `Spine::dropped_events` reports
 the total number discarded due to overflow over the skeleton's lifetime.
 
+## Physics
+
+`Spine::update` advances constraints along with the animations. To make them react to scene motion too, call
+`spine.set_physics_inheritance(1.0, 1.0, 1.0)?` and use `Spine::update_in_scene(scene, node, seconds)?` or
+`rpixi_spine::auto_update`. The factors scale translation on each skeleton axis and rotation about the origin.
+All default to zero. The first scene update after enabling each kind of movement records a baseline. Call
+`reset_physics_transform` when teleporting a character. Standalone updates forget the baseline and accept manual
+movement via `physics_translate` and `physics_rotate`.
+
 ## Drawing
 
 `Spine` is a view, so `scene.create_view(Spine::new(&data))` makes a node. It draws one element for each visible slot, in

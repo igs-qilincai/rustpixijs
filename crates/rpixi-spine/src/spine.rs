@@ -12,6 +12,7 @@ use spine2d::{
 };
 
 use crate::meshes::{Meshes, SlotMesh};
+use crate::movement::{Host, Movement};
 use crate::slot_objects::SlotObject;
 use crate::view::Plan;
 use crate::{SpineData, SpineError};
@@ -85,12 +86,13 @@ impl PendingEvents {
 /// A posed instance of a skeleton together with its animation tracks.
 ///
 /// It is a [`View`](rpixi_core::interface::View), so `scene.create_view(Spine::new(&data))` makes a node that shows it,
-/// and `scene.view_mut::<Spine>(node)` gets it back. Only [`Spine::update`] lets time pass.
+/// and `scene.view_mut::<Spine>(node)` gets it back. Time passes on [`Spine::update`] or [`Spine::update_in_scene`].
 pub struct Spine {
     pub(crate) data: SpineData,
     pub(crate) skeleton: Skeleton,
     state: AnimationState,
     events: PendingEvents,
+    pub(crate) movement: Movement,
     pub(crate) two_color: bool,
     /// Of the present pose unless `is_outdated`.
     pub(crate) meshes: Meshes,
@@ -114,6 +116,7 @@ impl Spine {
             skeleton,
             state: AnimationState::new(AnimationStateData::new(Arc::clone(&data.skeleton))),
             events: PendingEvents::default(),
+            movement: Movement::default(),
             two_color: data.has_dark_tint(),
             meshes: Meshes::default(),
             is_outdated: true,
@@ -219,7 +222,12 @@ impl Spine {
     }
 
     /// Advances animations and physics and computes the pose. Time that is negative or not finite counts as none.
+    /// This standalone update forgets the previous node transform. Use [`Self::update_in_scene`] to inherit movement.
     pub fn update(&mut self, seconds: f32) {
+        self.advance(seconds, None);
+    }
+
+    pub(crate) fn advance(&mut self, seconds: f32, host: Option<Host>) {
         let seconds = if seconds.is_finite() {
             seconds.max(0.0)
         } else {
@@ -235,6 +243,7 @@ impl Spine {
             log::error!("cannot apply Spine animations: {error}");
         }
         self.events.collect();
+        self.movement.apply(&mut self.skeleton, host);
         self.skeleton.update_world_transform(Physics::Update);
         self.changed();
     }
