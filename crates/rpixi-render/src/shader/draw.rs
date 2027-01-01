@@ -325,8 +325,7 @@ impl PipeContext<'_> {
                         bound_buffer(self.resources, entries, handle, offset, size)?
                     }
                     Some(ShaderInput::Texture(view)) => {
-                        // A raw view can cover only one layer of a larger texture.
-                        slot.check_texture(view.texture().format(), None, self.gpu.features())?;
+                        slot.check_raw_texture(view.texture(), self.gpu.features())?;
                         entries.push(GIVEN);
                         views.push(view.clone());
                         Bound::GivenTexture(views.len() - 1)

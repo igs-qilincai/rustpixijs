@@ -214,6 +214,35 @@ impl Slot {
         Ok(ty)
     }
 
+    pub fn check_raw_texture(
+        &self,
+        texture: &wgpu::Texture,
+        features: wgpu::Features,
+    ) -> Result<(), String> {
+        // A raw view might select one array layer, a cube or a single aspect.
+        // wgpu exposes the texture behind it, but not the descriptor used for that view.
+        let name = &self.variable.name;
+        if !texture
+            .usage()
+            .contains(wgpu::TextureUsages::TEXTURE_BINDING)
+            || texture.sample_count() != 1
+        {
+            return Err(format!(
+                "`{name}` needs a single-sampled texture with TEXTURE_BINDING"
+            ));
+        }
+        if let Ok(wgpu::BindingType::Texture { view_dimension, .. }) = &self.binding {
+            let enough_layers = *view_dimension != wgpu::TextureViewDimension::Cube
+                || texture.depth_or_array_layers() >= 6;
+            if texture.dimension() != view_dimension.compatible_texture_dimension()
+                || !enough_layers
+            {
+                return Err(format!("`{name}` needs a {view_dimension:?} view"));
+            }
+        }
+        self.check_texture(texture.format(), None, features)
+    }
+
     /// Reject mismatches before creating a bind group. In browsers the device might otherwise
     /// only report the error long after the call that supplied the texture.
     pub fn check_texture(
@@ -240,7 +269,16 @@ impl Slot {
                 "`{name}` needs a {view_dimension:?} view, got {actual:?}"
             ));
         }
-        if format.sample_type(None, Some(features)) != Some(sample_type) {
+        let matches = |aspect| format.sample_type(aspect, Some(features)) == Some(sample_type);
+        let compatible = if dimension.is_none() && format.is_combined_depth_stencil_format() {
+            matches(Some(wgpu::TextureAspect::DepthOnly))
+                || matches(Some(wgpu::TextureAspect::StencilOnly))
+        } else if dimension.is_none() && format.is_multi_planar_format() {
+            matches(Some(wgpu::TextureAspect::Plane0)) || matches(Some(wgpu::TextureAspect::Plane1))
+        } else {
+            matches(None)
+        };
+        if !compatible {
             return Err(format!(
                 "`{name}` needs {sample_type:?} samples, got {format:?}"
             ));
@@ -506,6 +544,23 @@ mod tests {
             None,
             false,
         )
+    }
+
+    #[test]
+    fn raw_depth_stencil_views_can_bind_either_aspect() {
+        use wgpu::TextureFormat as F;
+        for format in [F::Depth24PlusStencil8, F::Depth32FloatStencil8] {
+            for (ty, allowed) in [
+                ("texture_depth_2d", true),
+                ("texture_2d<u32>", true),
+                ("texture_2d<i32>", false),
+                ("texture_2d<f32>", false),
+            ] {
+                let check = |view| slot(ty).check_texture(format, view, wgpu::Features::empty());
+                assert_eq!(check(None).is_ok(), allowed);
+                assert!(check(Some(wgpu::TextureViewDimension::D2)).is_err());
+            }
+        }
     }
 
     #[test]
