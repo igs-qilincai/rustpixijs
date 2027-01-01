@@ -33,6 +33,9 @@ Largest difference per channel, on a scale of 0 to 255:
 | Chrome and Metal | 1 in 2 of 65,536 pixels (rotated, scaled and blended sprites); other scenes identical |
 | Chrome WebGL2 on SwiftShader and Metal | up to 255 in 78 pixels at sprite edges, otherwise at most 2 |
 
+These scenes do not shrink textures with mipmaps. With antialiasing, such textures can differ by up to 72 levels between
+WebGL2 and WebGPU if they are skewed, and they do in PixiJS as well. [Below](#textures-with-webgl2) is why.
+
 A few pixels can differ from PixiJS where an edge, or the border between two texels, goes exactly through the center of
 a pixel. The texture coordinates and positions are rounded in another order there. On Metal and WebGPU, that happened in
 1 of 610 random scenes with sprites and meshes, and in none of 740 with groups, many of them cached.
@@ -88,7 +91,34 @@ Of the time for sprites of fixed size, `Scene::update` takes 0.63 ms, and 0.33 m
 
 To repeat this, run `scripts/fetch-reference.sh` and `node examples/spike/harness/run.mjs compare`.
 
-### Finding the texture with WebGL2
+### Textures with WebGL2
+
+On WebGPU and Metal, shaders take the derivatives of the texture coordinates before they branch to one of the textures
+of a batch, and use `textureSampleGrad`. With WebGL2, they use `texture` in the branches like PixiJS, because
+`textureGrad` is slow there. Milliseconds per frame of rpixi with both ways, and of PixiJS 8.24.0, which took turns.
+Medians of 15 rounds with 20 frames each, 1024 × 768 pixels:
+
+| Case | `textureGrad` | `texture` | PixiJS |
+| --- | ---: | ---: | ---: |
+| 200 layers that fill the screen, 1 texture | 3.85 | 2.12 | 2.35 |
+| 100 layers, 1 texture, with antialiasing | 2.31 | 2.10 | 2.01 |
+| 200 layers, 16 textures, all use the first | 3.94 | 2.39 | 2.35 |
+| 200 layers, 16 textures, all use the last | 4.10 | 3.66 | 7.24 |
+| 200 layers, 16 textures in turn | 3.98 | 3.56 | 4.85 |
+| 200 layers, 4 textures in turn | 3.90 | 2.68 | 2.85 |
+| 20,000 sprites of 64 pixels, 16 textures | 2.20 | 1.99 | 2.68 |
+| 100,000 sprites of 8 pixels, 16 textures | 0.42 | 0.40 | 0.44 |
+
+The first pixels of a new shader do not take longer: 54 instead of 58 ms with one texture, and 61 instead of 65 ms with
+16, from compiling it to reading the pixels.
+
+The pictures come closer to PixiJS, too. In a scene with 1,500 skewed and partly very thin sprites and 1,500 triangles,
+whose textures have mipmaps, 233 of 786,432 pixels differ from PixiJS with WebGL2, instead of 138,200. With anisotropic
+filtering, it is 380 instead of 193,640. In both cases, only 2 pixels are off by more than 8 levels, instead of 18,163
+and 53,829. Sprites that have the same scale in both directions hardly change: with 2,000 of them, rotated and with
+mipmaps, about 80 pixels were off by at most 2 levels.
+
+#### Finding the texture
 
 A shader for 16 textures has to find the one that a triangle uses. This is how long that takes in different ways, in
 milliseconds for 200 layers of 1260 × 700 pixels that all use the same slot, or all slots in turn. These are shaders
@@ -111,8 +141,8 @@ computer that had other work to do, so a few percent mean nothing:
 - **With a single texture** there is a pipeline without branches, which takes 2.43 ms.
 
 All of these use `texture`. With a single texture, `textureGrad` takes 1.5 to 2.8 times as long, depending on the size
-of the texture and its mipmaps. WebGPU and Metal still use `textureSampleGrad`, because WGSL leaves derivatives in
-branches undefined.
+of the texture and its mipmaps. WebGPU and Metal still have to do without derivatives in branches, because WGSL leaves
+them undefined there.
 
 ## Profile for the web
 
