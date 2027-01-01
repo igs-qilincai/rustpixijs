@@ -9,9 +9,10 @@ use swash::zeno::{
 
 use crate::color_bitmap;
 use crate::color_layers::{self, ColorLayer};
-use crate::font::{FaceId, FontLibrary, for_each_line, weight_coords};
+use crate::font::{FaceId, FontLibrary, for_each_line};
 use crate::layout::PositionedGlyph;
 use crate::style::{LineJoin, StrokeStyle, non_negative};
+use crate::variations::{unit_scaler, weight_coords};
 
 /// Larger glyphs are not rasterized; they would not fit an atlas page.
 pub const MAX_GLYPH_SIZE: u32 = 2048;
@@ -187,13 +188,8 @@ fn scale_outline(
     key: &GlyphKey,
     size: f32,
 ) -> Option<Outline> {
-    let mut scaler = context
-        .builder(font.as_swash())
-        .size(0.0)
-        .hint(false)
-        .normalized_coords(weight_coords(font, key.weight))
-        .build();
-    let mut outline = scaler.scale_outline(key.glyph_id)?;
+    let mut outline =
+        unit_scaler(context, font, key.glyph_id, key.weight).scale_outline(key.glyph_id)?;
     let scale = size / f32::from(font.metrics().units_per_em);
     outline.transform(&Transform::scale(scale, scale));
     Some(outline)

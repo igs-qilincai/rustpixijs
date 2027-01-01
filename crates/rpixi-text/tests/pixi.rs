@@ -279,7 +279,7 @@ fn baselines() {
             };
             let actual = baseline_of(&mut fonts, baseline) - alphabetic;
             let what = format!("{} {}", case["family"], offset[0]);
-            comparison.near(&what, 0.5, &[actual], &[number(&offset[1])]);
+            comparison.near(&what, 0.005, &[actual], &[number(&offset[1])]);
         }
         comparison.cases += 1;
     }
@@ -315,28 +315,28 @@ fn measured(name: &str) {
                 |value: fn(&TextLine) -> f32| layout.lines.iter().map(value).collect::<Vec<_>>();
             comparison.near(
                 "heights",
-                0.01,
+                0.005,
                 &of_lines(|line| line.height),
                 &numbers(&case["heights"]),
             );
             comparison.near(
                 "ascents",
-                0.01,
+                0.005,
                 &of_lines(|line| line.ascent),
                 &numbers(&case["ascents"]),
             );
         }
         let widths: Vec<f32> = layout.lines.iter().map(|line| line.width).collect();
-        comparison.near("widths", 0.05, &widths, &numbers(&case["widths"]));
+        comparison.near("widths", 0.005, &widths, &numbers(&case["widths"]));
         let size = [
             layout.width,
             layout.height,
             layout.max_line_width,
             layout.line_height,
         ];
-        comparison.near("size", 0.05, &size, &numbers(&case["size"]));
+        comparison.near("size", 0.005, &size, &numbers(&case["size"]));
         let font = [layout.font_metrics.ascent, layout.font_metrics.descent];
-        comparison.near("font", 0.01, &font, &numbers(&case["font"]));
+        comparison.near("font", 0.005, &font, &numbers(&case["font"]));
         comparison.end(errors, &case);
     }
     comparison.finish(name);
@@ -470,12 +470,12 @@ fn drawing() {
                                 let offset = shadow.offset();
                                 let actual = [x + padding, offset.x, y + padding + offset.y];
                                 let expected = [&call[3], &call[5], &call[6]].map(number);
-                                comparison.near("shadow", 0.05, &actual, &expected);
+                                comparison.near("shadow", 0.005, &actual, &expected);
                                 continue;
                             }
                             comparison.near(
                                 "position",
-                                0.05,
+                                0.005,
                                 &[x + padding, y + padding],
                                 &[&call[3], &call[4]].map(number),
                             );
@@ -511,7 +511,7 @@ fn drawing() {
                                     .collect();
                                 comparison.near(
                                     "gradient",
-                                    0.05,
+                                    0.005,
                                     &moved,
                                     &numbers(&call[5]["numbers"]),
                                 );
@@ -582,11 +582,11 @@ fn splitting() {
         let expected = list(&case["lines"]);
         comparison.same("number of lines", split.lines.len(), expected.len());
         for (line, expected) in split.lines.iter().zip(expected) {
-            comparison.near("line", 0.05, &[line.y], &[number(&expected[0])]);
+            comparison.near("line", 0.005, &[line.y], &[number(&expected[0])]);
             let (words, expected) = (&split.words[line.words.clone()], list(&expected[1]));
             comparison.same("number of words", words.len(), expected.len());
             for (word, expected) in words.iter().zip(expected) {
-                comparison.near("word", 0.05, &[word.x], &[number(&expected[0])]);
+                comparison.near("word", 0.005, &[word.x], &[number(&expected[0])]);
                 let chars = &split.chars[word.chars.clone()];
                 let texts: Vec<&str> = chars.iter().map(|char| split.char_text(char)).collect();
                 let expected = list(&expected[1]).iter();
@@ -595,7 +595,7 @@ fn splitting() {
                     .unzip();
                 comparison.same("characters", texts, names);
                 let actual: Vec<f32> = chars.iter().map(|char| char.x).collect();
-                comparison.near("characters", 0.05, &actual, &positions);
+                comparison.near("characters", 0.005, &actual, &positions);
             }
         }
         comparison.end(errors, &case);
@@ -615,6 +615,24 @@ fn cells_are_rounded_as_in_chrome() {
     let number = face.find("n").unwrap();
     let (_, frame) = face.glyphs()[number as usize].image.unwrap();
     assert_eq!((frame.x, frame.y), (0.0, 127.0));
+}
+
+/// The sides of this "g" are not at whole units of the font. If they were, it would be a pixel wider.
+#[test]
+fn cells_have_the_exact_width_of_variable_glyphs() {
+    let mut fonts = library();
+    let style = style(&json!({
+        "fontFamily": ["Rpixi Test Variable"],
+        "fontSize": 48,
+        "fontStyle": "italic",
+        "fontWeight": "700",
+    }));
+    let options = DynamicFontOptions::default();
+    let mut font = DynamicBitmapFont::for_size(&mut fonts, &style, options).unwrap();
+    font.ensure_characters(&mut fonts, "g").unwrap();
+    let (_, frame) = font.face().glyphs()[0].image.unwrap();
+    // In units of 1/100 em: 72 px.
+    assert_eq!(frame.width, 150.0);
 }
 
 #[test]
@@ -649,7 +667,7 @@ fn bitmap_fonts() {
             face.metrics().line_height,
             face.metrics().base_line_offset,
         ];
-        comparison.near("metrics", 0.01, &metrics, &numbers(&case["metrics"]));
+        comparison.near("metrics", 0.005, &metrics, &numbers(&case["metrics"]));
         let pages = [font.page_count() as f32, font.page_pixels() as f32];
         comparison.near("pages", 0.0, &pages, &numbers(&case["pages"]));
         let chars = list(&case["chars"]);
@@ -706,7 +724,7 @@ fn bitmap_fonts() {
             }
             comparison.near(
                 "size",
-                0.05,
+                0.005,
                 &[layout.width, layout.height, layout.scale],
                 &numbers(&case["size"]),
             );
@@ -716,10 +734,10 @@ fn bitmap_fonts() {
             for (line, expected) in layout.lines.iter().zip(expected) {
                 let texts: Vec<&str> = layout.line_text(face, line).collect();
                 comparison.same("line", texts, strings(&expected[1]));
-                comparison.near("width", 0.05, &[line.width], &[number(&expected[0])]);
+                comparison.near("width", 0.005, &[line.width], &[number(&expected[0])]);
                 let glyphs = layout.glyphs[line.glyphs.clone()].iter();
                 let positions: Vec<f32> = glyphs.map(|glyph| glyph.x).collect();
-                comparison.near("positions", 0.02, &positions, &numbers(&expected[2]));
+                comparison.near("positions", 0.005, &positions, &numbers(&expected[2]));
             }
             comparison.end(errors, case);
         }

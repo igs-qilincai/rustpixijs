@@ -1,14 +1,131 @@
-//! What shaping leaves out for variable fonts: it rounds advances and kerning to whole units of the font, browsers do not.
+//! Where variable fonts are more exact in Chrome: it does not round advances and kerning to whole units of the font as
+//! shaping does, nor most points of outlines, and it finds other coordinates for a weight.
 
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
+use cosmic_text::Font;
+use read_fonts::tables::avar::{Avar, SegmentMaps};
+use read_fonts::tables::fvar::{Fvar, VariationAxisRecord};
+use read_fonts::tables::glyf::{Glyf, Glyph};
 use read_fonts::tables::gpos::{DeviceOrVariationIndex, PairPos, PositionSubtables, ValueRecord};
+use read_fonts::tables::head::Head;
 use read_fonts::tables::hmtx::Hmtx;
 use read_fonts::tables::hvar::Hvar;
+use read_fonts::tables::loca::Loca;
 use read_fonts::tables::variations::{DeltaSetIndex, FloatItemDeltaTarget, ItemVariationStore};
-use read_fonts::types::{F2Dot14, FWord, GlyphId, Tag};
-use read_fonts::{FontData, FontRef, TableProvider};
+use read_fonts::types::{F2Dot14, FWord, Fixed, GlyphId, MajorMinor, Tag};
+use read_fonts::{FontData, FontRead, FontReadWithArgs, FontRef, TableProvider};
+use swash::scale::{ScaleContext, Scaler};
+
+const WEIGHT_AXIS: Tag = Tag::new(b"wght");
+
+/// Where a weight lies on the axes of a font, as shaping has it.
+fn shaped_coords(fvar: &Fvar, avar: Option<&Avar>, weight: u16) -> Vec<F2Dot14> {
+    let mut coords = vec![F2Dot14::ZERO; fvar.axes().map_or(0, |axes| axes.len())];
+    let weight = Fixed::from_i32(weight.into());
+    fvar.user_to_normalized(avar, [(WEIGHT_AXIS, weight)], &mut coords);
+    coords
+}
+
+/// Where a weight lies on the axes of a font. Empty if it has none.
+pub(crate) fn weight_coords(font: &Font, weight: u16) -> Vec<swash::NormalizedCoord> {
+    let Some(fvar) = table(font, b"fvar").and_then(|table| Fvar::read(table).ok()) else {
+        return Vec::new();
+    };
+    let avar = table(font, b"avar").and_then(|table| Avar::read(table).ok());
+    let mut coords = shaped_coords(&fvar, avar.as_ref(), weight);
+    // Later versions let the axes depend on each other.
+    if avar
+        .as_ref()
+        .is_none_or(|avar| avar.version() == MajorMinor::VERSION_1_0)
+    {
+        let axes = fvar.axes().unwrap_or_default();
+        for (index, (axis, coord)) in axes.iter().zip(&mut coords).enumerate() {
+            if axis.axis_tag() == WEIGHT_AXIS {
+                let map = avar
+                    .as_ref()
+                    .and_then(|avar| avar.axis_segment_maps().get(index)?.ok());
+                *coord = exact_coord(axis, map.as_ref(), weight);
+            }
+        }
+    }
+    coords.into_iter().map(F2Dot14::to_bits).collect()
+}
+
+/// For the outline of a glyph in units of the font.
+///
+/// Chrome rounds the points to 1/64 unit, but those of composite glyphs to whole units if the font varies. Without a
+/// size, `swash` rounds all of them to whole units.
+pub(crate) fn unit_scaler<'a>(
+    context: &'a mut ScaleContext,
+    font: &'a Font,
+    glyph: u16,
+    weight: u16,
+) -> Scaler<'a> {
+    let coords = weight_coords(font, weight);
+    let is_exact = coords.iter().any(|coord| *coord != 0) && is_simple(font, glyph) == Some(true);
+    let size = if is_exact {
+        f32::from(font.metrics().units_per_em)
+    } else {
+        0.0
+    };
+    context
+        .builder(font.as_swash())
+        .size(size)
+        .hint(false)
+        .normalized_coords(coords)
+        .build()
+}
+
+/// `None` if the font has other outlines than those of TrueType.
+fn is_simple(font: &Font, glyph: u16) -> Option<bool> {
+    let is_long = Head::read(table(font, b"head")?)
+        .ok()?
+        .index_to_loc_format()
+        == 1;
+    let positions = Loca::read_with_args(table(font, b"loca")?, &is_long).ok()?;
+    let glyphs = Glyf::read(table(font, b"glyf")?).ok()?;
+    let glyph = positions.get_glyf(glyph.into(), &glyphs).ok()??;
+    Some(matches!(glyph, Glyph::Simple(_)))
+}
+
+fn table<'a>(font: &'a Font, tag: &[u8; 4]) -> Option<FontData<'a>> {
+    let table = font.as_swash().table(swash::Tag::from_be_bytes(*tag))?;
+    Some(FontData::new(table))
+}
+
+/// `skrifa` and `swash` round all three steps. Chrome only rounds the last one, and there half a step goes up.
+fn exact_coord(axis: &VariationAxisRecord, map: Option<&SegmentMaps>, weight: u16) -> F2Dot14 {
+    let [min, default, max] = [axis.min_value(), axis.default_value(), axis.max_value()]
+        .map(|value| i64::from(value.to_bits()));
+    let value = (i64::from(weight) << 16).min(max).max(min);
+    let range = if value < default {
+        default - min
+    } else {
+        max - default
+    };
+    let normalized = ((value - default) << 16).checked_div(range).unwrap_or(0);
+    let mapped = map.map_or(normalized, |map| exact_map(map, normalized));
+    F2Dot14::from_bits(((mapped + 2) >> 2).clamp(-0x4000, 0x4000) as i16)
+}
+
+/// `at` and the result have 16 bits after the point.
+fn exact_map(map: &SegmentMaps, at: i64) -> i64 {
+    let mut before = None;
+    for point in map.axis_value_maps() {
+        let from = i64::from(point.from_coordinate().to_bits()) << 2;
+        let to = i64::from(point.to_coordinate().to_bits()) << 2;
+        if from > at {
+            return match before {
+                Some((first, start)) => start + (to - start) * (at - first) / (from - first),
+                None => at - from + to,
+            };
+        }
+        before = Some((from, to));
+    }
+    before.map_or(at, |(from, to)| at - from + to)
+}
 
 /// A number of font units as shaping has it, and what has to be added to it.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -20,6 +137,7 @@ struct Rounded {
 /// Advances and kerning of a variable font away from its default.
 pub(crate) struct Variations<'a> {
     coords: Vec<F2Dot14>,
+    shaped_coords: Vec<F2Dot14>,
     advances: Hmtx<'a>,
     changes: Hvar<'a>,
     /// Lookups of the feature `kern`.
@@ -29,17 +147,19 @@ pub(crate) struct Variations<'a> {
 
 impl<'a> Variations<'a> {
     /// `None` if there is nothing to add.
-    pub fn new(data: &'a [u8], index: u32, coords: &[i16]) -> Option<Self> {
+    pub fn new(font: &'a Font, index: u32, weight: u16) -> Option<Self> {
+        let coords = weight_coords(font, weight);
         if coords.iter().all(|coord| *coord == 0) {
             return None;
         }
-        let font = FontRef::from_index(data, index).ok()?;
+        let font = FontRef::from_index(font.data(), index).ok()?;
         let kerning_changes = font
             .gdef()
             .ok()
             .and_then(|gdef| gdef.item_var_store()?.ok());
         Some(Self {
-            coords: coords.iter().copied().map(F2Dot14::from_bits).collect(),
+            coords: coords.into_iter().map(F2Dot14::from_bits).collect(),
+            shaped_coords: shaped_coords(&font.fvar().ok()?, font.avar().ok().as_ref(), weight),
             advances: font.hmtx().ok()?,
             changes: font.hvar().ok()?,
             kerning: if kerning_changes.is_some() {
@@ -110,7 +230,7 @@ impl<'a> Variations<'a> {
     }
 
     fn change(&self, store: &ItemVariationStore, index: DeltaSetIndex) -> Option<Rounded> {
-        let units = store.compute_delta(index, &self.coords).ok()?;
+        let units = store.compute_delta(index, &self.shaped_coords).ok()?;
         let exact = store.compute_float_delta(index, &self.coords).ok()?;
         let rest = FWord::new(0).apply_float_delta(exact) - units as f32;
         // A damaged font can have any number here.

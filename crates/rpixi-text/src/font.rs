@@ -22,7 +22,7 @@ use crate::raster::imitate_styles;
 use crate::style::{
     FontStyle, FontVariant, TextBaseline, TextStyle, finite, non_negative, unquote,
 };
-use crate::variations::Variations;
+use crate::variations::{Variations, unit_scaler};
 
 /// Glyphs PixiJS measures to obtain the height of a font.
 const METRICS_STRING: &str = "|ÉqÅM";
@@ -777,9 +777,8 @@ impl FontLibrary {
             let index = self.face_index(face).unwrap_or_default();
             let font = self.font(face, weight);
             let variations = font.as_ref().and_then(|font| {
-                let coords = weight_coords(font, weight);
                 let upem = f32::from(font.metrics().units_per_em);
-                Some((Variations::new(font.data(), index, &coords)?, upem))
+                Some((Variations::new(font, index, weight)?, upem))
             });
             for at in 0..run.len() {
                 run[at].x += moved;
@@ -831,12 +830,7 @@ impl FontLibrary {
         let face_index = self.face_index(id);
         let bounds = self.font(id, weight).and_then(|font| {
             let upem = f32::from(font.metrics().units_per_em);
-            let mut scaler = self
-                .scale_context
-                .builder(font.as_swash())
-                .size(0.0)
-                .normalized_coords(weight_coords(&font, weight))
-                .build();
+            let mut scaler = unit_scaler(&mut self.scale_context, &font, glyph_id, weight);
             let outline = scaler.scale_outline(glyph_id);
             let bounds = match outline.filter(|outline| !outline.points().is_empty()) {
                 Some(mut outline) => {
@@ -893,12 +887,7 @@ impl FontLibrary {
         };
         let font = self.font(id, weight)?;
         let upem = f32::from(font.metrics().units_per_em);
-        let mut scaler = self
-            .scale_context
-            .builder(font.as_swash())
-            .size(0.0)
-            .normalized_coords(weight_coords(&font, weight))
-            .build();
+        let mut scaler = unit_scaler(&mut self.scale_context, &font, glyph_id, weight);
         let Some(mut outline) = scaler
             .scale_outline(glyph_id)
             .filter(|o| !o.points().is_empty())
@@ -1033,13 +1022,6 @@ fn maps_beyond_u16(table: &[u8]) -> bool {
             })
             .any(|glyph| glyph > 0xFFFF)
     })
-}
-
-pub(crate) fn weight_coords(font: &Font, weight: u16) -> Vec<swash::NormalizedCoord> {
-    font.as_swash()
-        .variations()
-        .normalized_coords([(WEIGHT_AXIS, f32::from(weight))])
-        .collect()
 }
 
 /// Lines of the font that `textBaseline` refers to. Chrome scales the typographic ascent and descent so that they make

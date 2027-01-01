@@ -206,6 +206,32 @@ fn variable_fonts_use_the_requested_weight() {
     assert!(width(400) < width(650) && width(650) < width(900));
 }
 
+/// Chrome rounds the coordinate of a weight in its own way. One step makes a "W" of this size 0.012 px wider.
+#[test]
+fn weights_have_the_coordinates_of_chrome() {
+    let mut fonts = library(&["Variable"]);
+    for (font_weight, expected) in [
+        (401, 2018.3505),
+        (403, 2019.0635),
+        (450, 2035.8132),
+        (650, 2107.1025),
+        (700, 2124.9155),
+        // Shaping rounds these two up, but not at the coordinate of Chrome.
+        (722, 2134.499),
+        (880, 2206.4893),
+        (803, 2169.908),
+        (899, 2215.5166),
+    ] {
+        let style = TextStyle {
+            font_weight,
+            font_size: 2048.0,
+            ..style(&["Variable"])
+        };
+        let width = layout_text(&mut fonts, "W", &style).unwrap().width;
+        assert!((width - expected).abs() < 0.002, "{font_weight}: {width}");
+    }
+}
+
 #[test]
 fn sizes_follow_the_pixi_formulas() {
     let mut fonts = library(&["Sans"]);
