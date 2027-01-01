@@ -227,6 +227,7 @@ impl Mesh {
             && self.texture.is_some()
             && !self.state.depth_test
             && !self.state.culling
+            && geometry::valid_layout(geometry)
             && geometry.instance_count.is_none()
             && matches!(
                 geometry.topology,
@@ -350,7 +351,11 @@ impl View for Mesh {
     }
 
     fn bounds(&self) -> Bounds {
-        geometry_bounds(&self.geometry, "aPosition")
+        if geometry::valid_layout(&self.geometry) {
+            geometry_bounds(&self.geometry, "aPosition")
+        } else {
+            Bounds::default()
+        }
     }
 
     fn contains_point(&self, point: Point) -> bool {

@@ -267,3 +267,41 @@ fn tint_and_destroy_leave_the_texture_to_its_owner() {
         assert!(!position.is_alive());
     }
 }
+
+#[test]
+fn invalid_buffer_layouts_do_not_draw_or_hit() {
+    let mut bad = vec![];
+    for stride in [4, 10, 256] {
+        let mut geometry = quad();
+        geometry.attributes[0].stride = stride;
+        bad.push(geometry);
+    }
+    let mut offset = quad();
+    offset.attributes[1].offset = 2;
+    bad.push(offset);
+    let mut indices = quad();
+    let buffer = indices.indices.as_mut().unwrap();
+    *buffer = Buffer::new(BufferUsage::Vertex, buffer.read(<[u8]>::to_vec));
+    bad.push(indices);
+    let mut position = quad();
+    let buffer = &mut position.attributes[0].buffer;
+    *buffer = Buffer::new(BufferUsage::Index, buffer.read(<[u8]>::to_vec));
+    bad.push(position);
+    for geometry in bad {
+        assert_eq!(draw_range(&geometry, 0, None), (0..0, 0));
+        let mut scene = Scene::new();
+        let mesh = Mesh::new(geometry, texture(&mut scene));
+        assert!(!mesh.batched());
+        assert!(!mesh.contains_point(Point::new(1., 1.)));
+        assert_eq!(mesh.bounds(), Bounds::default());
+        let root = scene.create_view(mesh);
+        for mode in [BatchMode::Auto, BatchMode::NoBatch] {
+            scene.view_mut::<Mesh>(root).unwrap().batch_mode = mode;
+            update(&mut scene, root);
+            assert!(matches!(
+                scene.view::<Mesh>(root).unwrap().draw,
+                Draw::Empty
+            ));
+        }
+    }
+}

@@ -1,7 +1,7 @@
 //! Geometry shared between the mesh view and the shader pipeline.
 
 use crate::bounds::Bounds;
-use crate::interface::{Attribute, Geometry, StepMode, VertexFormat};
+use crate::interface::{Attribute, BufferUsage, Geometry, StepMode, VertexFormat};
 
 /// Byte stride with the same alignment as the vertex buffer layout.
 pub fn attribute_stride(attribute: &Attribute) -> u32 {
@@ -35,13 +35,34 @@ pub fn vertex_count(geometry: &Geometry) -> u32 {
     vertices.map(available).min().unwrap_or(0)
 }
 
+/// The device uses the WebGL2 limits on all three backends. Array strides are in
+/// whole words. Two-byte attributes may start on half-word boundaries.
+pub(super) fn valid_layout(geometry: &Geometry) -> bool {
+    geometry
+        .indices
+        .as_ref()
+        .is_none_or(|buffer| buffer.usage() == BufferUsage::Index)
+        && geometry.attributes.iter().all(|attribute| {
+            let size = attribute.format.size();
+            let stride = attribute_stride(attribute);
+            attribute.buffer.usage() == BufferUsage::Vertex
+                && (size..=255).contains(&stride)
+                && stride.is_multiple_of(4)
+                && attribute.offset.is_multiple_of(size.min(4))
+        })
+}
+
 /// What to draw: the range of indices, or vertices if there are none, and the number of instances. Parts that the
-/// buffers do not have are cut off, because the GPU would reject the whole frame.
+/// buffers do not have are cut off. A buffer with the wrong usage or an invalid layout skips the draw,
+/// because the GPU would reject the whole frame.
 pub fn draw_range(
     geometry: &Geometry,
     start: u32,
     count: Option<u32>,
 ) -> (std::ops::Range<u32>, u32) {
+    if !valid_layout(geometry) {
+        return (0..0, 0);
+    }
     let end = match &geometry.indices {
         Some(indices) => indices.read(|bytes| bytes.len() / 4) as u32,
         None if geometry.attributes.is_empty() => u32::MAX,

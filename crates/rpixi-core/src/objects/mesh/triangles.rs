@@ -29,7 +29,12 @@ pub(super) fn range(geometry: &Geometry, start: u32, count: Option<u32>) -> Opti
     if instances == 0 || range.is_empty() {
         return None;
     }
-    if geometry.indices.is_some() && !geometry.attributes.is_empty() {
+    if geometry.indices.is_some()
+        && geometry
+            .attributes
+            .iter()
+            .any(|a| a.step == StepMode::Vertex)
+    {
         let vertices = vertex_count(geometry);
         let strip = matches!(
             geometry.topology,

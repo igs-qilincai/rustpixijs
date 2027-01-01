@@ -384,7 +384,9 @@ uses `TextureMatrix` for the current frame, including trim, rotation and source 
 the size limit and `NoBatch` keeps the vertices on the GPU. Depth testing, culling, instances and custom
 shaders use the mesh pipe. `Mesh::start` and `Mesh::count` select the part to draw. The hit test follows the
 selected triangles in local `aPosition` coordinates, before transforms introduced by vertex shaders or
-instance attributes. Bounds use the whole position buffer.
+instance attributes. Bounds use the whole position buffer. Both drawing paths skip invalid buffer
+layouts. Use `BufferUsage::Vertex` for attributes and `BufferUsage::Index` for indices. A nonzero stride
+must fit the attribute and be a multiple of four bytes within the WebGL2 limit of 255 bytes.
 
 `Mesh::with_shader(geometry, shader)` matches the attributes and the shader resources by name. Supply the
 textures on the shader. Each shader controls its own UV mapping. The declarations in

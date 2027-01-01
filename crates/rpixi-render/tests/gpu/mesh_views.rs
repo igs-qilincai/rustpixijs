@@ -4,9 +4,9 @@
 use std::rc::Rc;
 
 use rpixi_core::interface::{
-    AlphaMode, CompareFunction, Geometry, NodeId, Renderer, Shader, ShaderResource, Texture,
-    TextureDescriptor, TextureFormat, TextureFrame, TextureShape, Topology, UniformGroup,
-    UniformValue, View,
+    AlphaMode, Buffer, BufferUsage, CompareFunction, Geometry, NodeId, Renderer, Shader,
+    ShaderResource, Texture, TextureDescriptor, TextureFormat, TextureFrame, TextureShape,
+    Topology, UniformGroup, UniformValue, View,
 };
 use rpixi_core::math::Point;
 use rpixi_core::objects::{Mesh, MeshBatchMode, mesh_geometry};
@@ -92,7 +92,9 @@ async fn bad_indices_and_collapsed_faces_leave_no_pixels(backend: Backends) {
 
 async fn both_paths_follow_the_atlas_and_straight_alpha(backend: Backends) {
     let mut world = World::new(backend).await;
-    let id = texture(&mut world.scene.textures, 2, &[RED, [0, 255, 0, 128]]);
+    // With a full green channel the readback would saturate even if straight alpha were ignored.
+    let half = [0, 128, 0, 128];
+    let id = texture(&mut world.scene.textures, 2, &[RED, half]);
     world
         .scene
         .textures
@@ -102,20 +104,50 @@ async fn both_paths_follow_the_atlas_and_straight_alpha(backend: Backends) {
     let node = add(&mut world, Mesh::new(quad(), image.clone()));
     let right = add(&mut world, Mesh::new(quad(), image.clone()));
     world.scene.set_position(right, [2., 0.]).unwrap();
-    assert_eq!(rows(&world.capture(4, 2).await), ["RgRg"; 2]);
+    let check = |image: &rpixi_core::interface::CapturedImage, left| {
+        for y in 0..2 {
+            for (x, expected) in [left, half, left, half].into_iter().enumerate() {
+                assert_near(pixel(image, x as u32, y), expected, 1);
+            }
+        }
+    };
+    check(&world.capture(4, 2).await, RED);
     assert_eq!(world.renderer.stats().draw_calls, 1);
     world.scene.view_mut::<Mesh>(right).unwrap().batch_mode = MeshBatchMode::NoBatch;
-    assert_eq!(rows(&world.capture(4, 2).await), ["RgRg"; 2]);
+    check(&world.capture(4, 2).await, RED);
     assert_eq!(world.renderer.stats().draw_calls, 2);
     image.set_frame(TextureFrame {
         frame: Some(Rectangle::new(1., 0., 1., 1.)),
         ..TextureFrame::default()
     });
-    assert_eq!(rows(&world.capture(4, 2).await), ["gggg"; 2]);
+    check(&world.capture(4, 2).await, half);
     world.scene.textures.destroy(id);
     assert_eq!(rows(&world.capture(4, 2).await), ["...."; 2]);
     world.scene.destroy(node).unwrap();
     world.scene.destroy(right).unwrap();
+}
+
+async fn invalid_mesh_buffers_cannot_poison_the_frame(backend: Backends) {
+    let mut world = World::new(backend).await;
+    let white = texture(&mut world.scene.textures, 1, &[WHITE]);
+    let mut indices = quad();
+    let data = indices.indices.as_ref().unwrap().read(<[u8]>::to_vec);
+    indices.indices = Some(Buffer::new(BufferUsage::Vertex, data));
+    let mut vertices = quad();
+    let position = &mut vertices.attributes[0].buffer;
+    *position = Buffer::new(BufferUsage::Index, position.read(<[u8]>::to_vec));
+    let mut stride = quad();
+    stride.attributes[0].stride = 4;
+    for geometry in [indices, vertices, stride] {
+        for mode in [MeshBatchMode::Auto, MeshBatchMode::NoBatch] {
+            let mut mesh = Mesh::new(geometry.clone(), white);
+            mesh.batch_mode = mode;
+            add(&mut world, mesh);
+        }
+    }
+    let node = add(&mut world, Mesh::new(quad(), white));
+    world.scene.set_position(node, [2., 0.]).unwrap();
+    assert_eq!(rows(&world.capture(4, 2).await), ["..WW"; 2]);
 }
 
 async fn a_stock_mesh_skips_textures_it_cannot_sample(backend: Backends) {
@@ -237,6 +269,7 @@ on_all_backends!(
     hits_follow_the_drawn_triangles,
     bad_indices_and_collapsed_faces_leave_no_pixels,
     both_paths_follow_the_atlas_and_straight_alpha,
+    invalid_mesh_buffers_cannot_poison_the_frame,
     a_stock_mesh_skips_textures_it_cannot_sample,
     mesh_shaders_share_geometry_and_follow_their_group,
     a_fresh_renderer_draws_an_unbatched_mesh_after_the_first_is_destroyed,
