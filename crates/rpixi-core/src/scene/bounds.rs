@@ -494,6 +494,10 @@ impl Scene {
         mut own: Bounds,
         bounds: &mut Bounds,
     ) {
+        // Transformed, it would not be empty any more.
+        if own.is_empty() {
+            return;
+        }
         if node.has(Flags::EFFECTS)
             && let Some(mask) = self.mask(id)
             && !mask.inverse

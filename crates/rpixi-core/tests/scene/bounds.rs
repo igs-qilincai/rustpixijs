@@ -174,6 +174,24 @@ fn nothing_is_left_of_what_a_mask_hides() {
     assert_bounds(&bounds, SQUARE);
 }
 
+/// PixiJS counts the area of the mask, see DEVIATIONS.md.
+#[test]
+fn masks_of_nothing_do_not_count() {
+    for is_group in [false, true] {
+        let mut world = World::new();
+        let (root, content, empty) = (world.container(), world.square(), world.container());
+        let mask = world.block(200.0, -40.0, 30.0, 200.0);
+        world.add(root, [content, empty, mask]);
+        world.set_render_group(empty, is_group).unwrap();
+        world.set_mask(empty, Some(Mask::new(mask))).unwrap();
+        assert_global(&mut world, root, SQUARE);
+        assert_local(&mut world, root, SQUARE);
+        world.frame(root);
+        let bounds = world.fast_global_bounds(root, false).unwrap();
+        assert_bounds(&bounds, SQUARE);
+    }
+}
+
 /// Global: "should get global bounds correctly with a render group"
 #[test]
 fn nested_render_groups_count_once() {
