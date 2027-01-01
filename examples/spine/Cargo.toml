@@ -1,0 +1,21 @@
+[package]
+name = "spine-player"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rpixi = { workspace = true, features = ["jpeg", "png", "webgpu", "webgl"] }
+rpixi-core.workspace = true
+rpixi-render.workspace = true
+rpixi-spine.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+console_error_panic_hook.workspace = true
+wasm-bindgen.workspace = true
+wasm-bindgen-futures.workspace = true
+web-sys = { workspace = true, features = ["HtmlCanvasElement"] }

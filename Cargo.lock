@@ -3031,6 +3031,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "spine-player"
+version = "0.1.0"
+dependencies = [
+ "console_error_panic_hook",
+ "rpixi",
+ "rpixi-core",
+ "rpixi-render",
+ "rpixi-spine",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+]
+
+[[package]]
 name = "spine2d"
 version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Spine 4.3 player · rpixi</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: auto; max-width: 68rem; padding: 3vmin 4vw; color: #ebf4ff;
+           background: #121b27; font: 1rem/1.45 system-ui, sans-serif; }
+    header, footer { display: flex; justify-content: space-between; align-items: center; gap: 1em; }
+    h1 { font-size: 1.3rem; letter-spacing: -0.02em; }
+    a, label { color: #b6cadc; font-size: .875rem; }
+    form { display: grid; grid-template-columns: 1fr 1fr .75fr .75fr .65fr auto;
+           align-items: end; gap: .8em; }
+    input, select, button { display: block; width: 100%; margin-top: .25rem; padding: .625em;
+                           border-radius: .4em; border: 1px solid #40546a; font: inherit;
+                           background: #1b2737; color: inherit; }
+    button { cursor: pointer; width: auto; padding: .45em 1em; }
+    button[hidden] { display: none; }
+    button[type="submit"] { color: #102336; background: #79e0d0; border-color: transparent; }
+    canvas { width: 100%; height: auto; display: block; margin-block: 1.25em .625em;
+             border-radius: .6em; background: #243140; }
+    output { overflow-wrap: anywhere; }
+    output[data-state="error"] { color: #ffa590; }
+    @media (max-width: 52rem) { form { grid-template-columns: 1fr 1fr; } }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Spine 4.3 player</h1>
+    <a href="./LICENSE.txt">Spine Runtimes License</a>
+  </header>
+  <form>
+    <label>Skeleton<input name="skeleton" placeholder="export/hero.skel" required></label>
+    <label>Atlas<input name="atlas" placeholder="export/hero.atlas" required></label>
+    <label>Animation<input name="animation" placeholder="First"></label>
+    <label>Skin<input name="skin" placeholder="Default"></label>
+    <label>Renderer<select name="backend">
+      <option value="auto">Auto</option>
+      <option value="webgpu">WebGPU</option>
+      <option value="webgl2">WebGL2</option>
+    </select></label>
+    <button type="submit">Play</button>
+  </form>
+  <canvas width="960" height="600" aria-label="Spine animation"></canvas>
+  <footer>
+    <output data-state="idle">Supply your own export. Enter a .skel or .json file and its .atlas on this server.</output>
+    <button id="pause" hidden>Pause</button>
+  </footer>
+  <script type="module" src="./play.mjs"></script>
+</body>
+</html>

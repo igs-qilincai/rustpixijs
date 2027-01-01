@@ -92,6 +92,7 @@ for text in '' text bitmap-text text,bitmap-text; do
 done
 step cargo clippy --locked --target wasm32-unknown-unknown -p rpixi --examples -- -D warnings
 wasm_check -p rpixi-spine --features rpixi-render/webgpu,rpixi-render/webgl
+wasm_check -p spine-player
 wasm_check -p rpixi-visual
 wasm_check -p spike
 wasm_check -p demos
