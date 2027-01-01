@@ -120,11 +120,11 @@ seeds 11 to 20, outside of the tests:
 
 | Compared | Cases | Different |
 | --- | --- | --- |
-| Lines, widths, heights and font metrics of plain text in all white space modes | 17,527 | 0 |
-| The same for tagged text, with its runs | 11,692 | 0 |
-| Order, position, color and gradient of everything drawn to the canvas | 5,910 | 0 |
-| Position and size of trimmed text | 2,345 | 0 |
-| Position of every line, word and character of split text | 4,182 | 0 |
+| Lines, widths, heights and font metrics of plain text in all white space modes | 17,771 | 0 |
+| The same for tagged text, with its runs | 11,861 | 0 |
+| Order, position, color and gradient of everything drawn to the canvas | 5,974 | 0 |
+| Position and size of trimmed text | 2,371 | 0 |
+| Position of every line, word and character of split text | 4,220 | 0 |
 | Bitmap fonts made from vector fonts: glyphs, kerning, pages, and texts set in them | 10,766 | 0 |
 
 - The texts mix Latin and Chinese words, numbers, combining marks, Hebrew, emoji, all kinds of spaces, soft hyphens and
@@ -150,7 +150,8 @@ seeds 11 to 20, outside of the tests:
     gets a cell of 61 px in a bitmap font, and the glyphs after it move. `DynamicBitmapFont` computes sizes alike.
 - The texts have no full-width punctuation side by side. Where rpixi deviates on purpose, cases are left out: splits in
   which PixiJS loses or moves characters, bitmap text with `\r\n`, the places of Hebrew letters with letter spacing, and
-  emoji that fill a line exactly, see `docs/DEVIATIONS.md`. So are shadows that PixiJS cuts off.
+  texts that break elsewhere because an emoji fills a line exactly, see `docs/DEVIATIONS.md`. So are shadows that PixiJS
+  cuts off.
 
 ## Mapping PixiJS text to cosmic-text
 
