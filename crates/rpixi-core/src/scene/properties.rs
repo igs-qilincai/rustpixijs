@@ -7,7 +7,7 @@ use slotmap::Key;
 
 use super::Scene;
 use super::lifecycle::NodeEvent;
-use super::node::{Callback, Flags, Node, Parts};
+use super::node::{Axes, Callback, Flags, Node, Parts, Pose};
 use super::sprite::scale_for;
 use crate::interface::{
     BlendMode, CacheOptions, Effects, EventMode, HitArea, Mask, NodeId, NodeKind, OnRender,
@@ -36,21 +36,16 @@ impl Parts {
         }
     }
 
-    fn matrix(&self) -> Matrix {
-        // Most nodes are not turned.
-        let sin_cos = |angle: f64| {
-            if angle == 0.0 {
-                (angle, 1.0)
-            } else {
-                angle.sin_cos()
-            }
-        };
-        let rotation = f64::from(self.rotation);
-        let (sin_y, cos_y) = sin_cos(rotation + f64::from(self.skew.y));
-        let (sin_x, cos_x) = sin_cos(rotation - f64::from(self.skew.x));
+    fn is_simple(&self) -> bool {
+        self.scale == ONE
+            && self.rotation == 0.0
+            && [self.pivot, self.skew, self.origin] == [Point::ZERO; 3]
+    }
+
+    fn matrix(&self, axes: &Axes) -> Matrix {
         let (scale_x, scale_y) = (f64::from(self.scale.x), f64::from(self.scale.y));
-        let (a, b) = (cos_y * scale_x, sin_y * scale_x);
-        let (c, d) = (-sin_x * scale_y, cos_x * scale_y);
+        let (a, b) = (axes.cos_y * scale_x, axes.sin_y * scale_x);
+        let (c, d) = (-axes.sin_x * scale_y, axes.cos_x * scale_y);
         let (pivot_x, pivot_y) = (f64::from(self.pivot.x), f64::from(self.pivot.y));
         let (origin_x, origin_y) = (-f64::from(self.origin.x), -f64::from(self.origin.y));
         let x = f64::from(self.position.x) - (pivot_x * a + pivot_y * c)
@@ -64,10 +59,50 @@ impl Parts {
     }
 }
 
+impl Axes {
+    fn of(parts: &Parts) -> Self {
+        // Most nodes are not turned.
+        let sin_cos = |angle: f64| {
+            if angle == 0.0 {
+                (angle, 1.0)
+            } else {
+                angle.sin_cos()
+            }
+        };
+        let rotation = f64::from(parts.rotation);
+        let angle_x = rotation - f64::from(parts.skew.x);
+        let angle_y = rotation + f64::from(parts.skew.y);
+        let (sin_y, cos_y) = sin_cos(angle_y);
+        // Most of the others are not skewed. Zeros can have different signs.
+        let (sin_x, cos_x) = if angle_x == angle_y && angle_x != 0.0 {
+            (sin_y, cos_y)
+        } else {
+            sin_cos(angle_x)
+        };
+        Self {
+            sin_x,
+            cos_x,
+            sin_y,
+            cos_y,
+        }
+    }
+}
+
+/// Returns whether the value is a new one. Zeros are the same with any sign.
+#[inline]
+fn put<T: PartialEq>(place: &mut T, value: T) -> bool {
+    let is_new = *place != value;
+    if is_new {
+        *place = value;
+    }
+    is_new
+}
+
+/// Those that change something return whether they did.
 impl Node {
     fn parts(&self) -> Parts {
-        if let Some(parts) = &self.parts {
-            return **parts;
+        if let Some(pose) = &self.pose {
+            return pose.parts;
         }
         let Matrix { a, b, c, d, tx, ty } = self.local;
         if [a, b, c, d] == [1.0, 0.0, 0.0, 1.0] {
@@ -85,39 +120,83 @@ impl Node {
     }
 
     fn scale(&self) -> Point {
-        match &self.parts {
-            Some(parts) => parts.scale,
+        match &self.pose {
+            Some(pose) => pose.parts.scale,
             None => self.parts().scale,
         }
     }
 
-    fn set_scale(&mut self, scale: Point) {
-        if let Some(parts) = &mut self.parts
-            && scale != ONE
-        {
-            parts.scale = scale;
-            self.local = parts.matrix();
+    fn set_position(&mut self, position: Point) -> bool {
+        let Some(pose) = &mut self.pose else {
+            let local = &mut self.local;
+            let is_new = (local.tx, local.ty) != (position.x, position.y);
+            if is_new {
+                (local.tx, local.ty) = (position.x, position.y);
+            }
+            return is_new;
+        };
+        let is_new = put(&mut pose.parts.position, position);
+        if is_new {
+            self.local = pose.parts.matrix(&pose.axes);
+        }
+        is_new
+    }
+
+    fn set_scale(&mut self, scale: Point) -> bool {
+        self.change_parts(|parts| put(&mut parts.scale, scale))
+    }
+
+    /// `change` returns whether it changed something as well.
+    #[inline]
+    fn change_parts(&mut self, change: impl FnOnce(&mut Parts) -> bool) -> bool {
+        let Some(pose) = &mut self.pose else {
+            let mut parts = self.parts();
+            let is_new = change(&mut parts);
+            if is_new {
+                self.take_parts(parts);
+            }
+            return is_new;
+        };
+        let parts = &mut pose.parts;
+        let old = (parts.rotation, parts.skew);
+        if !change(parts) {
+            return false;
+        }
+        if (parts.rotation, parts.skew) != old {
+            pose.axes = Axes::of(parts);
+        }
+        if parts.is_simple() {
+            let parts = *parts;
+            self.take_parts(parts);
         } else {
-            let parts = self.parts();
-            self.set_parts(Parts { scale, ..parts });
+            self.local = parts.matrix(&pose.axes);
+        }
+        true
+    }
+
+    /// Starts over with other parts.
+    fn take_parts(&mut self, parts: Parts) {
+        if parts.is_simple() {
+            self.pose = None;
+            self.local = Matrix::new(1.0, 0.0, 0.0, 1.0, parts.position.x, parts.position.y);
+        } else {
+            let axes = Axes::of(&parts);
+            self.local = parts.matrix(&axes);
+            self.pose = Some(Box::new(Pose { parts, axes }));
         }
     }
 
-    fn set_parts(&mut self, parts: Parts) {
-        let is_simple = parts.scale == ONE
-            && parts.rotation == 0.0
-            && [parts.pivot, parts.skew, parts.origin] == [Point::ZERO; 3];
-        if is_simple {
-            self.parts = None;
-            self.local = Matrix::new(1.0, 0.0, 0.0, 1.0, parts.position.x, parts.position.y);
-            return;
+    fn set_transform(&mut self, transform: &Matrix) -> bool {
+        if let Some(pose) = &mut self.pose {
+            let parts = Parts::of(transform, pose.parts.pivot, pose.parts.origin);
+            if parts.pivot == Point::ZERO && parts.origin == Point::ZERO {
+                self.pose = None;
+            } else {
+                let axes = Axes::of(&parts);
+                **pose = Pose { parts, axes };
+            }
         }
-        self.local = parts.matrix();
-        if let Some(old) = &mut self.parts {
-            **old = parts;
-        } else {
-            self.parts = Some(Box::new(parts));
-        }
+        put(&mut self.local, *transform)
     }
 }
 
@@ -126,20 +205,7 @@ impl Scene {
     /// Sets the whole transform. The pivot and the origin stay, and the position is what it has to be for that.
     pub fn set_transform(&mut self, node: NodeId, transform: Matrix) -> Result<(), SceneError> {
         self.fit_sprites(false);
-        let entry = self.node_mut(node)?;
-        if let Some(parts) = &mut entry.parts {
-            let new = Parts::of(&transform, parts.pivot, parts.origin);
-            if new.pivot == Point::ZERO && new.origin == Point::ZERO {
-                entry.parts = None;
-            } else {
-                **parts = new;
-            }
-        }
-        if entry.local != transform {
-            entry.local = transform;
-            self.moved(node);
-        }
-        Ok(())
+        self.change_transform(node, |node| node.set_transform(&transform))
     }
 
     /// From the coordinates of a node to those of its parent, without what the view of the parent adds.
@@ -148,33 +214,36 @@ impl Scene {
             && self.fitting_scale(node).is_some()
             && let Some(parts) = self.parts(node)
         {
-            return parts.matrix();
+            return parts.matrix(&Axes::of(&parts));
         }
         self.nodes
             .get(node)
             .map_or(Matrix::IDENTITY, |node| node.local)
     }
 
-    fn moved(&mut self, node: NodeId) {
-        self.state_changed(node);
-        let parent = self.parent(node);
-        self.bounds_changed(parent);
+    /// Passes it on if `change` changed the transform of a node.
+    #[inline]
+    fn change_transform(
+        &mut self,
+        node: NodeId,
+        change: impl FnOnce(&mut Node) -> bool,
+    ) -> Result<(), SceneError> {
+        let entry = self.node_mut(node)?;
+        if change(entry) {
+            let parent = entry.parent;
+            self.state_changed(node);
+            self.bounds_changed(parent);
+        }
+        Ok(())
     }
 
+    #[inline]
     fn change_parts(
         &mut self,
         node: NodeId,
-        change: impl FnOnce(&mut Parts),
+        change: impl FnOnce(&mut Parts) -> bool,
     ) -> Result<(), SceneError> {
-        let entry = self.node_mut(node)?;
-        let old = entry.parts();
-        let mut parts = old;
-        change(&mut parts);
-        if parts != old {
-            entry.set_parts(parts);
-            self.moved(node);
-        }
-        Ok(())
+        self.change_transform(node, |node| node.change_parts(change))
     }
 
     fn part<T>(&self, node: NodeId, get: impl FnOnce(&Parts) -> T, default: T) -> T {
@@ -186,17 +255,12 @@ impl Scene {
         node: NodeId,
         position: impl Into<Point>,
     ) -> Result<(), SceneError> {
-        let position = position.into();
-        let entry = self.node_mut(node)?;
-        if entry.parts.is_none() {
-            let local = &mut entry.local;
-            if (local.tx, local.ty) != (position.x, position.y) {
-                (local.tx, local.ty) = (position.x, position.y);
-                self.moved(node);
-            }
-            return Ok(());
-        }
-        self.change_parts(node, |parts| parts.position = position)
+        self.set_position_to(node, position.into())
+    }
+
+    /// What is generic is compiled with the caller, which can be optimized for size, and nothing is called more often.
+    fn set_position_to(&mut self, node: NodeId, position: Point) -> Result<(), SceneError> {
+        self.change_transform(node, |node| node.set_position(position))
     }
 
     pub fn position(&self, node: NodeId) -> Point {
@@ -206,7 +270,7 @@ impl Scene {
     pub fn set_scale(&mut self, node: NodeId, scale: impl Into<Point>) -> Result<(), SceneError> {
         let scale = scale.into();
         self.fit_sprites(false);
-        self.change_parts(node, |parts| parts.scale = scale)
+        self.change_transform(node, |node| node.set_scale(scale))
     }
 
     pub fn scale(&self, node: NodeId) -> Point {
@@ -214,7 +278,7 @@ impl Scene {
     }
 
     pub fn set_rotation(&mut self, node: NodeId, rotation: f32) -> Result<(), SceneError> {
-        self.change_parts(node, |parts| parts.rotation = rotation)
+        self.change_parts(node, |parts| put(&mut parts.rotation, rotation))
     }
 
     pub fn rotation(&self, node: NodeId) -> f32 {
@@ -233,7 +297,7 @@ impl Scene {
 
     pub fn set_skew(&mut self, node: NodeId, skew: impl Into<Point>) -> Result<(), SceneError> {
         let skew = skew.into();
-        self.change_parts(node, |parts| parts.skew = skew)
+        self.change_parts(node, |parts| put(&mut parts.skew, skew))
     }
 
     pub fn skew(&self, node: NodeId) -> Point {
@@ -243,7 +307,7 @@ impl Scene {
     /// Sets the point in local coordinates that lies at the position. The node also rotates and scales around it.
     pub fn set_pivot(&mut self, node: NodeId, pivot: impl Into<Point>) -> Result<(), SceneError> {
         let pivot = pivot.into();
-        self.change_parts(node, |parts| parts.pivot = pivot)
+        self.change_parts(node, |parts| put(&mut parts.pivot, pivot))
     }
 
     pub fn pivot(&self, node: NodeId) -> Point {
@@ -253,7 +317,7 @@ impl Scene {
     /// Sets the point in local coordinates around which the node rotates and scales, without moving it.
     pub fn set_origin(&mut self, node: NodeId, origin: impl Into<Point>) -> Result<(), SceneError> {
         let origin = origin.into();
-        self.change_parts(node, |parts| parts.origin = origin)
+        self.change_parts(node, |parts| put(&mut parts.origin, origin))
     }
 
     pub fn origin(&self, node: NodeId) -> Point {
@@ -353,7 +417,7 @@ impl Scene {
                     let (space, depth) = (node.space, node.depth);
                     self.refresh_dirty(id, space, depth);
                 } else {
-                    self.moved(id);
+                    _ = self.change_transform(id, |_| true);
                 }
             }
         }

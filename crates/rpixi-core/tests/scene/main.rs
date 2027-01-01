@@ -20,6 +20,7 @@ mod properties;
 mod random;
 mod random_graphics;
 mod random_sprites;
+mod random_transforms;
 mod render_groups;
 mod sorting;
 mod sprites;

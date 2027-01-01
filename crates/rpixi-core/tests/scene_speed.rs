@@ -214,6 +214,14 @@ fn speed_of_large_scenes() {
                 .unwrap();
         }
     });
+    stage.measure("move and rotate all", |stage| {
+        for index in 0..SPRITES {
+            let (sprite, position) = (stage.sprites[index], stage.position());
+            let rotation = stage.random();
+            stage.scene.set_position(sprite, position).unwrap();
+            stage.scene.set_rotation(sprite, rotation).unwrap();
+        }
+    });
     for sprite in stage.sprites.clone() {
         stage.scene.set_rotation(sprite, 0.0).unwrap();
     }
@@ -348,6 +356,44 @@ fn speed_of_large_scenes() {
     let start = now();
     stage.scene.destroy(stage.root).unwrap();
     print!("{:<44} {:>9.3}", "delete everything", now() - start);
+}
+
+/// Containers in chains of 50, each with a sprite.
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[ignore = "takes long and has no verdict"]
+fn speed_of_deep_trees() {
+    print!(
+        "{:<44} {:>9} {:>9} {:>9}",
+        "median, in ms", "change", "update", "both"
+    );
+    let mut stage = Stage::new(0);
+    let mut containers = Vec::new();
+    let mut parent = stage.root;
+    for index in 0..10_000 {
+        if index % 50 == 0 {
+            parent = stage.root;
+        }
+        let container = stage.scene.create(NodeKind::Container);
+        stage.scene.add_child(parent, container).unwrap();
+        let sprite = stage.scene.create(Sprite::new(stage.texture.clone()));
+        stage.scene.add_child(container, sprite).unwrap();
+        containers.push(container);
+        parent = container;
+    }
+    for percent in [0, 1, 100] {
+        let name = format!("10,000 in chains, rotate {percent} %");
+        let mut offset = 0;
+        stage.measure(&name, |stage| {
+            offset += 1;
+            for (index, container) in containers.iter().enumerate() {
+                if (index + offset) % 100 < percent {
+                    let rotation = stage.random() * 0.1;
+                    stage.scene.set_rotation(*container, rotation).unwrap();
+                }
+            }
+        });
+    }
 }
 
 /// Animations do this.

@@ -171,7 +171,7 @@ pub(super) fn product(outer: &Matrix, inner: &Matrix) -> Matrix {
     matrix
 }
 
-/// What a transform is made of, for nodes that do more than move.
+/// What a transform is made of.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Parts {
     pub position: Point,
@@ -180,6 +180,23 @@ pub(super) struct Parts {
     pub skew: Point,
     pub origin: Point,
     pub rotation: f32,
+}
+
+/// Where the axes of a node point to, as sines and cosines. Only the rotation and the skew change them, and they take
+/// longer than everything else about a transform.
+#[derive(Clone, Copy)]
+pub(super) struct Axes {
+    pub sin_x: f64,
+    pub cos_x: f64,
+    pub sin_y: f64,
+    pub cos_y: f64,
+}
+
+/// For nodes that do more than move.
+pub(super) struct Pose {
+    pub parts: Parts,
+    /// Always those of `parts`.
+    pub axes: Axes,
 }
 
 /// What the view of a node has read, for finding out when it has to run again.
@@ -303,7 +320,7 @@ pub(super) struct Node {
     pub state: State,
 
     pub children: Children,
-    pub parts: Option<Box<Parts>>,
+    pub pose: Option<Box<Pose>>,
     pub extras: Option<Box<Extras>>,
     pub inputs: Inputs,
     pub kind: NodeKind,
@@ -325,7 +342,7 @@ impl Node {
             local: Matrix::IDENTITY,
             state: State::default(),
             children: Children::default(),
-            parts: None,
+            pose: None,
             extras: None,
             inputs: Inputs::None,
             kind,
