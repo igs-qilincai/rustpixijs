@@ -276,7 +276,7 @@ async fn diagonals_look_the_same_in_every_batch(backend: Backends) {
         )
     };
     let node = stage.builder.node();
-    for antialias in [true, false] {
+    for antialias in [false, true] {
         let mut shown = Vec::new();
         for count in 0..=others.len() {
             let outside = (1..).zip(&others[..count]);

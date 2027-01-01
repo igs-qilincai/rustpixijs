@@ -6,7 +6,7 @@ use rpixi_core::bounds::Bounds;
 use rpixi_core::interface::{
     BlendMode, CacheOptions, CaptureOptions, ContractError, ElementDesc, ElementKey,
     InstructionWriter, NodeState, Payload, RenderFrame, RenderGroup, RenderGroupId, Renderer,
-    Revision, ScaleMode, SectionKind, TextureDescriptor,
+    Revision, ScaleMode, SectionKind, TextureDescriptor, TextureFormat,
 };
 use rpixi_core::math::Matrix;
 use rpixi_core::shapes::Rectangle;
@@ -139,6 +139,123 @@ async fn groups_can_be_drawn_in_new_places(backend: Backends) {
     for _ in 0..3 {
         assert_eq!(rows(&stage.capture_with(&options).await), ["Grrrrrrrr"]);
         assert_eq!(rows(&stage.capture(9, 1).await), ["Grrrrrrrr"]);
+    }
+}
+
+/// What the draw calls of a group need can change while the group itself stays the same.
+async fn recorded_groups_follow_what_is_around_them(backend: Backends) {
+    let mut stage = Stage::new(backend).await;
+    let [many, other] = [(); 2].map(|()| stage.builder.groups.insert(RenderGroup::default()));
+    let [usual, isolated, last, red] = [(); 4].map(|()| stage.builder.node());
+    let row = |y: f32| {
+        // Each has a blend mode of its own, and so a draw call.
+        let element = move |x: u8| ElementDesc {
+            blend: [BlendMode::Add, BlendMode::Normal][usize::from(x % 2)],
+            ..colored(x.into(), [x.into(), y, 1.0, 1.0], [1.0; 4])
+        };
+        (0..10).map(element).collect::<Vec<_>>()
+    };
+    let everywhere = Bounds::new(0.0, 0.0, 10.0, 2.0);
+    stage.write_group(many, |writer| {
+        draw(writer, usual, &row(0.0))?;
+        writer.begin_node(isolated);
+        writer.begin_section(SectionKind::Isolated {
+            blend: BlendMode::Normal,
+        })?;
+        for element in row(1.0) {
+            writer.element(&element)?;
+        }
+        writer.end_section()
+    });
+    let set = &mut stage.group(many).instructions;
+    let (index, _) = set.sections_with_index().next().unwrap();
+    set.set_section_bounds(index, everywhere.clone(), Bounds::default());
+    stage.write_group(other, |writer| {
+        draw(writer, last, &[colored(0, [20.0, 0.0, 1.0, 1.0], [1.0; 4])])
+    });
+    let white = ["WWWWWWWWWW"; 2];
+
+    // The second row needs uniforms without the alpha of the group. If that is 1, both rows use the same. With the other
+    // group before this one, always one of the two places stays the same.
+    for alpha in [1.0, 0.5, 1.0, 0.5] {
+        stage.group(many).alpha = alpha;
+        stage.write(|writer| {
+            if alpha == 1.0 {
+                writer.group(other);
+            }
+            writer.group(many);
+            Ok(())
+        });
+        for _ in 0..3 {
+            let expected = if alpha == 1.0 {
+                white
+            } else {
+                ["wwwwwwwwww"; 2]
+            };
+            assert_eq!(rows(&stage.capture(10, 2).await), expected);
+        }
+    }
+    stage.group(many).alpha = 1.0;
+
+    for is_red in [false, true, false, true] {
+        stage.write(|writer| {
+            if is_red {
+                writer.begin_node(red);
+                writer.begin_section(SectionKind::ColorMask {
+                    channels: [true, false, false, true],
+                })?;
+            }
+            writer.group(many);
+            if is_red {
+                writer.end_section()?;
+            }
+            Ok(())
+        });
+        let set = &mut stage.root().instructions;
+        let sections: Vec<_> = set.sections_with_index().map(|(index, _)| index).collect();
+        for index in sections {
+            set.set_section_bounds(index, everywhere.clone(), Bounds::default());
+        }
+        for _ in 0..3 {
+            let shown = rows(&stage.capture(10, 2).await);
+            assert_eq!(shown[0], if is_red { "RRRRRRRRRR" } else { white[0] });
+        }
+    }
+
+    // So many groups need a larger buffer for their uniforms.
+    for (count, x) in [(1, 0.0), (2_000, 1.0), (2_000, 2.0)] {
+        stage.group(many).transform = at(x, 0.0);
+        stage.write(|writer| {
+            writer.group(many);
+            for _ in 0..count {
+                writer.group(other);
+            }
+            Ok(())
+        });
+        for _ in 0..3 {
+            let shown = rows(&stage.capture(10, 2).await);
+            let empty = ".".repeat(x as usize);
+            assert_eq!(shown[1], empty.clone() + &white[1][empty.len()..]);
+        }
+    }
+
+    stage.group(many).transform = Matrix::IDENTITY;
+    stage.write(|writer| {
+        writer.group(many);
+        Ok(())
+    });
+    let targets = [TextureFormat::Rgba8Unorm, TextureFormat::Bgra8Unorm].map(|format| {
+        let descriptor = TextureDescriptor {
+            format,
+            ..TextureDescriptor::new(10, 2)
+        };
+        stage.builder.textures.create_target(descriptor).unwrap()
+    });
+    for _ in 0..4 {
+        for target in targets {
+            stage.render_to(target, Some([0.0; 4]), None).unwrap();
+            assert_eq!(rows(&stage.read(target).await), white);
+        }
     }
 }
 
@@ -976,6 +1093,7 @@ on_all_backends!(
     sections_can_protect_channels,
     groups_have_their_own_transform_and_color,
     groups_can_be_drawn_in_new_places,
+    recorded_groups_follow_what_is_around_them,
     cached_groups_are_textures,
     cached_groups_end_with_their_bounds,
     cached_groups_fade_like_in_pixi,
