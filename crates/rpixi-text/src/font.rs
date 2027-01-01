@@ -313,6 +313,9 @@ impl FontLibrary {
 
     /// Adds every face of a TTF, OTF or TTC file. A weight in `descriptor` applies to static faces
     /// only.
+    ///
+    /// Damaged fonts are harmless, but one that was made for it can take all memory when text is laid out with it. Do not
+    /// load fonts that strangers can supply.
     pub fn add(
         &mut self,
         data: Vec<u8>,
@@ -1351,6 +1354,28 @@ fn itemize(text: &str, chain: &[ResolvedFace]) -> Vec<(Range<usize>, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Many words as well as long ones, such as Chinese text, would fill the memory otherwise.
+    #[test]
+    fn words_that_are_not_used_any_more_are_dropped() {
+        for (count, length) in [(3 * CACHED_WORDS, 1), (400, 500)] {
+            let mut fonts = FontLibrary::new();
+            let data = include_bytes!("../tests/fonts/RpixiTestSans.ttf");
+            fonts
+                .add(data.to_vec(), &FontDescriptor::default())
+                .unwrap();
+            for index in 0..count {
+                let text = format!("{index}{}", "x".repeat(length));
+                crate::layout::layout_text(&mut fonts, &text, &TextStyle::default()).unwrap();
+            }
+            let words = &fonts.chains[0].words.plain[0];
+            for kept in [&words.recent, &words.old] {
+                assert!(!kept.is_empty() && kept.len() <= CACHED_WORDS);
+                let glyphs: usize = kept.values().map(|word| word.glyphs.len()).sum();
+                assert!(glyphs < CACHED_GLYPHS + 2 * length + 10, "{glyphs}");
+            }
+        }
+    }
 
     #[test]
     fn removed_faces_free_their_memory() {

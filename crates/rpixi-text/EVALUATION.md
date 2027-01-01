@@ -194,6 +194,11 @@ Not possible with these libraries:
   no-break spaces. `src/variations.rs` reads it from the font and adds it.
 - Parts of a word from different fonts are set side by side from left to right, also in right-to-left text: the comma in
   "עולם, 100" stood on the far right. `FontLibrary` puts them in order.
+- `harfrust` applies the table `trak` of Apple's fonts, which makes single letters about 4 % wider or narrower. Chrome
+  does not. Turning the feature off changes nothing.
+- A font made for it can exhaust the memory inside `harfrust`, which ends the process: 32 KB are enough for
+  3,000 lookups that share 10,000 subtables. Nothing in this crate limits that, so fonts that
+  strangers can supply have to be checked before, or loaded in a process of their own.
 - `swash` allocates whatever size an embedded color image claims to have, up to hundreds of gigabytes, and
   panics when it scales such an image very far. `color_bitmap.rs` reads these images with `read-fonts` and the
   `png` crate instead, and refuses them when their stored or their scaled size exceeds the glyph limit.

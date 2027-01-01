@@ -496,6 +496,7 @@ Every deviation is listed here and confirmed in review.
   In loaded fonts, lines and widths are those of Chrome, except that
   - full-width punctuation marks keep their width, while Chrome sets them closer to each other,
   - fonts that only have the old table `kern` are not kerned across hyphens, dashes, slashes and no-break spaces,
+  - Apple's table `trak`, which some system fonts of macOS have, moves letters closer or apart. Chrome ignores it,
   - color glyphs are as wide as the font says. In Chrome, rounding can make them 0.0001 px wider, so that an emoji wraps
     that fills its line exactly,
   - the edges of bitmap emoji do not count for the width. Chrome measures up to 2 px more, and a quarter of an em more in
