@@ -674,6 +674,8 @@ are in between. 100,000 such characters take up to 26 seconds. Most other lines 
   as large shadows, or the lower half of a text with `textBaseline: 'top'`.
 - **rpixi:** draws the glyphs one by one and cuts nothing off. `trim` counts everything that is drawn.
 - **Example:** "Hg" with `textBaseline: 'top'` only shows its upper part upstream.
+- **Filters in the style** get a picture that ends where the canvas does, as upstream, because some look at the edges. It is
+  larger where letters or shadows reach out of the canvas.
 - **Ported test:** none covers this.
 
 ## Trimmed texts

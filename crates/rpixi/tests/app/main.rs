@@ -14,4 +14,6 @@ mod frames;
 mod reuse;
 mod support;
 mod tasks;
+#[cfg(feature = "text")]
+mod texts;
 mod ticker;

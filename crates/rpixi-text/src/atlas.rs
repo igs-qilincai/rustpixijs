@@ -8,8 +8,8 @@ use std::hash::{BuildHasherDefault, Hasher};
 use std::rc::Rc;
 
 use rpixi_core::interface::{
-    AlphaMode, MaintainContext, SamplerStyle, SharedResource, TextureDescriptor, TextureId,
-    TextureLibrary, TextureRegion,
+    AlphaMode, Filter, FilterResolution, MaintainContext, SamplerStyle, SharedResource,
+    TextureDescriptor, TextureId, TextureLibrary, TextureRegion,
 };
 
 use crate::font::FontLibrary;
@@ -24,6 +24,8 @@ const FIRST_PAGE: u32 = 512;
 const PAGE: u32 = 1024;
 /// Larger images get a texture of their own.
 const LARGEST_SHARED: u32 = PAGE / 2;
+/// The longer side of a picture with filters, in pixels.
+const MAX_FILTERED: f32 = 8192.0;
 /// Unused glyphs may always take this many pixels.
 const MAX_IDLE: u64 = PAGE as u64 * PAGE as u64 / 2;
 /// Glyph images that are kept for painting pictures, in bytes.
@@ -62,6 +64,20 @@ pub struct GlyphAtlas {
     pub(crate) painter: Painter,
     /// For the pixels of a picture.
     pub(crate) pixels: Vec<u8>,
+    /// Pages whose filters have to be applied.
+    unfiltered: Vec<u32>,
+    filter_padding: Option<fn(&Filter) -> f32>,
+}
+
+/// A picture of a text whose style has filters, see [`GlyphAtlas::take_unfiltered`].
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct UnfilteredPicture {
+    /// The text as it was painted.
+    pub texture: TextureId,
+    /// What the text shows. It has a resolution of its own and begins at the same corner.
+    pub target: TextureId,
+    pub filters: Rc<[Filter]>,
 }
 
 /// Number of an entry. Only valid while the text that got it counts as a user.
@@ -112,6 +128,15 @@ pub(crate) struct PictureStyle {
     pub has_mipmaps: bool,
 }
 
+/// What is done to a picture, and how it is drawn then.
+#[derive(Debug)]
+pub(crate) struct Filters<'a> {
+    pub filters: &'a Rc<[Filter]>,
+    /// That of the picture before it.
+    pub resolution: f32,
+    pub style: PictureStyle,
+}
+
 #[derive(Debug)]
 struct Page {
     texture: TextureId,
@@ -119,10 +144,21 @@ struct Page {
     height: u32,
     /// For one image only. Has its style.
     single: Option<PictureStyle>,
+    filtered: Option<Filtered>,
     shelves: Vec<Shelf>,
     /// Where the next shelf begins.
     bottom: u32,
     count: u32,
+}
+
+/// The picture of a text before its filters. What the page has is the result.
+#[derive(Debug)]
+struct Filtered {
+    painted: TextureId,
+    filters: Rc<[Filter]>,
+    /// How many pixels of the page there are for one of `painted`.
+    scale: f32,
+    is_due: bool,
 }
 
 /// A row of images that are about equally high.
@@ -170,7 +206,44 @@ impl GlyphAtlas {
         Self::default()
     }
 
-    /// Number of textures.
+    /// The pictures whose filters have to be applied before the next frame is drawn. Whoever draws it has to do that: with
+    /// `WgpuRenderer::filter_texture`, whose result belongs into the target.
+    pub fn take_unfiltered(&mut self) -> Vec<UnfilteredPicture> {
+        let pages = std::mem::take(&mut self.unfiltered).into_iter();
+        let pictures = pages.filter_map(|index| {
+            let page = self.pages[index as usize].as_mut()?;
+            let filtered = page.filtered.as_mut().filter(|filtered| filtered.is_due)?;
+            filtered.is_due = false;
+            Some(UnfilteredPicture {
+                texture: filtered.painted,
+                target: page.texture,
+                filters: Rc::clone(&filtered.filters),
+            })
+        });
+        pictures.collect()
+    }
+
+    /// Makes [`GlyphAtlas::take_unfiltered`] return all pictures with filters again, after the device was lost.
+    pub fn filter_again(&mut self) {
+        for (index, page) in self.pages.iter_mut().enumerate() {
+            if let Some(filtered) = page.as_mut().and_then(|page| page.filtered.as_mut())
+                && !std::mem::replace(&mut filtered.is_due, true)
+            {
+                self.unfiltered.push(index as u32);
+            }
+        }
+    }
+
+    /// How to find the padding of filters. Without this, it is [`Filter::padding`], but some know better what they need.
+    pub const fn set_filter_padding(&mut self, padding: fn(&Filter) -> f32) {
+        self.filter_padding = Some(padding);
+    }
+
+    pub(crate) fn filter_padding(&self) -> fn(&Filter) -> f32 {
+        self.filter_padding.unwrap_or(|filter| filter.padding)
+    }
+
+    /// Number of textures that are drawn.
     pub fn page_count(&self) -> usize {
         self.pages.iter().flatten().count()
     }
@@ -262,6 +335,97 @@ impl GlyphAtlas {
         Some(id)
     }
 
+    /// Like `picture` for a style with filters. What the text shows then is the target of an [`UnfilteredPicture`].
+    /// `pixels` have no border.
+    pub(crate) fn filtered_picture(
+        &mut self,
+        pixels: &[u8],
+        placed: Placed,
+        &Filters {
+            filters,
+            resolution,
+            style,
+        }: &Filters<'_>,
+        old: Option<ImageId>,
+        textures: &mut TextureLibrary,
+    ) -> Option<ImageId> {
+        // The least sharp one decides, as in PixiJS.
+        let enabled = filters.iter().filter(|filter| filter.enabled);
+        let sharpness = enabled.map(|filter| match filter.resolution {
+            FilterResolution::Fixed(own) if own.is_finite() && own > 0.0 => own,
+            FilterResolution::Fixed(_) => 1.0,
+            FilterResolution::Inherit => resolution,
+        });
+        let largest = MAX_FILTERED / placed.width.max(placed.height).max(1) as f32;
+        let scale = (sharpness.fold(f32::INFINITY, f32::min) / resolution).min(largest);
+        let size = |pixels: u32| ((pixels as f32 * scale - 1e-3).ceil() as u32).max(1);
+        let (width, height) = (size(placed.width), size(placed.height));
+
+        if let Some(id) = old
+            && let Entry { page: index, .. } = self.entries[id.0 as usize]
+            && let Some(page) = &mut self.pages[index as usize]
+            && let Some(filtered) = &mut page.filtered
+            && let Some(painted) = textures.get(filtered.painted)
+            && (page.width, page.height, page.single) == (width, height, Some(style))
+            && painted.descriptor().width == placed.width
+            && painted.descriptor().height == placed.height
+            && painted.descriptor().resolution == resolution
+            && filtered.scale == scale
+        {
+            let all = TextureRegion {
+                width: placed.width,
+                height: placed.height,
+                ..TextureRegion::default()
+            };
+            _ = textures.write(filtered.painted, all, pixels);
+            filtered.filters = Rc::clone(filters);
+            if !std::mem::replace(&mut filtered.is_due, true) {
+                self.unfiltered.push(index);
+            }
+            self.entries[id.0 as usize].image = placed;
+            return Some(id);
+        }
+        if let Some(old) = old {
+            self.release(old);
+        }
+
+        let descriptor = TextureDescriptor {
+            label: "text without its filters".to_owned(),
+            alpha_mode: AlphaMode::Premultiplied,
+            resolution,
+            ..TextureDescriptor::new(placed.width, placed.height)
+        };
+        let painted = textures.create(descriptor, pixels.to_vec());
+        let painted = painted.inspect_err(|error| log::warn!("a text cannot be filtered: {error}"));
+        let painted = painted.ok()?;
+        let Some(index) = self.add_page(
+            width,
+            height,
+            Some(style),
+            Some(resolution * scale),
+            textures,
+        ) else {
+            textures.destroy(painted);
+            return None;
+        };
+        if let Some(page) = &mut self.pages[index as usize] {
+            page.filtered = Some(Filtered {
+                painted,
+                filters: Rc::clone(filters),
+                scale,
+                is_due: true,
+            });
+        }
+        self.unfiltered.push(index);
+        let region = Area {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        };
+        Some(self.add_entry(None, placed, (index, region)))
+    }
+
     pub(crate) fn is_picture(&self, id: ImageId) -> bool {
         self.entries[id.0 as usize].key.is_none()
     }
@@ -280,6 +444,7 @@ impl GlyphAtlas {
         let is_wasteful =
             width * 2 < room_x.saturating_sub(64) || height * 2 < room_y.saturating_sub(64);
         page.single.unwrap_or_default() == style
+            && page.filtered.is_none()
             && width <= room_x
             && height <= room_y
             && !is_wasteful
@@ -293,6 +458,13 @@ impl GlyphAtlas {
             return (image, TextureId::default(), [[0.0; 2]; 4]);
         };
         let (x, y) = (entry.region.x + GAP, entry.region.y + GAP);
+        if let Some(filtered) = &page.filtered {
+            let end =
+                |length: u32, page: u32| (length as f32 * filtered.scale / page as f32).min(1.0);
+            let (right, bottom) = (end(image.width, page.width), end(image.height, page.height));
+            let uvs = [[0.0, 0.0], [right, 0.0], [right, bottom], [0.0, bottom]];
+            return (image, page.texture, uvs);
+        }
         let (left, right) = (along(x, page.width), along(x + image.width, page.width));
         let (top, bottom) = (along(y, page.height), along(y + image.height, page.height));
         let uvs = [[left, top], [right, top], [right, bottom], [left, bottom]];
@@ -363,11 +535,20 @@ impl GlyphAtlas {
         textures: &mut TextureLibrary,
     ) -> Option<ImageId> {
         let (width, height) = (image.width + 2 * GAP, image.height + 2 * GAP);
-        let (page, region) = if own.is_some() || width.max(height) > LARGEST_SHARED {
+        let place = if own.is_some() || width.max(height) > LARGEST_SHARED {
             self.single_page(width, height, own.unwrap_or_default(), textures)?
         } else {
             self.find_room(width, height, textures)?
         };
+        Some(self.add_entry(key, image, place))
+    }
+
+    fn add_entry(
+        &mut self,
+        key: Option<GlyphKey>,
+        image: Placed,
+        (page, region): (u32, Area),
+    ) -> ImageId {
         self.live_area += region.size();
         if let Some(page) = &mut self.pages[page as usize] {
             page.count += 1;
@@ -380,7 +561,7 @@ impl GlyphAtlas {
             users: 1,
             stamp: 0,
         };
-        Some(match self.vacant.pop() {
+        match self.vacant.pop() {
             Some(index) => {
                 let stamp = self.entries[index as usize].stamp;
                 self.entries[index as usize] = Entry { stamp, ..entry };
@@ -390,7 +571,7 @@ impl GlyphAtlas {
                 self.entries.push(entry);
                 ImageId(self.entries.len() as u32 - 1)
             }
-        })
+        }
     }
 
     fn find_room(
@@ -425,7 +606,7 @@ impl GlyphAtlas {
         } else {
             FIRST_PAGE
         };
-        let index = self.add_page(size, size, None, textures)?;
+        let index = self.add_page(size, size, None, None, textures)?;
         let page = self.pages[index as usize].as_mut()?;
         let (x, y) = page.find_room(width, height, true)?;
         Some((
@@ -448,7 +629,7 @@ impl GlyphAtlas {
         textures: &mut TextureLibrary,
     ) -> Option<(u32, Area)> {
         let (width, height) = (width.next_multiple_of(64), height.next_multiple_of(64));
-        let index = self.add_page(width, height, Some(style), textures)?;
+        let index = self.add_page(width, height, Some(style), None, textures)?;
         let region = Area {
             x: 0,
             y: 0,
@@ -458,11 +639,13 @@ impl GlyphAtlas {
         Some((index, region))
     }
 
+    /// `target` is the resolution of a page that gets drawn by the renderer.
     fn add_page(
         &mut self,
         width: u32,
         height: u32,
         single: Option<PictureStyle>,
+        target: Option<f32>,
         textures: &mut TextureLibrary,
     ) -> Option<u32> {
         let style = single.unwrap_or_default();
@@ -477,10 +660,16 @@ impl GlyphAtlas {
             mip_level_count: levels,
             generate_mipmaps: style.has_mipmaps,
             style: style.sampler,
+            resolution: target.unwrap_or(1.0),
             ..TextureDescriptor::new(width, height)
         };
-        let pixels = vec![0; width as usize * height as usize * 4];
-        let texture = match textures.create(descriptor, pixels) {
+        let created = if target.is_some() {
+            textures.create_target(descriptor)
+        } else {
+            let pixels = vec![0; width as usize * height as usize * 4];
+            textures.create(descriptor, pixels)
+        };
+        let texture = match created {
             Ok(texture) => texture,
             Err(error) => {
                 log::warn!("a texture for text could not be made: {error}");
@@ -492,6 +681,7 @@ impl GlyphAtlas {
             width,
             height,
             single,
+            filtered: None,
             shelves: Vec::new(),
             bottom: 0,
             count: 0,
@@ -596,7 +786,10 @@ impl GlyphAtlas {
         let empty = shared.filter(|page| page.single.is_none() && page.count == 0);
         if is_single || empty.count() > 1 {
             textures.destroy(texture);
-            self.pages[number] = None;
+            let page = self.pages[number].take();
+            if let Some(filtered) = page.and_then(|page| page.filtered) {
+                textures.destroy(filtered.painted);
+            }
         }
     }
 
@@ -861,6 +1054,7 @@ mod tests {
             width: 512,
             height: 512,
             single: None,
+            filtered: None,
             shelves: Vec::new(),
             bottom: 0,
             count: 0,

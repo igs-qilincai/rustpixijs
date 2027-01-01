@@ -229,6 +229,17 @@ impl TextLayout {
         gradient: &Gradient,
     ) -> ResolvedGradient {
         let padding = self.base_style().map_or(0.0, TextStyle::total_padding);
+        self.gradient_with(padding, line, span, part, gradient)
+    }
+
+    pub(crate) fn gradient_with(
+        &self,
+        padding: f32,
+        line: &TextLine,
+        span: &TextSpan,
+        part: GlyphPart,
+        gradient: &Gradient,
+    ) -> ResolvedGradient {
         let mut space = padding * 2.0;
         let mut offset = Point::new(-padding, -padding);
         let (mut width, mut height) = (self.width, self.height);

@@ -264,8 +264,8 @@ fn a_stopped_ticker_does_not_hide_a_loss() {
 }
 
 /// An application on each backend, and how its device gets lost.
-struct Device {
-    app: App,
+pub struct Device {
+    pub app: App,
     clock: ManualClock,
     log: Log<String>,
     events: VecDeque<String>,
@@ -293,7 +293,7 @@ fn steal(cx: &mut Context<'_>, #[cfg(target_arch = "wasm32")] canvas: &web_sys::
 }
 
 impl Device {
-    async fn new(backends: Backends) -> Self {
+    pub async fn new(backends: Backends) -> Self {
         let clock = ManualClock::default();
         let mut options = options(backends);
         options.renderer.clock = Rc::new(clock.clone());
@@ -332,7 +332,7 @@ impl Device {
         }
     }
 
-    fn lose(&mut self) {
+    pub fn lose(&mut self) {
         let steal = self.steal();
         self.app.with(|cx| steal(cx));
     }
@@ -352,13 +352,13 @@ impl Device {
         panic!("nothing has happened");
     }
 
-    async fn notice_loss(&mut self) {
+    pub async fn notice_loss(&mut self) {
         let event = self.next_event().await;
         assert!(event.starts_with("lost: "), "{event}");
     }
 
     /// Goes on until the application has a new device.
-    async fn recover(&mut self) {
+    pub async fn recover(&mut self) {
         #[cfg(target_arch = "wasm32")]
         if let Some(extension) = &self.extension {
             crate::canvas::sleep(20).await;
@@ -374,7 +374,7 @@ impl Device {
         image.map(|image| rows(&image))
     }
 
-    async fn picture(
+    pub async fn picture(
         &mut self,
         node: NodeId,
         width: u32,

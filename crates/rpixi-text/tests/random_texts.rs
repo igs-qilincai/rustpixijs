@@ -2,11 +2,14 @@
 
 mod common;
 
+use std::rc::Rc;
+
 use common::{SANS, Stage, TC, style};
 use rpixi_core::interface::testing::DrawnElement;
 use rpixi_core::interface::{
-    BlendMode, ColorStop, ElementKey, Gradient, GradientKind, GradientOptions, NodeId, Paint,
-    SamplerStyle, ScaleMode, WrapMode,
+    BlendMode, ColorStop, ElementKey, Filter, FilterProgram, FilterResolution, Gradient,
+    GradientKind, GradientOptions, NodeId, Paint, SamplerStyle, ScaleMode, Shader, ShaderSource,
+    WrapMode,
 };
 use rpixi_core::math::Point;
 use rpixi_text::atlas::GlyphAtlas;
@@ -203,7 +206,7 @@ fn gradient() -> Paint {
 }
 
 fn change_text(random: &mut Random, text: &mut Text) {
-    match random.below(16) {
+    match random.below(18) {
         0 => text.set_anchor(random.pick(&[Point::ZERO, Point::new(0.5, 1.0)])),
         1 => text.set_resolution(random.pick(&[None, Some(0.5), Some(2.0)])),
         2 => text.set_auto_generate_mipmaps(random.chance(30)),
@@ -227,7 +230,20 @@ fn change_text(random: &mut Random, text: &mut Text) {
                 .for_each(|shadow| shadow.color = random.pick(&[[0.0; 3], [0.0, 1.0, 0.0]]));
         }
         7..=10 => text.set_text(random.pick(&TEXTS)),
+        11 => text.style_mut().filters = random.chance(60).then(|| Rc::new([filter(random)]) as _),
+        // As wide as each other.
+        12 => text.set_text(random.pick(&["888", "808"])),
         _ => change_style(random, text.style_mut()),
+    }
+}
+
+fn filter(random: &mut Random) -> Filter {
+    let program = FilterProgram::Shader(Shader::new(ShaderSource::new("", "")));
+    Filter {
+        enabled: random.chance(80),
+        padding: random.pick(&[0.0, 7.0]),
+        resolution: random.pick(&[FilterResolution::Inherit, FilterResolution::Fixed(1.0)]),
+        ..Filter::new(program)
     }
 }
 
@@ -252,7 +268,10 @@ fn changed_texts_look_like_new_ones() {
             node
         };
         let add = |stage: &mut Stage| {
-            let text = Text::new("", style(20.0));
+            let mut text = Text::new("", style(20.0));
+            if seed % 2 == 0 {
+                text.style_mut().filters = Some(Rc::new([filter(&mut Random(seed))]));
+            }
             place(stage, text, 1.0, BlendMode::Normal)
         };
         let mut nodes: Vec<_> = (0..3).map(|_| add(&mut stage)).collect();

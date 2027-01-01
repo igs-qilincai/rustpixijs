@@ -259,7 +259,14 @@ The application inserts both.
   or the resolution is another one, but not for a new alpha, tint, place or anchor.
 - **Places** in the atlas only change in `maintain`, which then increases the version. Every text counts as a user of its
   images until `removed`.
-- **Filters** of the style are not applied yet.
+- **Filters** in the style are applied once to the finished picture, which is as large as the canvas of PixiJS. The
+  renderer does that, and neither knows the other: `GlyphAtlas::take_unfiltered` returns the pictures that were painted
+  for a frame, each with an empty texture that the text already shows. Whoever draws the frame passes the picture through
+  `WgpuRenderer::filter_texture` and the result through `rpixi_render::text::copy_texture`. `Context` does it
+  between the update of the scene and drawing, so that the scene is not updated twice, and after a lost device for all of
+  them with `GlyphAtlas::filter_again`. Later changes of a filter have no effect until the text changes, as in PixiJS.
+- **Padding of filters:** `GlyphAtlas::set_filter_padding` says how much room a filter needs. The application knows that
+  of `BlurFilter`. Others set `Filter::padding`, or the style has enough `padding`.
 
 `rpixi_text::split_text::SplitText` and `SplitBitmapText` are no views, but own nodes: a container with one container for each
 line, in these one for each word, and in these a `Text` or `BitmapText` for each character. `node`, `lines`, `words` and

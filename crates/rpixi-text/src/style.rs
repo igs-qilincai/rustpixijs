@@ -199,7 +199,8 @@ pub struct TextStyle {
     pub padding: f32,
     /// Shrinks the box to the pixels that are drawn.
     pub trim: bool,
-    /// Applied once to the finished picture of the text.
+    /// Applied once to the finished picture of the text, which ends at its padding. When a filter changes, the text does
+    /// not.
     pub filters: Option<Rc<[Filter]>>,
     /// Styles for parts of the text within tags such as `<name>…</name>`.
     pub tag_styles: Option<Rc<[(String, TagStyle)]>>,
@@ -301,8 +302,13 @@ impl TextStyle {
 
     /// The padding that the picture of the text needs: `padding`, or that of the filters if it is larger.
     pub fn total_padding(&self) -> f32 {
+        self.padding_with(|filter| filter.padding)
+    }
+
+    /// The same if `of` knows the padding of a filter.
+    pub(crate) fn padding_with(&self, of: impl Fn(&Filter) -> f32) -> f32 {
         let filters = self.filters.iter().flat_map(|filters| filters.iter());
-        let needed = filters.map(|filter| finite(filter.padding)).sum();
+        let needed = filters.map(|filter| finite(of(filter))).sum();
         finite(self.padding).max(needed)
     }
 

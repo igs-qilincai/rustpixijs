@@ -7,8 +7,9 @@ use std::rc::Rc;
 
 use common::{Picture, SANS, Stage, TC, style};
 use rpixi_core::interface::{
-    BlendMode, ColorStop, Gradient, GradientKind, GradientOptions, NodeKind, Paint, SamplerStyle,
-    ScaleMode, SharedResource, TextureContent, TextureDescriptor, TextureSpace, WrapMode,
+    BlendMode, ColorStop, Filter, FilterProgram, FilterResolution, Gradient, GradientKind,
+    GradientOptions, NodeKind, Paint, SamplerStyle, ScaleMode, Shader, ShaderSource,
+    SharedResource, TextureContent, TextureDescriptor, TextureSpace, WrapMode,
 };
 use rpixi_core::math::Point;
 use rpixi_text::atlas::GlyphAtlas;
@@ -811,6 +812,195 @@ fn blurred_shadows_of_letters_add_up() {
     };
     let (one, four) = (shadow("I"), shadow("IIII"));
     assert!((four / one / 4.0 - 1.0).abs() < 0.03, "{one}, {four}");
+}
+
+/// The application applies them, see its tests.
+#[test]
+fn pictures_with_filters_wait_until_these_are_applied() {
+    let filter = || {
+        let program = FilterProgram::Shader(Shader::new(ShaderSource::new("", "")));
+        Filter {
+            padding: 5.0,
+            ..Filter::new(program)
+        }
+    };
+    let waiting = |stage: &mut Stage| {
+        stage.frame();
+        std::mem::take(&mut stage.unfiltered)
+    };
+    let mut stage = Stage::new();
+    stage.resolution = 2.0;
+    let filters: Rc<[Filter]> = Rc::new([filter(), filter()]);
+    let filtered = TextStyle {
+        filters: Some(Rc::clone(&filters)),
+        ..style(30.0)
+    };
+    let node = stage.add(Text::new("888", filtered));
+    let first = waiting(&mut stage);
+    assert_eq!(first.len(), 1);
+    assert!(Rc::ptr_eq(&first[0].filters, &filters));
+    let element = &stage.elements()[0];
+    assert_eq!(element.texture, Some(first[0].target));
+    // The canvas of PixiJS, with the padding of both filters. They have a resolution of 1, and the text one of 2.
+    let layout = stage.view::<Text>(node).layout();
+    let size = [layout.width, layout.height].map(|length| (length + 20.0).ceil());
+    let descriptor = |id| stage.scene.textures.get(id).unwrap().descriptor().clone();
+    let (painted, target) = (descriptor(first[0].texture), descriptor(first[0].target));
+    assert_eq!(
+        [painted.width, painted.height].map(|side| side as f32 / 2.0),
+        size
+    );
+    assert_eq!([target.width, target.height].map(|side| side as f32), size);
+    assert_eq!((painted.resolution, target.resolution), (2.0, 1.0));
+    assert_eq!(element.positions[0], [-10.0, -10.0]);
+    assert_eq!(element.positions[2], [size[0] - 10.0, size[1] - 10.0]);
+
+    assert!(waiting(&mut stage).is_empty());
+    // As large as before.
+    stage.change(node, |text: &mut Text| text.set_text("808"));
+    let second = waiting(&mut stage);
+    assert_eq!(second.len(), 1);
+    assert_eq!(
+        (second[0].texture, second[0].target),
+        (first[0].texture, first[0].target)
+    );
+    let others: Rc<[Filter]> = Rc::new([filter(), filter()]);
+    stage.change(node, |text: &mut Text| {
+        text.style_mut().filters = Some(Rc::clone(&others));
+    });
+    let changed = waiting(&mut stage);
+    assert!(changed.len() == 1 && Rc::ptr_eq(&changed[0].filters, &others));
+    assert_eq!(changed[0].target, first[0].target);
+    stage.change(node, |text: &mut Text| text.set_text("8888"));
+    let third = waiting(&mut stage);
+    assert_eq!(third.len(), 1);
+    assert_ne!(third[0].target, first[0].target);
+    stage.frame();
+    assert_eq!(stage.scene.textures.len(), 2);
+
+    // A new device needs all of them again, but only once.
+    for times in [1, 2] {
+        for _ in 0..times {
+            let mut atlas = stage.scene.resources.get_mut::<GlyphAtlas>().unwrap();
+            atlas.filter_again();
+        }
+        assert_eq!(waiting(&mut stage).len(), 1);
+    }
+
+    // Without an enabled one, there is nothing to do.
+    let disabled = Filter {
+        enabled: false,
+        ..filter()
+    };
+    stage.change(node, |text: &mut Text| {
+        text.style_mut().filters = Some(Rc::new([disabled]));
+    });
+    assert!(waiting(&mut stage).is_empty());
+    stage.frame();
+    // It is with the glyphs now.
+    assert_eq!(stage.scene.textures.len(), 1);
+
+    stage.change(node, |text: &mut Text| {
+        text.style_mut().filters = Some(filters)
+    });
+    stage.scene.destroy(node).unwrap();
+    assert!(waiting(&mut stage).is_empty());
+}
+
+/// The filters do nothing here, so that only the way through the two textures is tested.
+#[test]
+fn pictures_with_filters_have_the_place_of_those_without() {
+    let filter = |resolution| -> Rc<[Filter]> {
+        let program = FilterProgram::Shader(Shader::new(ShaderSource::new("", "")));
+        Rc::new([Filter {
+            resolution,
+            ..Filter::new(program)
+        }])
+    };
+    let mut stage = Stage::new();
+    let nodes = [
+        None,
+        Some(filter(FilterResolution::Inherit)),
+        Some(filter(FilterResolution::Fixed(1.0))),
+    ]
+    .map(|filters| {
+        let mut text = Text::new(
+            "",
+            TextStyle {
+                filters,
+                ..style(20.0)
+            },
+        );
+        // So that it is a picture in any case.
+        text.set_auto_generate_mipmaps(true);
+        let node = stage.add(text);
+        stage.scene.set_position(node, [10.0, 10.0]).unwrap();
+        node
+    });
+    let compare = |stage: &mut Stage, text: &str, size: f32, resolution: f32| {
+        stage.resolution = resolution;
+        for node in nodes {
+            stage.change(node, |view: &mut Text| {
+                view.set_text(text);
+                view.style_mut().font_size = size;
+            });
+        }
+        stage.frame();
+        let [plain, inherit, fixed] =
+            nodes.map(|node| stage.picture_of(160, 120, |other| other == node));
+        for filtered in [inherit, fixed] {
+            let difference = filtered.difference(&plain);
+            let what = format!("{text} {size} {resolution}: {difference}");
+            assert!(difference < 1e-3, "{what}");
+        }
+        for picture in &stage.unfiltered {
+            let painted = stage.scene.textures.get(picture.texture).unwrap();
+            assert_eq!(painted.descriptor().resolution, resolution);
+        }
+    };
+    for (text, size, resolution) in [
+        ("888", 20.0, 1.0),
+        ("808", 20.0, 1.0),
+        ("808", 20.0, 1.5),
+        ("8", 23.0, 1.5),
+    ] {
+        compare(&mut stage, text, size, resolution);
+    }
+    // Some of these have as many pixels at one resolution as at the other.
+    for size in 10..30 {
+        compare(&mut stage, "HI", size as f32, 2.0);
+        compare(&mut stage, "HI", size as f32 * 2.0, 1.0);
+    }
+    // A smaller picture could take the place of a larger one, but not that of one with filters.
+    for node in nodes {
+        stage.change(node, |view: &mut Text| view.style_mut().filters = None);
+    }
+    compare(&mut stage, "HI", 50.0, 1.0);
+    assert!(stage.unfiltered.is_empty());
+}
+
+/// Filters see what is at the edges of the picture, so these have to be those of PixiJS.
+#[test]
+fn trimmed_pictures_with_filters_end_with_their_ink() {
+    let program = FilterProgram::Shader(Shader::new(ShaderSource::new("", "")));
+    for padding in [0.0, 3.0] {
+        let mut stage = Stage::new();
+        let node = stage.add(Text::new(
+            "HI",
+            TextStyle {
+                trim: true,
+                padding,
+                filters: Some(Rc::new([Filter::new(program.clone())])),
+                ..style(30.0)
+            },
+        ));
+        stage.frame();
+        let bounds = stage.bounds(node);
+        let element = &stage.elements()[0];
+        assert_eq!(element.positions[0], [-padding; 2]);
+        let end = [bounds.max_x + padding, bounds.max_y + padding];
+        assert_eq!(element.positions[2], end);
+    }
 }
 
 #[test]

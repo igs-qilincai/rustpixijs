@@ -25,7 +25,11 @@ use std::task::{Context as TaskContext, Poll, Waker};
 use rpixi_core::color::Color;
 use rpixi_core::graphics::set_default_bezier_smoothness;
 use rpixi_core::interface::{EventMode, FrameReport, NodeKind, RenderError};
+#[cfg(feature = "text")]
+use rpixi_core::interface::{Filter, FilterProgram};
 use rpixi_core::scene::Scene;
+#[cfg(feature = "text")]
+use rpixi_render::filter::BlurFilter;
 use rpixi_render::gpu::GpuError;
 use rpixi_render::registry::Clock;
 use rpixi_render::texture::TexturePool;
@@ -137,6 +141,16 @@ pub struct App {
     services: Services,
 }
 
+/// What a filter needs around a text. Others than [`BlurFilter`] say it in their settings.
+#[cfg(feature = "text")]
+fn filter_padding(filter: &Filter) -> f32 {
+    let blur = match &filter.program {
+        FilterProgram::Pipe { parameters, .. } => parameters.get::<BlurFilter>(),
+        _ => None,
+    };
+    filter.padding + blur.map_or(0.0, BlurFilter::padding)
+}
+
 impl App {
     /// Opens a renderer and starts the ticker.
     pub async fn open(options: AppOptions<'_>) -> Result<Self, GpuError> {
@@ -150,8 +164,7 @@ impl App {
             ..options.renderer
         })
         .await?;
-        let mut app = Self::with_parts(renderer, clock, options.assets);
-        app.services.device = device;
+        let mut app = Self::with_parts(renderer, clock, options.assets, device);
         app.scene.set_default_event_mode(options.event_mode);
         app.services.background = options.background;
         app.services.clear_before_render = options.clear_before_render;
@@ -164,15 +177,22 @@ impl App {
 
     /// Uses a renderer that exists already. Drawing with it must not show the screen by itself. The ticker is stopped.
     pub fn with_renderer(renderer: impl AppRenderer, clock: Rc<dyn Clock>) -> Self {
-        Self::with_parts(renderer, clock, Assets::new())
+        Self::with_parts(renderer, clock, Assets::new(), Device::default())
     }
 
-    fn with_parts(renderer: impl AppRenderer, clock: Rc<dyn Clock>, assets: Assets) -> Self {
+    fn with_parts(
+        renderer: impl AppRenderer,
+        clock: Rc<dyn Clock>,
+        assets: Assets,
+        device: Device,
+    ) -> Self {
         let mut scene = Scene::new();
         #[cfg(feature = "text")]
         {
+            let mut atlas = rpixi_text::atlas::GlyphAtlas::new();
+            atlas.set_filter_padding(filter_padding);
             scene.resources.insert(rpixi_text::font::FontLibrary::new());
-            scene.resources.insert(rpixi_text::atlas::GlyphAtlas::new());
+            scene.resources.insert(atlas);
         }
         #[cfg(feature = "bitmap-text")]
         scene
@@ -201,7 +221,7 @@ impl App {
                 #[cfg(not(target_arch = "wasm32"))]
                 window: None,
                 renderer: Box::new(renderer),
-                device: Device::default(),
+                device,
                 clock,
                 tasks,
                 report: FrameReport::default(),
@@ -210,6 +230,17 @@ impl App {
         };
         app.with(|cx| cx.update_pool());
         app.services.watch_device();
+        #[cfg(feature = "text")]
+        app.services.on_device(|cx, event| {
+            if matches!(event, DeviceEvent::Restored)
+                && let Ok(mut atlas) = cx
+                    .scene
+                    .resources
+                    .get_mut::<rpixi_text::atlas::GlyphAtlas>()
+            {
+                atlas.filter_again();
+            }
+        });
         app
     }
 

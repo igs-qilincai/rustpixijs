@@ -3,10 +3,13 @@
 //! Ported from PixiJS v8.24.0 src/scene/text-bitmap/__tests__/BitmapText.test.ts, the case about the shader of distance
 //! fields.
 
+use rpixi_core::graphics::Graphics;
 use rpixi_core::interface::{
-    AlphaMode, CapturedImage, ElementDesc, MaterialId, NodeId, TextureDescriptor,
+    AlphaMode, BlendMode, CapturedImage, Effects, ElementDesc, MaterialId, NodeId,
+    TextureDescriptor,
 };
 use rpixi_core::math::Matrix;
+use rpixi_render::filter::BlurFilter;
 use rpixi_render::wgpu::Backends;
 use rpixi_render::{RendererOptions, WgpuRenderer};
 use rpixi_text::atlas::GlyphAtlas;
@@ -547,10 +550,100 @@ async fn changed_texts_survive_losses(backend: Backends) {
     }
 }
 
+/// Ported from PixiJS v8.24.0 src/scene/__tests__/secondRenderer.test.ts, the case about a text.
+async fn another_renderer_draws_the_same_texts(backend: Backends) {
+    for kind in [Kind::Bitmap, Kind::Text] {
+        let mut play = Play::new(backend).await;
+        add_fonts(&mut play);
+        add_texts(&mut play, kind);
+        let before = play.capture().await;
+        assert!(before.pixels.iter().any(|channel| *channel > 0));
+        play.renderer = Play::new(backend).await.renderer;
+        assert_eq!(different(&before, &play.capture().await), 0);
+    }
+}
+
+/// Ported from PixiJS v8.24.0 src/scene/__tests__/roundPixels.test.ts, the case about texts.
+/// The letters of a `BitmapText` are rounded one by one, as there.
+async fn texts_lie_on_whole_pixels_if_the_renderer_rounds(backend: Backends) {
+    for round_pixels in [false, true] {
+        let options = RendererOptions {
+            round_pixels,
+            ..options(backend)
+        };
+        let mut play = Play::with(WgpuRenderer::new(options).await.unwrap());
+        add_fonts(&mut play);
+        let node = play.add(Text::new("Hamburg", style(20.0)));
+        let mut images = Vec::new();
+        for position in [[4.0, 5.0], [4.3, 4.7]] {
+            play.scene.set_position(node, position).unwrap();
+            images.push(play.capture().await);
+        }
+        assert_eq!(different(&images[0], &images[1]) == 0, round_pixels);
+    }
+}
+
+/// Filters and blend modes that read the backdrop see a text as a whole, whether it consists of letters or not.
+async fn effects_apply_to_whole_texts(backend: Backends) {
+    let blur = BlurFilter::new(2.0).filter();
+    for (blend, filter) in [
+        (BlendMode::Difference, None),
+        (BlendMode::Overlay, None),
+        (BlendMode::Normal, Some(blur.clone())),
+        (BlendMode::ColorBurn, Some(blur)),
+    ] {
+        let mut images = Vec::new();
+        for is_picture in [false, true] {
+            // Part of the text has nothing behind it.
+            let mut play = Play::new(backend).await;
+            add_fonts(&mut play);
+            let graphics = Graphics::new();
+            graphics
+                .rect(0.0, 0.0, 60.0, 64.0)
+                .fill(0x3080c0)
+                .rect(20.0, 10.0, 200.0, 12.0)
+                .fill(0xe0a020);
+            play.add(graphics);
+            let colored = TextStyle {
+                fill: FillStyle {
+                    color: [0.8, 0.5, 0.2],
+                    ..FillStyle::default()
+                },
+                ..style(24.0)
+            };
+            let mut text = Text::new("Hamburg", colored);
+            if is_picture {
+                text.set_texture_style(NEAREST);
+            }
+            let node = play.add(text);
+            play.scene.set_blend(node, blend).unwrap();
+            let effects = Effects {
+                filters: filter.clone().map(|filter| [filter].into()),
+                ..Effects::default()
+            };
+            play.scene.set_effects(node, effects).unwrap();
+            let mut shown = play.capture().await;
+            play.scene.set_visible(node, false).unwrap();
+            assert!(different(&shown, &play.capture().await) > 100);
+            // Where little can be seen, rounding changes the colors of a capture a lot.
+            for pixel in shown.pixels.as_chunks_mut::<4>().0 {
+                let alpha = f32::from(pixel[3]) / 255.0;
+                for channel in &mut pixel[..3] {
+                    *channel = (f32::from(*channel) * alpha).round() as u8;
+                }
+            }
+            images.push(shown);
+        }
+        assert_eq!(different(&images[0], &images[1]), 0, "{blend:?}");
+    }
+}
+
 on_all_backends!(
+    another_renderer_draws_the_same_texts,
     changed_texts_survive_losses,
     distance_fields_become_edges,
     distance_fields_follow_their_node_and_group,
+    effects_apply_to_whole_texts,
     fading_texts_only_upload_their_alpha,
     letters_are_rounded_together,
     overlapping_texts_fade_evenly,
@@ -558,4 +651,5 @@ on_all_backends!(
     texts_with_distance_fields_keep_their_resources,
     texts_fade_evenly,
     texts_come_back_with_a_new_device,
+    texts_lie_on_whole_pixels_if_the_renderer_rounds,
 );

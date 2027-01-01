@@ -13,7 +13,7 @@ use rpixi_core::interface::{
 use rpixi_core::math::Point;
 use rpixi_core::shapes::Rectangle;
 
-use crate::atlas::{BORDER, GlyphAtlas, IdleImage, ImageId, PictureStyle, Placed};
+use crate::atlas::{BORDER, Filters, GlyphAtlas, IdleImage, ImageId, PictureStyle, Placed};
 use crate::font::FontLibrary;
 use crate::layout::TextLayout;
 use crate::mesh::{Glyph, GlyphMesh};
@@ -49,6 +49,8 @@ pub struct Text {
     compositing: Compositing,
     /// The box of the text.
     area: Rectangle,
+    /// What the picture has around the box.
+    padding: f32,
     mesh: GlyphMesh,
     /// What the mesh shows. The text counts as a user of each.
     images: Vec<ImageId>,
@@ -205,7 +207,7 @@ impl Text {
             );
         }
         // That of a canvas, which consists of whole pixels.
-        let padding = self.style.total_padding() * 2.0;
+        let padding = self.padding * 2.0;
         let size = |length: f32| {
             let units = (length.max(1.0) + padding).ceil();
             (units * resolution).ceil() / resolution - padding
@@ -226,6 +228,7 @@ impl Text {
         let mut atlas = ctx.resources().get_mut::<GlyphAtlas>()?;
         let is_unchanged = self.drawn.is_some();
         if !is_unchanged {
+            self.padding = self.style.padding_with(atlas.filter_padding());
             let mut fonts = ctx.resources().get_mut::<FontLibrary>()?;
             let mut brush = Brush {
                 atlas: &mut atlas,
@@ -384,18 +387,27 @@ impl Text {
         old: Option<ImageId>,
         brush: &mut Brush<'_>,
     ) -> (Structure, Option<UnreadableTexture>) {
-        let Some((ink, resolution)) = brush.fitting_bounds(&self.layout, wanted) else {
+        let filters = self.style.filters.as_ref();
+        let filters = filters.filter(|filters| filters.iter().any(|filter| filter.enabled));
+        let covered = |ink: Rectangle| match filters {
+            Some(_) => self.canvas(ink),
+            None => ink,
+        };
+        let Some((ink, resolution)) = brush.fitting_bounds(&self.layout, wanted, covered) else {
             self.old_images.extend(old);
             return (self.mesh.set(None, []), None);
         };
-        let pixel = |value: f32| (value * resolution).round() as i32;
-        let border = BORDER as i32;
-        let (left, top) = (pixel(ink.left()) - border, pixel(ink.top()) - border);
+        let area = covered(ink);
+        // Filters see where the picture ends.
+        let border = if filters.is_some() { 0 } else { BORDER as i32 };
+        let before = |value: f32| (value * resolution + 1e-3).floor() as i32 - border;
+        let after = |value: f32| (value * resolution - 1e-3).ceil() as i32 + border;
+        let (left, top) = (before(area.left()), before(area.top()));
         let (width, height) = (
-            (pixel(ink.right()) + border - left) as u32,
-            (pixel(ink.bottom()) + border - top) as u32,
+            (after(area.right()) - left) as u32,
+            (after(area.bottom()) - top) as u32,
         );
-        let padding = self.style.total_padding();
+        let padding = self.padding;
         let layout = &self.layout;
         let Brush {
             atlas,
@@ -421,7 +433,9 @@ impl Text {
                 textures,
             },
             |key| atlas.image(key, fonts),
-            |draw, gradient| layout.resolve_gradient(draw.line, draw.span, draw.part, gradient),
+            |draw, gradient| {
+                layout.gradient_with(padding, draw.line, draw.span, draw.part, gradient)
+            },
         );
         let placed = Placed {
             left,
@@ -430,7 +444,18 @@ impl Text {
             height,
             content: GlyphContent::Color,
         };
-        let id = atlas.picture(&pixels, placed, self.picture_style, old, textures);
+        let style = self.picture_style;
+        let id = match filters {
+            Some(filters) => {
+                let filters = Filters {
+                    filters,
+                    resolution,
+                    style,
+                };
+                atlas.filtered_picture(&pixels, placed, &filters, old, textures)
+            }
+            None => atlas.picture(&pixels, placed, style, old, textures),
+        };
         (atlas.painter, atlas.pixels) = (painter, pixels);
         let Some(id) = id else {
             return (self.mesh.set(None, []), result.err());
@@ -438,10 +463,30 @@ impl Text {
         let painted = Painted {
             wanted,
             resolution,
-            style: self.picture_style,
+            style,
             ink,
         };
         (self.show_picture(id, painted, atlas), result.err())
+    }
+
+    /// What a picture with filters covers: the canvas of PixiJS, and what is drawn beyond it.
+    fn canvas(&self, ink: Rectangle) -> Rectangle {
+        if self.style.trim {
+            let padding = finite(self.style.padding).max(0.0);
+            return Rectangle::new(
+                ink.x - padding,
+                ink.y - padding,
+                ink.width + padding * 2.0,
+                ink.height + padding * 2.0,
+            );
+        }
+        let (start, size) = (-self.padding, |length: f32| {
+            (length.max(1.0) + self.padding * 2.0).ceil()
+        });
+        let (left, top) = (ink.left().min(start), ink.top().min(start));
+        let right = ink.right().max(start + size(self.layout.width));
+        let bottom = ink.bottom().max(start + size(self.layout.height));
+        Rectangle::new(left, top, right - left, bottom - top)
     }
 
     fn show_picture(&mut self, id: ImageId, painted: Painted, atlas: &GlyphAtlas) -> Structure {
@@ -484,10 +529,17 @@ impl Brush<'_> {
         drawn_bounds(layout, resolution, self.atlas, self.fonts)
     }
 
-    /// The bounds, and the resolution, which is lower if the picture would be too large.
-    fn fitting_bounds(&mut self, layout: &TextLayout, resolution: f32) -> Option<(Rectangle, f32)> {
+    /// The bounds, and the resolution, which is lower if the picture would be too large. `covered` is how much of it there
+    /// is for some bounds.
+    fn fitting_bounds(
+        &mut self,
+        layout: &TextLayout,
+        resolution: f32,
+        covered: impl Fn(Rectangle) -> Rectangle,
+    ) -> Option<(Rectangle, f32)> {
         let ink = self.drawn_bounds(layout, resolution)?;
-        let (width, height) = (ink.width * resolution, ink.height * resolution);
+        let area = covered(ink);
+        let (width, height) = (area.width * resolution, area.height * resolution);
         let too_large = (width.max(height) / MAX_SIDE).max((width * height / MAX_PIXELS).sqrt());
         if too_large <= 1.0 {
             return Some((ink, resolution));
@@ -495,7 +547,8 @@ impl Brush<'_> {
         // Rounding can add some pixels.
         let resolution = resolution / too_large * 0.99;
         let ink = self.drawn_bounds(layout, resolution)?;
-        let largest = ink.width.max(ink.height) * resolution;
+        let area = covered(ink);
+        let largest = area.width.max(area.height) * resolution;
         (largest < MAX_SIDE * 1.1).then_some((ink, resolution))
     }
 }

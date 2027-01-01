@@ -3,15 +3,17 @@
 // Every test file is a crate of its own and uses another part of this.
 #![allow(dead_code)]
 
+use std::collections::HashMap;
+
 use rpixi_core::bounds::Bounds;
 use rpixi_core::interface::testing::{DrawnElement, Recording, RecordingRenderer, Step};
 use rpixi_core::interface::{
     BlendMode, FrameInput, FrameReport, MaterialId, NodeId, NodeKind, RenderOptions, Renderer,
-    SectionKind, TextureContent, TextureLibrary, View,
+    SectionKind, TextureContent, TextureId, TextureSource, View,
 };
 use rpixi_core::math::Matrix;
 use rpixi_core::scene::Scene;
-use rpixi_text::atlas::GlyphAtlas;
+use rpixi_text::atlas::{GlyphAtlas, UnfilteredPicture};
 #[cfg(feature = "bitmap-text")]
 use rpixi_text::bitmap_library::{BitmapFontId, BitmapFontInstallOptions, BitmapFontLibrary};
 use rpixi_text::font::{FontDescriptor, FontLibrary};
@@ -50,6 +52,10 @@ pub struct Stage {
     pub root: NodeId,
     pub renderer: RecordingRenderer,
     pub resolution: f32,
+    /// What the targets of pictures with filters show. The filters themselves do nothing here.
+    filtered: HashMap<TextureId, TextureSource>,
+    /// The pictures with filters that the last frame has painted.
+    pub unfiltered: Vec<UnfilteredPicture>,
 }
 
 impl Stage {
@@ -65,6 +71,8 @@ impl Stage {
             root,
             renderer: RecordingRenderer::new(),
             resolution: 1.0,
+            filtered: HashMap::new(),
+            unfiltered: Vec::new(),
         }
     }
 
@@ -101,6 +109,14 @@ impl Stage {
             resolution: self.resolution,
             delta_ms: 16.0,
         });
+        let textures = &self.scene.textures;
+        let mut atlas = self.scene.resources.get_mut::<GlyphAtlas>().unwrap();
+        self.unfiltered = atlas.take_unfiltered();
+        for picture in &self.unfiltered {
+            let painted = textures.get(picture.texture).unwrap().clone();
+            self.filtered.insert(picture.target, painted);
+        }
+        drop(atlas);
         let mut frame = self.scene.render_frame().unwrap();
         let options = RenderOptions::default();
         self.renderer.render(&mut frame, &options).unwrap();
@@ -136,7 +152,7 @@ impl Stage {
                     let target = isolated
                         .last_mut()
                         .map_or(&mut picture, |(target, _)| target);
-                    target.draw(element, &self.scene.textures, self.resolution);
+                    target.draw(element, self);
                 }
                 Step::BeginSection {
                     kind: SectionKind::Isolated { blend },
@@ -225,12 +241,21 @@ impl Picture {
     }
 
     /// Draws upright rectangles with linear filtering, which is all that text consists of.
-    fn draw(&mut self, element: &DrawnElement, textures: &TextureLibrary, resolution: f32) {
+    fn draw(&mut self, element: &DrawnElement, stage: &Stage) {
         assert_eq!(element.material, MaterialId::DEFAULT);
-        let Some(source) = element.texture.and_then(|texture| textures.get(texture)) else {
+        let (resolution, textures) = (stage.resolution, &stage.scene.textures);
+        let Some(target) = element.texture.and_then(|texture| textures.get(texture)) else {
             return;
         };
+        let painted = element.texture.and_then(|id| stage.filtered.get(&id));
+        let source = painted.unwrap_or(target);
         let (width, height) = (source.descriptor().width, source.descriptor().height);
+        // Both have the same size, except for a part of a pixel.
+        let size = |source: &TextureSource, axis: usize| {
+            let descriptor = source.descriptor();
+            [descriptor.width, descriptor.height][axis] as f32 / descriptor.resolution
+        };
+        let scale = [0, 1].map(|axis| size(target, axis) / size(source, axis));
         let TextureContent::Pixels(levels) = source.content() else {
             panic!("no pixels");
         };
@@ -262,7 +287,8 @@ impl Picture {
                     let part_y = (y as f32 + 0.5 - top) / (bottom - top);
                     let at = |axis: usize| {
                         let across = (uvs[1][axis] - uvs[0][axis]) * part_x;
-                        uvs[0][axis] + across + (uvs[3][axis] - uvs[0][axis]) * part_y
+                        let down = (uvs[3][axis] - uvs[0][axis]) * part_y;
+                        (uvs[0][axis] + across + down) * scale[axis]
                     };
                     let u = at(0) * width as f32 - 0.5;
                     let v = at(1) * height as f32 - 0.5;

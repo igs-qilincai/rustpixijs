@@ -11,6 +11,10 @@ use rpixi_core::math::Matrix;
 use crate::registry::Extensions;
 use crate::shader::batch_prelude;
 
+mod copy;
+
+pub use copy::copy_texture;
+
 pub(crate) fn register(extensions: &mut Extensions) {
     extensions.add_material(DistanceFieldMaterial);
 }

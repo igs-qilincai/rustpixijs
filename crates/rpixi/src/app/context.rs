@@ -2,6 +2,8 @@ use std::any::Any;
 use std::rc::Rc;
 
 use rpixi_core::color::Color;
+#[cfg(feature = "text")]
+use rpixi_core::interface::Texture;
 use rpixi_core::interface::{
     CaptureOptions, CapturedImage, FrameInput, FrameReport, LocalFuture, NodeId, NodeKind,
     RenderError, RenderFrame, RenderOptions, RenderTarget, TextureId,
@@ -9,10 +11,14 @@ use rpixi_core::interface::{
 use rpixi_core::scene::Scene;
 use rpixi_core::shapes::Rectangle;
 use rpixi_render::registry::Clock;
+#[cfg(feature = "text")]
+use rpixi_render::text::copy_texture;
 use rpixi_render::texture::TexturePool;
 use rpixi_render::{GenerateTextureOptions, WgpuRenderer};
 #[cfg(all(feature = "text", feature = "bitmap-text"))]
 use rpixi_text::TextError;
+#[cfg(feature = "text")]
+use rpixi_text::atlas::{GlyphAtlas, UnfilteredPicture};
 #[cfg(feature = "bitmap-text")]
 use rpixi_text::bitmap_library::BitmapFontLibrary;
 #[cfg(all(feature = "text", feature = "bitmap-text"))]
@@ -283,8 +289,47 @@ impl Context<'_> {
         });
         report.include_earlier(std::mem::take(&mut self.app.report));
         self.app.report = report;
+        #[cfg(feature = "text")]
+        self.filter_texts();
         let mut frame = self.scene.render_frame()?;
         Some(draw(&mut *self.app.renderer, &mut frame))
+    }
+
+    /// Applies the filters in the styles of texts that were painted for this frame.
+    #[cfg(feature = "text")]
+    fn filter_texts(&mut self) {
+        let atlas = self.scene.resources.get_mut::<GlyphAtlas>();
+        let pictures = atlas.map(|mut atlas| atlas.take_unfiltered());
+        let library = &mut self.scene.textures;
+        for picture in pictures.into_iter().flatten() {
+            let UnfilteredPicture {
+                texture,
+                target,
+                filters,
+                ..
+            } = picture;
+            let painted = Texture::from(texture);
+            let filtered = match self.app.wgpu() {
+                Some(renderer) => renderer.filter_texture(library, &painted, &filters),
+                None => Ok(None),
+            };
+            let result = filtered.and_then(|filtered| {
+                let shown = filtered.map_or(painted, Texture::from);
+                let result = copy_texture(&mut *self.app.renderer, library, &shown, target);
+                if let Some(filtered) = filtered {
+                    library.destroy(filtered);
+                }
+                result
+            });
+            // It is only needed again with a new device.
+            _ = library.unload(texture);
+            // With a new device, all of them are drawn again.
+            if let Err(error) = result
+                && self.app.renderer.lost().is_none()
+            {
+                log::error!("the filters of a text could not be applied: {error}");
+            }
+        }
     }
 
     /// Lets the application wait for something, and calls `finish` with the result and a new context. In the meantime,
