@@ -192,6 +192,9 @@ Not possible with these libraries:
 - It asks for a font by family name, so every face is registered under a unique name.
 - It splits a line at every line break opportunity before shaping, which loses the kerning across hyphens, slashes and
   no-break spaces. `src/variations.rs` reads it from the font and adds it.
+- Its time grows with the square of the length of a text that changes fonts at each line break opportunity, such as
+  "中T中T…". 32,000 characters took 0.5 s. `FontLibrary` shapes long texts without spaces in pieces, unless they have
+  right-to-left letters.
 - Parts of a word from different fonts are set side by side from left to right, also in right-to-left text: the comma in
   "עולם, 100" stood on the far right. `FontLibrary` puts them in order.
 - `harfrust` applies the table `trak` of Apple's fonts, which makes single letters about 4 % wider or narrower. Chrome

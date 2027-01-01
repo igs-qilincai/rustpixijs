@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use rpixi_text::font::{FontDescriptor, FontLibrary};
 use rpixi_text::layout::layout_text;
 use rpixi_text::raster::{GlyphImage, rasterize};
-use rpixi_text::style::{LineJoin, StrokeStyle, TextStyle};
+use rpixi_text::style::{FontStyle, LineJoin, StrokeStyle, TextStyle};
 
 /// For one font, including the text drawn with it. Usual are a few megabytes and milliseconds.
 const MAX_BYTES: usize = 128 << 20;
@@ -110,13 +110,19 @@ fn draw(data: Vec<u8>, other_size: f32) {
     };
     for (text, font_weight) in [
         ("AVA fi é", 400),
-        ("AVA Ty", 700),
+        ("AVA T-y n\u{303}\u{2003}", 700),
         ("中文，龘", 400),
         ("😀👍🏽", 400),
+        ("😀", 900),
         ("\u{5D0}\u{5D1}", 400),
     ] {
         let style = TextStyle {
             font_weight,
+            font_style: if font_weight == 900 {
+                FontStyle::Italic
+            } else {
+                FontStyle::Normal
+            },
             ..TextStyle::default()
         };
         let Ok(layout) = layout_text(&mut fonts, text, &style) else {

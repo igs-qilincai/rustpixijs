@@ -45,6 +45,9 @@ const CACHED_WORDS: usize = 2048;
 /// The same for their glyphs, because text without spaces is a single word.
 const CACHED_GLYPHS: usize = 32_768;
 
+/// Length in bytes from which a word is divided.
+const PIECE_LENGTH: usize = 4096;
+
 /// How many combinations of families, weight and style may be added until all words are dropped.
 const CACHED_CHAINS: usize = 128;
 
@@ -641,6 +644,27 @@ impl FontLibrary {
     }
 
     fn shape_letters(&mut self, text: &str, faces: &[ResolvedFace], lettering: Lettering) -> Word {
+        if text.len() <= PIECE_LENGTH || text.contains(may_reorder) {
+            return self.shape_piece(text, faces, lettering);
+        }
+        let mut word = Word::default();
+        let mut start = 0;
+        while start < text.len() {
+            let piece = first_piece(&text[start..]);
+            let mut shaped = self.shape_piece(piece, faces, lettering);
+            for glyph in &mut shaped.glyphs {
+                glyph.x += word.advance;
+                glyph.start += start;
+                glyph.end += start;
+            }
+            word.advance += shaped.advance;
+            word.glyphs.append(&mut shaped.glyphs);
+            start += piece.len();
+        }
+        word
+    }
+
+    fn shape_piece(&mut self, text: &str, faces: &[ResolvedFace], lettering: Lettering) -> Word {
         match lettering.small_caps {
             Some(scale) if text.contains(char::is_lowercase) => {
                 self.shape_small_caps(text, faces, lettering.spaced, f32::from_bits(scale))
@@ -1072,7 +1096,6 @@ impl FontLibrary {
     }
 }
 
-#[cfg(feature = "bitmap-text")]
 fn is_ideograph(text: &str) -> bool {
     text.starts_with(|c| matches!(c, '\u{3400}'..='\u{9FFF}' | '\u{20000}'..='\u{3FFFF}'))
 }
@@ -1274,6 +1297,20 @@ fn wants_color(cluster: &str) -> bool {
     !cluster.contains('\u{FE0E}')
         && (cluster.contains('\u{FE0F}')
             || cluster.starts_with(|c| matches!(c, '\u{1F000}'..='\u{1FAFF}')))
+}
+
+/// The beginning of a long text without spaces, such as a Chinese one, up to a place where nothing connects. cosmic-text
+/// takes a time that grows with the square of its length.
+fn first_piece(text: &str) -> &str {
+    let mut stands_alone = false;
+    let end = text.grapheme_indices(true).find_map(|(at, cluster)| {
+        let after = std::mem::replace(
+            &mut stands_alone,
+            is_ideograph(cluster) || wants_color(cluster),
+        );
+        (after && at >= PIECE_LENGTH && cluster.starts_with(char::is_alphanumeric)).then_some(at)
+    });
+    &text[..end.unwrap_or(text.len())]
 }
 
 /// Where cosmic-text divides a word for shaping, because a line can end there, and Chrome does not. Sorted.
