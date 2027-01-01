@@ -9,19 +9,18 @@ it is not published to crates.io.
 
 ## Status
 
-Early development. There is no usable engine yet.
+rpixi draws sprites, vector graphics, masks, filters, `Text`, `BitmapText` and `SplitText`. Applications can
+load assets, run a ticker and handle pointer and wheel events in a desktop window or on a canvas.
 
-- Done, with unit tests partly ported from PixiJS: math, colors and bounds; the scene graph with render groups,
-  layers and hit testing; the triangles of graphics; the renderer for sprites and other batched content on Metal,
-  WebGPU and WebGL2; assets; and a small application with a ticker, in a window or on a canvas.
-- Compared with pictures of PixiJS on all three backends: the scenes of the first two milestones (`tests/visual`), and
-  7 of the 115 demos of its website (`tests/demos`).
-- Not connected yet: text layout, glyph rasterization and an adapter for Spine 4.3 skeletons, none of which draw
-  anything.
-- Not started: masks, the filters of PixiJS, input for events, and most of the demos.
+The [visual tests](tests/visual/README.md) for milestones M1 through M4 pass on Metal, WebGPU and WebGL2.
+They use PixiJS reference images and, for platform-dependent text, fixed fonts and reviewed reference images.
+The [demo tests](tests/demos/README.md) also pass on all three backends for the
+[28 ports](examples/demos/README.md) of the 115 PixiJS website demos.
 
-There are no performance results yet. A benchmark against PixiJS is planned as the last step.
-[PLAN.md](PLAN.md) (in Traditional Chinese) has the full scope and milestones.
+Work continues on the remaining demos, more display objects and the Spine 4.3 renderer. The
+[text evaluation](crates/rpixi-text/EVALUATION.md#text-in-a-browser) explains the browser build settings.
+The full [benchmark comparison](benchmarks/README.md) with PixiJS is still to come.
+[PLAN.md](PLAN.md) describes the scope and milestones in Traditional Chinese.
 
 ## Crates
 
@@ -34,6 +33,7 @@ There are no performance results yet. A benchmark against PixiJS is planned as t
 | `crates/rpixi` | Main crate: application, assets, events |
 | `tests/visual` | Image comparison against the PixiJS visual tests |
 | `tests/demos` | Image comparison against the demos of the PixiJS website |
+| `benchmarks` | Tools to compare the performance of rpixi and PixiJS |
 | `examples/demos` | Ports of these demos |
 | `examples/spike` | Backend experiment |
 
