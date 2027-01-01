@@ -12,9 +12,11 @@ use crate::batch::{GroupGlobals, TargetFormat};
 use crate::extract::Released;
 use crate::filter;
 use crate::gpu::Gpu;
+use crate::mask::StencilUse;
+use crate::mask::alpha::{AlphaMask, MaskImage};
 use crate::registry::{CustomItem, DrawPass, GpuResources, PipeContext, TargetInfo};
 use crate::render_group::{
-    CustomStep, FilterJob, Job, Pass, PlanContext, PlanTarget, QuadImage, Step,
+    CustomStep, FilterJob, FilterSource, Job, Pass, PlanContext, PlanTarget, QuadImage, Step,
 };
 use crate::shader::PreparedShader;
 use crate::stats::RenderStats;
@@ -30,6 +32,13 @@ type Finish<'f> = dyn FnMut(
         (&mut wgpu::CommandEncoder, &Released),
     ) -> Result<(), RenderError>
     + 'f;
+
+/// What a filter leaves for the next pass.
+struct FilterDraws<'a> {
+    draws: &'a [PreparedShader],
+    /// The stencil reference and the scissor for them. Those of the pass itself can be different.
+    masks: (u32, Option<[u32; 4]>),
+}
 
 /// The parts of a renderer that pipes and filters may use.
 macro_rules! pipe_context {
@@ -134,7 +143,7 @@ impl WgpuRenderer {
         let mut waiting = jobs.iter().peekable();
         while let Some(job) = waiting.next() {
             let done = match job {
-                Job::Pass(pass) => self.record_pass(frame, &mut encoder, pass, pass.clear, &[]),
+                Job::Pass(pass) => self.record_pass(frame, &mut encoder, pass, pass.clear, None),
                 Job::Filter(job) => {
                     let next = waiting.next_if(|next| {
                         matches!(next, Job::Pass(pass) if pass.target == job.output
@@ -215,7 +224,7 @@ impl WgpuRenderer {
             let mut info = pass.info;
             for step in &mut pass.steps {
                 match step {
-                    Step::WriteMask(mask) => info.write_mask = *mask,
+                    Step::State(state) => state.apply(&mut info),
                     Step::Custom(custom) => {
                         let done = self.prepare_custom(frame, custom, &info, &mut begun);
                         if done != Ok(true) {
@@ -297,6 +306,7 @@ impl WgpuRenderer {
             depth_stencil: self.settings.depth.then_some(DEPTH_STENCIL),
             sample_count: sample_count(&self.gpu, format, self.settings.antialias),
             stencil_reference: 0,
+            stencil: StencilUse::TEST,
             write_mask: wgpu::ColorWrites::ALL,
         };
         let mut result = Ok(());
@@ -344,38 +354,51 @@ impl WgpuRenderer {
         );
         let clear = is_empty.then_some([0.0; 4]);
         let draws = recording.draws.get_mut();
+        let masks = (job.target.stencil_reference, job.scissor);
         let done = if let Some(Job::Pass(pass)) = next {
-            self.record_pass(frame, encoder, pass, pass.clear.or(clear), draws)
+            let filter = FilterDraws { draws, masks };
+            self.record_pass(frame, encoder, pass, pass.clear.or(clear), Some(filter))
         } else if !draws.is_empty() || is_empty || job.resolve {
             let pass = Pass {
                 target: job.output,
                 info: job.target,
+                scissor: job.scissor,
                 clear: None,
                 resolve: job.resolve,
                 last: false,
                 clears: false,
                 steps: Vec::new(),
             };
-            self.record_pass(frame, encoder, &pass, clear, draws)
+            let filter = FilterDraws { draws, masks };
+            self.record_pass(frame, encoder, &pass, clear, Some(filter))
         } else {
             Ok(())
         };
         draws.clear();
         self.plan.recording = recording;
-        if let Some(input) = self.plan.targets.get_mut(job.input) {
-            input.release(&mut self.store.scratch);
+        let mask = match job.source {
+            FilterSource::Mask(AlphaMask {
+                image: MaskImage::Target(mask),
+                ..
+            }) => Some(mask),
+            _ => None,
+        };
+        for input in [Some(job.input), mask].into_iter().flatten() {
+            if let Some(input) = self.plan.targets.get_mut(input) {
+                input.release(&mut self.store.scratch);
+            }
         }
         result.and(done)
     }
 
-    /// Records a pass that begins with the `draws` of a filter.
+    /// Records a pass that can begin with the draw calls of a filter.
     fn record_pass(
         &mut self,
         frame: &RenderFrame<'_>,
         encoder: &mut wgpu::CommandEncoder,
         job: &Pass,
         clear: Option<[f32; 4]>,
-        draws: &[PreparedShader],
+        filter: Option<FilterDraws<'_>>,
     ) -> Result<(), RenderError> {
         // What the quads show did not have a texture when they were planned.
         let mut images = Vec::new();
@@ -406,15 +429,18 @@ impl WgpuRenderer {
             resolve: job.resolve,
             last: job.last && !job.clears,
         };
+        let white = self.store.white(&self.gpu, &mut self.resources).0;
         let mut ctx = pipe_context!(self, frame);
-        let stencil_reference = job.info.stencil_reference;
-        let mut pass = DrawPass::begin(&mut ctx, encoder, target, options, stencil_reference);
-        for prepared in draws {
-            // They were counted already.
-            prepared.draw(&mut pass, &mut RenderStats::default());
-        }
-        if !draws.is_empty() {
-            pass.set_stencil_reference(stencil_reference);
+        let first = (job.info.stencil_reference, job.scissor);
+        let filter = filter.filter(|filter| !filter.draws.is_empty());
+        let (reference, scissor) = filter.as_ref().map_or(first, |filter| filter.masks);
+        let mut pass = DrawPass::begin(&mut ctx, encoder, target, options, reference, scissor);
+        if let Some(filter) = filter {
+            for prepared in filter.draws {
+                // They were counted already.
+                prepared.draw(&mut pass, &mut RenderStats::default());
+            }
+            pass.set_masks(first.0, first.1);
         }
         let mut info = job.info;
         let mut format = TargetFormat::new(&info);
@@ -423,8 +449,9 @@ impl WgpuRenderer {
         for step in &job.steps {
             match step {
                 Step::Nothing => {}
-                Step::WriteMask(mask) => {
-                    info.write_mask = *mask;
+                Step::State(state) => {
+                    pass.set_masks(state.stencil_reference, state.scissor);
+                    state.apply(&mut info);
                     format = TargetFormat::new(&info);
                 }
                 Step::Batches {
@@ -451,12 +478,21 @@ impl WgpuRenderer {
                     );
                 }
                 Step::Quad {
-                    index,
+                    vertices,
                     image,
                     blend,
                     globals: offset,
                 } => {
+                    let bound;
                     let image = match image {
+                        QuadImage::White => {
+                            let Some(white_binding) = self.store.white_binding() else {
+                                continue;
+                            };
+                            let pipelines = &mut self.batcher.pipelines;
+                            bound = pipelines.bind_white(&self.gpu, white, white_binding);
+                            &bound
+                        }
                         QuadImage::Bound(image) => image,
                         QuadImage::Target(target) => {
                             let image = images.iter().find(|(other, _)| other == target);
@@ -472,7 +508,7 @@ impl WgpuRenderer {
                         &mut pass,
                         &mut self.stats,
                         &self.plan.quads,
-                        *index,
+                        vertices.clone(),
                         image,
                         *blend,
                         &format,

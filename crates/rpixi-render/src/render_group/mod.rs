@@ -5,6 +5,7 @@
 //! only interrupted where something has to read what is already there.
 
 mod cache;
+mod masks;
 mod targets;
 
 use std::collections::HashSet;
@@ -19,6 +20,8 @@ use rpixi_core::math::{Matrix, Point};
 use rpixi_core::shapes::Rectangle;
 
 pub(crate) use cache::{CacheDefaults, Caches};
+pub(crate) use masks::PassState;
+use masks::{Masks, StencilSection};
 use targets::Part;
 pub(crate) use targets::PlanTarget;
 
@@ -26,6 +29,8 @@ use crate::batch::{Around, BatchContext, Batcher, Quad, Quads};
 use crate::buffer::{MirroredBuffer, Patches};
 use crate::filter::{self, Area, Recording, Surroundings};
 use crate::gpu::Gpu;
+use crate::mask::StencilUse;
+use crate::mask::alpha::{AlphaMask, MaskOptions};
 use crate::registry::{Extensions, GpuResources, TargetInfo};
 use crate::shader::{Blend, GlobalUniforms};
 use crate::stats::RenderStats;
@@ -106,18 +111,21 @@ pub(crate) enum Step {
     },
     Custom(CustomStep),
     Quad {
-        index: u32,
+        /// In [`Plan::quads`].
+        vertices: Range<u32>,
         image: QuadImage,
         blend: Blend,
         globals: u32,
     },
-    WriteMask(wgpu::ColorWrites),
+    /// Everything after it has other masks around it.
+    State(PassState),
     /// In the place of something that turned out to be impossible.
     Nothing,
 }
 
 #[derive(Clone, Debug)]
 pub(crate) enum QuadImage {
+    White,
     Bound(wgpu::BindGroup),
     /// A position in [`Plan::targets`]. Nobody else needs its content.
     Target(usize),
@@ -139,7 +147,10 @@ pub(crate) struct CustomStep {
 pub(crate) struct Pass {
     /// Position in [`Plan::targets`].
     pub target: usize,
+    /// With the state in which the pass begins.
     pub info: TargetInfo,
+    /// The one in which it begins.
+    pub scissor: Option<[u32; 4]>,
     pub clear: Option<[f32; 4]>,
     pub resolve: bool,
     pub last: bool,
@@ -153,6 +164,7 @@ pub(crate) struct Pass {
 pub(crate) enum FilterSource {
     Section(RenderGroupId, SectionIndex),
     Blend(BlendMode),
+    Mask(AlphaMask),
 }
 
 /// Runs filters after the pass that drew their input.
@@ -169,6 +181,8 @@ pub(crate) struct FilterJob {
     /// What the last filter draws into.
     pub output: usize,
     pub target: TargetInfo,
+    /// The part of the output that the masks around leave over: left, top, width and height in pixels.
+    pub scissor: Option<[u32; 4]>,
     /// The top left corner of the output, in the coordinates of `area`.
     pub origin: Point,
     /// See [`FilterUniforms::global_frame`](crate::filter::FilterUniforms::global_frame).
@@ -197,9 +211,13 @@ struct Space {
 /// What is drawn into one target, until it is complete.
 struct Layer {
     target: usize,
+    /// Without what the masks change, see [`Layer::target_info`].
     info: TargetInfo,
-    /// The write mask with which the current pass began. That of `info` changes with every section.
-    first_mask: wgpu::ColorWrites,
+    masks: Masks,
+    /// The state with which the current pass begins, if it has steps.
+    first: PassState,
+    /// The state after the last step.
+    recorded: PassState,
     clear: Option<[f32; 4]>,
     /// Whether one of the steps may clear the target.
     clears: bool,
@@ -218,7 +236,15 @@ struct Layer {
 /// What has to be done at the end of a section.
 enum Closing {
     Nothing,
-    WriteMask(wgpu::ColorWrites),
+    /// Go back to these channels.
+    Colors(wgpu::ColorWrites),
+    /// Go back to this part.
+    Scissor(Option<[u32; 4]>),
+    Stencil(StencilSection),
+    /// An alpha mask is drawn into a layer. The content comes later.
+    AlphaShapes(Area, MaskOptions),
+    /// The content of an alpha mask is drawn into a layer.
+    AlphaMask(Area, AlphaMask),
     /// Draw the texture of the layer into the one below.
     Composite {
         /// The node whose alpha is used for the texture instead of the content.
@@ -290,10 +316,11 @@ pub(crate) struct Plan {
     pub targets: Vec<PlanTarget>,
     pub globals: Globals,
     pub quads: Quads,
-    quad_count: u32,
     layers: Vec<Layer>,
     walks: Vec<Walk>,
     sections: Vec<Closing>,
+    /// The shapes of the open stencil masks that will be drawn a second time.
+    mask_steps: Vec<Step>,
     layer_count: u32,
     /// Width, height and resolution of the whole target of the call, which can be larger than the visible part.
     whole: [f32; 3],
@@ -303,6 +330,15 @@ pub(crate) struct Plan {
     /// Kinds of sections that were logged because they have no effect.
     reported: HashSet<&'static str>,
     pub recording: Recording,
+}
+
+fn uniforms(
+    info: &TargetInfo,
+    transform: &Matrix,
+    (tint, alpha): ([u8; 3], f32),
+) -> GlobalUniforms {
+    let size = (info.width, info.height);
+    GlobalUniforms::new(&info.projection, transform, tint, alpha, size)
 }
 
 /// The coordinates of a target of the given size in pixels.
@@ -323,8 +359,9 @@ impl Plan {
         self.layers.clear();
         self.walks.clear();
         self.sections.clear();
+        self.mask_steps.clear();
         self.globals.count = 0;
-        self.quad_count = 0;
+        self.quads.clear();
         self.layer_count = 0;
     }
 
@@ -402,14 +439,18 @@ impl Plan {
             depth_stencil: ctx.depth.then_some(DEPTH_STENCIL),
             sample_count: samples,
             stencil_reference: 0,
+            stencil: StencilUse::TEST,
             write_mask: wgpu::ColorWrites::ALL,
         };
+        let masks = Masks::default();
         self.layer_count += 1;
         self.targets.push(target);
         self.layers.push(Layer {
             target: self.targets.len() - 1,
             info,
-            first_mask: info.write_mask,
+            masks,
+            first: masks.state(),
+            recorded: masks.state(),
             clear,
             clears: false,
             steps: self.spare_steps.pop().unwrap_or_default(),
@@ -425,11 +466,8 @@ impl Plan {
     /// `resolve` says that somebody reads what is in the target now.
     fn end_pass(&mut self, resolve: bool, last: bool) {
         if let Some(layer) = self.layers.last_mut() {
-            let draws = |step: &Step| !matches!(step, Step::WriteMask(_) | Step::Nothing);
-            let nothing_new = layer.clear.is_none() && !layer.steps.iter().any(draws);
+            let nothing_new = layer.clear.is_none() && layer.steps.is_empty();
             if nothing_new && (layer.last_job.is_some() || !last) {
-                layer.steps.clear();
-                layer.first_mask = layer.info.write_mask;
                 if resolve && let Some(job) = layer.last_job {
                     match &mut self.jobs[job] {
                         Job::Pass(pass) => pass.resolve = true,
@@ -438,15 +476,27 @@ impl Plan {
                 }
                 return;
             }
+            if let Some(Job::Filter(job)) = self.jobs.last_mut()
+                && job.output == layer.target
+                && job.target.depth_stencil.is_none()
+            {
+                // This pass can be the first one with a stencil. Without it, the filter would need a pass of its own.
+                job.target.depth_stencil = layer.info.depth_stencil;
+            }
             layer.last_job = Some(self.jobs.len());
+            let first = if layer.steps.is_empty() {
+                layer.masks.state()
+            } else {
+                layer.first
+            };
+            let mut info = layer.info;
+            first.apply(&mut info);
             let steps =
                 std::mem::replace(&mut layer.steps, self.spare_steps.pop().unwrap_or_default());
             self.jobs.push(Job::Pass(Pass {
                 target: layer.target,
-                info: TargetInfo {
-                    write_mask: std::mem::replace(&mut layer.first_mask, layer.info.write_mask),
-                    ..layer.info
-                },
+                info,
+                scissor: first.scissor,
                 clear: layer.clear.take(),
                 resolve,
                 last,
@@ -465,7 +515,7 @@ impl Plan {
 
     fn push(&mut self, step: Step) {
         if let Some(layer) = self.layers.last_mut() {
-            layer.steps.push(step);
+            layer.draw(step);
         }
     }
 
@@ -593,6 +643,10 @@ impl Plan {
                 let pipe = ctx.extensions.pipes.get(&custom.pipe);
                 let uses_depth = pipe.is_some_and(|pipe| pipe.uses_depth(custom));
                 let clears = pipe.is_some_and(|pipe| pipe.clears(custom));
+                if clears && self.draws_mask() {
+                    // The shapes of a mask are drawn twice.
+                    return Ok(());
+                }
                 let step = CustomStep {
                     group: id,
                     index: *index,
@@ -644,6 +698,10 @@ impl Plan {
                 };
                 self.sections.push(closing);
             }
+            Instruction::MaskReady(_) => {
+                let first = walk.sections;
+                self.mask_ready(ctx, first);
+            }
             Instruction::End(index) => {
                 let is_own = self.sections.len() > walk.sections;
                 if let Some(closing) = self.sections.pop().filter(|_| is_own) {
@@ -675,6 +733,7 @@ impl Plan {
             }
         };
         let transform = walk.content_transform();
+        let parts = if self.draws_mask() { 0 } else { parts };
         for index in 0..parts {
             let blended = ctx.batcher.blended(id, set, run, index);
             let Some((blend, part, bounds)) = blended else {
@@ -735,6 +794,9 @@ impl Plan {
         bounds: &Bounds,
         draw: impl FnOnce(&mut Self),
     ) {
+        if self.draws_mask() {
+            return draw(self);
+        }
         let filters = filter::blend_filters(mode).unwrap_or_default();
         let filters = filters.iter().map(|filter| (filter, filter.padding));
         if let Some(area) = self.measure(ctx.gpu, filters, bounds) {
@@ -762,14 +824,12 @@ impl Plan {
             return (usual, isolated);
         }
         let (transform, (tint, alpha)) = (walk.content_transform(), walk.colors());
-        let info = &layer.info;
-        let mut uniforms = |alpha| {
-            let size = (info.width, info.height);
-            let uniforms = GlobalUniforms::new(&info.projection, &transform, tint, alpha, size);
+        let mut push = |alpha| {
+            let uniforms = uniforms(&layer.info, &transform, (tint, alpha));
             self.globals.push(&uniforms)
         };
-        let usual = uniforms(alpha);
-        let isolated = if alpha == 1.0 { usual } else { uniforms(1.0) };
+        let usual = push(alpha);
+        let isolated = if alpha == 1.0 { usual } else { push(1.0) };
         walk.globals = Some((layer.serial, usual, isolated));
         (usual, isolated)
     }
@@ -785,8 +845,17 @@ impl Plan {
         };
         while self.sections.len() > walk.sections {
             // Sections are always nested, so this only happens if an instruction set was built by hand.
-            if let Some(Closing::Composite { .. } | Closing::Filter(_)) = self.sections.pop() {
-                self.close_layer(true, true);
+            match self.sections.pop() {
+                Some(
+                    Closing::Composite { .. }
+                    | Closing::Filter(_)
+                    | Closing::AlphaShapes(..)
+                    | Closing::AlphaMask(..),
+                ) => {
+                    self.close_layer(true, true);
+                }
+                Some(closing) => self.restore(ctx, &closing),
+                None => {}
             }
         }
         if walk.cached {
@@ -849,19 +918,14 @@ impl Plan {
         image: QuadImage,
         blend: Blend,
         transform: &Matrix,
-        (tint, alpha): ([u8; 3], f32),
+        colors: ([u8; 3], f32),
     ) {
         let Some(layer) = self.layers.last_mut() else {
             return;
         };
-        let info = &layer.info;
-        let size = (info.width, info.height);
-        let uniforms = GlobalUniforms::new(&info.projection, transform, tint, alpha, size);
-        let index = self.quad_count;
-        self.quad_count += 1;
-        self.quads.set(index, quad);
-        layer.steps.push(Step::Quad {
-            index,
+        let uniforms = uniforms(&layer.info, transform, colors);
+        layer.draw(Step::Quad {
+            vertices: self.quads.push(quad),
             image,
             blend,
             globals: self.globals.push(&uniforms),
@@ -883,9 +947,10 @@ impl Plan {
             .get(walk.group)
             .ok_or_else(|| missing(walk.group))?;
         let node = group.instructions.nodes().get(section.slot.index());
+        let draws_mask = layer.masks.stencil.draws_mask();
         match &section.kind {
             SectionKind::ColorMask { channels } => {
-                let previous = layer.info.write_mask;
+                let previous = layer.masks.colors;
                 let all = [
                     wgpu::ColorWrites::RED,
                     wgpu::ColorWrites::GREEN,
@@ -899,9 +964,11 @@ impl Plan {
                 let mask = written.fold(wgpu::ColorWrites::empty(), |mask, (channel, _)| {
                     mask | channel
                 });
-                layer.info.write_mask = previous & mask;
-                layer.steps.push(Step::WriteMask(layer.info.write_mask));
-                Ok(Closing::WriteMask(previous))
+                layer.masks.colors = previous & mask;
+                Ok(Closing::Colors(previous))
+            }
+            SectionKind::Isolated { .. } | SectionKind::Filter { .. } if draws_mask => {
+                Ok(Closing::Nothing)
             }
             SectionKind::Isolated { blend } => {
                 let end = Instruction::End(index);
@@ -935,21 +1002,22 @@ impl Plan {
                 Ok(Closing::Filter(area))
             }
             SectionKind::Mask { .. } => {
-                walk.skip = Some(Instruction::MaskReady(index));
-                self.report("masks");
-                Ok(Closing::Nothing)
+                Ok(self.begin_mask(ctx, frame, &group.instructions, index, section))
+            }
+            SectionKind::PolygonMask { .. } => {
+                Ok(self.begin_polygon(ctx, &group.instructions, index, section))
             }
             _ => {
-                self.report("masks");
+                self.report("unknown sections");
                 Ok(Closing::Nothing)
             }
         }
     }
 
-    /// Sections of the third wave have no effect yet: their content is drawn as if they were not there.
+    /// Logs once that something is drawn as if some sections were not there.
     fn report(&mut self, what: &'static str) {
         if self.reported.insert(what) {
-            log::warn!("{what} are not drawn yet");
+            log::warn!("{what} have no effect");
         }
     }
 
@@ -1072,7 +1140,8 @@ impl Plan {
             area,
             transform,
             output: below.target,
-            target: below.info,
+            target: below.target_info(),
+            scissor: below.masks.scissor,
             origin: below.origin,
             global_frame: [x, y, width, height].map(|length| length * resolution),
             frame_size,
@@ -1088,33 +1157,48 @@ impl Plan {
         closing: Closing,
     ) {
         match closing {
-            Closing::Nothing => {}
-            Closing::WriteMask(mask) => {
-                if let Some(layer) = self.layers.last_mut() {
-                    layer.info.write_mask = mask;
-                    layer.steps.push(Step::WriteMask(mask));
-                }
-            }
-            Closing::Composite { alpha, blend, .. } => {
-                let Some(layer) = self.close_layer(true, true) else {
-                    return;
-                };
-                let uv = |pixels: u32, size: u32| pixels as f32 / size as f32;
-                let (width, height) = self.targets[layer.target].size();
-                let quad = Quad {
-                    rect: layer.area,
-                    uv: [uv(layer.info.width, width), uv(layer.info.height, height)],
-                };
-                let image = QuadImage::Target(layer.target);
-                let mut bounds = Bounds::default();
-                bounds.add_rect(&layer.area, None);
-                let (place, colors) = (Matrix::IDENTITY, ([255; 3], alpha));
-                self.push_blended_quad(ctx, &quad, image, (blend, &bounds), &place, colors);
-            }
+            Closing::Composite { alpha, blend, .. } => self.show_part(ctx, alpha, blend),
             Closing::Filter(area) => {
                 self.close_filter(FilterSource::Section(group, section), area);
             }
+            Closing::AlphaMask(area, mask) => self.end_alpha_mask(area, mask),
+            Closing::AlphaShapes(..) => {
+                // Without content.
+                self.close_layer(true, true);
+            }
+            closing => self.restore(ctx, &closing),
         }
+    }
+
+    /// Ends a section that has no layer of its own, apart from a mask for which the stencil had no more room.
+    fn restore(&mut self, ctx: &PlanContext<'_>, closing: &Closing) {
+        if let Closing::Stencil(section) = closing {
+            self.end_stencil(ctx, section);
+        } else if let Some(layer) = self.layers.last_mut() {
+            match closing {
+                Closing::Colors(colors) => layer.masks.colors = *colors,
+                Closing::Scissor(scissor) => layer.masks.scissor = *scissor,
+                _ => {}
+            }
+        }
+    }
+
+    /// Ends a layer from [`Plan::open_part`] and draws it into the one below.
+    fn show_part(&mut self, ctx: &PlanContext<'_>, alpha: f32, blend: BlendMode) {
+        let Some(layer) = self.close_layer(true, true) else {
+            return;
+        };
+        let uv = |pixels: u32, size: u32| pixels as f32 / size as f32;
+        let (width, height) = self.targets[layer.target].size();
+        let quad = Quad {
+            rect: layer.area,
+            uv: [uv(layer.info.width, width), uv(layer.info.height, height)],
+        };
+        let image = QuadImage::Target(layer.target);
+        let mut bounds = Bounds::default();
+        bounds.add_rect(&layer.area, None);
+        let (place, colors) = (Matrix::IDENTITY, ([255; 3], alpha));
+        self.push_blended_quad(ctx, &quad, image, (blend, &bounds), &place, colors);
     }
 
     /// Whether a filter needs to know what is in the target of the call.

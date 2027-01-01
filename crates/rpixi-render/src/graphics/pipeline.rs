@@ -228,7 +228,7 @@ impl Pipelines {
                 targets: &[Some(wgpu::ColorTargetState {
                     format: target.format,
                     blend: blend.state().filter(|_| can_blend),
-                    write_mask: target.color_writes(),
+                    write_mask: target.write_mask,
                 })],
             }),
             multiview_mask: None,

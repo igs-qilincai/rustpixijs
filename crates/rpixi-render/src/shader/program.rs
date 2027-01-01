@@ -376,7 +376,7 @@ impl Program {
                 targets: &[Some(wgpu::ColorTargetState {
                     format: key.target.format,
                     blend: key.blend.state(),
-                    write_mask: key.target.color_writes(),
+                    write_mask: key.target.write_mask,
                 })],
             }),
             multiview_mask: None,

@@ -1,4 +1,4 @@
-//! Random scenes in which filters, blend modes and caches come, change and go. What is drawn after many changes has to
+//! Random scenes in which filters, blend modes, caches and masks come, change and go. What is drawn after many changes has to
 //! be what a new renderer draws for a new scene of the same kind.
 //!
 //! More seeds: `RPIXI_SEEDS=0..400`, as for `random`.
@@ -6,8 +6,8 @@
 use std::f32::consts::FRAC_PI_2;
 
 use rpixi_core::interface::{
-    BlendMode, CacheOptions, Effects, Filter, FilterAntialias, FilterResolution, NodeId, NodeKind,
-    Renderer, TextureId,
+    BlendMode, CacheOptions, Effects, Filter, FilterAntialias, FilterResolution, Mask, MaskChannel,
+    MaskMethod, NodeId, NodeKind, Renderer, TextureId,
 };
 use rpixi_core::scene::{Scene, Sprite};
 use rpixi_core::shapes::Rectangle;
@@ -149,6 +149,26 @@ struct Item {
     area: Option<Rectangle>,
     cache: Option<CacheOptions>,
     is_group: bool,
+    mask: Option<MaskedBy>,
+}
+
+#[derive(Clone, Copy)]
+struct MaskedBy {
+    item: usize,
+    inverse: bool,
+    channel: MaskChannel,
+    method: Option<MaskMethod>,
+}
+
+impl MaskedBy {
+    const fn with(self, node: NodeId) -> Mask {
+        Mask {
+            node,
+            inverse: self.inverse,
+            channel: self.channel,
+            method: self.method,
+        }
+    }
 }
 
 impl Item {
@@ -169,6 +189,7 @@ impl Item {
             area: None,
             cache: None,
             is_group: false,
+            mask: None,
         }
     }
 
@@ -213,6 +234,8 @@ struct Play {
     random: Random,
     /// The root is the first one. What is not in the tree any more stays here.
     items: Vec<Item>,
+    /// Then all caches are drawn in every step, because their masks can be anywhere.
+    has_masks: bool,
 }
 
 /// The same ones for each seed.
@@ -246,6 +269,7 @@ impl Play {
             textures,
             random,
             items,
+            has_masks: seed % 2 == 1,
         }
     }
 
@@ -258,6 +282,7 @@ impl Play {
         world.resolution = 1.0;
         self.items = vec![Item::new(world.root, ROOT, None)];
         self.random = Random::new(seed);
+        self.has_masks = seed % 2 == 1;
     }
 
     /// The items that are in the tree, with parents first.
@@ -387,7 +412,11 @@ impl Play {
             random,
             items,
             textures,
+            has_masks,
         } = self;
+        if *has_masks && random.chance(25) {
+            return self.mask(index, &present);
+        }
         let item = &mut items[index];
         let (node, scene) = (item.node, &mut world.scene);
         let mut is_outside = false;
@@ -454,6 +483,27 @@ impl Play {
         self.renew(if is_outside { parent } else { index });
     }
 
+    fn mask(&mut self, index: usize, present: &[usize]) {
+        let Self {
+            world,
+            random,
+            items,
+            ..
+        } = self;
+        let methods = [None, Some(MaskMethod::Stencil), Some(MaskMethod::Alpha)];
+        let mask = random.chance(80).then(|| MaskedBy {
+            item: random.pick(present),
+            inverse: random.chance(30),
+            channel: random.pick(&[MaskChannel::Red, MaskChannel::Alpha]),
+            method: random.pick(&methods),
+        });
+        let new = mask.map(|mask| mask.with(items[mask.item].node));
+        // Nodes cannot be masked by what contains them.
+        if world.scene.set_mask(items[index].node, new).is_ok() {
+            items[index].mask = mask;
+        }
+    }
+
     /// The same scene, as if it had always been like this.
     async fn rebuild(&self, backend: Backends) -> World {
         let mut world = World::new(backend).await;
@@ -476,6 +526,15 @@ impl Play {
                 scene.set_cache(node, item.cache).unwrap();
             }
         }
+        let present = self.present();
+        for &index in &present {
+            // A mask that was destroyed does nothing.
+            let mask = self.items[index].mask;
+            if let Some(mask) = mask.filter(|mask| present.contains(&mask.item)) {
+                let new = mask.with(nodes[mask.item]);
+                world.scene.set_mask(nodes[index], Some(new)).unwrap();
+            }
+        }
         world
     }
 
@@ -488,6 +547,14 @@ impl Play {
         for step in 0..STEPS {
             for _ in 0..self.random.below(8) {
                 self.change();
+            }
+            if self.has_masks {
+                for index in self.present() {
+                    if self.items[index].cache.is_some() {
+                        let node = self.items[index].node;
+                        self.world.scene.update_cache(node).unwrap();
+                    }
+                }
             }
             if losses && self.random.chance(60) {
                 let moment = self.random.below(12);
@@ -516,7 +583,7 @@ impl Play {
     }
 }
 
-fn all_seeds() -> std::ops::Range<u32> {
+pub fn all_seeds() -> std::ops::Range<u32> {
     #[cfg(target_arch = "wasm32")]
     return seeds(option_env!("RPIXI_SEEDS"));
     #[cfg(not(target_arch = "wasm32"))]

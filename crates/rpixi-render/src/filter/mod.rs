@@ -43,7 +43,7 @@ macro_rules! shared_source {
     }};
 }
 
-use shared_source;
+pub(crate) use shared_source;
 
 /// Lets the renderer run the filters of this module that are not just a shader.
 pub(crate) fn register(extensions: &mut Extensions) {

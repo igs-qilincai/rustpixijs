@@ -8,6 +8,7 @@ use rpixi_core::interface::{
 };
 use rpixi_core::math::Point;
 
+use crate::mask::StencilUse;
 use crate::registry::{FilterPass, PipeContext, ScratchTexture, TargetInfo};
 use crate::shader::{PreparedShader, ShaderCall, ShaderInput};
 
@@ -108,6 +109,7 @@ impl<'a> FilterPass<'a> {
                 depth_stencil: None,
                 sample_count: 1,
                 stencil_reference: 0,
+                stencil: StencilUse::TEST,
                 write_mask: wgpu::ColorWrites::ALL,
             },
             depth_stencil: None,

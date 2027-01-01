@@ -7,8 +7,13 @@ use rpixi_core::math::Matrix;
 use rpixi_core::shapes::Rectangle;
 
 use super::{FilterUniforms, Recording, blend_filters, usable};
-use crate::registry::{Extensions, FilterPass, PipeContext, ScratchTexture, TargetInfo};
+use crate::mask::alpha::{self, AlphaMask, MaskImage};
+use crate::mask::scissor::intersect;
+use crate::registry::{
+    Extensions, FilterPass, PipeContext, ScratchTexture, TargetInfo, TextureBinding,
+};
 use crate::render_group::{FilterJob, FilterSource, PlanTarget};
+use crate::shader::ShaderInput;
 use crate::target::Attachments;
 use crate::texture::ScratchPool;
 
@@ -28,14 +33,23 @@ pub(crate) fn run(
     let nothing = (false, Ok(()));
     recording.draws.borrow_mut().clear();
     recording.begun.set(false);
-    let input = targets.get(job.input).and_then(PlanTarget::color).cloned();
+    let image_of = |target: usize| targets.get(target).and_then(PlanTarget::color).cloned();
+    let input = image_of(job.input);
+    let drawn_mask = match job.source {
+        FilterSource::Mask(AlphaMask {
+            image: MaskImage::Target(target),
+            ..
+        }) => image_of(target),
+        _ => None,
+    };
     let output = targets
         .get_mut(job.output)
         .and_then(|target| target.attach(ctx.gpu, ctx.resources, &mut ctx.store.scratch));
     let (Some(input), Some(output)) = (input, output) else {
         return nothing;
     };
-    let blend;
+    let shared;
+    let mut mask = None;
     let (filters, followed): (&[Filter], &[Option<Matrix>]) = match job.source {
         FilterSource::Section(group, section) => {
             let group = frame.groups.get(group);
@@ -46,10 +60,26 @@ pub(crate) fn run(
             }
         }
         FilterSource::Blend(mode) => {
-            blend = blend_filters(mode).unwrap_or_default();
-            (&blend, &[])
+            shared = blend_filters(mode).unwrap_or_default();
+            (&shared, &[])
+        }
+        FilterSource::Mask(source) => {
+            mask = Some((source.uniforms, mask_image(ctx, source.image, drawn_mask)));
+            shared = alpha::filters();
+            (&shared, &[])
         }
     };
+    let mask = mask.as_ref().map(|(uniforms, (view, sampler))| {
+        [
+            (
+                "maskUniforms",
+                ShaderInput::Uniforms(bytemuck::bytes_of(uniforms)),
+            ),
+            ("uMaskTexture", ShaderInput::Texture(view)),
+            ("uMaskSampler", ShaderInput::Sampler(sampler)),
+        ]
+    });
+    let inputs = mask.as_ref().map_or(&[][..], |inputs| inputs);
     let Some(last) = usable(extensions, filters)
         .map(|(position, ..)| position)
         .last()
@@ -87,7 +117,13 @@ pub(crate) fn run(
         output: output.output(),
         target: job.target,
         depth_stencil: output.depth_stencil().filter(|_| depth_stencil),
-        scissor: Some(pixels(&job.area.rect, &job.target)),
+        scissor: {
+            let covered = pixels(&job.area.rect, &job.target);
+            Some(
+                job.scissor
+                    .map_or(covered, |scissor| intersect(scissor, covered)),
+            )
+        },
         clear,
         recording: Some(recording),
     };
@@ -115,14 +151,20 @@ pub(crate) fn run(
             ..final_pass.with_input(input)
         };
         if position == last {
-            result = apply(ctx, extensions, encoder, &pass);
+            result = apply(ctx, extensions, encoder, &pass, inputs);
             break;
         }
         let next = match spare.take() {
             Some(texture) => texture,
             None => ctx.filter_texture(&pass),
         };
-        result = apply(ctx, extensions, encoder, &pass.between(input, &next));
+        result = apply(
+            ctx,
+            extensions,
+            encoder,
+            &pass.between(input, &next),
+            inputs,
+        );
         if result.is_err() {
             spare = Some(next);
             break;
@@ -138,16 +180,32 @@ pub(crate) fn run(
     (clear && !recording.begun.get(), result)
 }
 
-/// Runs a single filter.
+/// The texture of an alpha mask. It is transparent if it cannot be used, or if nothing was `drawn`.
+fn mask_image(
+    ctx: &mut PipeContext<'_>,
+    image: MaskImage,
+    drawn: Option<wgpu::TextureView>,
+) -> (wgpu::TextureView, wgpu::Sampler) {
+    if let MaskImage::Texture(id) = image
+        && let Ok(Some(TextureBinding { view, sampler })) = ctx.texture(id)
+    {
+        return (view, sampler);
+    }
+    let (nothing, sampler) = ctx.filter_placeholder();
+    (drawn.unwrap_or(nothing), sampler)
+}
+
+/// Runs a single filter. `inputs` are for its shader, if it is just one.
 fn apply(
     ctx: &mut PipeContext<'_>,
     extensions: &mut Extensions,
     encoder: &mut wgpu::CommandEncoder,
     pass: &FilterPass<'_>,
+    inputs: &[(&str, ShaderInput<'_>)],
 ) -> Result<(), RenderError> {
     let Filter { program, blend, .. } = pass.filter;
     match program {
-        FilterProgram::Shader(shader) => ctx.draw_filter(encoder, pass, shader, *blend, &[]),
+        FilterProgram::Shader(shader) => ctx.draw_filter(encoder, pass, shader, *blend, inputs),
         FilterProgram::Pipe { pipe, parameters } => match extensions.filter(*pipe) {
             Some(filter) => {
                 let pass = FilterPass {
@@ -341,6 +399,7 @@ mod tests {
     use rpixi_core::math::Point;
 
     use super::*;
+    use crate::mask::StencilUse;
 
     #[test]
     fn backdrops_start_and_end_at_whole_pixels() {
@@ -378,6 +437,7 @@ mod tests {
             depth_stencil: None,
             sample_count: 1,
             stencil_reference: 0,
+            stencil: StencilUse::TEST,
             write_mask: wgpu::ColorWrites::ALL,
         };
         let of = |x, y, width, height| pixels(&Rectangle::new(x, y, width, height), &target);

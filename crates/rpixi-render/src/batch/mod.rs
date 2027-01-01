@@ -94,22 +94,41 @@ pub(crate) struct Quad {
     pub uv: [f32; 2],
 }
 
-/// The vertices of all [`Quad`]s of a call.
+/// The vertices of everything that the renderer draws by itself in a call. There are no indices, so that it shares a
+/// pipeline with sprites.
 #[derive(Debug)]
-pub(crate) struct Quads(MirroredBuffer);
+pub(crate) struct Quads {
+    buffer: MirroredBuffer,
+    count: u32,
+}
 
 impl Default for Quads {
     fn default() -> Self {
-        Self(MirroredBuffer::new("quads", wgpu::BufferUsages::VERTEX))
+        Self {
+            buffer: MirroredBuffer::new("quads", wgpu::BufferUsages::VERTEX),
+            count: 0,
+        }
     }
 }
 
-/// Two triangles without indices, so that they share a pipeline with sprites.
-const QUAD_VERTICES: usize = 6;
-
 impl Quads {
-    /// Stores the quad at the position `index`.
-    pub fn set(&mut self, index: u32, quad: &Quad) {
+    /// Starts over, but keeps the memory.
+    pub const fn clear(&mut self) {
+        self.count = 0;
+    }
+
+    fn append(&mut self, vertices: &[Vertex]) -> Range<u32> {
+        let start = self.count;
+        self.buffer.set(
+            start as usize * size_of::<Vertex>(),
+            bytemuck::cast_slice(vertices),
+        );
+        self.count += vertices.len() as u32;
+        start..self.count
+    }
+
+    /// Returns the vertices of the quad.
+    pub fn push(&mut self, quad: &Quad) -> Range<u32> {
         let Rectangle {
             x,
             y,
@@ -128,12 +147,29 @@ impl Quads {
             slot: 0,
         };
         let corners = [(false, false), (true, false), (true, true), (false, true)];
-        let vertices: [Vertex; QUAD_VERTICES] = [0, 1, 2, 0, 2, 3].map(|corner: usize| {
+        let vertices = [0, 1, 2, 0, 2, 3].map(|corner: usize| {
             let (right, bottom) = corners[corner];
             vertex(right, bottom)
         });
-        let bytes = bytemuck::bytes_of(&vertices);
-        self.0.set(index as usize * bytes.len(), bytes);
+        self.append(&vertices)
+    }
+
+    /// Returns the vertices of triangles that go from the first point to all sides of a polygon.
+    pub fn push_fan(&mut self, points: &[Point]) -> Range<u32> {
+        let start = self.count;
+        if let Some((first, others)) = points.split_first() {
+            for side in others.windows(2) {
+                let vertices = [*first, side[0], side[1]].map(|Point { x, y }| Vertex {
+                    position: [x, y],
+                    uv: [0.0; 2],
+                    color: [255; 4],
+                    round_pixels: 0,
+                    slot: 0,
+                });
+                self.append(&vertices);
+            }
+        }
+        start..self.count
     }
 
     pub fn upload(
@@ -143,7 +179,9 @@ impl Quads {
         stats: &mut RenderStats,
         patches: &mut Patches,
     ) -> Result<(), RenderError> {
-        self.0.upload(gpu, resources, stats, patches).map(|_| ())
+        self.buffer
+            .upload(gpu, resources, stats, patches)
+            .map(|_| ())
     }
 }
 
@@ -239,7 +277,7 @@ impl Batcher {
         }
     }
 
-    /// Draws the quad at the position `index` with a bind group from [`Pipelines::bind_image`].
+    /// Draws some vertices of `quads` with a bind group from [`Pipelines::bind_image`].
     #[expect(
         clippy::too_many_arguments,
         reason = "parts of the renderer that are borrowed separately"
@@ -250,7 +288,7 @@ impl Batcher {
         pass: &mut wgpu::RenderPass<'_>,
         stats: &mut RenderStats,
         quads: &Quads,
-        index: u32,
+        vertices: Range<u32>,
         image: &wgpu::BindGroup,
         blend: Blend,
         target: &TargetFormat,
@@ -264,12 +302,11 @@ impl Batcher {
         let pipeline = self
             .pipelines
             .pipeline(gpu, &mut self.materials, &format, target);
-        if let (Some(pipeline), Some(vertices)) = (pipeline, quads.0.get()) {
+        if let (Some(pipeline), Some(buffer)) = (pipeline, quads.buffer.get()) {
             pass.set_pipeline(pipeline);
-            pass.set_vertex_buffer(0, vertices.slice(..));
+            pass.set_vertex_buffer(0, buffer.slice(..));
             pass.set_bind_group(1, image, &[]);
-            let first = index * QUAD_VERTICES as u32;
-            pass.draw(first..first + QUAD_VERTICES as u32, 0..1);
+            pass.draw(vertices, 0..1);
             stats.draw_calls += 1;
         }
     }

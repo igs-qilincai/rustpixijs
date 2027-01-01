@@ -781,7 +781,7 @@ milestone = "M3"
 handling = "partial"
 platform = "native"
 cases = 9
-note = "Pooled effects are observed from outside: two sibling sprite masks of different size each clip to their own size in one frame, repeated frames do not raise the live resource counts, and a released mask texture leaves the live texture count. Rendering while the mask texture is destroyed must still succeed, without a panic or a wgpu validation error."
+note = "Pooled effects are observed from outside: two sibling sprite masks of different size each clip to their own size in one frame, repeated frames do not raise the live resource counts, and a released mask texture leaves the live texture count. Rendering while the mask texture is destroyed must still succeed, without a panic or a wgpu validation error. Ported in rpixi-render/tests/gpu/masks.rs."
 
 [[test.drop]]
 cases = ["AlphaMaskPipe > sibling sprite masks > should not return mask effects to the pool until postrender"]
@@ -798,13 +798,7 @@ milestone = "M3"
 handling = "port"
 platform = "both"
 cases = 6
-note = "Upstream runs the suite on WebGL and WebGPU. The setStencilMode spies and the backend target fields are replaced by pixels: alternating masked and unmasked renders into two targets keep each result correct, and a new target created after another was destroyed starts unmasked, with the live resource count back down."
-
-[[test.deferred]]
-cases = ["should track the state on the rebuilt backend object after the context is restored"]
-owner = "W4d"
-milestone = "M5"
-reason = "needs device or context loss and renderer rebuild, which PLAN 4.1 schedules for M5"
+note = "Upstream runs the suite on WebGL and WebGPU. The setStencilMode spies and the backend target fields are replaced by pixels: alternating masked and unmasked renders into two targets keep each result correct, and a new target created after another was destroyed starts unmasked, with the live resource count back down. Ported in rpixi-render/tests/gpu/masks.rs, also the case with a lost context."
 
 [[test.deferred]]
 cases = ["should mask on the first successful bind after the target rejects a mip level"]
@@ -1523,7 +1517,7 @@ cases = [
 ]
 owner = "W3.5a"
 milestone = "M3"
-reason = "Observed with stencil masks: the stencil survives reopening an antialiased target, and a first mask can add stencil to a target already rendered without it."
+reason = "Observed with stencil masks: the stencil survives reopening an antialiased target, and a first mask can add stencil to a target already rendered without it. Ported in rpixi-render/tests/gpu/masks.rs."
 
 [[test.deferred]]
 cases = ["GpuRenderTargetAdaptor transient msaa colour > should restore an antialiased canvas when a filter reopens it"]

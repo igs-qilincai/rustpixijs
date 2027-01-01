@@ -20,11 +20,13 @@ mod harness;
 #[cfg(target_os = "macos")]
 mod layers;
 mod loss;
+mod masks;
 mod meshes;
 mod owners;
 mod pipes;
 mod random;
 mod random_graphics;
+mod random_masks;
 mod scenes;
 mod shaders;
 mod targets;

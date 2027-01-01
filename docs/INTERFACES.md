@@ -331,6 +331,11 @@ Other lines only write pipes, filters and materials against it, from W3 on:
   renderer is destroyed. A pipe then drops everything that it has from the device, such as handles, pipelines and bind
   groups, and keeps its settings. It is the same object afterwards, and the next `begin` may come with another device or backend.
 - **Parts of a target:** the viewport is set when a pass begins. Scissors and copies have to add `TargetInfo::origin`.
+- **Masks:** rectangles parallel to the edges become a scissor, other shapes are drawn into the stencil, and alpha masks
+  are filters. The renderer sets the scissor and the stencil reference. Pipelines of pipes and filters have to take
+  `TargetInfo::depth_stencil_state` and `TargetInfo::write_mask`, whose values belong into the key under which a pipeline is
+  kept. Then whatever a pipe draws can also be a mask. The shapes of a mask are usually drawn twice, before and after what
+  it masks, with other values each time.
 - **Filters:** `FilterPass` has the backdrop, the area that the input covers and the size of the whole frame.
   `FilterPass::begin` takes care of clearing and of the masks around the filter.
 
@@ -341,6 +346,8 @@ type:
   are not divided by alpha again.
 - **Resizing** the window or canvas, with its resolution.
 - **Textures of other GPU code** that are bound to a `TextureId` of the library.
+- **What a whole frame costs:** `WgpuRenderer::stats` is about the last call, `WgpuRenderer::take_stats` about all since it
+  was last asked.
 
 Shaders and pipelines:
 

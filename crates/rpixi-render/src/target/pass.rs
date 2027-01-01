@@ -37,6 +37,8 @@ pub struct DrawPass<'a> {
     target: &'a mut Attachments,
     options: PassOptions,
     stencil_reference: u32,
+    /// The only part that may change: left, top, width and height in pixels.
+    scissor: Option<[u32; 4]>,
     /// Whether the current instruction said that it clears.
     pub(crate) may_clear: bool,
 }
@@ -48,6 +50,7 @@ impl<'a> DrawPass<'a> {
         target: &'a mut Attachments,
         options: PassOptions,
         stencil_reference: u32,
+        scissor: Option<[u32; 4]>,
     ) -> Self {
         let mut pass = Self {
             pass: None,
@@ -55,6 +58,7 @@ impl<'a> DrawPass<'a> {
             target,
             options,
             stencil_reference,
+            scissor,
             may_clear: false,
         };
         pass.start(ctx);
@@ -74,8 +78,24 @@ impl<'a> DrawPass<'a> {
         if self.stencil_reference != 0 {
             pass.set_stencil_reference(self.stencil_reference);
         }
+        if let Some([x, y, width, height]) = self.scissor {
+            pass.set_scissor_rect(x, y, width, height);
+        }
         self.pass = Some(pass.forget_lifetime());
         ctx.stats.passes += 1;
+    }
+
+    /// Goes on with other masks.
+    pub(crate) fn set_masks(&mut self, stencil_reference: u32, scissor: Option<[u32; 4]>) {
+        if self.scissor != scissor {
+            self.scissor = scissor;
+            let (width, height) = (self.target.width, self.target.height);
+            let [x, y, width, height] = scissor.unwrap_or([0, 0, width, height]);
+            self.set_scissor_rect(x, y, width, height);
+        }
+        // Pipes may have set it as well, so the last value does not say what it is now.
+        self.stencil_reference = stencil_reference;
+        self.set_stencil_reference(stencil_reference);
     }
 
     /// Clears what was drawn into the target so far, also outside of its frame and of masks. Depth and stencil only

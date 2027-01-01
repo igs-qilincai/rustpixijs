@@ -16,8 +16,10 @@ use rpixi_core::interface::{
 use rpixi_core::math::{Matrix, Point};
 use rpixi_core::shapes::Rectangle;
 
+use crate::batch::TargetFormat;
 use crate::filter::{FilterTools, FilterUniforms, Recording};
 use crate::gpu::Gpu;
+use crate::mask::StencilUse;
 use crate::shader::Shaders;
 use crate::stats::RenderStats;
 pub use crate::target::{Clear, DrawPass};
@@ -461,7 +463,10 @@ pub struct TargetInfo {
     pub sample_count: u32,
     /// The stencil value that visible pixels have inside of the current masks.
     pub stencil_reference: u32,
-    /// The color channels that may change.
+    /// What drawing does where the stencil has this value, and which bits count. While the shapes of a mask are drawn, it
+    /// changes the stencil.
+    pub stencil: StencilUse,
+    /// The color channels that may change. None while the shapes of a mask are drawn.
     pub write_mask: wgpu::ColorWrites,
 }
 
@@ -472,6 +477,12 @@ impl TargetInfo {
         let y = -2.0 * resolution / height as f32;
         Matrix::new(x, 0.0, 0.0, y, -1.0 - origin.x * x, 1.0 - origin.y * y)
     }
+
+    /// The part of a pipeline that makes masks work, for pipes that create their own. The depth is neither tested nor
+    /// written.
+    pub fn depth_stencil_state(&self) -> Option<wgpu::DepthStencilState> {
+        TargetFormat::new(self).depth_stencil_state()
+    }
 }
 
 /// Draws the custom instructions with its id, such as meshes and particles.
@@ -479,6 +490,9 @@ impl TargetInfo {
 /// Every call of the renderer is submitted on its own. Data that `prepare` writes into a buffer replaces what an
 /// earlier instruction of the same call wrote to the same place, so each instruction needs its own place. After
 /// `begin`, all places can be used again.
+///
+/// Something can be drawn more than once in a call: the shapes of a mask are, and a node can be the mask of several others.
+/// Masks only work if the pipeline has [`TargetInfo::depth_stencil_state`] and [`TargetInfo::write_mask`].
 pub trait CustomPipe {
     /// Whether the instruction needs a target with a depth attachment.
     fn uses_depth(&self, custom: &Custom) -> bool {

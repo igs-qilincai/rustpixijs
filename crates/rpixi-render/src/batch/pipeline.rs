@@ -8,22 +8,10 @@ use super::MAX_TEXTURES;
 use super::material::Materials;
 use crate::gpu::Gpu;
 use crate::hash::IdMap;
+use crate::mask::StencilUse;
 use crate::registry::{TargetInfo, TextureBinding};
 use crate::shader::{Blend, GlobalUniforms};
 use crate::texture::{BindingKey, TextureBindGroups};
-
-/// What drawing does to the stencil, and what it demands of it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-#[expect(dead_code, reason = "stencil masks are the first to use it")]
-pub(crate) enum StencilUse {
-    /// Draws where the stencil has the reference value, which is everywhere if there is no mask.
-    #[default]
-    Test,
-    /// Draws nothing, but adds 1 where the stencil has the reference value.
-    Increase,
-    /// The opposite of `Increase`.
-    Decrease,
-}
 
 /// What a pipeline has to match besides the batch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -42,16 +30,16 @@ impl TargetFormat {
             depth_stencil: target.depth_stencil,
             samples: target.sample_count,
             write_mask: target.write_mask,
-            stencil: StencilUse::Test,
+            stencil: target.stencil,
         }
     }
 
     pub fn depth_stencil_state(&self) -> Option<wgpu::DepthStencilState> {
-        let operation = match self.stencil {
-            StencilUse::Test => wgpu::StencilOperation::Keep,
-            StencilUse::Increase => wgpu::StencilOperation::IncrementClamp,
-            StencilUse::Decrease => wgpu::StencilOperation::DecrementClamp,
-        };
+        let StencilUse {
+            operation,
+            read_mask,
+            write_mask,
+        } = self.stencil;
         let face = wgpu::StencilFaceState {
             compare: wgpu::CompareFunction::Equal,
             pass_op: operation,
@@ -64,18 +52,11 @@ impl TargetFormat {
             stencil: wgpu::StencilState {
                 front: face,
                 back: face,
-                read_mask: 0xff,
-                write_mask: 0xff,
+                read_mask: read_mask.into(),
+                write_mask: write_mask.into(),
             },
             bias: Default::default(),
         })
-    }
-
-    pub const fn color_writes(&self) -> wgpu::ColorWrites {
-        match self.stencil {
-            StencilUse::Test => self.write_mask,
-            _ => wgpu::ColorWrites::empty(),
-        }
     }
 }
 
@@ -253,7 +234,7 @@ impl Pipelines {
                         targets: &[Some(wgpu::ColorTargetState {
                             format: target.format,
                             blend: batch.blend.state().filter(|_| can_blend),
-                            write_mask: target.color_writes(),
+                            write_mask: target.write_mask,
                         })],
                     }),
                     multiview_mask: None,
@@ -296,6 +277,16 @@ impl Pipelines {
                 entries: &entries,
             })
         })
+    }
+
+    /// Binds the white pixel like [`Pipelines::bind_image`]. `key` is that of `white`.
+    pub fn bind_white(
+        &mut self,
+        gpu: &Gpu,
+        key: BindingKey,
+        white: &TextureBinding,
+    ) -> wgpu::BindGroup {
+        self.bind_textures(gpu, &[key], &[white], white)
     }
 
     /// Binds a single image that is not in the library.

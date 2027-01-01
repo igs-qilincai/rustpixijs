@@ -471,6 +471,64 @@ Every deviation is listed here and confirmed in review.
 - **Example:** drawing a container into a texture shows nothing if its mask is beside the container.
 - **Ported test:** none covers this. No example of PixiJS that draws a part of its scene has such a mask or layer.
 
+## Alpha masks that only touch the content
+
+- **Upstream:** if a sprite and what it masks have an edge in common but no area, or if one of them has no area at all, the
+  content is drawn without a mask, because filters without an area are left out (`src/filters/FilterSystem.ts`).
+- **rpixi:** nothing of it is visible, as anywhere else outside of a mask.
+- **Example:** a sprite at x = 0 that is 64 wide masks a `Graphics` from x = 64 to 128. Upstream shows all of the
+  `Graphics`, and nothing of it if it begins at 65.
+- **Ported test:** none covers this. `masks_that_miss_hide_everything` in `crates/rpixi-render/tests/gpu/masks.rs` does.
+
+## Inverse stencil masks and other stencil masks
+
+- **Upstream:** the stencil counts the masks around a pixel, and an inverse mask shows every pixel with another number
+  than the one that it stands for. Within another mask, its content is also visible outside of that one. Within an
+  inverse mask, other masks only show their content where the inverse one should hide it, and what follows after them
+  is wrong as well (`src/rendering/mask/stencil/StencilMaskPipe.ts`).
+- **rpixi:** shows what all masks let through, in any combination.
+- **Example:** a container shows only its left half. In it, something has the upper half as an inverse mask. rpixi shows
+  the lower left quarter, upstream all but the upper left one.
+- **Ported test:** none covers this, and no scene of PixiJS combines them. `masks_can_be_nested` and the random scenes in
+  `crates/rpixi-render/tests/gpu` do.
+
+## Masks of stencil masks
+
+- **Upstream:** a mask on something that is used as a stencil mask itself does not work. If it is a stencil mask, too, the
+  outer mask is drawn with its colors, and what it should mask is missing. A sprite as the mask of a mask does nothing.
+- **rpixi:** the inner mask cuts the outer one. In a stencil there is only inside and outside, so that sprites cut with
+  their whole area there.
+- **Example:** the mask of a picture is a white rectangle, and that has a circle as its mask. rpixi shows the picture in
+  the common part. Upstream shows the white rectangle.
+- **Ported test:** none covers this. `masks_can_have_masks` in `crates/rpixi-render/tests/gpu/masks.rs` does.
+
+## Filters within stencil masks
+
+- **Upstream:** if a child of a stencil mask has filters, all of their area masks, because the result is drawn into the
+  stencil as a rectangle. Filters of the mask itself do nothing.
+- **rpixi:** no filter within a stencil mask does anything. The shape below it masks.
+- **Example:** a container with a circle that has an `AlphaFilter` masks like the circle. Upstream masks like the
+  rectangle around the circle.
+- **Ported test:** none covers this. `masks_apply_to_what_has_its_own_passes` in
+  `crates/rpixi-render/tests/gpu/masks.rs` does.
+
+## Color masks around other masks
+
+- **Upstream:** a stencil mask within a color mask ends the color mask: its content and everything that follows changes
+  all channels. With WebGL, an alpha mask there hides everything that follows.
+- **rpixi:** the color mask applies to all of its content.
+- **Example:** a container may only change red, and its first child has a `Graphics` as its mask. Upstream draws that child
+  and the next ones in all colors.
+- **Ported test:** none covers this. `color_masks_and_masks_get_along` in `crates/rpixi-render/tests/gpu/masks.rs` does.
+
+## Channels of color masks
+
+- **Upstream:** `container.mask = 0b1000` stands for red with WebGL and for alpha with WebGPU, and the other bits are
+  reversed as well (`GlColorMaskSystem.ts` and `PipelineSystem.ts` in `src/rendering/renderers`).
+- **rpixi:** `Effects::color_mask` names red, green, blue and alpha in this order on every backend.
+- **Example:** `color_mask: Some([true, false, false, false])` only changes red.
+- **Ported test:** none covers this. `color_masks_and_masks_get_along` in `crates/rpixi-render/tests/gpu/masks.rs` does.
+
 ## Blend mode of a render group that is a view
 
 - **Upstream:** if the blend mode of a view that is a render group changes, the view keeps the old one until something
