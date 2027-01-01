@@ -174,6 +174,10 @@ impl<'a> Variations<'a> {
     /// What to add to the advance of a glyph. `units` is the one from shaping, with the kerning before `next`.
     pub fn rest(&self, glyph: u16, next: Option<u16>, units: i32) -> f32 {
         let advance = self.advance(glyph).unwrap_or_default();
+        if units == 0 && advance.units != 0 {
+            // Shaping took the room away from marks and invisible characters.
+            return 0.0;
+        }
         let kerning = next
             .and_then(|next| self.kerning(glyph, next))
             .filter(|kerning| advance.units.saturating_add(kerning.units) == units)

@@ -319,14 +319,23 @@ impl TextLayout {
                 count += 1;
             }
             TagEvent::Text { text, style } => {
+                // Newlines that become spaces do not end the run.
+                let mut is_new = true;
                 for (index, part) in split_lines(text).enumerate() {
-                    if index > 0 && collapse_newlines {
-                        plain.push_run(" ", style);
-                    } else if index > 0 {
+                    let space = if index > 0 && collapse_newlines {
+                        " "
+                    } else {
+                        ""
+                    };
+                    if index > 0 && !collapse_newlines {
                         plain.end_line();
                     }
-                    if !part.is_empty() {
-                        plain.push_run(part, style);
+                    for part in [space, part].into_iter().filter(|part| !part.is_empty()) {
+                        if std::mem::take(&mut is_new) {
+                            plain.push_run(part, style);
+                        } else {
+                            plain.push(part, style);
+                        }
                     }
                 }
             }
@@ -646,7 +655,7 @@ pub(crate) fn pieces(text: &str) -> impl Iterator<Item = &str> {
 }
 
 /// Right-to-left letters, and characters that change the direction.
-fn may_reorder(c: char) -> bool {
+pub(crate) fn may_reorder(c: char) -> bool {
     matches!(
         c,
         '\u{590}'..='\u{8FF}'

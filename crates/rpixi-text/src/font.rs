@@ -17,12 +17,15 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::color_layers;
 use crate::error::TextError;
-use crate::layout::PositionedGlyph;
+use crate::layout::{PositionedGlyph, may_reorder};
 use crate::raster::imitate_styles;
 use crate::style::{
     FontStyle, FontVariant, TextBaseline, TextStyle, finite, non_negative, unquote,
 };
 use crate::variations::{Variations, unit_scaler};
+
+/// Makes cosmic-text set a line from left to right, whatever its first letter is.
+const LEFT_TO_RIGHT_MARK: &str = "\u{200E}";
 
 /// Glyphs PixiJS measures to obtain the height of a font.
 const METRICS_STRING: &str = "|ÉqÅM";
@@ -686,7 +689,15 @@ impl FontLibrary {
         let Some(first) = chain.first().filter(|_| !text.is_empty()) else {
             return word;
         };
-        let text = sanitize(text);
+        let mut text = sanitize(text);
+        // Canvas 2D sets every line from left to right. cosmic-text goes by the first letter instead, and loses numbers in
+        // front of right-to-left letters.
+        let mark = if text.contains(may_reorder) {
+            LEFT_TO_RIGHT_MARK
+        } else {
+            ""
+        };
+        text.insert_str(0, mark);
 
         let mut features = FontFeatures::new();
         if spaced {
@@ -736,7 +747,8 @@ impl FontLibrary {
             Hinting::Disabled,
         );
 
-        for glyph in self.laid_out.iter().flat_map(|line| &line.glyphs) {
+        let glyphs = self.laid_out.iter().flat_map(|line| &line.glyphs);
+        for glyph in glyphs.filter(|glyph| glyph.end > mark.len()) {
             let resolved = chain.get(glyph.metadata).unwrap_or(first);
             // cosmic-text substitutes a face on its own when the chosen one lacks a glyph.
             let face = self
@@ -755,8 +767,8 @@ impl FontLibrary {
                 y: (glyph.y - glyph.y_offset) * scale,
                 advance: glyph.w * scale,
                 scale,
-                start: glyph.start,
-                end: glyph.end,
+                start: glyph.start.saturating_sub(mark.len()),
+                end: glyph.end - mark.len(),
                 cluster: 0,
             });
         }
@@ -766,7 +778,7 @@ impl FontLibrary {
         word
     }
 
-    /// Adds what shaping rounds off in variable fonts.
+    /// Adds what shaping rounds off in variable fonts. Needs the glyphs from left to right.
     fn add_fractions(&mut self, word: &mut Word, scale: f32) {
         let mut moved = 0.0;
         for run in word
@@ -790,7 +802,8 @@ impl FontLibrary {
                 let next = [at.wrapping_sub(1), at + 1]
                     .into_iter()
                     .filter_map(|other| run.get(other))
-                    .find(|other| other.start > glyph.start);
+                    .filter(|other| other.start > glyph.start)
+                    .min_by_key(|other| other.start);
                 let units = (glyph.advance / scale * upem).round() as i32;
                 let rest = variations.rest(glyph.glyph_id, next.map(|next| next.glyph_id), units);
                 let rest = rest / upem * scale;
@@ -1095,13 +1108,14 @@ fn style_distance(wanted: FontStyle, actual: FontStyle) -> u8 {
 fn weight_distance(wanted: u16, face: &Face) -> (u8, u16) {
     let actual = wanted.clamp(face.min_weight, face.max_weight);
     let distance = wanted.abs_diff(actual);
-    let preferred = match wanted {
-        _ if distance == 0 => true,
-        400..=500 if actual > wanted => return (if actual <= 500 { 0 } else { 2 }, distance),
-        ..=500 => actual < wanted,
-        _ => actual > wanted,
+    let is_second_choice = match wanted {
+        _ if distance == 0 => false,
+        400..=500 if actual > 500 => return (2, distance),
+        400..=500 => actual < wanted,
+        ..400 => actual > wanted,
+        _ => actual < wanted,
     };
-    (if preferred { 0 } else { 1 }, distance)
+    (u8::from(is_second_choice), distance)
 }
 
 /// Replaces characters that must not reach cosmic-text by ones of the same length in bytes, so that

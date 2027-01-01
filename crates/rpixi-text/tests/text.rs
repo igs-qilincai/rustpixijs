@@ -468,6 +468,34 @@ fn small_strokes_have_the_shape_of_large_ones() {
     }
 }
 
+/// Shaping rounds advances and kerning in variable fonts. What is added for that must not move glyphs apart.
+#[test]
+fn glyphs_of_variable_fonts_touch_in_both_directions() {
+    let mut fonts = library(&["Variable"]);
+    let style = TextStyle {
+        font_size: 2048.0,
+        font_weight: 700,
+        ..style(&["Variable"])
+    };
+    let mut glyphs_of = |text: &str| {
+        let layout = layout_text(&mut fonts, text, &style).unwrap();
+        let mut glyphs: Vec<(f32, f32)> = layout.glyphs.iter().map(|g| (g.x, g.advance)).collect();
+        // The signs that change the direction take no room.
+        glyphs.retain(|(_, advance)| *advance != 0.0);
+        glyphs.sort_by(|a, b| a.0.total_cmp(&b.0));
+        glyphs
+    };
+    for text in ["AVToyAVe", "\u{202E}AVToyAVe", "\u{200F}\u{202E}AVToyAVe"] {
+        let glyphs = glyphs_of(text);
+        assert_eq!(glyphs.len(), 8);
+        assert_eq!(glyphs[0].0, 0.0);
+        for pair in glyphs.windows(2) {
+            let gap = pair[1].0 - pair[0].0 - pair[0].1;
+            assert!(gap.abs() < 0.01, "{glyphs:?}");
+        }
+    }
+}
+
 #[test]
 fn artificial_bold_grows_evenly() {
     let mut fonts = library(&["Sans"]);
