@@ -7,6 +7,7 @@ mod pool;
 mod sampler;
 mod scratch;
 mod screens;
+mod views;
 
 use std::collections::HashSet;
 
@@ -25,6 +26,7 @@ pub use rpixi_core::interface::texel_range_regions;
 use sampler::Samplers;
 pub(crate) use scratch::ScratchPool;
 pub use screens::ScreenSizes;
+use views::Views;
 
 use crate::gpu::Gpu;
 use crate::hash::IdMap;
@@ -59,6 +61,7 @@ struct Allocation {
     size: wgpu::Extent3d,
     dimension: wgpu::TextureDimension,
     binding_dimension: Option<wgpu::TextureViewDimension>,
+    alternate_format: Option<wgpu::TextureFormat>,
     format: wgpu::TextureFormat,
     mip_level_count: u32,
     usage: wgpu::TextureUsages,
@@ -70,6 +73,8 @@ struct Entry {
     texture: wgpu::Texture,
     allocation: Allocation,
     binding: TextureBinding,
+    /// Created lazily and tied to this allocation.
+    views: Option<Box<Views>>,
     state: TextureState,
     style: SamplerStyle,
     seen: Revision,
@@ -509,6 +514,7 @@ impl TextureStore {
             let style = texture_style(descriptor.style, texture.format());
             let entry = Entry {
                 handle,
+                views: None,
                 binding: TextureBinding {
                     view,
                     sampler: self.samplers.get(gpu, &style).1,
@@ -698,6 +704,8 @@ fn allocation_of(texture: &wgpu::Texture) -> Allocation {
         size: texture.size(),
         dimension: texture.dimension(),
         binding_dimension: texture.texture_binding_view_dimension(),
+        // wgpu exposes no list of the alternate formats enabled on an external texture.
+        alternate_format: None,
         format: texture.format(),
         mip_level_count: texture.mip_level_count(),
         usage: texture.usage(),
@@ -705,7 +713,7 @@ fn allocation_of(texture: &wgpu::Texture) -> Allocation {
 }
 
 impl Allocation {
-    fn descriptor<'a>(&self, descriptor: &'a TextureDescriptor) -> wgpu::TextureDescriptor<'a> {
+    fn descriptor<'a>(&'a self, descriptor: &'a TextureDescriptor) -> wgpu::TextureDescriptor<'a> {
         wgpu::TextureDescriptor {
             label: Some(&descriptor.label)
                 .filter(|label| !label.is_empty())
@@ -717,7 +725,7 @@ impl Allocation {
             texture_binding_view_dimension: self.binding_dimension,
             format: self.format,
             usage: self.usage,
-            view_formats: &[],
+            view_formats: self.alternate_format.as_slice(),
         }
     }
 }
@@ -787,6 +795,7 @@ fn allocation(
         // WebGL2 needs the sampling target up front. Six layers alone could mean
         // either a cube or an array, and a single layer can still be an array.
         binding_dimension: Some(view_dimension(descriptor.shape)),
+        alternate_format: views::alternate(gpu, format),
         format,
         mip_level_count: descriptor.mip_level_count,
         usage,

@@ -358,7 +358,11 @@ impl PipeContext<'_> {
                         let shared = own.or_else(|| {
                             // The sampler of a texture.
                             let texture = call.shader.get(name.strip_suffix("Sampler")?)?;
-                            matches!(texture, ShaderResource::Texture(_)).then_some(texture)
+                            matches!(
+                                texture,
+                                ShaderResource::Texture(_) | ShaderResource::TextureView { .. }
+                            )
+                            .then_some(texture)
                         });
                         match shared {
                             Some(ShaderResource::Uniforms(group)) => {
@@ -368,7 +372,10 @@ impl PipeContext<'_> {
                                 fits(size)?;
                                 bound_buffer(self.resources, entries, handle, 0, size)?
                             }
-                            Some(ShaderResource::Texture(id)) => {
+                            Some(
+                                ShaderResource::Texture(id)
+                                | ShaderResource::TextureView { id, .. },
+                            ) => {
                                 let source = self
                                     .textures
                                     .get(*id)
@@ -384,7 +391,6 @@ impl PipeContext<'_> {
                                 let (Some(state), Some(texture)) = (state, texture) else {
                                     return Ok(None);
                                 };
-                                entries.push(state.key.number());
                                 let format = texture.view.texture().format();
                                 let descriptor = source.descriptor();
                                 if slot.variable.ty.starts_with("sampler") {
@@ -392,8 +398,24 @@ impl PipeContext<'_> {
                                         descriptor.style.compare.is_some()
                                             && !crate::texture::integer_format(format),
                                     )?;
+                                    entries.push(state.key.number());
                                     Bound::Sampler(texture.sampler.clone())
+                                } else if let Some(ShaderResource::TextureView { view, .. }) =
+                                    shared
+                                {
+                                    let sampled = self
+                                        .store
+                                        .shader_view(*id, descriptor.shape, *view)
+                                        .map_err(|why| format!("texture view `{name}`: {why}"))?;
+                                    slot.check_texture(
+                                        sampled.format,
+                                        Some(sampled.dimension),
+                                        sampling_features(self.gpu, sampled.format),
+                                    )?;
+                                    entries.push(sampled.key.number());
+                                    Bound::Texture(sampled.view)
                                 } else {
+                                    entries.push(state.key.number());
                                     let dimension =
                                         crate::texture::view_dimension(descriptor.shape);
                                     slot.check_texture(

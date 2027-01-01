@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
-use super::{Buffer, ContentId, Revision, SamplerStyle, TextureId};
+use super::{Buffer, ContentId, Revision, SamplerStyle, TextureFormat, TextureId};
 use crate::math::Matrix;
 
 macro_rules! uniform_values {
@@ -166,6 +166,43 @@ impl UniformGroup {
     }
 }
 
+/// Shader-visible shape, independent of the number of layers covered by a view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TextureViewDimension {
+    D2,
+    D2Array,
+    Cube,
+    D3,
+}
+
+/// Which part of a depth-stencil texture to sample.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum TextureAspect {
+    #[default]
+    All,
+    DepthOnly,
+    StencilOnly,
+}
+
+/// A view into a texture, for use with [`ShaderResource::TextureView`]. Defaults to the whole
+/// texture with its original shape and format. A view follows the source when it is recreated.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct TextureViewDescriptor {
+    /// Use a compatible linear or sRGB variant on devices supporting alternate view formats.
+    pub format: Option<TextureFormat>,
+    /// A cube face or an array layer can be viewed as 2D on devices allowing a change of shape.
+    /// WebGL2 binds all layers using the original dimension.
+    pub dimension: Option<TextureViewDimension>,
+    pub aspect: TextureAspect,
+    pub base_mip_level: u32,
+    /// `None` includes every remaining level.
+    pub mip_level_count: Option<u32>,
+    /// Array layer or cube face. A 3D view always covers the full depth.
+    pub base_array_layer: u32,
+    /// Defaults to one for a 2D or 3D view, six for a cube and the remaining layers for an array.
+    pub array_layer_count: Option<u32>,
+}
+
 /// Something a shader reads.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
@@ -183,6 +220,11 @@ pub enum ShaderResource {
     },
     /// The renderer also binds the sampler of the texture, under the name with `Sampler` appended.
     Texture(TextureId),
+    /// Like [`Self::Texture`], sampling only the specified view. The view borrows its source.
+    TextureView {
+        id: TextureId,
+        view: TextureViewDescriptor,
+    },
     /// A sampler for a texture that needs another one than its own.
     Sampler(SamplerStyle),
 }
