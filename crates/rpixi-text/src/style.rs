@@ -91,9 +91,8 @@ pub struct DropShadow {
     pub angle: f32,
     /// As `shadowBlur` of Canvas 2D: twice the standard deviation.
     ///
-    /// The CPU does the blurring. In the browser, `-C target-feature=+simd128` saves about a fifth of the CPU time of texts
-    /// with a stroke and a blurred shadow, but only if the profile of the application has `opt-level = 3`. With
-    /// `opt-level = "z"` it changes nothing, even if this crate has another level.
+    /// The CPU does the blurring. Updating many labels with blurred shadows can be expensive.
+    /// The workspace's `wasm-release` profile optimizes this crate for speed without explicitly enabling SIMD.
     pub blur: f32,
     pub distance: f32,
 }
