@@ -7,6 +7,7 @@ use std::time::Duration;
 use rpixi::assets::{AssetStores, Assets, LoadOptions};
 use rpixi_core::interface::{
     BlendMode, CaptureOptions, FrameInput, NodeKind, Renderer, RendererInfo, TextureDescriptor,
+    TextureId,
 };
 use rpixi_core::scene::{Scene, Sprite};
 use rpixi_render::gpu::GpuOptions;
@@ -56,12 +57,16 @@ struct Square {
 struct Shot {
     width: u32,
     height: u32,
+    bones: Vec<Option<[f32; 6]>>,
+    order: Vec<usize>,
+    attachments: Vec<Option<String>>,
     slots: Vec<Slot>,
 }
 
 #[derive(Serialize)]
 struct Slot {
     slot: usize,
+    page: usize,
     blend: &'static str,
     color: [f32; 4],
     dark: Option<[f32; 3]>,
@@ -74,6 +79,7 @@ struct Slot {
 struct Player {
     renderer: WgpuRenderer,
     scene: Scene,
+    white: TextureId,
     assets: Assets,
     work: Option<(Job, SpineData)>,
 }
@@ -91,9 +97,14 @@ impl Player {
         rpixi_spine::register(renderer.extensions());
         let assets = Assets::new();
         rpixi_spine::add_parsers(&assets);
+        let mut scene = Scene::new();
+        let white = scene
+            .textures
+            .create(TextureDescriptor::new(1, 1), vec![255; 4])?;
         Ok(Self {
             renderer,
-            scene: Scene::new(),
+            scene,
+            white,
             assets,
             work: None,
         })
@@ -141,9 +152,7 @@ impl Player {
         scene.set_position(node, (x, y))?;
 
         for square in &run.objects {
-            let white = TextureDescriptor::new(1, 1);
-            let white = scene.textures.create(white, vec![255; 4])?;
-            let mut sprite = Sprite::new(white);
+            let mut sprite = Sprite::new(self.white);
             sprite.set_anchor((0.5, 0.5).into());
             let sprite = scene.create(sprite);
             scene.set_size(sprite, (square.size, square.size))?;
@@ -174,6 +183,23 @@ impl Player {
                 continue;
             }
             let (slots, points) = geometry_of(spine);
+            let bones = spine
+                .data()
+                .bones()
+                .enumerate()
+                .map(|(i, _)| {
+                    spine
+                        .bone_transform(i)
+                        .map(|m| [m.a, m.b, m.c, m.d, m.tx, m.ty])
+                })
+                .collect();
+            let order = spine.draw_order().to_vec();
+            let attachments = spine
+                .data()
+                .slots()
+                .enumerate()
+                .map(|(i, _)| spine.attachment_name(i).map(str::to_owned))
+                .collect();
             let report = scene.update(&FrameInput {
                 root,
                 resolution: 1.0,
@@ -187,6 +213,9 @@ impl Player {
             let description = serde_json::to_vec(&Shot {
                 width: image.width,
                 height: image.height,
+                bones,
+                order,
+                attachments,
                 slots,
             })?;
             packed.extend(u32::try_from(description.len())?.to_le_bytes());
@@ -204,6 +233,7 @@ fn geometry_of(spine: &mut Spine) -> (Vec<Slot>, Vec<f32>) {
     spine.for_each_slot(|mesh| {
         slots.push(Slot {
             slot: mesh.slot,
+            page: mesh.page,
             blend: match mesh.blend {
                 BlendMode::Add => "add",
                 BlendMode::Multiply => "multiply",

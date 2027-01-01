@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { compareGeometry } from './geometry.mjs';
+import { compareGeometry, comparePose } from './geometry.mjs';
 import { areaOf } from './shots.mjs';
 
 const square = [[0, 0, 0, 0], [10, 0, 1, 0], [10, 10, 1, 1], [0, 10, 0, 1]];
@@ -10,7 +10,7 @@ const fan = [0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4];
 function shot(corners = square, triangles = [0, 1, 2, 2, 3, 0], clipped = false) {
     const points = Float32Array.from(corners.flat());
     const slot = {
-        slot: 7, blend: 'normal', color: [1, 1, 1, 1], dark: null,
+        slot: 7, page: 0, blend: 'normal', color: [1, 1, 1, 1], dark: null,
         vertices: corners.length, indices: triangles.length, area: areaOf(points, triangles), triangles, clipped,
     };
     return { points, slots: [slot] };
@@ -23,6 +23,27 @@ function matches(a, b) {
 function differs(a, b) {
     assert.ok(compareGeometry(a, b).failures.length > 0);
 }
+
+test('a pose includes inactive bones, both axes, translations and slots without images', () => {
+    const m = [1, 0, 0, 1, 10, 5];
+    const pose = { bones: [m, null], order: [0, 1], attachments: [null, 'clip'] };
+    assert.deepEqual(comparePose(pose, structuredClone(pose)), { failures: [], distance: 0 });
+    for (const variant of [
+        { bones: [m, m] }, { bones: [m] }, { bones: undefined }, { attachments: [null, null] }, { order: [1, 0] },
+        ...m.map((_, i) => ({ bones: [m.with(i, m[i] + 0.1), null] })),
+        ...[Infinity, NaN, null].map((bad) => ({ bones: [m.with(1, bad), null] })),
+    ]) {
+        assert.ok(comparePose(pose, { ...pose, ...variant }).failures.length > 0);
+    }
+});
+
+test('an identical mesh on another page is a different image', () => {
+    const other = shot();
+    other.slots[0].page = 1;
+    differs(shot(), other);
+    other.slots[0].page = -1;
+    differs(other, other);
+});
 
 function region(corners = square) {
     const reference = shot(corners);

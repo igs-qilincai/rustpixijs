@@ -5,12 +5,16 @@
  * @typedef {object} Shot
  * @property {number} width
  * @property {number} height
+ * @property {(number[] | null)[]} bones - y-down affine transforms, null for inactive bones
+ * @property {number[]} order - all slots in draw order
+ * @property {(string | null)[]} attachments - names in setup slot order
  * @property {Slot[]} slots - what is drawn, back to front
  * @property {Uint8ClampedArray} pixels - RGBA, not premultiplied
  * @property {Float32Array} points - x, y, u and v of all vertices of all slots
  *
  * @typedef {object} Slot
  * @property {number} slot - its index in the skeleton
+ * @property {number} page - atlas page index
  * @property {string} blend
  * @property {number[]} color - RGBA from 0 to 1, not premultiplied
  * @property {number[] | null} dark - RGB, if it has a second color

@@ -6,6 +6,7 @@
 //   --cells <r_n,r_gpu,r_gl>   what to draw with: Metal, Vulkan or Direct3D, WebGPU, and WebGL2. All by default
 //   --workers <count>          how many skeletons are drawn at the same time, 3 by default
 //   --keep                     writes all pictures, not only those that fail
+//   --include-disputed         also compare animations where the two official runtimes disagree
 //
 // Needs the files of fetch.mjs, the PixiJS package, and the examples as described in EVALUATION.md. Pictures go to
 // target/spine. None of them may be committed. Exit codes: 0 everything matches, 1 something does not, 2 there is no
@@ -25,7 +26,7 @@ import { serve } from '../../../tests/visual/driver/server.mjs';
 import {
     ROOT, UPSTREAM, findWasmBindgen, runOrThrow, targetDirectory,
 } from '../../../tests/visual/driver/tools.mjs';
-import { compareGeometry } from './geometry.mjs';
+import { compareGeometry, comparePose } from './geometry.mjs';
 import { unpackShots } from './shots.mjs';
 import { runWorkers, workerCount } from './workers.mjs';
 
@@ -258,13 +259,15 @@ function hasOneColor({ pixels: { buffer } }) {
 }
 
 /** Compares the shots of a job, and returns what there is to say about each cell. */
-async function judge(name, job, results, cells, { keep }) {
-    const summary = { shots: 0, slots: 0, empty: 0, still: 0, disputed: 0, failures: [], worst: {}, geometry: 0 };
+async function judge(name, job, results, cells, { keep, includeDisputed }) {
+    const summary = {
+        shots: 0, slots: 0, bones: 0, empty: 0, still: 0, disputed: 0, failures: [], worst: {}, geometry: 0, pose: 0,
+    };
     for (const [i, run] of job.runs.entries()) {
         const disputed = DISPUTED.find(({ skeleton, animation }) => {
             return name.startsWith(`${skeleton} `) && animation === run.animation;
         });
-        if (disputed) {
+        if (disputed && !includeDisputed) {
             summary.disputed += run.shots.length;
             console.log(`skip ${run.animation} of ${name}: ${disputed.reason}`);
             continue;
@@ -275,6 +278,7 @@ async function judge(name, job, results, cells, { keep }) {
             const what = `${run.animation}${run.skins.length > 0 ? ` with ${run.skins}` : ''}, update ${number}`;
             summary.shots++;
             summary.slots += p_gpu.slots.length;
+            summary.bones += p_gpu.bones.length;
             const isEmpty = hasOneColor(p_gpu);
             summary.empty += isEmpty;
             const before = results.p_gpu[i][j - 1];
@@ -288,12 +292,11 @@ async function judge(name, job, results, cells, { keep }) {
                     return !text.startsWith('without texts') && !(isEmpty && text.includes('only one color'));
                 });
                 summary.worst[cell] = Math.max(summary.worst[cell] ?? 0, differing / allowed);
-                // All builds compute the same geometry, so one of them is enough.
-                if (cell === cells[0]) {
-                    const { failures, distance } = compareGeometry(p_gpu, shot);
-                    summary.geometry = Math.max(summary.geometry, distance * run.transform[0]);
-                    problems.push(...failures);
-                }
+                const pose = comparePose(p_gpu, shot);
+                const geometry = compareGeometry(p_gpu, shot);
+                summary.pose = Math.max(summary.pose, pose.distance);
+                summary.geometry = Math.max(summary.geometry, geometry.distance * run.transform[0]);
+                problems.push(...pose.failures, ...geometry.failures);
                 if (problems.length > 0) summary.failures.push({ what: `${cell} ${what}`, problems });
                 if (problems.length === 0 && !keep) continue;
                 const directory = join(OUTPUT, 'pictures', name, `${run.animation}-${number}`.replaceAll('/', '_'));
@@ -314,6 +317,7 @@ async function main() {
             cells: { type: 'string', default: 'r_n,r_gpu,r_gl' },
             workers: { type: 'string', default: '3' },
             keep: { type: 'boolean', default: false },
+            'include-disputed': { type: 'boolean', default: false },
         },
     });
     const cells = values.cells.split(',');
@@ -332,13 +336,15 @@ async function main() {
     const all = await runWorkers(queue, count, () => new Worker(cells, program), async (worker, next) => {
         const job = await worker.plan(next.files);
         const results = await worker.draw(job);
-        const summary = await judge(next.name, job, results, cells, { keep: values.keep });
+        const summary = await judge(next.name, job, results, cells, {
+            keep: values.keep, includeDisputed: values['include-disputed'],
+        });
         const { shots, failures, worst, geometry } = summary;
         const shares = cells.map((cell) => `${cell} ${((worst[cell] ?? 0) * 100).toFixed(1)} %`).join(', ');
         const verdict = failures.length > 0 ? 'FAIL' : 'ok  ';
         console.log(
             `${verdict} ${next.name}: ${job.runs.length} animations, ${shots} shots, ` +
-                `of what may differ: ${shares}, vertices: ${geometry.toFixed(3)} px`,
+                `of what may differ: ${shares}, vertices: ${geometry.toFixed(3)} px, bone error: ${summary.pose.toFixed(5)}`,
         );
         for (const { what, problems } of failures.slice(0, 10)) {
             console.log(`     ${what}: ${problems.join('; ')}`);
@@ -349,7 +355,8 @@ async function main() {
     const sum = (key) => all.reduce((sum, summary) => sum + summary[key], 0);
     const failures = all.reduce((count, summary) => count + summary.failures.length, 0);
     console.log(
-        `${all.length} skeletons with one atlas each, ${sum('shots')} shots of ${sum('slots')} slots, ${sum('empty')} without anything to see, ` +
+        `${all.length} skeletons with one atlas each, ${sum('shots')} shots of ${sum('bones')} bones and ${sum('slots')} slots, ` +
+            `${sum('empty')} without anything to see, ` +
             `${sum('still')} like the one before, ${sum('disputed')} disputed, ${failures} failures in ${Math.round((performance.now() - start) / 1000)} s`,
     );
     return failures === 0;

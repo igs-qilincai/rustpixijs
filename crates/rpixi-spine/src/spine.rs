@@ -301,6 +301,17 @@ impl Spine {
         self.skeleton.draw_order()
     }
 
+    /// Name of the attachment in the current pose, including attachments which do not draw an image.
+    pub fn attachment_name(&self, slot: usize) -> Option<&str> {
+        Some(
+            self.skeleton
+                .slots()
+                .get(slot)?
+                .applied_attachment()?
+                .name(),
+        )
+    }
+
     /// Maps y-down content attached to a bone into skeleton space. The translation is the bone's position. `None` for an
     /// unknown bone or one the current skins leave out.
     pub fn bone_transform(&self, bone: usize) -> Option<Matrix> {

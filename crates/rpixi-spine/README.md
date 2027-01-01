@@ -90,7 +90,9 @@ node tests/visual/run.mjs test -p rpixi-spine --test gpu
 `compare/run.mjs` draws every animation of Esoteric Software's example projects at five times, with both kinds of atlases,
 with Metal, WebGPU and WebGL2. It compares the pictures with those of PixiJS and `spine-pixi-v8` 4.3.17, by the rules of
 `tests/demos`: where the two differ by more than 4 in a channel, at most 0.6 % of the pixels that are not background may,
-and at most a quarter of any block of 32 × 32. Slot order, blend modes and colors must agree. Each vertex must match
+and at most a quarter of any block of 32 × 32. All three builds must match the active bones and each component of their
+world transforms (within 0.05), the draw order and attachments of all slots, and the atlas pages, blend modes and
+colors of the images. Each vertex must match
 in both position (within 0.05 units) and texture coordinates (within 0.0001). Mesh triangles must match in draw order,
 but each can start at any of its three corners. Rectangular regions can use either diagonal if the interpolated position
 and texture coordinates at the center agree. When clipping subdivides a slot differently, the comparison checks coverage
@@ -106,7 +108,7 @@ node crates/rpixi-spine/compare/run.mjs [part of the name of a skeleton]...
 The previous pixel comparison matched all 2,026 shots of 43 skeletons. The largest difference used 0.3 % of the allowed
 pixel count. That run predates the checks on interpolated texture coordinates. Left out are
 `spinosaurus-ess`, which has no atlas, and an animation of `diamond-pro` in which the official runtimes for C++ and
-TypeScript do not agree with each other either.
+TypeScript do not agree with each other either. Use `--include-disputed` to compare that animation as well.
 
 Those in `tests/official_examples.rs` need Esoteric Software's example projects, which are not in this repository. Without
 them, the tests are reported as ignored along with the reason. To run them, get the examples as described in

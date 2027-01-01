@@ -392,6 +392,9 @@ fn a_slot_can_tint_a_node_without_overwriting_its_color() {
 #[test]
 fn nodes_are_hidden_with_their_slots() {
     let mut stage = Stage::new();
+    assert_eq!(stage.view().attachment_name(HAT), None);
+    assert_eq!(stage.view().attachment_name(BOX), Some("box"));
+    assert_eq!(stage.view().attachment_name(usize::MAX), None);
     let (object, follower) = (stage.object(), stage.object());
     // The slot has no attachment without the skin.
     stage.add(HAT, object, SlotObjectOptions::default());
@@ -405,6 +408,7 @@ fn nodes_are_hidden_with_their_slots() {
     assert_eq!(stage.order(), ["0", "2"]);
     stage.view().set_skins(&["small hat"]).expect("known skin");
     stage.frame();
+    assert_eq!(stage.view().attachment_name(HAT), Some("hat"));
     assert_eq!(stage.order(), ["0", "2", "3", "object"]);
 
     stage.add(HAT, object, SlotObjectOptions::default());

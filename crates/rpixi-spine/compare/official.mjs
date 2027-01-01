@@ -50,12 +50,15 @@ function addObjects(spine, { objects }) {
 
 /** What there is to play, without drawing it. */
 globalThis.describe = async (files) => {
-    const { skeleton } = (await load(files))();
-    return {
+    const spine = (await load(files))();
+    const { skeleton } = spine;
+    const description = {
         slots: skeleton.slots.length,
         animations: skeleton.data.animations.map(({ name, duration }) => ({ name, duration })),
         skins: skeleton.data.skins.map(({ name }) => name),
     };
+    spine.destroy();
+    return description;
 };
 
 /** The box around the shots of each run, plus slots where a node would be clipped. */
@@ -93,6 +96,7 @@ globalThis.draw = async ({ step, size, background, runs, ...files }, upload) => 
     });
     if (renderer.name !== preference) throw new Error(`it draws with ${renderer.name} instead of ${preference}`);
     const create = await load(files);
+    const pages = Assets.get(`/examples/${files.atlas}`).pages.map((page) => page.texture.texture);
     for (const [index, run] of runs.entries()) {
         const stage = new Container();
         const spine = play(create, run);
@@ -104,7 +108,7 @@ globalThis.draw = async ({ step, size, background, runs, ...files }, upload) => 
         const shots = [];
         advance(spine, run, step, () => {
             renderer.render(stage);
-            shots.push({ width: size, height: size, pixels: readPixels(size), ...geometryOf(spine) });
+            shots.push({ width: size, height: size, pixels: readPixels(size), ...geometryOf(spine, pages) });
         });
         const { ok, status } = await fetch(`${upload}/${index}`, { method: 'POST', body: packShots(shots) });
         if (!ok) throw new Error(`the upload failed with status ${status}`);
@@ -120,7 +124,15 @@ function readPixels(size) {
 }
 
 /** What the render pipe has just given to the batcher, see SpinePipe.ts. */
-function geometryOf(spine) {
+function geometryOf(spine, pages) {
+    const bones = spine.skeleton.bones.map((bone) => {
+        if (!bone.active) return null;
+        const { a, b, c, d, worldX, worldY } = bone.appliedPose;
+        // As in Spine.bone_transform, map y-down slot objects to y-down skeleton space.
+        return [a, c, -b, -d, worldX, worldY];
+    });
+    const order = spine.skeleton.drawOrder.appliedPose.map((slot) => slot.data.index);
+    const attachments = spine.skeleton.slots.map((slot) => slot.appliedPose.attachment?.name ?? null);
     const slots = [];
     const points = [];
     for (const slot of spine.skeleton.drawOrder.appliedPose) {
@@ -138,6 +150,7 @@ function geometryOf(spine) {
         const { r, g, b, a } = data.color;
         slots.push({
             slot: slot.data.index,
+            page: pages.indexOf(data.texture),
             blend: BLENDS[slot.data.blendMode],
             color: [r, g, b, a],
             dark: slot.appliedPose.darkColor ? [data.darkColor.r, data.darkColor.g, data.darkColor.b] : null,
@@ -149,7 +162,7 @@ function geometryOf(spine) {
             area: areaOf(own, indices),
         });
     }
-    return { slots, points: Float32Array.from(points) };
+    return { bones, order, attachments, slots, points: Float32Array.from(points) };
 }
 
 Assets.setPreferences({ preferWorkers: false });

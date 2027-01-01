@@ -12,6 +12,35 @@ const LIMIT = {
     color: 0.5 / 255,
 };
 
+/** Compare every bone and slot, even when an image is absent or completely clipped away. */
+export function comparePose(reference, candidate) {
+    const failures = [];
+    let distance = 0;
+    for (const key of ['order', 'attachments']) {
+        const [a, b] = [reference[key], candidate[key]];
+        if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length || a.some((x, i) => x !== b[i])) {
+            failures.push(`different ${key}`);
+        }
+    }
+    const { bones: a } = reference;
+    const { bones: b } = candidate;
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
+        failures.push('missing bones');
+        return { failures, distance };
+    }
+    for (let i = 0; i < a.length; i++) {
+        if (a[i] === null && b[i] === null) continue;
+        if (![a[i], b[i]].every((m) => Array.isArray(m) && m.length === 6 && m.every(Number.isFinite))) {
+            failures.push(`bone ${i} has a missing or invalid transform`);
+            continue;
+        }
+        const far = Math.max(...a[i].map((value, c) => Math.abs(value - b[i][c])));
+        if (far > LIMIT.position) failures.push(`bone ${i} differs by ${far.toFixed(5)}`);
+        distance = Math.max(distance, far);
+    }
+    return { failures, distance };
+}
+
 /**
  * @param {import('./shots.mjs').Shot} reference
  * @param {import('./shots.mjs').Shot} candidate
@@ -26,6 +55,9 @@ export function compareGeometry(reference, candidate) {
     for (const [i, expected] of reference.slots.entries()) {
         const found = candidate.slots[i];
         const fail = (problem) => failures.push(`slot ${expected.slot} ${problem}`);
+        if (!Number.isSafeInteger(expected.page) || expected.page < 0 || expected.page !== found.page) {
+            fail(`has atlas page ${found.page} instead of ${expected.page}`);
+        }
         if (expected.blend !== found.blend) fail(`has blend ${found.blend} instead of ${expected.blend}`);
         for (const [key, size] of [['color', 4], ['dark', 3]]) {
             const [a, b] = [expected[key], found[key]];
