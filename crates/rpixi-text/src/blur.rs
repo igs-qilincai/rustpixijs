@@ -12,6 +12,9 @@ pub(crate) struct Blur {
     line: Vec<u64>,
     sums: Vec<u64>,
     kernel: Vec<f32>,
+    /// A row with room for the kernel on both sides.
+    padded: Vec<f32>,
+    blurred: Vec<f32>,
     /// The mask with rows and columns swapped.
     turned: Vec<u8>,
 }
@@ -82,18 +85,21 @@ impl Blur {
     }
 
     fn convolve(&mut self, row: &mut [u8]) {
-        self.line.clear();
-        self.line.extend(row.iter().map(|value| u64::from(*value)));
-        let radius = self.kernel.len() / 2;
-        for (x, out) in row.iter_mut().enumerate() {
-            let weights = self.kernel.iter().enumerate();
-            let sum: f32 = weights
-                .map(|(at, weight)| {
-                    let source = (x + at).checked_sub(radius);
-                    let value = source.and_then(|source| self.line.get(source));
-                    value.map_or(0.0, |value| *value as f32 * weight)
-                })
-                .sum();
+        let around = std::iter::repeat_n(0.0, self.kernel.len() / 2);
+        self.padded.clear();
+        self.padded.extend(around.clone());
+        self.padded
+            .extend(row.iter().map(|value| f32::from(*value)));
+        self.padded.extend(around);
+        // One weight after the other, so that several pixels can be done at once.
+        self.blurred.clear();
+        self.blurred.resize(row.len(), 0.0);
+        for (at, weight) in self.kernel.iter().enumerate() {
+            for (sum, value) in self.blurred.iter_mut().zip(&self.padded[at..]) {
+                *sum += value * weight;
+            }
+        }
+        for (out, sum) in row.iter_mut().zip(&self.blurred) {
             *out = (sum + 0.5) as u8;
         }
     }

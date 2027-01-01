@@ -221,57 +221,57 @@ impl Painter {
             let x = x.saturating_add(image.left).saturating_sub(x0);
             let y = y.saturating_add(image.top).saturating_sub(y0);
             let columns = inside(x, image.width, width - room);
+            if columns.is_empty() {
+                continue;
+            }
             for row in inside(y, image.height, height - room) {
-                let to = (y + row as i32) as usize * width;
-                for column in columns.clone() {
-                    let from = row * image.width as usize + column;
-                    let alpha = match image.content {
-                        GlyphContent::Mask => image.data[from],
-                        GlyphContent::Color => image.data[from * 4 + 3],
-                    };
-                    let to = &mut self.mask[to + (x + column as i32) as usize];
-                    *to = alpha + multiply(*to, 255 - alpha);
+                let to = (y + row as i32) as usize * width + (x + columns.start as i32) as usize;
+                let to = self.mask[to..].iter_mut();
+                let from = row * image.width as usize;
+                let from = from + columns.start..from + columns.end;
+                let add = |(to, alpha): (&mut u8, &u8)| *to = alpha + multiply(*to, 255 - alpha);
+                match image.content {
+                    GlyphContent::Mask => to.zip(&image.data[from]).for_each(add),
+                    GlyphContent::Color => {
+                        let (colors, _) = image.data.as_chunks::<4>();
+                        let alphas = colors[from].iter().map(|color| &color[3]);
+                        to.zip(alphas).for_each(add);
+                    }
                 }
             }
         }
         self.blur.run(&mut self.mask, width, height, sigma);
 
-        let color = premultiplied(shadow.color, shadow.alpha);
+        // Each pixel of the target is between four of the mask. The first is the last of them. What is at the edge of
+        // the mask is empty or far from the target.
         let (from_x, from_y) = (
             (target.left - shift_x).saturating_sub(x0),
             (target.top - shift_y).saturating_sub(y0),
         );
-        // A text has many shadows, so the whole target would be too much for each.
         let (columns, rows) = (
             reached(from_x, width, target.width),
             reached(from_y, height, target.height),
         );
-        let lines = target.pixels.chunks_exact_mut(target.width * 4).enumerate();
-        for (row, to) in lines.take(rows.end).skip(rows.start) {
-            let y = from_y.saturating_add(row as i32);
-            let line = |y: i32| {
-                let start = usize::try_from(y).ok().filter(|y| *y < height)? * width;
-                self.mask.get(start..start + width)
-            };
-            let (above, below) = (line(y.saturating_sub(1)), line(y));
-            if above.or(below).is_none() {
-                continue;
-            }
-            let pixels = to.as_chunks_mut::<4>().0.iter_mut().enumerate();
-            for (column, to) in pixels.take(columns.end).skip(columns.start) {
-                let x = from_x.saturating_add(column as i32);
-                let value = |row: Option<&[u8]>, x: i32| {
-                    let value = usize::try_from(x).ok().and_then(|x| row?.get(x));
-                    value.map_or(0.0, |value| f32::from(*value))
-                };
-                let between = |row| value(row, x) + (value(row, x - 1) - value(row, x)) * part_x;
-                let coverage = if part_x == 0.0 && part_y == 0.0 {
-                    value(below, x)
+        if columns.is_empty() {
+            return;
+        }
+        let color = premultiplied(shadow.color, shadow.alpha);
+        let is_whole = part_x == 0.0 && part_y == 0.0;
+        for row in rows {
+            let to = row * target.width;
+            let to = &mut target.pixels[(to + columns.start) * 4..(to + columns.end) * 4];
+            let at = (from_y + row as i32) as usize * width;
+            let at = at + (from_x + columns.start as i32) as usize;
+            let (above, below) = (&self.mask[at - width - 1..], &self.mask[at - 1..]);
+            let pairs = above.array_windows().zip(below.array_windows());
+            for (to, ([a, b], [c, d])) in to.as_chunks_mut().0.iter_mut().zip(pairs) {
+                let coverage = if is_whole {
+                    *d
                 } else {
-                    let below = between(below);
-                    below + (between(above) - below) * part_y
+                    let [a, b, c, d] = [a, b, c, d].map(|value| f32::from(*value));
+                    let (above, below) = (b + (a - b) * part_x, d + (c - d) * part_x);
+                    (below + (above - below) * part_y + 0.5) as u8
                 };
-                let coverage = (coverage + 0.5) as u8;
                 if coverage > 0 {
                     over(to, scaled(color, coverage));
                 }
@@ -296,14 +296,14 @@ fn inside(start: i32, length: u32, end: usize) -> Range<usize> {
     first as usize..last.max(first) as usize
 }
 
-/// Which of `end` pixels are next to one of `length` values, where the first pixel is at `from`.
+/// Which of `end` pixels are between two of `length` values. The pixel 0 is between `from` and the value before.
 fn reached(from: i32, length: usize, end: usize) -> Range<usize> {
     let from = i64::from(from);
-    let length = i64::try_from(length).unwrap_or(i64::MAX - 1);
-    let first = (-from).max(0);
-    let last = (length + 1).saturating_sub(from);
+    let length = i64::try_from(length).unwrap_or(i64::MAX);
     let end = i64::try_from(end).unwrap_or(i64::MAX);
-    first as usize..last.min(end).max(0) as usize
+    let first = (1 - from).max(0);
+    let last = length.saturating_sub(from).min(end);
+    first as usize..last.max(first) as usize
 }
 
 /// Whole pixels, and what remains. Hardly any remainder is none.
