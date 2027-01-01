@@ -280,6 +280,10 @@ impl Spine {
     /// Smallest box around the visible geometry in skeleton space, without what is clipped away. `None` when nothing is
     /// visible.
     pub fn visible_bounds(&self) -> Option<Rectangle> {
+        // The runtime checks the alpha of the slot and attachment only.
+        if self.color()[3] <= 0.0 {
+            return None;
+        }
         let mut renderer = SkeletonRenderer::new();
         let (x, y, width, height) =
             renderer.render_bounds(&self.skeleton, Some(&self.data.atlas.inner))?;

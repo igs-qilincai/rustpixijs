@@ -233,6 +233,21 @@ fn bounds_and_hit_test() {
 }
 
 #[test]
+fn transparent_skeletons_have_no_visible_bounds() {
+    let mut spine = spine();
+    let original = spine.visible_bounds().expect("visible geometry");
+    for alpha in [0.0, -0.5] {
+        spine.set_color([1.0, 1.0, 1.0, alpha]);
+        assert!(meshes(&mut spine).is_empty());
+        assert_eq!(spine.visible_bounds(), None);
+        assert_eq!(spine.hit_test(5.0, -5.0), Some(4));
+    }
+    spine.set_color([0.0, 0.0, 0.0, 0.5]);
+    assert_eq!(spine.visible_bounds(), Some(original));
+    assert!(!meshes(&mut spine).is_empty());
+}
+
+#[test]
 fn skins_are_worn_together() {
     let mut spine = spine();
     spine.set_skins(&["small hat"]).expect("known skin");
