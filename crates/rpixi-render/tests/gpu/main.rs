@@ -35,6 +35,7 @@ mod random;
 mod random_graphics;
 mod random_masks;
 mod scenes;
+mod shader_views;
 mod shaders;
 mod targets;
 mod text;

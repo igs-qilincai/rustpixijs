@@ -14,6 +14,15 @@ use crate::random::{Drawing, replace_device};
 use crate::world::World;
 
 fn show(world: &mut World, id: TextureId, kind: &str, sample: &str) -> NodeId {
+    show_resource(world, ShaderResource::Texture(id), kind, sample)
+}
+
+pub(super) fn show_resource(
+    world: &mut World,
+    resource: ShaderResource,
+    kind: &str,
+    sample: &str,
+) -> NodeId {
     let code = format!(
         "
         @group(0) @binding(0) var uSource: texture_{kind}<f32>;
@@ -26,8 +35,7 @@ fn show(world: &mut World, id: TextureId, kind: &str, sample: &str) -> NodeId {
         }}
     "
     );
-    let shader = Shader::new(ShaderSource::new("sample a view", code))
-        .with("uSource", ShaderResource::Texture(id));
+    let shader = Shader::new(ShaderSource::new("sample a view", code)).with("uSource", resource);
     let geometry = mesh_geometry(
         &[[-1., -1.], [1., -1.], [1., 1.], [-1., 1.]],
         &[[0.; 2]; 4],
