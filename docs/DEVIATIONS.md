@@ -511,8 +511,8 @@ Every deviation is listed here and confirmed in review.
   - full-width punctuation marks keep their width, while Chrome sets them closer to each other,
   - fonts that only have the old table `kern` are not kerned across hyphens, dashes, slashes and no-break spaces,
   - Apple's table `trak`, which some system fonts of macOS have, moves letters closer or apart. Chrome ignores it,
-  - color glyphs are as wide as the font says. In Chrome, rounding can make them 0.0001 px wider, so that an emoji wraps
-    that fills its line exactly,
+  - color glyphs are as wide as the font says. Chrome cuts their size off to 1/64 px, which makes them up to that much
+    narrower. At other sizes, rounding can make them 0.0001 px wider, so that an emoji wraps that fills its line exactly,
   - the edges of bitmap emoji do not count for the width. Chrome measures up to 2 px more, and a quarter of an em more in
     italics,
   - tabs are spaces when the words of right-to-left text are put in order. In Chrome, those on both sides of a tab stay
@@ -525,10 +525,11 @@ Every deviation is listed here and confirmed in review.
   - Arabic vowel marks that follow a space or a punctuation mark instead of a letter can make tagged texts wider. In
     `SplitText`, the last letter of an Arabic word is where it is in the whole word. Upstream adds up the widths of pairs,
     which can move it a little,
-  - variable fonts only follow the weight. Chrome also sets the axis `opsz`, if a font has it, to the font size.
+  - with letter spacing, ligatures do not count. Upstream does not draw them either, but sets the letters as far apart as
+    it measures with ligatures. That only differs in fonts whose ligatures are not as wide as their letters.
 - **Examples:** at 26 px, 繁體中文，測試「標點」。 is 312 px wide. Upstream measures 299 px. A Latin "A" and a Cyrillic "Т" in
-  Inter take 125 px instead of 134 px at 100 px. "The quick brown fox jumps" in the variable Inter, which has `opsz`, is as
-  wide as upstream at 14 px, but 409 px instead of 375 px at 32 px.
+  Inter take 24.4 px at 20 px, and 26.2 px upstream. With a letter spacing of -1, "office" in Roboto Flex at 20 px and a
+  weight of 550 is 45.7 px wide, and 44.8 px upstream.
 - **Ported test:** none expects exact widths. `crates/rpixi-text/tests/pixi.rs` compares rpixi with a recording of PixiJS in
   Chrome, and `crates/rpixi-text/EVALUATION.md` has the results.
 
@@ -574,7 +575,8 @@ Every deviation is listed here and confirmed in review.
 - **Upstream:** `DynamicBitmapFont` stores the kerning of a pair for both orders, if the widths are not exactly equal
   (`src/scene/text-bitmap/DynamicBitmapFont.ts`). At some sizes, the sum of two widths is off by a rounding error, which
   replaces the kerning of the pair in the other order.
-- **rpixi:** ignores differences below 1/100,000 em.
+- **rpixi:** ignores differences that are less than half of Chrome's unit of 1/65536 px, or not more than its own rounding
+  errors, which are up to 1/2,500,000 em.
 - **Example:** in a font of 400 px that was made from a variable one, "gÅ" is 2.3 % of an em wider upstream than in rpixi.
 - **Ported test:** none covers this.
 

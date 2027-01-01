@@ -3,7 +3,9 @@ Copyright 2015-2021 Google LLC. All Rights Reserved.
 Copyright 2022 The Noto Project Authors (https://github.com/notofonts/hebrew)
     RpixiTestHebrew.ttf, made from Noto Sans Hebrew
 Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter)
-    RpixiTestVariable.ttf, made from Inter
+    RpixiTestVariable.ttf and RpixiTestSized.ttf, made from Inter
+Copyright 2017 The Roboto Flex Project Authors (https://github.com/TypeNetwork/Roboto-Flex)
+    RpixiTestOptical.ttf, made from Roboto Flex
 © 2014-2021 Adobe (http://www.adobe.com/).
     RpixiTestTC.otf, made from Noto Sans TC
 
