@@ -3,6 +3,7 @@
 
 mod common;
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -10,8 +11,9 @@ use common::{ATLAS, SKELETON};
 use rpixi::app::App;
 use rpixi::app::testing::TestRenderer;
 use rpixi::assets::{
-    Asset, AssetData, AssetError, AssetStores, Assets, AssetsManifest, FromAsset, LoadOptions,
-    LoadedAssets, TextureOptions, UnresolvedAsset,
+    Asset, AssetData, AssetError, AssetStores, Assets, AssetsManifest, FromAsset, LoadContext,
+    LoadOptions, LoadedAssets, LoaderParser, LocalFuture, ResolvedAsset, TextureOptions,
+    UnresolvedAsset,
 };
 use rpixi_core::interface::{
     AlphaMode, ScaleMode, Texture, TextureDescriptor, TextureLibrary, WrapMode,
@@ -50,6 +52,13 @@ impl World {
     fn load<T: FromAsset>(&mut self, asset: impl Into<UnresolvedAsset>) -> Result<T, AssetError> {
         let loading = self.assets.load(asset);
         self.assets.block_on(&mut self.textures, loading)
+    }
+
+    fn unload(&mut self, name: &str) {
+        let unloading = self.assets.unload(name);
+        self.assets
+            .block_on(&mut self.textures, unloading)
+            .expect("unloaded");
     }
 
     fn width(&self, atlas: &SpineAtlas, page: usize) -> Option<u32> {
@@ -252,6 +261,218 @@ fn unloading_an_atlas_frees_its_own_images() {
     assert!(!world.textures.contains(loaded));
     assert!(world.textures.contains(given));
     assert!(world.assets.get::<SpineAtlas>("hero").is_none());
+}
+
+#[test]
+fn two_atlases_and_an_independent_image_can_unload_in_any_order() {
+    let names = ["export/hero.atlas", "export/twin.atlas", "export/page.png"];
+    for preload in [true, false] {
+        for order in [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ] {
+            let mut world = World::new();
+            world.assets.add_file(names[1], ATLAS.as_bytes());
+            let load =
+                |world: &mut World| world.load::<Texture>(names[2]).expect("a page").source();
+            let early = preload.then(|| load(&mut world));
+            let hero: SpineAtlas = world.load(names[0]).expect("first atlas");
+            let twin: SpineAtlas = world.load(names[1]).expect("second atlas");
+            let image = early.unwrap_or_else(|| load(&mut world));
+            assert_eq!(hero.textures(), twin.textures());
+            assert_eq!(hero.textures()[0], image);
+            let mut kept = [true; 3];
+            for index in order {
+                world.unload(names[index]);
+                kept[index] = false;
+                assert_eq!(world.textures.contains(image), kept.iter().any(|&bit| bit));
+                assert_eq!(
+                    world.textures.contains(hero.textures()[1]),
+                    kept[0] || kept[1]
+                );
+                for (name, expected) in names.iter().zip(kept) {
+                    assert_eq!(world.assets.has(name), expected, "{name}");
+                }
+            }
+            let reloaded: SpineAtlas = world.load(names[0]).expect("reloaded atlas");
+            assert_ne!(reloaded.textures()[0], image);
+            world.unload(names[0]);
+            assert!(world.textures.is_empty());
+        }
+    }
+}
+
+#[test]
+fn the_same_image_can_supply_two_pages() {
+    let mut world = World::new();
+    let options = SpineAtlasOptions {
+        images: HashMap::from([(
+            "other.png".into(),
+            SpineImage::Url("export/page.png".into()),
+        )]),
+        ..SpineAtlasOptions::default()
+    };
+    let name = "export/hero.atlas";
+    let atlas: SpineAtlas = world
+        .load(UnresolvedAsset::new(name).with_data(options))
+        .expect("an atlas");
+    assert_eq!(atlas.textures()[0], atlas.textures()[1]);
+    assert_eq!(world.textures.len(), 1);
+    world.unload(name);
+    assert!(world.textures.is_empty());
+}
+
+#[test]
+fn destroying_a_supplied_image_invalidates_the_whole_atlas() {
+    let mut world = World::new();
+    let name = "export/hero.atlas";
+    let given = world
+        .textures
+        .create(TextureDescriptor::new(1, 1), vec![0; 4])
+        .expect("a texture");
+    let options = SpineAtlasOptions {
+        images: HashMap::from([("other.png".into(), SpineImage::Texture(given.into()))]),
+        ..SpineAtlasOptions::default()
+    };
+    let file = UnresolvedAsset::new(name).with_data(options);
+    let atlas = world.load::<SpineAtlas>(file.clone()).expect("an atlas");
+    assert_eq!(atlas.textures()[1], given);
+    assert!(world.textures.destroy(given));
+    world.assets.update(&mut world.textures);
+    assert!(!world.assets.has(name));
+    // Invalidating the atlas queues the unload commit for its other page.
+    world.assets.update(&mut world.textures);
+    assert!(!world.textures.contains(atlas.textures()[0]));
+    world
+        .load::<SpineAtlas>(file)
+        .expect_err("the supplied texture has gone");
+    assert!(world.textures.is_empty());
+}
+
+#[test]
+fn losing_a_loaded_page_releases_its_sibling_and_allows_a_fresh_load() {
+    let mut world = World::new();
+    let name = "export/hero.atlas";
+    let atlas: SpineAtlas = world.load(name).expect("an atlas");
+    assert!(world.textures.destroy(atlas.textures()[1]));
+    world.assets.update(&mut world.textures);
+    assert!(!world.assets.has(name));
+    world.assets.update(&mut world.textures);
+    assert!(world.textures.is_empty());
+    let fresh: SpineAtlas = world.load(name).expect("another atlas");
+    for (old, new) in atlas.textures().iter().zip(fresh.textures()) {
+        assert_ne!(old, new);
+        assert!(world.textures.contains(*new));
+    }
+    world.unload(name);
+    assert!(world.textures.is_empty());
+}
+
+#[test]
+fn a_failed_atlas_releases_other_pages_and_can_be_retried() {
+    let mut world = World::new();
+    let name = "export/hero.atlas";
+    world.assets.add_file("export/other.png", &b"broken"[..]);
+    world
+        .load::<SpineAtlas>(name)
+        .expect_err("the second image is invalid");
+    assert!(!world.assets.has(name));
+    assert!(world.textures.is_empty());
+    world.assets.add_file("export/other.png", SWATCH);
+    let atlas: SpineAtlas = world.load(name).expect("repaired atlas");
+    assert_ne!(world.width(&atlas, 0), world.width(&atlas, 1));
+    world.unload(name);
+    assert!(world.textures.is_empty());
+}
+
+#[test]
+fn a_failing_atlas_cannot_remove_a_page_of_a_concurrent_load() {
+    let mut world = World::new();
+    let name = "export/hero.atlas";
+    let broken = "export/broken.atlas";
+    world
+        .assets
+        .add_file(broken, ATLAS.replace("other.png", "bad.png").into_bytes());
+    world.assets.add_file("export/bad.png", &b"broken"[..]);
+    let failure = world.assets.load::<SpineAtlas>(broken);
+    let success = world.assets.load::<SpineAtlas>(name);
+    world
+        .assets
+        .block_on(&mut world.textures, failure)
+        .expect_err("invalid image");
+    let atlas = world
+        .assets
+        .block_on(&mut world.textures, success)
+        .expect("intact atlas");
+    assert!(!world.assets.has(broken));
+    assert!(world.assets.has(name));
+    assert!(
+        atlas
+            .textures()
+            .iter()
+            .all(|id| world.textures.contains(*id))
+    );
+    world.unload(name);
+    assert!(world.textures.is_empty());
+}
+
+#[test]
+fn pages_load_concurrently_and_keep_the_order_of_the_atlas() {
+    struct Pages {
+        first: Texture,
+        second: Texture,
+        finished_second: Rc<Cell<bool>>,
+    }
+    impl LoaderParser for Pages {
+        fn id(&self) -> &str {
+            "pages"
+        }
+        fn priority(&self) -> i32 {
+            3
+        }
+        fn test(&self, url: &str, _: &ResolvedAsset) -> bool {
+            url.ends_with(".png")
+        }
+        fn load(
+            &self,
+            url: &str,
+            _: &Rc<ResolvedAsset>,
+            ctx: &LoadContext,
+        ) -> LocalFuture<Result<Asset, AssetError>> {
+            if url.ends_with("other.png") {
+                self.finished_second.set(true);
+                Box::pin(std::future::ready(Ok(Asset::Texture(self.second.clone()))))
+            } else {
+                let finished = self.finished_second.clone();
+                let first = self.first.clone();
+                Box::pin(ctx.commit(move |_| {
+                    assert!(
+                        finished.get(),
+                        "second page must load before the first commit"
+                    );
+                    Ok(Asset::Texture(first))
+                }))
+            }
+        }
+    }
+    let mut world = World::new();
+    let [first, second] = [0, 255].map(|color| {
+        world
+            .textures
+            .create(TextureDescriptor::new(1, 1), vec![color; 4])
+            .expect("a texture")
+    });
+    world.assets.add_parser(Pages {
+        first: first.into(),
+        second: second.into(),
+        finished_second: Rc::default(),
+    });
+    let atlas: SpineAtlas = world.load("export/hero.atlas").expect("an atlas");
+    assert_eq!(atlas.textures(), [first, second]);
 }
 
 #[test]

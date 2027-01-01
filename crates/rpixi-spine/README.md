@@ -53,6 +53,11 @@ An atlas is loaded with its images and with what it says about them, such as fil
 images, and `scale` in the data of a skeleton makes it larger or smaller. Without `auto_update`, advance time manually
 with `Spine::update` or `Spine::update_in_scene`.
 
+Atlases that point at the same image URL share a texture. Its first load determines the image options.
+Unloading the last atlas frees the image unless you also loaded it separately with `Assets::load`.
+In that case unload the image separately too. A texture supplied as `SpineImage::Texture` stays yours.
+Destroying a page invalidates all its cached atlases on the next `Assets::update`.
+
 Call `Spine::drain_events` regularly to read animation events in order. Each skeleton keeps the latest 1,024 unread
 events, including during automatic playback. It logs a warning on the first overflow. `Spine::dropped_events` reports
 the total number discarded due to overflow over the skeleton's lifetime.

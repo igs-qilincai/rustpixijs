@@ -1,14 +1,16 @@
 // Follows the Spine Runtimes 4.3.17 spine-ts/spine-pixi-v8/src/assets, see LICENSE.
 
 use std::collections::HashMap;
+use std::future::poll_fn;
 use std::rc::Rc;
+use std::task::Poll;
 
 use rpixi::assets::{
-    Asset, AssetData, AssetError, Assets, FromAsset, LoadContext, LoadOptions, LoaderParser,
+    Asset, AssetData, AssetError, Assets, Custom, FromAsset, LoadContext, LoaderParser,
     LocalFuture, ResolveParser, ResolvedAsset, ResolvedSrc, TextureOptions, copy_search_params,
     has_extension, path, resolution_of_url,
 };
-use rpixi_core::interface::Texture;
+use rpixi_core::interface::{Texture, TextureId};
 
 use crate::data::AtlasPage;
 use crate::{SpineAtlas, SpineData, SpineError, SpineSkeleton};
@@ -29,7 +31,7 @@ pub fn add_parsers(assets: &Assets) {
 #[derive(Clone, Debug)]
 pub enum SpineImage {
     Url(String),
-    /// Stays when the atlas is unloaded.
+    /// The caller owns this texture. Destroying it invalidates cached atlases that use it.
     Texture(Texture),
 }
 
@@ -88,6 +90,57 @@ fn image_options(data: &AssetData, page: &AtlasPage) -> AssetData {
 
 fn failed(error: &SpineError) -> AssetError {
     AssetError::Other(error.to_string())
+}
+
+/// Start the page requests together and fill in the atlas in page order. Each URL is kept by the loader
+/// for as long as at least one atlas or an independent image request needs it.
+async fn load_pages(
+    ctx: &LoadContext,
+    resolved: &ResolvedAsset,
+    pages: &[AtlasPage],
+) -> Result<Vec<TextureId>, AssetError> {
+    let (src, data) = (&resolved.src, &resolved.data);
+    let directory = path::dirname(src);
+    let mut textures = vec![TextureId::default(); pages.len()];
+    let mut jobs = Vec::new();
+    for (index, page) in pages.iter().enumerate() {
+        let image = image_of(data, index, page)
+            .unwrap_or_else(|| SpineImage::Url(path::join(&[&directory, &page.path])));
+        match image {
+            SpineImage::Texture(texture) => textures[index] = texture.source(),
+            SpineImage::Url(url) => {
+                let url = copy_search_params(url, src);
+                let file = ResolvedAsset::new(&url, image_options(data, page));
+                jobs.push((index, url, Some(Box::pin(ctx.load_shared(file)))));
+            }
+        }
+    }
+    // On error, dropping the remaining requests releases their reservations. The loader releases
+    // completed dependencies when the parser returns the error.
+    poll_fn(|cx| {
+        let mut pending = false;
+        for (index, url, job) in &mut jobs {
+            let Some(loading) = job else { continue };
+            match loading.as_mut().poll(cx)? {
+                Poll::Pending => pending = true,
+                Poll::Ready(asset) => {
+                    let texture = asset
+                        .as_ref()
+                        .and_then(Texture::from_asset)
+                        .ok_or_else(|| AssetError::Missing(url.clone()))?;
+                    textures[*index] = texture.source();
+                    *job = None;
+                }
+            }
+        }
+        if pending {
+            Poll::Pending
+        } else {
+            Poll::Ready(Ok::<_, AssetError>(()))
+        }
+    })
+    .await?;
+    Ok(textures)
 }
 
 /// Atlas files with a resolution suffix such as `@2x` before the `.atlas` extension.
@@ -153,65 +206,11 @@ impl LoaderParser for LoadAtlas {
                 return Ok(asset);
             };
             let atlas = SpineAtlas::parse(&text).map_err(|error| failed(&error))?;
-            let (src, data) = (&resolved.src, &resolved.data);
-            let directory = path::dirname(src);
-            let images: Vec<_> = atlas
-                .pages()
-                .iter()
-                .enumerate()
-                .map(|(index, page)| {
-                    let image = image_of(data, index, page)
-                        .unwrap_or_else(|| SpineImage::Url(path::join(&[&directory, &page.path])));
-                    match image {
-                        SpineImage::Url(url) => SpineImage::Url(copy_search_params(url, src)),
-                        texture => texture,
-                    }
-                })
-                .collect();
-            let files = images.iter().zip(atlas.pages());
-            let files = files.filter_map(|(image, page)| match image {
-                SpineImage::Url(url) => Some(ResolvedAsset::new(url, image_options(data, page))),
-                SpineImage::Texture(_) => None,
-            });
-            let loaded = ctx
-                .load_all(files.collect(), LoadOptions::default())
-                .await?;
-            let mut owned = Vec::new();
-            let mut textures = Vec::new();
-            for image in images {
-                let texture = match image {
-                    SpineImage::Texture(texture) => texture,
-                    SpineImage::Url(url) => {
-                        let asset = loaded.get(&url).and_then(Option::as_ref);
-                        let texture = asset.and_then(Texture::from_asset);
-                        let texture = texture.ok_or(AssetError::Missing(url))?;
-                        owned.push(texture.clone());
-                        texture
-                    }
-                };
-                textures.push(texture.source());
-            }
-            let atlas = atlas.with_textures(textures);
-            let mut atlas = atlas.map_err(|error| failed(&error))?;
-            atlas.owned = owned;
-            Ok(Asset::custom(atlas))
-        })
-    }
-
-    fn unload(
-        &self,
-        asset: Asset,
-        _: &Rc<ResolvedAsset>,
-        ctx: &LoadContext,
-    ) -> LocalFuture<Result<(), AssetError>> {
-        let ctx = ctx.clone();
-        Box::pin(async move {
-            for texture in SpineAtlas::from_asset(&asset).map_or(Vec::new(), |atlas| atlas.owned) {
-                if let Some(url) = ctx.origin(&texture) {
-                    ctx.unload(&url).await?;
-                }
-            }
-            Ok(())
+            let textures = load_pages(&ctx, &resolved, atlas.pages()).await?;
+            let atlas = atlas
+                .with_textures(textures.clone())
+                .map_err(|error| failed(&error))?;
+            Ok(Asset::custom_with_textures(atlas, textures))
         })
     }
 }
@@ -294,10 +293,7 @@ macro_rules! from_asset {
             const KIND: &'static str = $kind;
 
             fn from_asset(asset: &Asset) -> Option<Self> {
-                match asset {
-                    Asset::Custom(value) => value.downcast_ref::<Self>().cloned(),
-                    _ => None,
-                }
+                Custom::<Self>::from_asset(asset).map(|value| (*value.0).clone())
             }
         }
     };

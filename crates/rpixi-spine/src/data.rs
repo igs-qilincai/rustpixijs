@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use rpixi_core::interface::{AlphaMode, SamplerStyle, ScaleMode, Texture, TextureId, WrapMode};
+use rpixi_core::interface::{AlphaMode, SamplerStyle, ScaleMode, TextureId, WrapMode};
 use spine2d::{Atlas, AtlasWrap, AttachmentData, Error, SkeletonData};
 
 use crate::SpineError;
@@ -56,8 +56,6 @@ pub struct SpineAtlas {
     pub(crate) inner: Arc<Atlas>,
     pages: Vec<AtlasPage>,
     textures: Vec<TextureId>,
-    /// Textures that go away with the asset.
-    pub(crate) owned: Vec<Texture>,
 }
 
 impl SpineAtlas {
@@ -85,7 +83,6 @@ impl SpineAtlas {
             inner: Arc::new(inner),
             pages,
             textures: Vec::new(),
-            owned: Vec::new(),
         })
     }
 
