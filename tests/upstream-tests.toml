@@ -1403,12 +1403,12 @@ reason = "Needs the GC policy: after a sweep frees every idle resource, renderin
 
 [[test]]
 path = "src/rendering/renderers/gpu/__tests__/GpuDeviceSystem.test.ts"
-owner = "W4d"
+owner = "W3d"
 milestone = "M5"
 handling = "partial"
 platform = "both"
 cases = 7
-note = "Covers the device loss condition of PLAN 4.1; the intentional destroy case checks that dropping a renderer neither reports a loss nor triggers a rebuild."
+note = "Covers the device loss condition of PLAN 4.1, also with WebGL2. The cases are in rpixi-render/tests/gpu/loss.rs, and the one about a shared device in targets.rs. Only an application opens another device by itself, so rpixi/tests/app/device.rs checks that it does not do so when it is destroyed."
 
 [[test.drop]]
 cases = [

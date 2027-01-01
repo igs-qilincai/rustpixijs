@@ -143,8 +143,8 @@ Renderer::render    reads InstructionSet::pending, uploads what is new, divides 
   the corner of the frame and is cut off at its edges, but clearing concerns the whole texture.
 - **Destroyed textures** have no layout, but `TextureLibrary::last_size` still knows how large they were, so that what
   shows them can keep its size as in PixiJS. It remembers the last 4,096.
-- **Lost devices:** the texture library keeps the pixels of all textures except those that only exist on the GPU. A new
-  renderer uploads them when it first draws them. Render targets have to be drawn again.
+- **[Lost devices](#lost-devices):** the texture library keeps the pixels of all textures except those that only exist on
+  the GPU. They are uploaded to a new device when it first draws them. Render targets have to be drawn again.
 
 ## When rules are broken
 
@@ -329,6 +329,7 @@ color and tasks. It lends them as a `Context` to everything that runs between tw
 | Callbacks of the ticker | `FnMut(&mut Context<'_>, &Tick)` |
 | Ends of tasks | `FnOnce(&mut Context<'_>, T)` |
 | Listeners for new sizes | `FnMut(&mut Context<'_>)` |
+| Listeners for lost and new devices | `FnMut(&mut Context<'_>, &DeviceEvent)` |
 
 These are final. `Context`, `Tick` and `Frame` can get more fields, and `Context` and `Services` more methods.
 `Context::scene` and `Context::app` are separate, so both can be borrowed at once. `onRender` gets no `Context`, because
@@ -394,7 +395,7 @@ present             once, if anything was drawn into the screen
 - **Tests and tools** that drive an application step by step can use `App::context` instead of `App::with`.
 - **Without a GPU:** `App::with_renderer` takes `testing::TestRenderer`, which records what is drawn.
 
-So far, `run` and `WebApp` end if drawing fails. [Lost devices](#lost-devices) says what is planned instead.
+`run` and `WebApp` end if drawing fails, except because of a [lost device](#lost-devices).
 
 ## Events
 
@@ -445,51 +446,41 @@ expect.
 
 ## Lost devices
 
-This is a plan for W3 (d), not yet written. The renderer already tells that its device is lost, fails from then on, ends
-all captures with an error and can be opened again with `WgpuRenderer::reopen`.
+The GPU, its driver or the browser can take the device away at any time. An application goes on then and opens a new one
+by itself, on the desktop as well as with WebGPU and WebGL2. `rpixi/src/app/device.rs` does this.
 
-- **PixiJS** keeps its ticker running. With WebGL, it draws nothing until the browser has restored the context, and then
-  uploads everything again. It asks the browser for the context only if its own code has given it up. With WebGPU, it
-  opens a new device once and only logs a warning if that fails.
-- **The application** goes on in the same way, on all backends. `App::frame` reports the loss once in the log. Until
-  there is a new device, callbacks of the ticker, tasks, events and sizes go on, and the scene is updated, but nothing
-  is drawn. `capture`, `extract` and `generate_texture` return `RenderError::Lost` at once.
-- **With WebGPU and on the desktop,** the application opens a new device at once, and only once. If that fails, it stays
-  without one until somebody calls `Services::recover`, which tries again, as often as it is called after a failure.
-- **With WebGL2,** it waits for the event `webglcontextrestored` of the canvas and opens the device then. Before that,
-  every try would fail, so `recover` does nothing. Without the event, nothing is drawn any more, as in PixiJS.
-- **The application is told** by listeners of `Services::on_device`, which get the context and one of these: `Lost` with
-  the reason, `Failed` with the error, and `Restored`. After `Failed`, it can call `recover`, at once or later, go on
-  without drawing, show a message or call `exit`. Without a listener, there is only a warning in the log.
-- **Opening** takes a while and must not borrow the renderer, which a frame may need. So `WgpuRenderer::reopen` is
-  divided: the first half returns a future of the `Gpu` and its surface, and the second puts them in place. The future
-  runs like a task of the application.
-- **The surface** comes from the window or canvas again, which `Runner` and `Page` keep for that. A window can only have
-  one surface at a time. So the first half drops the old one, with the image that was not presented yet, before the
-  future creates the new one. A canvas that had a WebGL2 context cannot get a WebGPU one, so only the backend that was
-  used before is tried for a canvas.
-- **Without frames** nobody would notice a loss. The `Condition` in `gpu/mod.rs` therefore wakes the loop, and `WebApp`
-  and `run` draw the stage once after the new device is there, even if the ticker stands still.
-- **Content that only existed on the GPU** is gone: render textures, and textures of other code. The application draws
-  them again when it hears of `Restored`, before the stage is drawn. Cached groups do that by themselves.
+- **Until there is a new device**, callbacks of the ticker, tasks, events and sizes go on, and the scene is updated, but
+  nothing is drawn. `App::frame` returns no error for that. Drawing with a `Context`, `generate_texture`, `capture` and
+  `extract` return `RenderError::Lost` at once, and so do the captures that were not ready yet.
+- **The application is told** by listeners of `Services::on_device`, which get the context and a `DeviceEvent`: `Lost`
+  with the reason, `Failed` with the error, or `Restored`. `off_device` removes them. Without a listener, only the log
+  says so.
+- **With WebGPU and on the desktop,** the new device is opened right after `Lost`, and only once. After `Failed`, nothing
+  happens until somebody calls `Services::recover`, which tries once more. A listener can do that, or show a message, or
+  call `exit`. Chrome, for example, gives a page no device any more once its GPU process has crashed twice.
+- **With WebGL2,** it waits for the event `webglcontextrestored` of the canvas, because every try before that would fail.
+  `recover` does nothing in the meantime. Without the event, nothing is drawn any more, as in PixiJS.
+- **Content that only existed on the GPU** is gone: textures that were drawn with `Context::render` or
+  `generate_texture`, and those of other code. The application draws them again when it hears of `Restored`, which comes
+  before the stage is drawn. Everything else comes back by itself, also cached groups.
+- **If the ticker stands still,** the stage is drawn once on the new device, unless a listener has already drawn something
+  into the screen.
+- **The screen** is the same window or canvas as before. A window can only have one surface, so the old one is dropped
+  before the new one is created. A canvas only ever has contexts of one type, so only the backend that it had before is
+  tried. Whoever opens an `App` with a `Screen::Surface` has to call `Services::set_surface_source`, or the recovery
+  fails. `run` and `WebApp` need nothing.
+- **Shared devices:** every application that used the device opens one of its own.
+- **Without an `App`:** `WgpuRenderer::lost` tells of the loss and `Gpu::watch` wakes a task because of it.
+  `WgpuRenderer::reopen` starts over. It borrows the renderer until it is done, `start_reopening` and
+  `finish_reopening` do not.
+- **Renderers of one's own:** `AppRenderer` has `watch`, `open_device` and `use_device` for this. `TestRenderer::devices`
+  loses the device of an application without a GPU, and lets opening a new one work, fail or wait.
 
-The tests, each on Metal, WebGPU and WebGL2 unless it says otherwise:
+On the desktop, wgpu only notices a loss while something is drawn or read back.
 
-1. The same picture before the loss and after the recovery, with sprites, a cached group and text, also if nodes change
-   in between.
-2. The device gets lost in each of these moments: between two frames, in a callback of the ticker, in an event, while
-   the stage is drawn, when a pipeline is created for the first time, while an image loads, during a capture, which ends
-   with an error within a second, and during the recovery itself. Nothing panics, and the pipeline works afterwards.
-3. A canvas that changes its size, and a window that is minimized, while there is no device.
-4. `destroy` during the recovery: nothing of the old or the new device stays, and the canvas can be used again.
-5. Twenty losses in a row: as many live textures and buffers afterwards as before, and only one device.
-6. A stopped ticker: the picture is there again without anybody calling for a frame.
-7. In Chrome, losses that the page does not cause: `Browser.crashGpuProcess` of the DevTools protocol, and
-   `WEBGL_lose_context`, where nothing is tried before `restoreContext`, whoever calls `recover`.
-8. A window on the desktop: it gets a new surface after the old one was dropped, and shows the next picture.
-9. Without a GPU: `TestRenderer` loses its device and opening fails. The listeners hear of `Lost` and `Failed`, and
-   nothing is tried any more, however much time passes. `recover` tries once more, also if a listener calls it, and
-   after a success the listeners hear of `Restored`.
+The tests are in `rpixi/tests/app/{device,canvas}.rs`, `rpixi-render/tests/gpu/{loss,webgl}.rs` and, with a real window,
+`rpixi/tests/window.rs`. `node crates/rpixi/tests/crash-gpu.mjs` ends the GPU process of Chrome under a running
+application and looks whether its picture comes back.
 
 ## Work lines of W2
 
