@@ -580,7 +580,7 @@ async fn changed_graphics_look_like_new_ones(backends: Backends) {
     let range = option_env!("RPIXI_SEEDS").map(str::to_owned);
     #[cfg(not(target_arch = "wasm32"))]
     let range = std::env::var("RPIXI_SEEDS").ok();
-    for seed in seeds(range.as_deref()) {
+    for seed in seeds(range.as_deref().or(Some("0..3"))) {
         let mut play = Play::new(backends).await;
         let mut run = Run {
             trace: Vec::new(),

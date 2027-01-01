@@ -216,6 +216,33 @@ fn lengths_of_dashes_are_read_when_drawing() {
     assert_eq!((customs(&stage).len(), stage.elements().len()), (0, 1));
 }
 
+/// From "should clone into a SmoothGraphics sharing the context" and "should keep the custom shader of the context in a
+/// deep clone". Copies are made of the context here.
+#[test]
+fn smooth_graphics_are_copied_with_their_context() {
+    let mut stage = Stage::new();
+    let dashes = DashLineShader::new(10.0, 10.0);
+    let graphics = SmoothGraphics::new();
+    graphics.rect(0.0, 0.0, 10.0, 10.0).fill(0xff0000);
+    graphics.set_dash_line(Some(&dashes));
+    let copy = SmoothGraphics::from_context(graphics.context().clone());
+    let deep_copy = SmoothGraphics::from_context(graphics.context().deep_clone());
+    assert!(copy.context().same_as(graphics.context()));
+    assert!(!deep_copy.context().same_as(graphics.context()));
+
+    let node = stage.add(graphics);
+    stage.scene.set_label(node, "mine").unwrap();
+    assert_eq!(stage.scene.label(node), Some("mine"));
+    stage.frame();
+    stage.scene.destroy(node).unwrap();
+    for context in [copy.context(), deep_copy.context()] {
+        assert_eq!(context.bounds().width(), 10.0);
+        assert!(context.dash_line().unwrap().same_as(&dashes));
+    }
+    deep_copy.clear();
+    assert_eq!(copy.context().bounds().width(), 10.0);
+}
+
 fn counts(context: &GraphicsContext) -> (usize, usize) {
     let (library, counters) = (&mut TextureLibrary::default(), &mut Counters::default());
     let geometry = context.geometry(false, library, counters);

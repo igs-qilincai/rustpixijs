@@ -7,7 +7,9 @@
 
 use std::rc::Rc;
 
-use rpixi_core::graphics::{BatchMode, DashLineShader, Graphics, GraphicsContext, SmoothGraphics};
+use rpixi_core::graphics::{
+    BatchMode, DashLineShader, GradientTextures, Graphics, GraphicsContext, SmoothGraphics,
+};
 use rpixi_core::interface::{
     BlendMode, CaptureOptions, CapturedImage, ColorStop, ElementKey, FillStyle, FrameInput,
     FrameReport, Gradient, GradientKind, GradientOptions, NodeId, NodeKind, Paint, Payload,
@@ -274,6 +276,54 @@ async fn graphics_that_stay_the_same_cost_nothing(backends: Backends) {
         let changed = play.stats().await;
         assert_eq!(changed.triangulations, first.triangulations + 1);
         assert_eq!(changed.buffer_uploads, 2, "{changed:?}");
+    }
+}
+
+async fn graphics_drawn_again_keep_their_buffers(backends: Backends) {
+    for (is_smooth, mode) in [
+        (false, BatchMode::Batch),
+        (false, BatchMode::NoBatch),
+        (true, BatchMode::Batch),
+        (true, BatchMode::NoBatch),
+    ] {
+        let mut play = Play::new(backends).await;
+        let contexts = [(); 20].map(|()| GraphicsContext::new());
+        let draw = |context: &GraphicsContext, step: usize| {
+            context.clear();
+            for index in 0..10 {
+                let at = (step + index * 10) as f32;
+                context.rect(at, at, 5.0, 5.0).fill("red");
+            }
+        };
+        for context in &contexts {
+            context.set_batch_mode(mode);
+            draw(context, 0);
+            if is_smooth {
+                play.add(SmoothGraphics::from_context(context.clone()));
+            } else {
+                play.add(Graphics::from_context(context.clone()));
+            }
+        }
+        // Geometries are replaced in turn, so that there are two of each.
+        for step in 0..3 {
+            contexts.iter().for_each(|context| draw(context, step));
+            play.stats().await;
+        }
+        let before = play.stats().await;
+        assert_eq!((before.triangulations, before.uploaded_bytes), (0, 0));
+        let mut uploaded_bytes = 0;
+        for step in 3..8 {
+            contexts.iter().for_each(|context| draw(context, step));
+            let stats = play.stats().await;
+            assert_eq!(stats.triangulations, 200);
+            assert_eq!(stats.live_buffers, before.live_buffers);
+            assert_eq!(stats.draw_calls, before.draw_calls);
+            uploaded_bytes = stats.uploaded_bytes;
+        }
+        draw(&contexts[7], 0);
+        let one = play.stats().await;
+        assert_eq!(one.triangulations, 10);
+        assert!(one.uploaded_bytes * 10 < uploaded_bytes, "{one:?}");
     }
 }
 
@@ -646,6 +696,37 @@ async fn translucent_gradients_keep_their_colors(backends: Backends) {
     }
 }
 
+/// The copy of the context fits both scenes, but not its division into draw calls.
+async fn gradients_have_other_textures_in_every_scene(backends: Backends) {
+    let mut play = Play::new(backends).await;
+    let context = GraphicsContext::new();
+    context.set_batch_mode(BatchMode::NoBatch);
+    let red = gradient([[1.0, 0.0, 0.0, 1.0]; 2], false);
+    let blue = gradient([[0.0, 0.0, 1.0, 1.0]; 2], false);
+    context.rect(0.0, 0.0, 10.0, 10.0).fill(&red);
+    context.rect(20.0, 0.0, 10.0, 10.0).fill(&blue);
+
+    // Without any, both gradients only have the color of the fill.
+    let (mut other, root) = new_scene();
+    other.resources.remove::<GradientTextures>();
+    let node = other.create_view(Graphics::from_context(context.clone()));
+    other.add_child(root, node).unwrap();
+    let report = other.update(&FrameInput {
+        root,
+        resolution: 1.0,
+        delta_ms: 16.0,
+    });
+    assert!(!report.errors.is_empty());
+    let mut frame = other.render_frame().unwrap();
+    let options = harness::image(100, 100);
+    let image = play.renderer.capture(&mut frame, &options).await.unwrap();
+    assert_eq!([5, 25].map(|x| pixel(&image, x, 5)), [WHITE; 2]);
+
+    play.add(Graphics::from_context(context));
+    let image = play.capture().await;
+    assert_eq!([5, 25].map(|x| pixel(&image, x, 5)), [RED, BLUE]);
+}
+
 async fn translucent_textures_keep_their_colors(backends: Backends) {
     let mut play = Play::new(backends).await;
     let pixels = [RED, [32, 64, 96, 128], RED];
@@ -685,6 +766,23 @@ async fn three_large_rectangles_have_twelve_vertices(backends: Backends) {
     assert_eq!(stats.uploaded_bytes, 18 * 4 + 12 * 24 + uniforms);
 }
 
+/// PixiJS fails with more than 2046 of them on WebGPU.
+async fn many_large_graphics_are_drawn(backends: Backends) {
+    let mut play = Play::new(backends).await;
+    let context = rect(BatchMode::NoBatch, [0.0, 0.0, 1.0, 1.0], 0xff0000);
+    for index in 0..3000 {
+        let node = play.add(Graphics::from_context(context.clone()));
+        let position = [(index % 60) as f32, (index / 60) as f32];
+        play.scene.set_position(node, position).unwrap();
+    }
+    let image = play.capture().await;
+    let stats = play.renderer.stats();
+    assert_eq!((stats.draw_calls, stats.buffer_uploads), (3000, 3));
+    for (x, y) in [(0, 0), (59, 0), (7, 34), (59, 49)] {
+        assert_eq!(pixel(&image, x, y), RED);
+    }
+}
+
 async fn another_renderer_draws_the_same(backends: Backends) {
     for mode in [BatchMode::Batch, BatchMode::NoBatch] {
         let mut play = Play::new(backends).await;
@@ -720,7 +818,10 @@ on_all_backends!(
     edges_are_antialiased_without_multisampling,
     fills_and_strokes_are_smooth,
     gaps_of_dashed_strokes_are_hidden,
+    gradients_have_other_textures_in_every_scene,
+    graphics_drawn_again_keep_their_buffers,
     graphics_that_stay_the_same_cost_nothing,
+    many_large_graphics_are_drawn,
     missing_textures_only_hide_their_shapes,
     more_textures_than_a_draw_call_has,
     payloads_of_others_are_errors,
