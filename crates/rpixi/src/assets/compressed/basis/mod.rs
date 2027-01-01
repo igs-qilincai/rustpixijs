@@ -9,6 +9,7 @@ use rpixi_core::interface::{AstcBlock, TextureFormat};
 use super::{Container, Header, blocks, extend_blocks, level_length};
 use crate::assets::{AssetError, LoadContext};
 
+mod etc1s;
 mod file;
 mod uastc;
 mod zstd;
@@ -35,15 +36,20 @@ pub(super) fn target(ctx: &LoadContext) -> TextureFormat {
     .unwrap_or(TextureFormat::Rgba8Unorm)
 }
 
+enum Source<'a> {
+    Uastc { zstd: bool },
+    Etc1s(etc1s::Source<'a>),
+}
+
 pub(super) async fn read(
     bytes: &[u8],
     ctx: &LoadContext,
 ) -> Result<(Container, Vec<Vec<u8>>), AssetError> {
     let header = Header::new("Basis Universal file", bytes);
-    let container = file::parse(header, target(ctx))?;
+    let (container, source) = file::parse(header, target(ctx))?;
     check_budget(&container, ctx)?;
     file::verify(header, &container, ctx).await?;
-    transcode(header, container, false, ctx).await
+    transcode(header, container, source, ctx).await
 }
 
 pub(super) async fn read_ktx2(
@@ -53,7 +59,13 @@ pub(super) async fn read_ktx2(
     ctx: &LoadContext,
 ) -> Result<(Container, Vec<Vec<u8>>), AssetError> {
     check_budget(&image, ctx)?;
-    transcode(Header::new("KTX2 file", bytes), image, zstd, ctx).await
+    transcode(
+        Header::new("KTX2 file", bytes),
+        image,
+        Source::Uastc { zstd },
+        ctx,
+    )
+    .await
 }
 
 fn dimensions(width: u32, height: u32, level: u32) -> (u32, u32) {
@@ -88,9 +100,14 @@ fn check_budget(image: &Container, ctx: &LoadContext) -> Result<(), AssetError> 
 async fn transcode(
     header: Header<'_>,
     image: Container,
-    zstd: bool,
+    encoding: Source<'_>,
     ctx: &LoadContext,
 ) -> Result<(Container, Vec<Vec<u8>>), AssetError> {
+    let zstd = matches!(encoding, Source::Uastc { zstd: true });
+    let decoder = match encoding {
+        Source::Uastc { .. } => None,
+        Source::Etc1s(source) => Some(source.prepare()?),
+    };
     let (w, h) = image.whole_size();
     let block = image.format.block_size();
     let mut levels = Vec::with_capacity(image.levels.len());
@@ -110,7 +127,13 @@ async fn transcode(
         } else {
             source
         };
-        let mut data = uastc::decode(source, size, image.format, ctx).await?;
+        let mut data = if let Some(decoder) = &decoder {
+            decoder
+                .decode(level as usize, source, size, image.format, ctx)
+                .await?
+        } else {
+            uastc::decode(source, size, image.format, ctx).await?
+        };
         if blocks(block, size) != blocks(block, wanted) {
             data = extend_blocks(&data, block, blocks(block, size), blocks(block, wanted));
         }

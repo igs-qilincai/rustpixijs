@@ -1071,10 +1071,18 @@ The tests are in `crates/rpixi/tests/assets/compressed.rs` and `crates/rpixi/tes
   exact UASTC size. For a level of N uncompressed bytes, the loader accepts up to N + floor(N / 8) + 256 bytes
   of input and ceil(N / 16384) + 16 Zstandard blocks. This bounds work even for empty blocks.
 - **Standalone Basis Universal** files need the [`basis` feature](INTERFACES.md#the-application). The loader accepts a single 2D
-  UASTC LDR image in version 0x13 with contiguous slices. It verifies the header, data and slice checksums. ETC1S,
+  UASTC LDR or ETC1S image in version 0x13 with contiguous slices. It verifies the header, data and slice checksums.
   Y-flipped images, extended data, HDR and video are errors. The Rust decoder runs on the calling thread, yielding
   during checksums and transcoding. In addition to the asset limits, all levels together including edge padding must
   fit in 4,194,304 blocks and 256 MiB of output. As in PixiJS, the output uses unorm and defaults to straight alpha.
+- **ETC1S** requires embedded endpoint and selector palettes. The loader accepts up to 16,384 entries per palette
+  and 256 KiB each for the endpoints, selectors and entropy tables. Each color or alpha slice for N blocks can
+  have up to 8 × N + 32 bytes. The predictor and selector runs cannot exceed the number of tiles or blocks left.
+  The global and hybrid selector modes are unsupported.
+- **ETC1S to ASTC** can encode colors differently from the PixiJS 8.24.0 transcoder. In a comparison on 30 synthetic
+  images (10 with alpha, 124 mip levels), the encoded blocks differed in 74 levels. Across the 264,098 pixels
+  inside the logical bounds, the largest absolute channel difference was 4 out of 255 and the mean was 0.518
+  across RGBA. Differences may be larger for other images. BC7, ETC2 and RGBA8 matched byte for byte.
 - **DDS:** mipmaps of textures with other sizes than 4 bytes per pixel have the right length. Both the original and DX10
   headers are checked for cube maps and 3D textures (dimension 4). Arrays and integer formats are also errors.
 - **Premultiplied alpha:** DXT2, DXT4, the alpha mode of the DX10 header and the flag of KTX2 count. PixiJS takes every file

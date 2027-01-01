@@ -1,4 +1,6 @@
-//! Synthetic, solid-color UASTC blocks and containers made entirely in this test.
+//! Synthetic, solid-color Basis Universal blocks and containers made entirely in these tests.
+
+mod etc1s;
 
 #[cfg(not(target_arch = "wasm32"))]
 use pollster::test as async_test;
