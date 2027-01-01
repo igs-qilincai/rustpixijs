@@ -114,7 +114,9 @@ Renderer::render    reads InstructionSet::pending, uploads what is new, divides 
 - **Vertex formats:** the default vertex has 24 bytes: position, texture coordinates, straight color, texture index
   and rounding. A `BatchMaterial` defines another one with its shader and packs the vertices itself, from the element
   and its `extras`, directly into the memory that will be uploaded. This covers the second color of Spine and the
-  lines of graphics-smooth, whose attributes are partly positions and partly directions.
+  lines of graphics-smooth, whose attributes are partly positions and partly directions. Its shader reads textures with
+  `sampleTextureImplicit` of `rpixi_render::shader::batch_prelude`, which is the fastest way on every backend. Only if it
+  changes the texture coordinates so that their derivatives are wrong, it uses `sampleTexture` and gives others.
 - **Transforms of render groups** lead to the closest cached group, or else to the root group. The transform of the root
   itself leads to the target, and `RenderOptions::transform` replaces it as in PixiJS. Several renderers can therefore
   show different parts of the same frame. Views still see the transform of the root in their world transform.

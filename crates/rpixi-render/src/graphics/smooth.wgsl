@@ -361,7 +361,5 @@ fn fs_main(input: Varying) -> @location(0) vec4f {
         alpha *= clamp(vArc.z + 0.5, 0.0, 1.0);
     }
     /* DASHES */
-    let uvDx = dpdx(input.vTextureCoord);
-    let uvDy = dpdy(input.vTextureCoord);
-    return input.vColor * sampleTexture(input.vTextureId, input.vTextureCoord, uvDx, uvDy) * alpha;
+    return input.vColor * sampleTextureImplicit(input.vTextureId, input.vTextureCoord) * alpha;
 }

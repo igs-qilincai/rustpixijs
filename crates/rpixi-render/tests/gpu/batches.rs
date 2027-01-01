@@ -395,7 +395,7 @@ async fn buffers_grow_with_their_content(backend: Backends) {
     assert!(live.iter().all(|buffers| *buffers == live[0]), "{live:?}");
 }
 
-/// Shows two colors, one from the element and one from its extra data.
+/// Shows two colors, one from the largest level of a texture, whatever its size is, and one from the extra data.
 struct Halves;
 
 impl BatchMaterial for Halves {
@@ -433,7 +433,7 @@ impl BatchMaterial for Halves {
                 return Varying(toClipSpace(position, false), uv, color);
             }
             @fragment fn fs_main(in: Varying) -> @location(0) vec4f {
-                let texel = sampleTexture(0u, in.uv, dpdx(in.uv), dpdy(in.uv));
+                let texel = sampleTexture(0u, in.uv, vec2f(), vec2f());
                 return select(texel, in.color, in.uv.y > 0.5);
             }"
     }
@@ -453,7 +453,14 @@ impl BatchMaterial for Halves {
 async fn materials_have_their_own_vertices(backend: Backends) {
     let mut stage = Stage::new(backend).await;
     let id = Halves.id();
-    let blue = texture(&mut stage.builder.textures, 1, &[BLUE]);
+    let descriptor = TextureDescriptor {
+        mip_level_count: 2,
+        style: NEAREST,
+        ..TextureDescriptor::new(2, 2)
+    };
+    let levels = vec![BLUE.repeat(4), RED.to_vec()];
+    let library = &mut stage.builder.textures;
+    let blue = library.create_with_mipmaps(descriptor, levels).unwrap();
     let node = moved(stage.builder.node(), 1.0, 0.0);
     let extras = [GREEN; 4];
     let mut custom = ElementDesc {

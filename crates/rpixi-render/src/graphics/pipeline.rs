@@ -10,7 +10,7 @@ use crate::buffer::{MirroredBuffer, Patches};
 use crate::gpu::Gpu;
 use crate::hash::IdMap;
 use crate::registry::{GpuResources, TextureBinding};
-use crate::shader::{Blend, GlobalUniforms, USE_OF_SLOT, default_batch_shader};
+use crate::shader::{Blend, GlobalUniforms, batch_module, default_batch_shader, needs_slot};
 use crate::stats::RenderStats;
 use crate::texture::BindingKey;
 
@@ -143,7 +143,7 @@ struct CachedBindGroup {
 #[derive(Default)]
 pub(super) struct Pipelines {
     layouts: Option<Layouts>,
-    /// By program, class and whether the shader has to contain [`USE_OF_SLOT`].
+    /// By program, class and [`needs_slot`].
     modules: HashMap<(Program, u8, bool), wgpu::ShaderModule>,
     pipelines: IdMap<PipelineKey, wgpu::RenderPipeline>,
     bind_groups: IdMap<Vec<BindingKey>, CachedBindGroup>,
@@ -175,17 +175,11 @@ impl Pipelines {
             target,
         } = *key;
         let max_textures = TEXTURE_CLASSES[usize::from(class)];
-        let needs_slot = target.samples > 1 || max_textures > 1;
+        let needs_slot = needs_slot(max_textures, target.samples);
         let module = self.modules.entry((program, class, needs_slot));
         let module = module.or_insert_with(|| {
-            let mut wgsl = program.wgsl(max_textures);
-            if !needs_slot {
-                wgsl = wgsl.replace(USE_OF_SLOT, "");
-            }
-            device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("graphics"),
-                source: wgpu::ShaderSource::Wgsl(wgsl.into()),
-            })
+            let wgsl = program.wgsl(max_textures);
+            batch_module(gpu, "graphics", wgsl, max_textures, target.samples)
         });
 
         let layouts = Self::layouts(&mut self.layouts, gpu);

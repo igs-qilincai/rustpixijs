@@ -264,6 +264,17 @@ export function count(gl) {
     return counts;
 }
 
+/** The sources of all shaders that the context of a canvas compiles from now on. */
+export function shaderSources(canvas) {
+    const sources = [];
+    const gl = canvas.getContext('webgl2', { antialias: false });
+    gl.shaderSource = (shader, source) => {
+        sources.push(source);
+        Object.getPrototypeOf(gl).shaderSource.call(gl, shader, source);
+    };
+    return sources;
+}
+
 /** Checks every context that is created from now on. */
 export function checkAll() {
     const known = new WeakSet();

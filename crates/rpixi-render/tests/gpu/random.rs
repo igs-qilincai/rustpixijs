@@ -70,7 +70,7 @@ impl BatchMaterial for Sliced {
 
             @fragment
             fn fs_main(in: Varying) -> @location(0) vec4f {
-                let texel = sampleTexture(in.slot, in.uv, dpdx(in.uv), dpdy(in.uv));
+                let texel = sampleTextureImplicit(in.slot, in.uv);
                 return select(texel, in.color, in.uv.y > 0.5);
             }"
     }

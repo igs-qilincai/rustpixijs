@@ -13,7 +13,7 @@ use rpixi_core::shapes::Rectangle;
 use super::pipeline::TEXTURE_CLASSES;
 use crate::gpu::Gpu;
 use crate::registry::Extensions;
-use crate::shader::{USE_OF_SLOT, default_batch_shader};
+use crate::shader::{batch_module, default_batch_shader, needs_slot};
 
 /// The 24 bytes of the default batcher of PixiJS.
 ///
@@ -183,17 +183,10 @@ impl Loaded {
     pub fn module(&mut self, gpu: &Gpu, class: u8, samples: u32) -> &wgpu::ShaderModule {
         let material = &self.material;
         let max_textures = TEXTURE_CLASSES[usize::from(class)];
-        let needs_slot = samples > 1 || max_textures > 1;
+        let needs_slot = needs_slot(max_textures, samples);
         self.modules[usize::from(class)][usize::from(needs_slot)].get_or_insert_with(|| {
-            let mut wgsl = material.wgsl(max_textures);
-            if !needs_slot {
-                wgsl = wgsl.replace(USE_OF_SLOT, "");
-            }
-            gpu.device()
-                .create_shader_module(wgpu::ShaderModuleDescriptor {
-                    label: Some(material.id().0),
-                    source: wgpu::ShaderSource::Wgsl(wgsl.into()),
-                })
+            let wgsl = material.wgsl(max_textures);
+            batch_module(gpu, material.id().0, wgsl, max_textures, samples)
         })
     }
 }

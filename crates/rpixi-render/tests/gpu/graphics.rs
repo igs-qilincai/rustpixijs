@@ -1207,6 +1207,146 @@ async fn generated_textures_leave_nothing(backends: Backends) {
     assert!(live[2..].iter().all(|now| *now == live[2]), "{live:?}");
 }
 
+/// Every level of these images has a color of its own, which shows wrong derivatives. Squares of different sizes touch
+/// in the middle of the blocks of 2 by 2 pixels that derivatives are taken from.
+async fn mipmaps_are_right_up_to_the_edges(backends: Backends) {
+    let mut play = Play::new(backends).await;
+    let color = |image: usize, level: usize| [60 * image as u8 + 15, 36 * level as u8, 200, 255];
+    let images: Vec<Texture> = (0..4)
+        .map(|image| {
+            let descriptor = TextureDescriptor {
+                mip_level_count: 7,
+                style: harness::NEAREST,
+                ..TextureDescriptor::new(64, 64)
+            };
+            let levels = (0..7).map(|level| color(image, level).repeat(1 << (12 - 2 * level)));
+            let library = &mut play.scene.textures;
+            let id = library.create_with_mipmaps(descriptor, levels.collect());
+            id.unwrap().into()
+        })
+        .collect();
+
+    // Left, top, size and number of each square.
+    let mut squares = Vec::new();
+    let mut top = -40.0;
+    for row in 0..12 {
+        let size = [32.0, 8.0, 16.0, 4.0][row % 4];
+        for column in 0..(180.0_f32 / size).ceil() as usize {
+            squares.push((column as f32 * size - 40.0, top, size, row + column));
+        }
+        top += size;
+    }
+    let (sin, cos) = 0.5_f32.sin_cos();
+    let poses = [
+        Matrix::new(1.0, 0.0, 0.0, 1.0, 0.3, 0.7),
+        Matrix::new(cos, sin, -sin, cos, 30.3, -17.6),
+        Matrix::new(-0.5, 0.0, 0.0, 0.5, 75.3, 25.7),
+    ];
+    for (pose, transform) in poses.into_iter().enumerate() {
+        let scale = transform.a.hypot(transform.b);
+        // For each pixel, the number of its square, the level, and how far away the closest edge is.
+        let expected: Vec<_> = (0..10_000)
+            .map(|index| {
+                let [x, y] = [index % 100, index / 100].map(|place| place as f32 + 0.5);
+                let place = transform.apply_inverse(Point::new(x, y));
+                squares.iter().find_map(|(left, top, size, number)| {
+                    let [x, y] = [place.x - left, place.y - top];
+                    let distance = x.min(y).min(size - x).min(size - y) * scale;
+                    let level = (64.0 / (size * scale)).log2().round() as usize;
+                    (distance >= 0.0).then_some((*number, level, distance))
+                })
+            })
+            .collect();
+        for (used, is_smooth) in [(1, false), (4, false), (1, true), (4, true)] {
+            let context = GraphicsContext::new();
+            for (left, top, size, number) in &squares {
+                let shape = context.rect(*left, *top, *size, *size);
+                shape.fill(&images[number % used]);
+            }
+            let node = if is_smooth {
+                play.add(SmoothGraphics::from_context(context.clone()))
+            } else {
+                play.add(Graphics::from_context(context.clone()))
+            };
+            play.scene.set_transform(node, transform).unwrap();
+            for mode in [BatchMode::Batch, BatchMode::NoBatch] {
+                context.set_batch_mode(mode);
+                for antialias in [false, true] {
+                    let options = CaptureOptions {
+                        antialias,
+                        ..image(100, 100)
+                    };
+                    let shown = play.capture_with(&options).await;
+                    // Closer to an edge, colors are mixed, or it is not certain who gets the pixel.
+                    let margin = if is_smooth || antialias { 1.0 } else { 0.01 };
+                    let mut compared = 0;
+                    for (index, expected) in (0..).zip(&expected) {
+                        let Some((number, level, distance)) = expected else {
+                            continue;
+                        };
+                        if *distance < margin {
+                            continue;
+                        }
+                        let (x, y) = (index % 100, index / 100);
+                        assert_eq!(
+                            pixel(&shown, x, y),
+                            color(number % used, *level),
+                            "{x} {y}, pose {pose}, {used} images, smooth {is_smooth}, {mode:?}, antialias {antialias}"
+                        );
+                        compared += 1;
+                    }
+                    assert!(compared > 2_000, "{compared}");
+                }
+            }
+            play.scene.destroy(node).unwrap();
+        }
+    }
+}
+
+/// Without this, drawing is slower, but looks the same.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen_test::wasm_bindgen_test]
+async fn webgl_shaders_leave_derivatives_to_the_sampler() {
+    #[wasm_bindgen::prelude::wasm_bindgen(module = "/tests/gpu/webgl.js")]
+    extern "C" {
+        #[wasm_bindgen(js_name = shaderSources)]
+        fn shader_sources(canvas: &web_sys::OffscreenCanvas) -> js_sys::Array;
+    }
+    let canvas = web_sys::OffscreenCanvas::new(4, 4).unwrap();
+    let sources = shader_sources(&canvas);
+    let options = RendererOptions {
+        screen: Some(rpixi_render::gpu::Screen::OffscreenCanvas(canvas)),
+        width: 4.0,
+        height: 4.0,
+        ..options(Backends::GL)
+    };
+    let mut play = Play::with(WgpuRenderer::new(options).await.unwrap());
+    let image = play.texture(RED);
+    for mode in [BatchMode::Batch, BatchMode::NoBatch] {
+        let context = GraphicsContext::new();
+        context.rect(0.0, 0.0, 10.0, 10.0).fill(0xffffff);
+        context.rect(0.0, 0.0, 10.0, 10.0).fill(&image);
+        context.set_batch_mode(mode);
+        play.add(Graphics::from_context(context.clone()));
+        play.add(SmoothGraphics::from_context(context));
+    }
+    play.capture().await;
+
+    let sources = sources.iter().filter_map(|source| source.as_string());
+    let functions: Vec<_> = sources
+        .filter_map(|source| {
+            let (_, function) = source.split_once("vec4 sampleTextureImplicit(")?;
+            Some(function.split_once("\n}")?.0.to_owned())
+        })
+        .collect();
+    // At least one for plain and one for smooth graphics, each with the batcher and without.
+    assert!(functions.len() >= 4, "{}", functions.len());
+    for function in functions {
+        assert!(function.contains(" texture("), "{function}");
+        assert!(!function.contains("textureGrad"), "{function}");
+    }
+}
+
 on_all_backends!(
     a_new_device_gets_all_drawings_again,
     alpha_is_applied_once,
@@ -1228,6 +1368,7 @@ on_all_backends!(
     graphics_drawn_again_keep_their_buffers,
     graphics_that_stay_the_same_cost_nothing,
     many_large_graphics_are_drawn,
+    mipmaps_are_right_up_to_the_edges,
     mirrored_fills_are_smooth,
     missing_textures_only_hide_their_shapes,
     more_textures_than_a_draw_call_has,
