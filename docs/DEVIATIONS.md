@@ -391,6 +391,16 @@ Every deviation is listed here and confirmed in review.
 - **Example:** the bounds of a layer are empty if everything in it is hidden with its parents.
 - **Ported test:** none covers this. The tests in `crates/rpixi-core/tests/scene/layers.rs` do.
 
+## Nodes of other render groups in layers
+
+- **Upstream:** if a layer is in another render group than a node that it draws, the transform of the group of the layer
+  applies to the node instead of that of its own group (`src/scene/layers/RenderLayer.ts`). `getFastGlobalBounds`
+  counts the node there, too.
+- **rpixi:** all nodes are at their own place, for the bounds and for filters around the layer as well.
+- **Example:** a layer is in a render group at x = 100, and draws a sprite beside the group at x = 10. Upstream shows
+  the sprite at x = 110.
+- **Ported test:** none covers this. The tests in `crates/rpixi-core/tests/scene/layers.rs` do.
+
 ## Stencil masks outside of a render group
 
 - **Upstream:** if a node in a render group, or the group itself, has a mask outside of it, the transform of the group

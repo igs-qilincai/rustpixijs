@@ -353,6 +353,10 @@ impl Scene {
             EndSeparate,
             /// Everything in a layer or below a node in a layer was added.
             EndLayered,
+            /// A layer draws a node of another render group, in which everything has another place.
+            BeginElsewhere,
+            /// Everything of that node was added. The matrix leads to where the layer is.
+            EndElsewhere(Matrix),
         }
         let mut bounds = Bounds::default();
         // Those of the nodes around that are collected for themselves, which can be in other coordinates.
@@ -379,6 +383,14 @@ impl Scene {
                     known.insert(id, own);
                     continue;
                 }
+                Step::BeginElsewhere => open.push(std::mem::take(&mut bounds)),
+                Step::EndElsewhere(transform) => {
+                    let own = std::mem::replace(&mut bounds, open.pop().unwrap_or_default());
+                    if own.is_valid() {
+                        bounds.add_bounds(&own, Some(&transform));
+                    }
+                    continue;
+                }
             }
             if let Some(layer) = layers {
                 if node.layer().is_some() && node.layer() != layer && !node.is_layer() {
@@ -395,8 +407,18 @@ impl Scene {
             }
             if let NodeKind::RenderLayer(layer) = &node.kind {
                 if layers.is_some() {
-                    let children = layer.children().iter();
-                    steps.extend(children.map(|child| (*child, Some(Some(id)), Step::Begin)));
+                    for &child in layer.children() {
+                        let layers = Some(Some(id));
+                        let space = self.portal_space(child).unwrap_or(node.space);
+                        if space == node.space {
+                            steps.push((child, layers, Step::Begin));
+                        } else {
+                            let mut transform = self.inverse_chain(node.space);
+                            transform.append(&self.chain(space).0);
+                            steps.push((child, layers, Step::EndElsewhere(transform)));
+                            steps.push((child, layers, Step::BeginElsewhere));
+                        }
+                    }
                 }
                 continue;
             }

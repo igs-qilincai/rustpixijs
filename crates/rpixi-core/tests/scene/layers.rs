@@ -556,7 +556,8 @@ fn layers_in_layers_do_not_multiply_their_nodes() {
     }
 }
 
-/// As in PixiJS, both places of the child count, and the one in the layer is relative to the render group.
+/// As in PixiJS, both places of the child count. The layer draws the child where it is, and not where its render group
+/// would be around it.
 #[test]
 fn fast_bounds_count_a_child_with_its_parent_and_in_their_layer() {
     let mut world = World::new();
@@ -577,12 +578,42 @@ fn fast_bounds_count_a_child_with_its_parent_and_in_their_layer() {
     };
     world.attach_to_layer(layer, holder).unwrap();
     world.frame(root);
-    let (start, end) = bounds(&world, layer);
+    let expected = bounds(&world, layer);
+    assert!(expected.0 >= 100.0);
     world.attach_to_layer(layer, parent).unwrap();
     world.frame(root);
     for node in [root, layer] {
-        assert_eq!(bounds(&world, node), (start, end + 100.0));
+        assert_eq!(bounds(&world, node), expected);
     }
+}
+
+/// A layer draws nodes of other render groups where they are, so a filter around it has to cover them there.
+#[test]
+fn filters_around_layers_find_nodes_of_other_groups() {
+    let (mut world, layer, [holder, _]) = start();
+    let (root, source, target) = (world.group(), world.group(), world.group());
+    let block = world.block(0.0, 0.0, 4.0, 4.0);
+    world.add(root, [source, target]);
+    world.add(source, [block]);
+    world.add(target, [holder]);
+    world.add(holder, [layer]);
+    world.move_to(source, 16.0, 0.0);
+    world.move_to(target, 0.0, 8.0);
+    let pipe = FilterProgram::Pipe {
+        pipe: PipeId("test"),
+        parameters: Payload::new(()),
+    };
+    let effects = Effects {
+        filters: Some([Filter::new(pipe)].into()),
+        ..Effects::default()
+    };
+    world.set_effects(holder, effects).unwrap();
+    world.attach_to_layer(layer, block).unwrap();
+    world.frame(root);
+    assert_eq!(filtered(&world), [[16.0, -8.0, 20.0, -4.0]]);
+    world.move_to(source, 17.0, 0.0);
+    world.frame(root);
+    assert_eq!(filtered(&world), [[17.0, -8.0, 21.0, -4.0]]);
 }
 
 /// Its nodes are only drawn as a part of the mask.

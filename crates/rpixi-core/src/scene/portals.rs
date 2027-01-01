@@ -384,7 +384,7 @@ impl Scene {
         state
     }
 
-    fn inverse_chain(&self, index: u32) -> Matrix {
+    pub(super) fn inverse_chain(&self, index: u32) -> Matrix {
         let (mut inverse, _) = self.chain(index);
         inverse.invert();
         let Matrix { a, b, c, d, tx, ty } = inverse;
