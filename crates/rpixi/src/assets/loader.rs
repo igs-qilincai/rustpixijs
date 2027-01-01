@@ -221,7 +221,7 @@ impl Shared {
                     // Someone may have destroyed it since then.
                     let shared = self.clone();
                     let check = self.commit(move |stores| {
-                        shared.forget_destroyed(stores.textures);
+                        shared.forget_destroyed(stores);
                         Ok(())
                     });
                     check.await?;

@@ -3,6 +3,8 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
 use rpixi_core::interface::{Revision, TextureId, TextureLibrary};
+#[cfg(feature = "bitmap-text")]
+use rpixi_text::bitmap_library::BitmapFontLibrary;
 #[cfg(feature = "text")]
 use rpixi_text::font::FontLibrary;
 
@@ -21,21 +23,32 @@ pub struct AssetStores<'a> {
     pub textures: &'a mut TextureLibrary,
     #[cfg(feature = "text")]
     pub fonts: Option<&'a mut FontLibrary>,
+    /// Where texts find bitmap fonts.
+    #[cfg(feature = "bitmap-text")]
+    pub bitmap_fonts: Option<&'a mut BitmapFontLibrary>,
 }
 
 impl<'a> AssetStores<'a> {
-    /// Without fonts. Loading one is an error then.
+    /// Without fonts. Loading one is an error then, except for bitmap fonts, which texts do not find.
     pub fn new(textures: &'a mut TextureLibrary) -> Self {
         Self {
             textures,
             #[cfg(feature = "text")]
             fonts: None,
+            #[cfg(feature = "bitmap-text")]
+            bitmap_fonts: None,
         }
     }
 
     #[cfg(feature = "text")]
     pub fn with_fonts(mut self, fonts: &'a mut FontLibrary) -> Self {
         self.fonts = Some(fonts);
+        self
+    }
+
+    #[cfg(feature = "bitmap-text")]
+    pub fn with_bitmap_fonts(mut self, fonts: &'a mut BitmapFontLibrary) -> Self {
+        self.bitmap_fonts = Some(fonts);
         self
     }
 }
@@ -143,7 +156,8 @@ impl Shared {
     }
 
     /// Forgets textures that are not in the library any more, so that they can be loaded again.
-    pub fn forget_destroyed(&self, textures: &TextureLibrary) {
+    pub fn forget_destroyed(&self, stores: &mut AssetStores<'_>) {
+        let textures = &mut *stores.textures;
         let releases = textures.release_revision();
         let mut lost = self.lost.borrow_mut();
         if self.seen_releases.replace(Some(releases)) != Some(releases) {
@@ -160,17 +174,22 @@ impl Shared {
         }
         let is_destroyed = |asset: &Asset| asset.uses_texture(|id| lost.contains(&id));
         self.entries.borrow_mut().retain(|url, entry| {
-            let is_dead = matches!(
-                entry.promise.result(),
-                Some(Ok(Some(asset))) if is_destroyed(&asset)
+            let dead = match entry.promise.result() {
+                Some(Ok(Some(asset))) if is_destroyed(&asset) => asset,
+                _ => return true,
+            };
+            log::warn!(
+                "[Assets] a texture of {} was destroyed, use Assets::unload instead",
+                shorten(url)
             );
-            if is_dead {
-                log::warn!(
-                    "[Assets] a texture of {} was destroyed, use Assets::unload instead",
-                    shorten(url)
-                );
+            #[cfg(feature = "bitmap-text")]
+            if let (Asset::BitmapFont(font), Some(library)) = (&dead, &mut stores.bitmap_fonts)
+                && let Some(id) = font.id
+            {
+                library.remove(id, textures);
             }
-            !is_dead
+            drop(dead);
+            false
         });
         self.cache.borrow_mut().remove_if(is_destroyed);
         if self.tasks.is_empty() {
@@ -223,14 +242,14 @@ mod tests {
         let descriptor = TextureDescriptor::new(1, 1);
         let id = textures.create(descriptor, vec![0; 4]).unwrap();
         shared.origins.borrow_mut().insert(id, "a.png".to_owned());
-        shared.forget_destroyed(&textures);
+        shared.forget_destroyed(&mut AssetStores::new(&mut textures));
         textures.destroy(id);
         let (_completer, never) = Promise::<()>::new();
         shared.tasks.spawn(never);
-        shared.forget_destroyed(&textures);
+        shared.forget_destroyed(&mut AssetStores::new(&mut textures));
         assert!(shared.lost.borrow().contains(&id));
         shared.tasks.clear();
-        shared.forget_destroyed(&textures);
+        shared.forget_destroyed(&mut AssetStores::new(&mut textures));
         assert!(shared.lost.borrow().is_empty());
     }
 }

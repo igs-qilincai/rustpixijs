@@ -198,7 +198,7 @@ mod bitmap {
     #[cfg(target_arch = "wasm32")]
     use wasm_bindgen_test::wasm_bindgen_test as async_test;
 
-    use rpixi::assets::{BitmapFont, FromAsset, Spritesheet};
+    use rpixi::assets::{BitmapFont, FromAsset, Spritesheet, UnresolvedAsset};
     use rpixi_core::interface::{ScaleMode, Texture};
     use rpixi_core::shapes::Rectangle;
     use rpixi_text::bitmap_font::DistanceFieldKind;
@@ -293,6 +293,41 @@ mod bitmap {
             assert!(!world.assets.has("Pixel-bitmap"));
             assert!(world.textures.is_empty());
         }
+    }
+
+    #[async_test]
+    async fn texts_find_fonts_until_they_are_unloaded() {
+        let mut world = world().await;
+        let asset = UnresolvedAsset::from("fonts/text.fnt")
+            .with_alias("letters")
+            .with_alias("glyphs");
+        let font: Rc<BitmapFont> = world.load(asset).await;
+        let (id, library) = (font.id.unwrap(), &world.bitmap_fonts);
+        for name in [
+            "Pixel",
+            "letters",
+            "glyphs",
+            &format!("{BASE}fonts/text.fnt"),
+        ] {
+            assert_eq!(library.find(name), Some(id), "{name}");
+        }
+        let installed = library.get(id).unwrap();
+        let sources = |pages: &[Texture]| pages.iter().map(Texture::source).collect::<Vec<_>>();
+        assert_eq!(sources(installed.pages()), sources(&font.pages));
+        let letter = installed.glyph_texture("A", &world.textures).unwrap();
+        let expected = &font.chars["A"].texture;
+        assert_eq!(letter.source(), expected.source());
+        assert_eq!(letter.frame().frame, expected.frame().frame);
+
+        // Another font takes the name. The first one keeps the others.
+        let other: Rc<BitmapFont> = world.load("fonts/markup.fnt").await;
+        assert_eq!(world.bitmap_fonts.find("Pixel"), other.id);
+        assert_eq!(world.bitmap_fonts.find("letters"), font.id);
+        world.unload("fonts/markup.fnt").await;
+        assert_eq!(world.bitmap_fonts.find("Pixel"), None);
+        world.unload("letters").await;
+        assert!(world.bitmap_fonts.is_empty());
+        assert!(world.textures.is_empty());
     }
 
     #[async_test]

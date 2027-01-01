@@ -171,6 +171,10 @@ impl App {
         let mut scene = Scene::new();
         #[cfg(feature = "text")]
         scene.resources.insert(rpixi_text::font::FontLibrary::new());
+        #[cfg(feature = "bitmap-text")]
+        scene
+            .resources
+            .insert(rpixi_text::bitmap_library::BitmapFontLibrary::new());
         let stage = scene.create(NodeKind::Container);
         let tasks = Tasks::default();
         let work = Arc::clone(tasks.work());

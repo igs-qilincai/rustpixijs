@@ -880,6 +880,6 @@ impl Shared {
             self.tasks.run_ready();
             self.run_commits(stores);
         }
-        self.forget_destroyed(stores.textures);
+        self.forget_destroyed(stores);
     }
 }

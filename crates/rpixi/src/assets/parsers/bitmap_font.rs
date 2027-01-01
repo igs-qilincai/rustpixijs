@@ -8,6 +8,7 @@ use indexmap::IndexMap;
 use rpixi_core::interface::{AlphaMode, ScaleMode, Texture, TextureFrame};
 use rpixi_core::shapes::Rectangle;
 use rpixi_text::bitmap_font::{BitmapChar, BitmapFontData};
+use rpixi_text::bitmap_library::BitmapFontId;
 
 use crate::assets::cache::CacheParser;
 use crate::assets::url::{copy_search_params, has_extension};
@@ -34,6 +35,8 @@ pub struct BitmapFont {
     /// By the text that they stand for.
     pub chars: HashMap<String, BitmapFontChar>,
     pub url: String,
+    /// What the font is for texts, if they can use it.
+    pub id: Option<BitmapFontId>,
 }
 
 impl BitmapFont {
@@ -62,6 +65,7 @@ impl BitmapFont {
             pages,
             chars,
             url: String::new(),
+            id: None,
         }
     }
 }
@@ -109,7 +113,7 @@ impl LoaderParser for LoadBitmapFont {
         resolved: &Rc<ResolvedAsset>,
         ctx: &LoadContext,
     ) -> LocalFuture<Result<Asset, AssetError>> {
-        let (ctx, src) = (ctx.clone(), resolved.src.clone());
+        let (ctx, resolved) = (ctx.clone(), resolved.clone());
         Box::pin(async move {
             let Asset::Text(text) = asset else {
                 return Ok(asset);
@@ -128,6 +132,7 @@ impl LoaderParser for LoadBitmapFont {
             } else {
                 AssetData::new()
             };
+            let src = resolved.src.clone();
             let directory = path::dirname(&src);
             let urls: Vec<_> = data
                 .pages
@@ -142,10 +147,17 @@ impl LoaderParser for LoadBitmapFont {
             let pages = urls
                 .iter()
                 .map(|url| Texture::convert(url, loaded.get(url).and_then(Option::as_ref)))
-                .collect::<Result<_, _>>()?;
+                .collect::<Result<Vec<Texture>, AssetError>>()?;
             let font = ctx.commit(move |stores| {
+                let id = stores.bitmap_fonts.as_deref_mut().map(|library| {
+                    // Texts find it under the names of the asset as well.
+                    let names = resolved.alias.iter().chain([&data.font_family, &src]);
+                    let names = names.filter(|name| !name.is_empty()).cloned();
+                    library.add(names, &data, pages.clone(), stores.textures)
+                });
                 let font = BitmapFont::new(data, pages, stores);
-                Ok(Rc::new(BitmapFont { url: src, ..font }))
+                let url = src;
+                Ok(Rc::new(BitmapFont { url, id, ..font }))
             });
             Ok(Asset::BitmapFont(font.await?))
         })
@@ -160,6 +172,15 @@ impl LoaderParser for LoadBitmapFont {
         let ctx = ctx.clone();
         Box::pin(async move {
             if let Asset::BitmapFont(font) = asset {
+                if let Some(id) = font.id {
+                    let removed = ctx.commit(move |stores| {
+                        if let Some(library) = stores.bitmap_fonts.as_deref_mut() {
+                            library.remove(id, stores.textures);
+                        }
+                        Ok(())
+                    });
+                    removed.await?;
+                }
                 for page in &font.pages {
                     if let Some(url) = ctx.origin(page) {
                         ctx.unload(&url).await?;

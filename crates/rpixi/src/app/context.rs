@@ -11,6 +11,12 @@ use rpixi_core::shapes::Rectangle;
 use rpixi_render::registry::Clock;
 use rpixi_render::texture::TexturePool;
 use rpixi_render::{GenerateTextureOptions, WgpuRenderer};
+#[cfg(all(feature = "text", feature = "bitmap-text"))]
+use rpixi_text::TextError;
+#[cfg(feature = "bitmap-text")]
+use rpixi_text::bitmap_library::BitmapFontLibrary;
+#[cfg(all(feature = "text", feature = "bitmap-text"))]
+use rpixi_text::bitmap_library::{BitmapFontId, BitmapFontInstallOptions};
 #[cfg(feature = "text")]
 use rpixi_text::font::FontLibrary;
 
@@ -337,13 +343,50 @@ impl Context<'_> {
         }
     }
 
+    /// Makes a bitmap font from a vector font that was loaded, like `BitmapFont.install`. It replaces one with the same
+    /// name.
+    #[cfg(all(feature = "text", feature = "bitmap-text"))]
+    pub fn install_bitmap_font(
+        &mut self,
+        options: &BitmapFontInstallOptions<'_>,
+    ) -> Result<BitmapFontId, TextError> {
+        let Scene {
+            resources,
+            textures,
+            ..
+        } = &mut *self.scene;
+        if resources.get_mut::<BitmapFontLibrary>().is_err() {
+            resources.insert(BitmapFontLibrary::new());
+        }
+        let fonts = resources.get_mut::<FontLibrary>();
+        let library = resources.get_mut::<BitmapFontLibrary>();
+        match (library, fonts) {
+            (Ok(mut library), Ok(mut fonts)) => library.install(options, &mut fonts, textures),
+            _ => Err(TextError::NoFonts),
+        }
+    }
+
+    /// Removes the bitmap font under a name and destroys the textures that were made for it.
+    #[cfg(feature = "bitmap-text")]
+    pub fn uninstall_bitmap_font(&mut self, name: &str) -> bool {
+        let library = self.scene.resources.get_mut::<BitmapFontLibrary>();
+        library.is_ok_and(|mut library| library.uninstall(name, &mut self.scene.textures))
+    }
+
     pub(super) fn update_assets(&mut self) {
+        #[cfg(feature = "bitmap-text")]
+        let mut bitmap_fonts = self.scene.resources.get_mut::<BitmapFontLibrary>();
         #[cfg(feature = "text")]
         let mut fonts = self.scene.resources.get_mut::<FontLibrary>();
         let stores = AssetStores::new(&mut self.scene.textures);
         #[cfg(feature = "text")]
         let stores = match &mut fonts {
             Ok(fonts) => stores.with_fonts(fonts),
+            Err(_) => stores,
+        };
+        #[cfg(feature = "bitmap-text")]
+        let stores = match &mut bitmap_fonts {
+            Ok(fonts) => stores.with_bitmap_fonts(fonts),
             Err(_) => stores,
         };
         self.app.assets.update(stores);

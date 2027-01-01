@@ -12,6 +12,8 @@ use rpixi::assets::{
     ImageData, ImageFormat, Loading, LocalFuture, Platform, SvgOptions, UnresolvedAsset,
 };
 use rpixi_core::interface::{Texture, TextureDescriptor, TextureLibrary};
+#[cfg(feature = "bitmap-text")]
+use rpixi_text::bitmap_library::BitmapFontLibrary;
 #[cfg(feature = "text")]
 use rpixi_text::font::FontLibrary;
 
@@ -169,6 +171,8 @@ pub struct World {
     pub textures: TextureLibrary,
     #[cfg(feature = "text")]
     pub fonts: FontLibrary,
+    #[cfg(feature = "bitmap-text")]
+    pub bitmap_fonts: BitmapFontLibrary,
 }
 
 impl World {
@@ -214,6 +218,8 @@ impl World {
             textures: TextureLibrary::default(),
             #[cfg(feature = "text")]
             fonts: FontLibrary::new(),
+            #[cfg(feature = "bitmap-text")]
+            bitmap_fonts: BitmapFontLibrary::new(),
         }
     }
 
@@ -241,6 +247,8 @@ impl World {
         let stores = AssetStores::new(&mut self.textures);
         #[cfg(feature = "text")]
         let stores = stores.with_fonts(&mut self.fonts);
+        #[cfg(feature = "bitmap-text")]
+        let stores = stores.with_bitmap_fonts(&mut self.bitmap_fonts);
         self.assets.complete(stores, loading).await
     }
 
@@ -266,6 +274,8 @@ impl World {
         let stores = AssetStores::new(&mut self.textures);
         #[cfg(feature = "text")]
         let stores = stores.with_fonts(&mut self.fonts);
+        #[cfg(feature = "bitmap-text")]
+        let stores = stores.with_bitmap_fonts(&mut self.bitmap_fonts);
         self.assets.update(stores);
     }
 
