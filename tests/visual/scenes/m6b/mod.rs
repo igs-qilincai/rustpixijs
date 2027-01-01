@@ -5,6 +5,7 @@ use rpixi_core::interface::{NodeId, View};
 use crate::engine::SceneError;
 use crate::scene::{Scene, SceneContext};
 
+mod cube;
 mod faces;
 mod groups;
 mod layers;
@@ -32,6 +33,7 @@ pub const SCENES: &[Scene] = &[
     groups::LAYOUTS,
     surfaces::SHEET,
     shaders::TRIANGLE,
+    cube::CUBE,
     layers::PACKED,
     volume::SLICES,
     layers::ARRAY,
