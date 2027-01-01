@@ -189,6 +189,19 @@ test('the time of passes that overlap counts once', () => {
     assert.throws(() => timesOfFrames([{ frame: 0, begin: 2n, end: 1n }], 1), /before it began/);
 });
 
+test('passes can run before others recorded earlier, with or without overlap', () => {
+    const passes = [
+        { frame: 0, begin: 4_000_000n, end: 8_000_000n },
+        { frame: 0, begin: 0n, end: 2_000_000n },
+        { frame: 1, begin: 12_000_000n, end: 16_000_000n },
+        { frame: 1, begin: 9_000_000n, end: 14_000_000n },
+        { frame: 1, begin: 10_000_000n, end: 12_000_000n },
+        { frame: 2, begin: 18_000_000n, end: 19_000_000n },
+        { frame: 2, begin: 15_000_000n, end: 17_000_000n },
+    ];
+    assert.deepEqual(timesOfFrames(passes, 3), [6, 7, 2]);
+});
+
 test('draw calls are counted, also those of bundles each time that they are used', () => {
     class Encoder {
         draw() {}

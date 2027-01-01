@@ -185,12 +185,15 @@ pub fn median(times: &[f64]) -> f64 {
 /// Milliseconds that the GPU worked for each frame, see `timesOfFrames` in `page/gpu-time.js`.
 ///
 /// `passes` has nanoseconds, and `ends` how many passes there were after each frame.
-fn times_of_frames(passes: &[[f64; 2]], ends: &[usize]) -> Result<Vec<f64>, Error> {
+fn times_of_frames(passes: &mut [[f64; 2]], ends: &[usize]) -> Result<Vec<f64>, Error> {
     let (mut start, mut covered) = (0, 0.0);
     let mut times = Vec::with_capacity(ends.len());
     for &end in ends {
         let mut time = 0.0;
-        for &[began, ended] in passes.get(start..end).ok_or("a pass has no times")? {
+        // A mipmap pass can be recorded later and submitted first. Sort within each frame by the GPU clock.
+        let frame = passes.get_mut(start..end).ok_or("a pass has no times")?;
+        frame.sort_unstable_by(|a, b| a[0].total_cmp(&b[0]));
+        for &[began, ended] in frame.iter() {
             if ended < began {
                 return Err("a pass ended before it began".into());
             }
@@ -422,9 +425,9 @@ impl Bench {
             if gpu.timed_passes() == Gpu::MOST_TIMED_PASSES {
                 return Err("a frame has more passes than can be timed".into());
             }
-            let passes = gpu.take_pass_times()?;
+            let mut passes = gpu.take_pass_times()?;
             count += passes.len();
-            times.extend(times_of_frames(&passes, &ends)?);
+            times.extend(times_of_frames(&mut passes, &ends)?);
         }
         Ok(json!({
             "gpuUs": count_times(&times),
@@ -454,11 +457,26 @@ mod tests {
     /// The same as in `tests/page.test.mjs`.
     #[test]
     fn time_in_which_passes_overlap_counts_once() {
-        let passes = [[0.0, 4e6], [3e6, 5e6], [4e6, 8e6], [9e6, 10e6]];
-        assert_eq!(times_of_frames(&passes, &[2, 4]).unwrap(), [5.0, 4.0]);
+        let mut passes = [[0.0, 4e6], [3e6, 5e6], [4e6, 8e6], [9e6, 10e6]];
+        assert_eq!(times_of_frames(&mut passes, &[2, 4]).unwrap(), [5.0, 4.0]);
         // A frame does not have to draw anything.
-        assert_eq!(times_of_frames(&passes, &[0, 4]).unwrap(), [0.0, 9.0]);
-        assert!(times_of_frames(&[[2.0, 1.0]], &[1]).is_err());
-        assert!(times_of_frames(&passes, &[5]).is_err());
+        assert_eq!(times_of_frames(&mut passes, &[0, 4]).unwrap(), [0.0, 9.0]);
+        assert!(times_of_frames(&mut [[2.0, 1.0]], &[1]).is_err());
+        assert!(times_of_frames(&mut passes, &[5]).is_err());
+    }
+
+    #[test]
+    fn passes_can_run_before_others_recorded_earlier() {
+        let mut passes = [
+            [4e6, 8e6],
+            [0.0, 2e6],
+            [12e6, 16e6],
+            [9e6, 14e6],
+            [10e6, 12e6],
+            [18e6, 19e6],
+            [15e6, 17e6],
+        ];
+        let times = times_of_frames(&mut passes, &[2, 5, 7]).unwrap();
+        assert_eq!(times, [6.0, 7.0, 2.0]);
     }
 }

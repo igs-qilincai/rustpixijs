@@ -71,7 +71,8 @@ desktop. So none disturbs another.
   both sides: `onSubmittedWorkDone()`, or a fence that is asked between tasks. `src/desktop.rs` waits for the
   submission.
 - **Time of the GPU** (`gpu`): timestamps around every pass, which `page/gpu-time.js` adds to whatever passes either
-  side begins once the time counts. Passes can overlap, so the time counts in which at least one was running. How long
+  side begins once the time counts. Both the page and the desktop sort each frame's passes by their start times on the
+  GPU. A pass recorded later can run first, for example when it generates mipmaps. Overlapping time counts once. How long
   the GPU takes for the same work also depends on the pauses between the frames. So the report lists these times with
   the number of passes, but does not compare them, and `calibrate` measures how much longer the same work takes with 8
   ms more between the frames. WebGL2 has no timestamps. On the desktop, `src/desktop.rs` does the same with

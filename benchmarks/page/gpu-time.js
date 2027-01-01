@@ -71,7 +71,9 @@ export function timePasses() {
 export function timesOfFrames(passes, frames) {
     const times = new Array(frames).fill(0);
     let covered = 0n;
-    for (const { frame, begin, end } of passes) {
+    // A mipmap pass can be recorded later and submitted first. Keep the frame order, then use the GPU clock.
+    const ordered = passes.toSorted((a, b) => a.frame - b.frame || Number(a.begin - b.begin));
+    for (const { frame, begin, end } of ordered) {
         if (end < begin) throw new Error('a pass ended before it began');
         const from = begin > covered ? begin : covered;
         if (end > from) {
