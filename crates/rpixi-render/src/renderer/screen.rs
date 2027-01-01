@@ -158,11 +158,11 @@ impl ScreenSurface {
         self.attachments = Some(attachments);
     }
 
-    /// Has to be called before [`ScreenSurface::present`] if the last pass drew something else. With WebGL2, wgpu 31.0.1
-    /// copies the image into the canvas with the scissor of that pass, and only an empty pass resets it. Can be removed
+    /// Has to be called before [`ScreenSurface::present`] if the last pass drew something else. When presenting on
+    /// WebGL2 or WGL, wgpu 31.0.1 blits the image with the scissor of that pass. An empty pass resets it. Revisit
     /// after an upgrade to a version of wgpu with <https://github.com/gfx-rs/wgpu/pull/11551>.
     pub fn uncrop(&self, gpu: &Gpu) {
-        let Some(image) = self.current.as_ref().filter(|_| gpu.is_webgl2()) else {
+        let Some(image) = self.current.as_ref().filter(|_| gpu.is_gl()) else {
             return;
         };
         let view = image.texture.create_view(&Default::default());
