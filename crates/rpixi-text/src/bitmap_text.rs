@@ -10,7 +10,7 @@ use rpixi_core::interface::{
     EmitContext, FillStyle, PrepareContext, RemoveContext, Structure, TextureLayout, UpdateContext,
     ValidateContext, View,
 };
-use rpixi_core::math::Point;
+use rpixi_core::math::{GroupD8, Point};
 use rpixi_core::shapes::Rectangle;
 
 use crate::TextError;
@@ -263,7 +263,11 @@ impl View for BitmapText {
                         frame.width * scale,
                         frame.height * scale,
                     ),
-                    uvs: part(layouts[*page].as_ref()?, frame),
+                    uvs: part(
+                        layouts[*page].as_ref()?,
+                        font.pages()[*page].frame().rotate,
+                        frame,
+                    ),
                     color: look.color,
                 })
             })
@@ -297,7 +301,7 @@ impl View for BitmapText {
 }
 
 /// Texture coordinates of a part of a page.
-fn part(page: &TextureLayout, frame: &Rectangle) -> [[f32; 2]; 4] {
+fn part(page: &TextureLayout, rotate: GroupD8, frame: &Rectangle) -> [[f32; 2]; 4] {
     let [start, right, _, down] = page.uvs;
     let along = |to: [f32; 2], length: f32| {
         if length > 0.0 {
@@ -306,7 +310,14 @@ fn part(page: &TextureLayout, frame: &Rectangle) -> [[f32; 2]; 4] {
             [0.0; 2]
         }
     };
-    let (right, down) = (along(right, page.orig.width), along(down, page.orig.height));
+    // As in PixiJS BitmapFont.ts, glyphs are relative to the packed frame. The
+    // transparent margins of the original page never enter its texture coordinates.
+    let (width, height) = if rotate.is_vertical() {
+        (page.frame.height, page.frame.width)
+    } else {
+        (page.frame.width, page.frame.height)
+    };
+    let (right, down) = (along(right, width), along(down, height));
     let at = |x: f32, y: f32| {
         [
             start[0] + right[0] * x + down[0] * y,

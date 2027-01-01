@@ -170,6 +170,72 @@ fn pages_can_be_parts_of_textures_and_turned() {
 }
 
 #[test]
+fn trimmed_pages_use_the_packed_extent_for_each_quarter_turn() {
+    // B is (8, 0, 6, 10) in the 16 × 12 page. PixiJS uses the frame, even when
+    // a larger original size and an offset for drawing the whole page are given.
+    for (rotate, expected) in [
+        (
+            GroupD8::E,
+            [[12.0, 2.0], [18.0, 2.0], [18.0, 12.0], [12.0, 12.0]],
+        ),
+        (
+            GroupD8::S,
+            [[16.0, 10.0], [16.0, 16.0], [6.0, 16.0], [6.0, 10.0]],
+        ),
+        (
+            GroupD8::W,
+            [[12.0, 14.0], [6.0, 14.0], [6.0, 4.0], [12.0, 4.0]],
+        ),
+        (
+            GroupD8::N,
+            [[4.0, 10.0], [4.0, 4.0], [14.0, 4.0], [14.0, 10.0]],
+        ),
+    ] {
+        let mut stage = Stage::new();
+        let textures = &mut stage.scene.textures;
+        let descriptor = TextureDescriptor {
+            resolution: 2.0,
+            ..TextureDescriptor::new(128, 64)
+        };
+        let source = textures
+            .create(descriptor, vec![255; 128 * 64 * 4])
+            .unwrap();
+        let (w, h) = if rotate.is_vertical() {
+            (12.0, 16.0)
+        } else {
+            (16.0, 12.0)
+        };
+        let page = Texture::new(
+            source,
+            TextureFrame {
+                frame: Some(Rectangle::new(4.0, 2.0, w, h)),
+                orig: Some(Rectangle::new(0.0, 0.0, 32.0, 16.0)),
+                trim: Some(Rectangle::new(3.0, 1.0, 16.0, 12.0)),
+                rotate,
+            },
+        );
+        let data = BitmapFontData::parse(FONT).unwrap();
+        let mut fonts = stage
+            .scene
+            .resources
+            .get_mut::<BitmapFontLibrary>()
+            .unwrap();
+        let id = fonts.add(["Blocks"], &data, vec![page], textures);
+        let glyph = fonts.get(id).unwrap().glyph_texture("B", textures).unwrap();
+        drop(fonts);
+        stage.add(BitmapText::new("B", named("Blocks", 10.0)));
+        stage.add(Sprite::new(glyph));
+        stage.frame();
+        let elements = stage.elements();
+        assert_eq!(elements.len(), 2);
+        for element in &elements {
+            let uvs = element.uvs.iter().map(|uv| [uv[0] * 64.0, uv[1] * 32.0]);
+            assert!(uvs.eq(expected), "{rotate:?}: {:?}", element.uvs);
+        }
+    }
+}
+
+#[test]
 fn distance_fields_and_pages_can_change() {
     let mut stage = Stage::new();
     let textures = &mut stage.scene.textures;
