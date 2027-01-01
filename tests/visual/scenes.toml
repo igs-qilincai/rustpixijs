@@ -25,7 +25,7 @@ needs = "Graphics rect/stroke, SVG file (data URI) loaded as a texture through A
 backends = ["metal", "webgpu", "webgl2"]
 baseline = "upstream"
 max_diff = 100
-note = "Upstream rasterizes the SVG with the browser at ceil(size * resolution), as rpixi does on the web; the desktop uses resvg. The 128x128 frame clips the picture: only the resolution 1 sprite is visible, the resolution 1.0125 sprite at x=200 is off-screen, so the decimal case (issue #11625) needs its own assertion on texture size."
+note = "Upstream rasterizes the SVG with the browser at ceil(size * resolution), as rpixi does on the web. The desktop uses the circle geometry resolved by usvg to compute edge coverage. The 128x128 frame clips the picture: only the resolution 1 sprite is visible, the resolution 1.0125 sprite at x=200 is off-screen, so the decimal case (issue #11625) needs its own assertion on texture size."
 
 [[scene]]
 id = "astc-resolution"

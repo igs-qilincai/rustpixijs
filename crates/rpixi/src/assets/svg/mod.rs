@@ -3,6 +3,8 @@
 //! On the web the browser does it, as for PixiJS. On the desktop resvg does, in the size of Chrome 159.
 
 #[cfg(all(feature = "svg", not(target_arch = "wasm32")))]
+mod circle;
+#[cfg(all(feature = "svg", not(target_arch = "wasm32")))]
 mod colors;
 #[cfg(all(feature = "svg", not(target_arch = "wasm32")))]
 mod depth;

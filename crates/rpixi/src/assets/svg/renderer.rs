@@ -5,6 +5,7 @@ use resvg::tiny_skia::{Pixmap, Transform};
 use resvg::usvg::roxmltree::{Document, ParsingOptions};
 use resvg::usvg::{ImageHrefResolver, ImageKind, ImageRendering, Options, Resolvers, Tree};
 
+use super::circle::{self, Circle};
 use super::fonts::{self, FONTS};
 use super::size::Layout;
 use super::{SvgOptions, colors, depth, guard};
@@ -37,7 +38,7 @@ pub fn draw(source: &str, options: &SvgOptions) -> Result<ImageData, AssetError>
         ..Options::default()
     };
     let document = layout.document((canvas.width as f32, canvas.height as f32));
-    let tree = read(&document, &settings, &resolvers)?;
+    let (tree, is_circle) = read(&document, &settings, &resolvers)?;
     let mut pixels = Pixmap::new(canvas.width, canvas.height)
         .ok_or_else(|| AssetError::invalid("SVG file", "it has no pixels"))?;
     let scale = Transform::from_scale(
@@ -46,7 +47,11 @@ pub fn draw(source: &str, options: &SvgOptions) -> Result<ImageData, AssetError>
     );
     if !layout.is_blank {
         guard::check(&tree, scale, (canvas.width, canvas.height), limits)?;
-        resvg::render(&tree, scale, &mut pixels.as_mut());
+        if is_circle && let Some(circle) = Circle::from_tree(&tree, scale) {
+            circle.draw(&mut pixels);
+        } else {
+            resvg::render(&tree, scale, &mut pixels.as_mut());
+        }
     }
     Ok(ImageData {
         width: canvas.width,
@@ -88,7 +93,11 @@ fn is_expanded_too_far(source: &str) -> bool {
     expanded(source, &sizes) > (source.len() * 5).max(1_000_000)
 }
 
-fn read(source: &str, options: &Options, resolvers: &Resolvers) -> Result<Tree, AssetError> {
+fn read(
+    source: &str,
+    options: &Options,
+    resolvers: &Resolvers,
+) -> Result<(Tree, bool), AssetError> {
     let invalid = |message: &dyn ToString| AssetError::invalid("SVG file", message.to_string());
     let parse = |source| {
         let options = ParsingOptions {
@@ -109,7 +118,8 @@ fn read(source: &str, options: &Options, resolvers: &Resolvers) -> Result<Tree, 
     if !depth::is_within(&xml, options.max_depth * PATH_PER_DEPTH) {
         return Err(invalid(&"it is nested too deeply or refers to itself"));
     }
-    Tree::from_xmltree(&xml, options, resolvers).map_err(|error| invalid(&error))
+    let tree = Tree::from_xmltree(&xml, options, resolvers).map_err(|error| invalid(&error))?;
+    Ok((tree, circle::is_single_circle(&xml)))
 }
 
 /// Reads the image in a data URL.
@@ -143,7 +153,7 @@ fn embedded_image(
     };
     let layout = Layout::new(str::from_utf8(&data).ok()?);
     let document = layout.document((layout.width, layout.height));
-    let tree = read(&document, &options, resolvers).ok()?;
+    let (tree, _) = read(&document, &options, resolvers).ok()?;
     Some(ImageKind::SVG(tree))
 }
 

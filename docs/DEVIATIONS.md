@@ -1092,6 +1092,11 @@ feature `svg` and supports less than browsers do. These differences are known:
   from Chrome with the GPU by up to 14 of 255. Chrome without the GPU differs as much from it, and `resvg` is mostly
   between the two: outside by up to 5.6 in one block and by less than 1 on average. Where there are no edges, blocks
   differ by less than 2. `crates/rpixi/tests/compare-svg.mjs` measures this.
+  For an SVG texture containing just one antialiased `circle`, the desktop can compute coverage directly from the
+  distance to the circle. This keeps the edges of small circles smooth. It supports solid fills and solid, continuous
+  strokes in either paint order, including fill and stroke opacity. The circle may be in groups and have a translation,
+  rotation, reflection or uniform scale. Other documents, effects, nonuniform scales, subpixel radii or holes and
+  coordinates too large for precise coverage use the regular `resvg` rasterizer.
 - **Text** has the same layout, with the fonts of the system, but Chrome on macOS draws it bolder. If a file names no
   font that exists, or only `serif`, `sans-serif` and so on, it is the font that Chrome uses in English; in other
   languages Chrome has others. `system-ui` is not known. Emoji that consist of several characters, such as flags and
