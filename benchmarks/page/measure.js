@@ -131,13 +131,16 @@ export class Measurement {
 
     /**
      * @param alone - `frames` and `minMs` of the frames that are drawn one at a time afterwards
-     * @returns see `describeLoops`. `changeMs` is the part of the main thread before drawing
+     * @returns see `describeLoops`. `changeMs` covers updates. Spine also records drawing and submission.
      */
-    async time({ frames, minMs, alone, warmUp }) {
+    async time({ scene, frames, minMs, alone, warmUp }) {
         const warmedUp = await this.#warmUp(warmUp);
         const together = await this.#measure({ frames, minMs }, PACES.together);
         const apart = await this.#measure(alone, PACES.alone);
-        return { ...describeLoops({ together, alone: apart }), changeMs: median(apart.change), warmUp: warmedUp };
+        const result = { ...describeLoops({ together, alone: apart }), changeMs: median(apart.change), warmUp: warmedUp };
+        // Pair the two intervals of each isolated frame before taking any medians or rounding to microseconds.
+        if (scene === 'spine') result.drawMs = median(apart.times.map((total, i) => total - apart.change[i]));
+        return result;
     }
 
     /** Draws while the driver watches what the processes use. Returns how many frames there were, and how long each took. */

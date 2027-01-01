@@ -59,6 +59,20 @@ test('a frame starts when less than two are with the GPU, and the time includes 
     assert.ok(frameMs >= 5, `${frameMs}`);
 });
 
+test('Spine drawing uses paired main-thread samples from isolated frames before rounding', async () => {
+    const measure = async (scene) => {
+        const samples = [[1, 11], [8, 9], [9, 18]];
+        const measurement = new Measurement();
+        measurement.frame = async (pace) => pace === PACES.alone ? samples.shift() : [20, 21];
+        return measurement.time({ ...ONCE, scene, frames: 1, alone: { frames: 3 } });
+    };
+    const { changeMs, drawMs, cpuUs } = await measure('spine');
+    assert.equal(changeMs, 8);
+    assert.equal(medianOf(cpuUs) / 1000 - changeMs, 3);
+    assert.equal(drawMs, 9);
+    assert.equal((await measure('sprites')).drawMs, undefined);
+});
+
 test('changes and drawing belong to the time of the main thread, and waiting does not', async () => {
     const { seen, measurement } = pretend({ gpuMs: 10, changeMs: 2, blockedMs: 20 });
     const result = await measurement.time({ ...ONCE, frames: 4, alone: { frames: 10 } });

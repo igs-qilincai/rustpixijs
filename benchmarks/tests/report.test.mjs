@@ -71,11 +71,33 @@ test('the time of the main thread is not the time per frame, and has quantiles o
     assert.match(cpu, /\| 1000 \| 5\.00 \(5\.00–5\.00\) \| 2\.50 \(2\.50–2\.50\) \|/);
     const [, changes] = text.split('Of this, for changing the scene');
     assert.match(changes, /\| 1000 \| 2\.50 \(2\.50–2\.50\) \| 1\.25/);
+    assert.doesNotMatch(text, /Pose update|Draw and submit/);
     const [, quantiles] = text.split('95 and 99 % of these frames');
     assert.match(quantiles, /\| 1000 \| 20\.0 \/ 30\.0 \| 8\.00 \/ 12\.0 \|/);
     // How long the calls take together with waiting is only told.
     const [, held] = text.split('so this is not compared:');
     assert.match(held, /^\n\n\| Objects \| P-GPU \| P-GL \| R-GPU \| R-GL \| R-N \|\n.*\n\| 1000 \| 9\.00 \(9\.00–9\.00\) \| 3\.60 /);
+});
+
+test('Spine reports the medians of pose and draw samples side by side, including tiny poses', () => {
+    const id = 'spine/walk/10';
+    const scenes = [{ name: 'spine', title: 'Spine', measures: 'Walking.', variants: { walk: {} } }];
+    const groups = ['P-GPU', 'P-GL', 'R-GPU', 'R-GL', 'R-N'];
+    const runs = groups.flatMap((group, index) => runsOf(10, group, 1).map((run, i) => ({
+        ...run, id, result: {
+            ...run.result, changeMs: 0.001, drawMs: index + [3, 7, 8, 4, 6][i],
+            cpuUs: [[9000, 1], [11000, 1], [18000, 1]],
+        },
+    })));
+    const environment = { ...ENVIRONMENT, build: { ...BUILD, spine: true } };
+    const data = exportAll({ runs, environment, calibration: CALIBRATION, fingerprints: new Map([[id, 'new']]) });
+    const text = renderReport(data, scenes);
+    assert.match(text, /benchmark build includes Spine/);
+    assert.ok(text.includes('| Objects | Group | Pose update (ms) | Draw and submit (ms) |'));
+    assert.ok(text.includes('| 10 | P-GPU | 0.001 (0.001–0.001) | 6.00 (3.00–8.00) |'));
+    assert.ok(text.includes('| 10 | R-N | 0.001 (0.001–0.001) | 10.0 (7.00–12.0) |'));
+    for (const group of groups) assert.ok(text.includes(`| 10 | ${group} | 0.001`));
+    assert.doesNotMatch(text, /Of this, for changing the scene/);
 });
 
 test('what the processes use is listed for the page and the GPU, and where rpixi uses more, but not compared', () => {

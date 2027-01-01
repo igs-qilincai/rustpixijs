@@ -182,6 +182,26 @@ pub fn median(times: &[f64]) -> f64 {
     }
 }
 
+/// Time from the end of each pose update to submission, using the same frames as `changeMs`.
+#[cfg(any(feature = "spine", test))]
+fn median_draw(times: &[f64], changes: &[f64]) -> f64 {
+    assert_eq!(times.len(), changes.len());
+    let draws: Vec<_> = times
+        .iter()
+        .zip(changes)
+        .map(|(total, change)| total - change)
+        .collect();
+    median(&draws)
+}
+
+#[test]
+fn spine_draw_times_are_paired_before_taking_the_median() {
+    let totals = [11.0, 9.0, 18.0];
+    let changes = [1.0, 8.0, 9.0];
+    assert_eq!(median(&totals) - median(&changes), 3.0);
+    assert_eq!(median_draw(&totals, &changes), 9.0);
+}
+
 /// Milliseconds that the GPU worked for each frame, see `timesOfFrames` in `page/gpu-time.js`.
 ///
 /// `passes` has nanoseconds, and `ends` how many passes there were after each frame.
@@ -372,6 +392,10 @@ impl Bench {
         let (alone, changes) = self.measure(job.alone.frames, job.alone.min_ms, Pace::Alone)?;
         let mut result = describe_loops(&together, &alone);
         result["changeMs"] = json!(median(&changes));
+        #[cfg(feature = "spine")]
+        if job.options.scene == "spine" {
+            result["drawMs"] = json!(median_draw(&alone.times, &changes));
+        }
         result["warmUp"] = warm_up;
         Ok(result)
     }

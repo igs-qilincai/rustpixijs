@@ -59,6 +59,7 @@ const VALUES = {
     time: (result) => result.frameMs,
     cpu: (result) => medianOf(result.cpuUs) / 1000,
     change: (result) => result.changeMs,
+    draw: (result) => result.drawMs,
     held: (result) => result.heldMs,
     page: (result) => result.used?.page,
     gpuProcess: (result) => result.used?.gpu,
@@ -189,6 +190,7 @@ export function renderReport(data, scenes) {
     };
     const [time, cpu, gpu] = [summaries('time'), summaries('time', 'cpu'), summaries('gpu')];
     const change = summaries('time', 'change');
+    const draw = summaries('time', 'draw');
     const held = summaries('time', 'held');
     const [page, gpuProcess, used, waits] = ['page', 'gpuProcess', 'used', 'waiting'].map((name) => summaries('time', name));
     const ruleOf = (of, id) => {
@@ -207,7 +209,7 @@ export function renderReport(data, scenes) {
                 const measured = ids.filter((id) => Object.keys(of(id)).length > 0);
                 return measured.map((id) => pairRow(countOf(id), of(id), repetitions, ruleOf(of, id)));
             };
-            const hasChanges = ids.some((id) => Object.values(change(id)).some((summary) => summary.median > CLOCK_MS));
+            const hasChanges = name !== 'spine' && ids.some((id) => Object.values(change(id)).some((summary) => summary.median > CLOCK_MS));
             const section = (heading, list, head = PAIR_HEAD) => {
                 if (list.length > 0) parts.push(heading, '', table(['Objects', ...head], list), '');
             };
@@ -216,6 +218,16 @@ export function renderReport(data, scenes) {
             const waitingHere = ids.flatMap((id) => describeWaiting(id, waits(id)));
             waiting.push(...waitingHere);
             if (waitingHere.length > 0) parts.push(WAITING, '', ...waitingHere.map((entry) => `- ${entry}`), '');
+            if (name === 'spine') {
+                const split = ids.flatMap((id) => {
+                    const poses = change(id);
+                    const drawings = draw(id);
+                    return ALL.filter((group) => poses[group] || drawings[group]).map((group) =>
+                        [countOf(id), group, formatSummary(poses[group]), formatSummary(drawings[group])]);
+                });
+                section('Main thread per isolated frame. Each column has its own median, so the two may not add up to the total.',
+                    split, ['Group', 'Pose update (ms)', 'Draw and submit (ms)']);
+            }
             if (hasChanges) section('Of this, for changing the scene, before it is drawn:', rows(change));
             section('95 and 99 % of these frames took the main thread less than, in ms:', percentileRows(cases, ids), ALL);
             section(HELD_HEADING, heldRows(ids, held), ALL);
@@ -280,6 +292,7 @@ export function describeEnvironment({ environment, options }) {
     return [
         `- ${processor}, ${cores} cores, ${gpuCores ?? '?'} GPU cores, ${memoryGb} GB, ${system}, ${displays[0] ?? 'no display'}`,
         `- ${options.chrome}, PixiJS ${options.pixi}, rpixi at ${build.commit}${changes}`,
+        ...(build.spine ? ['- The benchmark build includes Spine. Startup and download size require the default build.'] : []),
         `- ${build.rustc}, ${build.hasSimd ? 'with' : 'without'} SIMD, \`wasm-opt ${build.wasmOpt}\`, and this profile: \`${settingsOf(build.profile)}\``,
     ];
 }

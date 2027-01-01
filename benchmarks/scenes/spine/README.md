@@ -30,4 +30,10 @@ that fits it into 70% of the cell. Player `i` starts the looping walk at `i / 51
 The driver calls `change` once per frame. That advances every track by `65 / 4096` seconds and applies its pose.
 Both intervals are exactly representable in both number formats. Tickers are disabled. The Rust adapter also
 discards delivered events after each update. Attachment geometry, clipping and submission happen when drawing.
-The report shows the time spent before drawing separately from the time of the whole frame on the main thread.
+
+On both platforms the main-thread loop waits for the previous frame to finish before starting the next.
+Each isolated frame supplies a pose interval and a draw interval ending when the commands have been submitted.
+For each repetition, `changeMs` is the median pose time. To get `drawMs`, the harness subtracts the pose time
+from the full time of **the same frame** before rounding, then takes the median of those differences. The report
+shows the two columns side by side, using the median across repetitions. Their sum can differ from the median
+full-frame time. Drawing can include waiting for work submitted during that frame. GPU time is recorded separately.
