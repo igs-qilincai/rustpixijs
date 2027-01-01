@@ -164,8 +164,26 @@ itself.
 | `new FillGradient({ … })` | `Gradient::new(GradientKind::Linear { start, end }, stops, GradientOptions::default())` with `ColorStop { offset, color: [r, g, b, a] }` |
 | `new GraphicsContext()`, `new Graphics(context)` | `GraphicsContext::new()`, `Graphics::from_context(context.clone())`. Clones are the same context |
 
-There are no nodes yet for text, meshes, particles, and animated, tiling and nine-slice sprites. Whoever adds them adds
-their rows here.
+### Texts
+
+In `rpixi_text`. The fonts that the list has for a demo are there from the start.
+
+| PixiJS | rpixi |
+|---|---|
+| `new Text({ text, style: { fontSize: 36, fill: 'white' } })` | `cx.scene.create_view(Text::new(text, TextStyle { font_size: 36.0, fill: FillStyle::new("white", 1.0), ..TextStyle::default() }))` |
+| `new BitmapText({ text, style: { fontFamily: 'Desyrel' } })` | `cx.scene.create_view(BitmapText::new(text, TextStyle { font_family: vec!["Desyrel".into()], ..BitmapText::default_style() }))`. As in PixiJS, this style is white, and that of `Text` black |
+| `anchor: 0.5`, `resolution: 2`, `textureStyle` | `with_anchor(Point::splat(0.5))`, and for `Text` also `with_resolution(2.0)` and `set_texture_style` |
+| `text.text = score`, `text.style.fontSize = 20` | `if let Some(text) = cx.scene.view_mut::<Text>(node) { text.set_text(score); text.style_mut().font_size = 20.0; }` |
+| `fontFamily: 'Arial, serif'`, `fontWeight: 'bold'` | `font_family: parse_font_families("Arial, serif")`, `font_weight: 700` |
+| `fill: gradient` | `fill: FillStyle::new(gradient, 1.0)` |
+| `stroke: { color: 'red', width: 5, join: 'round' }` | `stroke: Some(StrokeStyle { join: LineJoin::Round, ..StrokeStyle::new(5.0, "red") })` |
+| `dropShadow: true`, `dropShadow: { blur: 4 }` | `drop_shadow: Some(DropShadow::default())`, `Some(DropShadow { blur: 4.0, ..DropShadow::default() })` |
+| `tagStyles: { big: { fontSize: 30 } }` | `tag_styles: Some([("big".to_owned(), TagStyle { font_size: Some(30.0), ..TagStyle::default() })].into())` |
+| `Assets.load('PixelifySans.ttf')` | `cx.app.assets.load::<Rc<FontAsset>>(url)`. Its name is found in any case, as in CSS |
+| `BitmapFont.install({ name, style, resolution: 2 })` | `let mut options = BitmapFontInstallOptions::new(name, style); options.drawing.resolution = 2.0; cx.install_bitmap_font(&options)?;` |
+
+There are no nodes yet for meshes, particles, and animated, tiling and nine-slice sprites. Whoever adds them adds their
+rows here.
 
 ## Rules that are easy to miss
 
@@ -199,6 +217,5 @@ These parts of rpixi do not exist yet. Whoever adds one connects it here, in one
 
 | Missing | Where it belongs |
 |---|---|
-| Nodes with text | `text_of` in `src/player/texts.rs`, which describes a node. Hiding and comparing follow from it |
 | Videos | `Player::prepare`, which has to seek them after the input |
 | HTML of demos with `page = true` | `web/page.js`, which makes the page and shows what the input sets. `on_control` gets that already |

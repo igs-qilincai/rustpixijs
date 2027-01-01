@@ -5,11 +5,15 @@ use std::collections::BTreeMap;
 
 use rpixi_core::color::Color;
 use rpixi_core::interface::{
-    FillStyle, GradientKind, LineJoin, NodeId, NodeKind, Paint, SceneError, StrokeStyle,
-    TextureLibrary, TextureSpace,
+    FillStyle, GradientKind, LineJoin, NodeId, Paint, SceneError, StrokeStyle, TextureLibrary,
+    TextureSpace,
 };
 use rpixi_core::math::Matrix;
 use rpixi_core::scene::Scene;
+use rpixi_text::bitmap_library::BitmapFontLibrary;
+use rpixi_text::bitmap_text::BitmapText;
+use rpixi_text::style::{DropShadow, FontStyle, TagStyle};
+use rpixi_text::text::Text;
 use serde::Serialize;
 
 /// Everything the comparison wants to know about a text.
@@ -109,22 +113,107 @@ pub struct TagDescription {
 }
 
 /// Recognizes texts, with the exception of a `BitmapText` whose font comes from a file.
-///
-/// rpixi has no texts yet. Whoever adds them describes them here, and this module does the rest.
-fn text_of(_node: &NodeKind, _textures: &TextureLibrary) -> Option<TextContent> {
-    None
+fn kind_of(scene: &Scene, node: NodeId) -> Option<TextKind> {
+    if scene.view::<Text>(node).is_some() {
+        return Some(TextKind::Text);
+    }
+    let family = scene
+        .view::<BitmapText>(node)?
+        .style()
+        .font_family
+        .join(",");
+    let library = scene.resources.get::<BitmapFontLibrary>().ok();
+    let is_file = library.is_some_and(|library| {
+        let font = library.find(&family).and_then(|id| library.get(id));
+        font.is_some_and(|font| !font.is_dynamic())
+    });
+    (!is_file).then_some(TextKind::BitmapText)
+}
+
+/// What a text says about itself. The lines are those of the last time that its bounds were asked for.
+fn describe_text(scene: &Scene, node: NodeId) -> Option<TextContent> {
+    let kind = kind_of(scene, node)?;
+    let (text, style, lines) = if let Some(text) = scene.view::<Text>(node) {
+        (text.text(), text.style(), text.layout().lines.len())
+    } else {
+        let text = scene.view::<BitmapText>(node)?;
+        // The layout of PixiJS always ends with an empty line.
+        (text.text(), text.style(), text.layout().lines.len() + 1)
+    };
+    let textures = &scene.textures;
+    let stroke = style.stroke.as_ref();
+    let tags = style.tag_styles.as_deref().unwrap_or_default().iter();
+    let tags: BTreeMap<_, _> = tags
+        .map(|(name, tag)| (name.clone(), describe_tag(tag, textures)))
+        .collect();
+    Some(TextContent {
+        kind,
+        text: text.to_owned(),
+        font: format!(
+            "{} {} {}",
+            style.font_family.join(", "),
+            style.font_weight,
+            name_of(style.font_style)
+        ),
+        size: style.font_size,
+        lines: Some(lines),
+        fill: describe_paint(&style.fill, textures),
+        stroke: stroke.map(|stroke| describe_stroke(stroke, textures)),
+        shadow: style.drop_shadow.as_ref().map(describe_shadow),
+        tags: (!tags.is_empty()).then_some(tags),
+    })
+}
+
+const fn name_of(style: FontStyle) -> &'static str {
+    match style {
+        FontStyle::Normal => "normal",
+        FontStyle::Italic => "italic",
+        FontStyle::Oblique => "oblique",
+    }
+}
+
+fn describe_shadow(shadow: &DropShadow) -> ShadowDescription {
+    ShadowDescription {
+        alpha: shadow.alpha,
+        angle: shadow.angle,
+        blur: shadow.blur,
+        color: Color::new(shadow.color).unwrap_or_default().to_hex(),
+        distance: shadow.distance,
+    }
+}
+
+/// The names of weights are those that all demos have in their tags.
+fn describe_tag(style: &TagStyle, textures: &TextureLibrary) -> TagDescription {
+    let stroke = style.stroke.as_ref().and_then(Option::as_ref);
+    let shadow = style.drop_shadow.as_ref().and_then(Option::as_ref);
+    TagDescription {
+        font_family: style.font_family.as_ref().map(|list| list.join(", ")),
+        font_weight: style.font_weight.map(|weight| match weight {
+            400 => "normal".to_owned(),
+            700 => "bold".to_owned(),
+            _ => weight.to_string(),
+        }),
+        font_style: style.font_style.map(|style| name_of(style).to_owned()),
+        size: style.font_size,
+        fill: style
+            .fill
+            .as_ref()
+            .map(|fill| describe_paint(fill, textures)),
+        stroke: stroke.map(|stroke| describe_stroke(stroke, textures)),
+        shadow: shadow.map(describe_shadow),
+    }
 }
 
 /// The texts below a node in the order in which they are drawn.
 pub fn describe(scene: &mut Scene, root: NodeId) -> Result<Vec<TextDescription>, SceneError> {
     let mut texts = Vec::new();
     for node in shown_nodes(scene, root) {
-        let kind = scene.kind(node);
-        let content = kind.and_then(|kind| text_of(kind, &scene.textures));
+        // This also makes the lines.
+        let bounds = scene.global_bounds(node)?.rectangle();
+        let content = describe_text(scene, node);
         let Some(content) = content.filter(|content| !content.text.is_empty()) else {
             continue;
         };
-        let bounds = scene.global_bounds(node)?.rectangle();
         let [r, g, b] = scene.global_tint(node)?;
         texts.push(TextDescription {
             content,
@@ -155,10 +244,7 @@ fn shown_nodes(scene: &Scene, root: NodeId) -> Vec<NodeId> {
 /// Leaves out the texts below a node until [`show`] gets the result. In contrast to being invisible, this does not
 /// change any bounds, and so not what filters and caches cover.
 pub(super) fn hide(scene: &mut Scene, root: NodeId) -> Vec<NodeId> {
-    hide_if(scene, root, |scene, node| {
-        let kind = scene.kind(node);
-        kind.is_some_and(|kind| text_of(kind, &scene.textures).is_some())
-    })
+    hide_if(scene, root, |scene, node| kind_of(scene, node).is_some())
 }
 
 fn hide_if(
@@ -261,9 +347,14 @@ pub fn describe_stroke(style: &StrokeStyle, textures: &TextureLibrary) -> Stroke
 mod tests {
     use std::rc::Rc;
 
-    use rpixi_core::interface::{ColorStop, Gradient, GradientOptions, Pattern, TextureDescriptor};
+    use rpixi_core::interface::{
+        ColorStop, Gradient, GradientOptions, NodeKind, Pattern, TextureDescriptor,
+    };
     use rpixi_core::math::Point;
     use rpixi_core::scene::Sprite;
+    use rpixi_text::bitmap_font::BitmapFontData;
+    use rpixi_text::font::{FontDescriptor, FontLibrary};
+    use rpixi_text::style::TextStyle;
     use serde_json::json;
 
     use super::*;
@@ -293,6 +384,102 @@ mod tests {
         show(&mut scene, hidden);
         assert!(scene.renderable(text));
         assert!(!scene.renderable(left_out));
+    }
+
+    const FONT: &[u8] =
+        include_bytes!("../../../../crates/rpixi-text/tests/fonts/RpixiTestSans.ttf");
+    const BITMAP_FONT: &str = "info face=\"Drawn\" size=10
+common lineHeight=12 base=10 scaleW=8 scaleH=8 pages=1
+page id=0 file=\"drawn.png\"
+char id=97 x=0 y=0 width=8 height=8 xoffset=0 yoffset=0 xadvance=8 page=0
+";
+
+    /// The other side of the comparison is `describeTexts` in `tests/demos/page/pixi.js`.
+    #[test]
+    fn texts_are_described_like_those_of_pixi() {
+        let mut scene = Scene::new();
+        let mut fonts = FontLibrary::new();
+        let descriptor = FontDescriptor {
+            family: Some("Plain".to_owned()),
+            ..FontDescriptor::default()
+        };
+        fonts.add(FONT.to_vec(), &descriptor).unwrap();
+        scene.resources.insert(fonts);
+        let mut library = BitmapFontLibrary::new();
+        let page = TextureDescriptor::new(8, 8);
+        let page = scene.textures.create(page, vec![255; 256]).unwrap();
+        let drawn = BitmapFontData::parse(BITMAP_FONT).unwrap();
+        library.add(["Drawn"], &drawn, vec![page.into()], &mut scene.textures);
+        scene.resources.insert(library);
+
+        let root = scene.create(NodeKind::Container);
+        let filled = |color| FillStyle::new(color, 1.0);
+        let style = |family: &str| TextStyle {
+            font_family: family.split(',').map(str::to_owned).collect(),
+            font_size: 20.0,
+            fill: filled("#ff0000"),
+            ..TextStyle::default()
+        };
+        let tag = TagStyle {
+            font_weight: Some(700),
+            font_style: Some(FontStyle::Italic),
+            font_size: Some(30.0),
+            fill: Some(filled("white")),
+            ..TagStyle::default()
+        };
+        let rich = TextStyle {
+            font_weight: 600,
+            font_style: FontStyle::Italic,
+            stroke: Some(StrokeStyle::new(3.0, "#0000ff")),
+            drop_shadow: Some(DropShadow {
+                color: [0.0, 1.0, 0.0],
+                alpha: 0.5,
+                angle: 1.0,
+                blur: 2.0,
+                distance: 4.0,
+            }),
+            tag_styles: Some([("b".to_owned(), tag)].into()),
+            ..style("Plain,serif")
+        };
+        let nodes = [
+            scene.create_view(Text::new("a<b>b</b>\nc", rich)),
+            scene.create_view(BitmapText::new("ab", style("Plain"))),
+            scene.create_view(Text::new("", style("Plain"))),
+            scene.create_view(BitmapText::new("aa", style("Drawn"))),
+        ];
+        for node in nodes {
+            scene.add_child(root, node).unwrap();
+        }
+        scene.set_alpha(nodes[1], 0.5).unwrap();
+        scene.set_tint(nodes[1], [255, 128, 0]).unwrap();
+
+        let mut found = serde_json::to_value(describe(&mut scene, root).unwrap()).unwrap();
+        for text in found.as_array_mut().unwrap() {
+            let bounds = text.as_object_mut().unwrap().remove("bounds").unwrap();
+            assert!(bounds[2].as_f64().unwrap() > 10.0 && bounds[3].as_f64().unwrap() > 10.0);
+        }
+        let expected = json!([
+            {
+                "kind": "Text", "text": "a<b>b</b>\nc", "font": "Plain, serif 600 italic", "size": 20.0, "lines": 2,
+                "fill": "#ff0000ff",
+                "stroke": { "paint": "#0000ffff", "width": 3.0, "join": "miter", "miterLimit": 10.0 },
+                "shadow": { "alpha": 0.5, "angle": 1.0, "blur": 2.0, "color": "#00ff00", "distance": 4.0 },
+                "tags": {
+                    "b": {
+                        "fontFamily": null, "fontWeight": "bold", "fontStyle": "italic", "size": 30.0,
+                        "fill": "#ffffffff",
+                    },
+                },
+                "alpha": 1.0, "tint": "#ffffff",
+            },
+            {
+                "kind": "BitmapText", "text": "ab", "font": "Plain 400 normal", "size": 20.0, "lines": 2,
+                "fill": "#ff0000ff", "stroke": null, "shadow": null, "tags": null, "alpha": 0.5, "tint": "#ff8000",
+            },
+        ]);
+        assert_eq!(found, expected);
+        // Glyphs from a file are compared like other pictures.
+        assert_eq!(hide(&mut scene, root), nodes[..3]);
     }
 
     /// The other side of the comparison is `describePaint` in `tests/demos/page/pixi.js`.
