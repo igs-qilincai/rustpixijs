@@ -5,6 +5,7 @@ use rpixi_core::interface::{NodeId, View};
 use crate::engine::SceneError;
 use crate::scene::{Scene, SceneContext};
 
+mod faces;
 mod groups;
 mod shaders;
 mod surfaces;
@@ -14,8 +15,10 @@ pub const SCENES: &[Scene] = &[
     groups::REPOINT,
     groups::PROGRAMS,
     groups::BUFFER,
+    faces::CULLING,
     shaders::INSTANCED,
     shaders::CUSTOM,
+    faces::WINDING,
     shaders::FULLY_CUSTOM,
     surfaces::PATH,
     textures::TEXTURES,
