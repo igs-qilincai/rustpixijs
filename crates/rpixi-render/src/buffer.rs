@@ -109,16 +109,14 @@ impl Dirty {
         if self.words.len() <= last / 64 {
             self.words.resize(last / 64 + 1, 0);
         }
-        let words = self.words.iter_mut().enumerate();
-        for (index, word) in words.take(last / 64 + 1).skip(first / 64) {
-            let mut bits = u64::MAX;
-            if index == first / 64 {
-                bits &= u64::MAX << (first % 64);
-            }
-            if index == last / 64 {
-                bits &= u64::MAX >> (63 - last % 64);
-            }
-            *word |= bits;
+        let start = u64::MAX << (first % 64);
+        let end = u64::MAX >> (63 - last % 64);
+        if let [word] = &mut self.words[first / 64..=last / 64] {
+            *word |= start & end;
+        } else if let [head, middle @ .., tail] = &mut self.words[first / 64..=last / 64] {
+            *head |= start;
+            middle.fill(u64::MAX);
+            *tail |= end;
         }
     }
 

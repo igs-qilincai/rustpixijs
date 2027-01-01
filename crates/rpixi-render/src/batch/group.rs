@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use rpixi_core::interface::{
-    BatchPlacement, BlendMode, ElementKey, Instruction, InstructionSet, PendingChanges,
+    BatchPlacement, BlendMode, ElementKey, ElementRef, Instruction, InstructionSet, PendingChanges,
     RenderError, Revision, SectionKind, TextureId, Topology,
 };
 
@@ -41,6 +41,8 @@ struct Placed {
     topology: Topology,
     /// Whether the section around it is composited with the alpha of the node.
     isolated: bool,
+    /// The [`GroupGeometry::round`] of its last vertices.
+    round: u32,
 }
 
 const NO_BATCH: u32 = u32::MAX;
@@ -78,12 +80,16 @@ pub(super) struct GroupGeometry {
     placed: Vec<Placed>,
     textures: Vec<GroupTexture>,
     positions: IdMap<Option<TextureId>, u32>,
+    /// The position that was looked up last.
+    last_texture: u32,
     batches: Vec<Batch>,
     /// The elements and the batches of each instruction that draws elements.
     runs: Vec<(Range<u32>, Range<u32>)>,
     /// Whether all batches have a bind group.
     bound: bool,
     bundles: Bundles,
+    /// Counts how often changes were read.
+    round: u32,
     /// Kept to avoid allocations.
     moved: Vec<u32>,
     spare: Vec<Vec<u32>>,
@@ -98,10 +104,12 @@ impl Default for GroupGeometry {
             placed: Vec::new(),
             textures: Vec::new(),
             positions: IdMap::default(),
+            last_texture: 0,
             batches: Vec::new(),
             runs: Vec::new(),
             bound: false,
             bundles: Bundles::default(),
+            round: 0,
             moved: Vec::new(),
             spare: Vec::new(),
         }
@@ -139,16 +147,22 @@ impl GroupGeometry {
         set: &InstructionSet,
     ) -> Result<(), RenderError> {
         let mut divide = false;
+        self.round = self.round.wrapping_add(1);
         match set.pending(self.seen) {
             PendingChanges::Nothing => divide |= self.refresh_textures(ctx),
             PendingChanges::Changes(changes) => {
                 for &index in &changes.elements {
-                    divide |= self.change_texture(ctx, set, index);
-                    self.pack(ctx, materials, set, index);
+                    if let Some(element) = set.element(index) {
+                        divide |= self.change_texture(ctx, &element, index);
+                        self.pack(ctx, materials, &element, index);
+                    }
                 }
                 for &slot in &changes.nodes {
                     for index in set.elements_of(slot) {
-                        self.pack(ctx, materials, set, index);
+                        let placed = self.placed.get(index as usize);
+                        if placed.is_some_and(|placed| placed.round != self.round) {
+                            self.pack_again(ctx, materials, set, index);
+                        }
                     }
                 }
                 divide |= self.refresh_textures(ctx);
@@ -158,14 +172,14 @@ impl GroupGeometry {
                 self.divide();
                 self.moved.clear();
                 for index in 0..self.placed.len() as u32 {
-                    self.pack(ctx, materials, set, index);
+                    self.pack_again(ctx, materials, set, index);
                 }
             }
         }
         if divide {
             self.divide();
             for index in std::mem::take(&mut self.moved) {
-                self.pack(ctx, materials, set, index);
+                self.pack_again(ctx, materials, set, index);
             }
         }
         self.seen = Some(set.revision());
@@ -255,6 +269,7 @@ impl GroupGeometry {
             blend: BlendMode::Normal,
             topology: Topology::default(),
             isolated: false,
+            round: self.round,
         };
         let Some(element) = set.element(index) else {
             return placed;
@@ -309,13 +324,12 @@ impl GroupGeometry {
     /// Counts one more use of a texture and returns its position.
     fn use_texture(&mut self, ctx: &mut BatchContext<'_>, id: Option<TextureId>) -> u32 {
         // Neighbors often share their texture.
-        let last = self.textures.len().wrapping_sub(1);
-        if let Some(texture) = self.textures.get_mut(last)
+        if let Some(texture) = self.textures.get_mut(self.last_texture as usize)
             && texture.id == id
             && texture.uses > 0
         {
             texture.uses += 1;
-            return last as u32;
+            return self.last_texture;
         }
         let position = *self.positions.entry(id).or_insert_with(|| {
             self.textures.push(GroupTexture {
@@ -327,6 +341,7 @@ impl GroupGeometry {
             });
             self.textures.len() as u32 - 1
         });
+        self.last_texture = position;
         let texture = &mut self.textures[position as usize];
         texture.uses += 1;
         if texture.uses == 1 {
@@ -377,17 +392,14 @@ impl GroupGeometry {
     fn change_texture(
         &mut self,
         ctx: &mut BatchContext<'_>,
-        set: &InstructionSet,
+        element: &ElementRef<'_>,
         index: u32,
     ) -> bool {
         let Some(placed) = self.placed.get(index as usize).copied() else {
             return false;
         };
-        let Some(element) = set.element(index).filter(|_| placed.stream != NO_STREAM) else {
-            return false;
-        };
         let old = placed.texture as usize;
-        if self.textures[old].id == element.texture {
+        if placed.stream == NO_STREAM || self.textures[old].id == element.texture {
             return false;
         }
         self.textures[old].uses -= 1;
@@ -501,22 +513,36 @@ impl GroupGeometry {
         }
     }
 
-    /// Writes the vertices of an element.
-    fn pack(
+    fn pack_again(
         &mut self,
         ctx: &BatchContext<'_>,
         materials: &Materials,
         set: &InstructionSet,
         index: u32,
     ) {
-        let Some(placed) = self.placed.get(index as usize) else {
+        if let Some(element) = set.element(index) {
+            self.pack(ctx, materials, &element, index);
+        }
+    }
+
+    /// Writes the vertices of an element.
+    // See `InstructionSet::element`.
+    #[inline(always)]
+    fn pack(
+        &mut self,
+        ctx: &BatchContext<'_>,
+        materials: &Materials,
+        element: &ElementRef<'_>,
+        index: u32,
+    ) {
+        let Some(placed) = self.placed.get_mut(index as usize) else {
             return;
         };
+        placed.round = self.round;
         let Some(stream) = self.streams.get_mut(usize::from(placed.stream)) else {
             return;
         };
-        let (Some(element), Some(material)) = (set.element(index), materials.get(stream.material))
-        else {
+        let Some(material) = materials.get(stream.material) else {
             return;
         };
         let start = placed.first_vertex as usize * material.stride;
@@ -532,9 +558,9 @@ impl GroupGeometry {
             round_pixels: ctx.round_pixels || element.node.round_pixels,
         };
         if material.is_default {
-            pack_default(&element, &placement, out);
+            pack_default(element, &placement, out);
         } else {
-            material.material.pack(&element, &placement, out);
+            material.material.pack(element, &placement, out);
         }
     }
 

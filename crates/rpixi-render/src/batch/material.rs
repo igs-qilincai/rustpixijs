@@ -66,6 +66,7 @@ fn color_bytes(color: [f32; 4], tint: [u8; 3], alpha: f32) -> [u8; 4] {
     ]
 }
 
+#[inline(always)]
 pub(super) fn pack_default(element: &ElementRef<'_>, placement: &BatchPlacement, out: &mut [u8]) {
     let Ok(vertices) = bytemuck::try_cast_slice_mut::<_, Vertex>(out) else {
         // Buffers are aligned, unless a caller passes something else.
@@ -81,9 +82,9 @@ pub(super) fn pack_default(element: &ElementRef<'_>, placement: &BatchPlacement,
         slot: placement.texture_slot,
     };
     let bytes = |color| color_bytes(color, node.tint, placement.alpha);
-    match (element.geometry, element.color) {
+    match (&element.geometry, &element.color) {
         (GeometryRef::Quad { rect, uvs }, ElementColor::Uniform(color)) => {
-            let color = bytes(color);
+            let color = bytes(*color);
             let (left, top) = (rect.x, rect.y);
             let (right, bottom) = (left + rect.width, top + rect.height);
             if let [first, second, third, fourth] = vertices {
@@ -94,8 +95,8 @@ pub(super) fn pack_default(element: &ElementRef<'_>, placement: &BatchPlacement,
             }
         }
         (GeometryRef::Mesh { positions, uvs, .. }, ElementColor::Uniform(color)) => {
-            let color = bytes(color);
-            for ((out, position), uv) in vertices.iter_mut().zip(positions).zip(uvs) {
+            let color = bytes(*color);
+            for ((out, position), uv) in vertices.iter_mut().zip(*positions).zip(*uvs) {
                 *out = vertex(*position, *uv, color);
             }
         }
