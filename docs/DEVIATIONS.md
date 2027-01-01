@@ -520,11 +520,19 @@ Every deviation is listed here and confirmed in review.
   - two punctuation marks side by side in right-to-left text are kerned as in other text. Chrome does not do that,
   - Latin, Greek and Cyrillic letters are also kerned with each other, if the font has values for them. Chrome only kerns
     letters of the same alphabet,
-  - some fonts, such as Arial, Times and Trebuchet, kern letters with spaces. Next to no-break spaces and wide ones, rpixi
-    and Chrome do not always do so at the same places,
-  - Arabic vowel marks that follow a space or a punctuation mark instead of a letter can make tagged texts wider. In
-    `SplitText`, the last letter of an Arabic word is where it is in the whole word. Upstream adds up the widths of pairs,
-    which can move it a little,
+  - some fonts, such as Arial, Times and Trebuchet, kern letters with spaces. Next to tabs and to other spaces than the
+    ordinary one, such as no-break and full-width ones, rpixi and Chrome do not always do so at the same places,
+  - Arabic vowel marks without a letter in front of them, such as after a space or a punctuation mark, or in another tag
+    than their letter, can make a text wider or narrower. In `SplitText`, the last letter of an Arabic word is where it is
+    in the whole word. Upstream adds up the widths of pairs, which can move it a little,
+  - some fonts have other shapes for some languages (`locl`). Chrome goes by the `lang` of the page, or else by its own
+    language. rpixi has no such setting, so letters have the shapes for other languages, and so do digits and "…" in the
+    same word. Without letters, these have the default shapes. In Noto Sans TC, the "…" of "x…" is 0.06 em wider and lower
+    than on a page in Chinese,
+  - hyphens that the first font lacks (U+2010 and U+2011) come from the next one that has them. Chrome draws the "-" of the
+    first font,
+  - variable fonts only follow the weight and the size. Chrome also sets the axis `wdth` to 100, if a font has it. That
+    only differs in fonts with another default,
   - with letter spacing, ligatures do not count. Upstream does not draw them either, but sets the letters as far apart as
     it measures with ligatures. That only differs in fonts whose ligatures are not as wide as their letters.
 - **Examples:** at 26 px, 繁體中文，測試「標點」。 is 312 px wide. Upstream measures 299 px. A Latin "A" and a Cyrillic "Т" in
