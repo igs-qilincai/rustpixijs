@@ -52,8 +52,9 @@ pub struct GlyphAtlas {
     live_area: u64,
     idle_area: u64,
     version: u64,
-    /// The area in use after everything was moved together. Nothing is gained by doing that again until it changes.
-    compacted: Option<u64>,
+    /// The area in use and that of the pages when everything was moved together. Nothing is gained by doing that again until
+    /// much less is used, or there are more pages.
+    compacted: Option<(u64, u64)>,
     rasterized: u32,
     images: HashMap<GlyphKey, Option<Rc<GlyphImage>>, BuildHasherDefault<KeyHasher>>,
     image_bytes: usize,
@@ -599,19 +600,25 @@ impl GlyphAtlas {
         }
     }
 
+    /// Number of the shared pages in use, and their area.
+    fn capacity(&self) -> (usize, u64) {
+        let pages = self.pages.iter().flatten();
+        let used = pages.filter(|page| page.single.is_none() && page.count > 0);
+        used.fold((0, 0), |(count, area), page| {
+            (count + 1, area + u64::from(page.width * page.height))
+        })
+    }
+
     fn is_scattered(&self) -> bool {
-        let pages = || {
-            let pages = self.pages.iter().flatten();
-            pages.filter(|page| page.single.is_none() && page.count > 0)
-        };
-        if self.pages.len() < 2 || self.compacted == Some(self.live_area) || pages().count() < 2 {
+        if self.pages.len() < 2 {
             return false;
         }
-        let capacity: u64 = pages()
-            .map(|page| u64::from(page.width * page.height))
-            .sum();
+        let (count, capacity) = self.capacity();
+        let is_worth_it = self
+            .compacted
+            .is_none_or(|(live, before)| capacity > before || self.live_area < live / 2);
         // Images with a texture of their own count as well, so this can only be too careful.
-        (self.live_area + self.idle_area) * 4 < capacity
+        count > 1 && is_worth_it && (self.live_area + self.idle_area) * 4 < capacity
     }
 
     /// Moves everything to new pages, which are fewer.
@@ -667,7 +674,7 @@ impl GlyphAtlas {
             textures.destroy(page.texture);
         }
         self.version += 1;
-        self.compacted = Some(self.live_area);
+        self.compacted = Some((self.live_area, self.capacity().1));
     }
 }
 

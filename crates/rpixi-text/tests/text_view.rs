@@ -7,7 +7,7 @@ use std::rc::Rc;
 use common::{Picture, SANS, Stage, TC, style};
 use rpixi_core::interface::{
     BlendMode, ColorStop, Gradient, GradientKind, GradientOptions, NodeKind, Paint, SamplerStyle,
-    ScaleMode, WrapMode,
+    ScaleMode, SharedResource, WrapMode,
 };
 use rpixi_core::math::Point;
 use rpixi_text::atlas::GlyphAtlas;
@@ -489,6 +489,43 @@ fn glyphs_without_a_text_make_room_for_others() {
     stage.scene.destroy(kept).unwrap();
     stage.frame();
     assert!(atlas(&stage) <= 2);
+}
+
+/// Moving everything to fewer pages means new vertices for all texts and a new upload of the pages.
+#[test]
+fn a_small_text_that_changes_moves_nothing() {
+    let letters = String::from_utf8(common::font_file("characters-tc.txt")).unwrap();
+    let ideographs = letters
+        .chars()
+        .filter(|letter| ('\u{4e00}'..='\u{9fff}').contains(letter));
+    let letters: Vec<char> = ideographs.take(500).collect();
+    let chinese = TextStyle {
+        font_family: vec![TC.to_owned()],
+        ..style(18.0)
+    };
+
+    // These need a page and a part of the next one.
+    let mut stage = Stage::new();
+    for part in letters.chunks(20) {
+        stage.add(Text::new(String::from_iter(part), chinese.clone()));
+    }
+    let counter = stage.add(Text::new("", style(18.0)));
+    stage.frame();
+    let version = |stage: &Stage| {
+        let atlas = stage.scene.resources.get::<GlyphAtlas>().unwrap();
+        (atlas.page_count(), atlas.version())
+    };
+    for step in 0..20 {
+        stage.change(counter, |text: &mut Text| text.set_text(step * 7));
+        stage.frame();
+    }
+    let before = version(&stage);
+    assert_eq!(before.0, 2);
+    for step in 0..50 {
+        stage.change(counter, |text: &mut Text| text.set_text(step * 7));
+        stage.frame();
+    }
+    assert_eq!(version(&stage), before);
 }
 
 /// Glyphs that come and go all the time do not make the atlas forget in which order others were used.
