@@ -300,6 +300,18 @@ async fn masks_can_have_masks(backend: Backends) {
     }
 }
 
+/// On every backend, the texture of the mask decides, and not that of the content.
+async fn alpha_masks_keep_their_scale_mode(backend: Backends) {
+    let mut world = World::new(backend).await;
+    let root = world.root;
+    let square = world.rect(root, [0.0, 0.0, 8.0, 1.0], 0xff0000);
+    let picture = texture(&mut world.scene.textures, 2, &[WHITE, [0, 0, 0, 255]]);
+    let sprite = world.add(root, Sprite::new(picture));
+    world.scene.set_scale(sprite, [4.0, 1.0]).unwrap();
+    mask(&mut world, square, Mask::new(sprite));
+    assert_eq!(rows(&world.capture(8, 1).await), ["RRRR...."]);
+}
+
 async fn color_masks_and_masks_get_along(backend: Backends) {
     let mut world = World::new(backend).await;
     let root = world.root;
@@ -321,6 +333,34 @@ async fn color_masks_and_masks_get_along(backend: Backends) {
         }
         // The color mask is still there after the other one.
         assert_eq!(rows(&world.capture(8, 2).await), [expected, "BBBBBBBB"]);
+    }
+}
+
+/// Nothing of what is drawn into a texture at first is missing there.
+async fn color_masks_apply_to_what_has_its_own_passes(backend: Backends) {
+    let mut world = World::new(backend).await;
+    let root = world.root;
+    world.rect(root, [0.0, 0.0, 8.0, 6.0], 0xffffff);
+    let outer = world.container(root, 0.0, 0.0);
+    let effects = Effects {
+        color_mask: Some([false, true, true, true]),
+        ..Effects::default()
+    };
+    world.scene.set_effects(outer, effects).unwrap();
+    let content: Vec<_> = (0..6)
+        .map(|y| world.rect(outer, [0.0, y as f32, 8.0, 1.0], 0x000000))
+        .collect();
+    let scene = &mut world.scene;
+    scene.set_render_group(content[1], true).unwrap();
+    let options = CacheOptions::default();
+    scene.set_cache(content[2], Some(options)).unwrap();
+    scene.set_blend(content[3], BlendMode::Darken).unwrap();
+    world.filter(content[4], [AlphaFilter::new(1.0).filter()]);
+    let picture = white(&mut world, 8);
+    let sprite = world.add(root, Sprite::new(picture));
+    mask(&mut world, content[5], Mask::new(sprite));
+    for _ in 0..2 {
+        assert_eq!(rows(&world.capture(8, 6).await), ["RRRRRRRR"; 6]);
     }
 }
 
@@ -827,7 +867,9 @@ on_all_backends!(
     masks_can_be_nested,
     masks_can_be_nested_deeply,
     masks_can_have_masks,
+    alpha_masks_keep_their_scale_mode,
     color_masks_and_masks_get_along,
+    color_masks_apply_to_what_has_its_own_passes,
     masks_cost_as_little_as_possible,
     scissors_cover_the_same_as_shapes,
     masks_apply_to_what_has_its_own_passes,

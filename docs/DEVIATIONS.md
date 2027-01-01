@@ -496,8 +496,8 @@ Every deviation is listed here and confirmed in review.
   visible. Only the global bounds with alpha masks are right (`addBounds` and `addLocalBounds` in
   `src/rendering/mask/stencil/StencilMask.ts` and `src/rendering/mask/alpha/AlphaMask.ts`).
 - **rpixi:** inverse masks do not limit bounds.
-- **Example:** a square has a hole in its middle, made with an inverse mask. With a filter around it, PixiJS shows
-  nothing, because the filter only covers the hole. rpixi shows the square with its hole.
+- **Example:** a square has a hole in its middle, made with an inverse mask. With a filter or `cacheAsTexture` around it,
+  PixiJS shows nothing, because the texture only covers the hole. rpixi shows the square with its hole.
 - **Ported test:** none covers this. `inverse_masks_do_not_limit_bounds` in `crates/rpixi-core/tests/scene/bounds.rs`
   does.
 
@@ -529,18 +529,32 @@ Every deviation is listed here and confirmed in review.
   stencil as a rectangle. Filters of the mask itself do nothing.
 - **rpixi:** no filter within a stencil mask does anything. The shape below it masks.
 - **Example:** a container with a circle that has an `AlphaFilter` masks like the circle. Upstream masks like the
-  rectangle around the circle.
+  rectangle around the circle. It does the same with a circle in a container with the blend mode `difference`.
 - **Ported test:** none covers this. `masks_apply_to_what_has_its_own_passes` in
   `crates/rpixi-render/tests/gpu/masks.rs` does.
 
-## Color masks around other masks
+## Color masks around other masks, filters and caches
 
 - **Upstream:** a stencil mask within a color mask ends the color mask: its content and everything that follows changes
-  all channels. With WebGL, an alpha mask there hides everything that follows.
-- **rpixi:** the color mask applies to all of its content.
+  all channels. With WebGL, an alpha mask there hides everything that follows. What gets a texture of its own, for a
+  filter, a blend mode that reads the backdrop or `cacheAsTexture`, is drawn into that with the color mask, too. Without
+  the channel for alpha, it is transparent there.
+- **rpixi:** the color mask applies to all of its content when that is drawn into the target of the mask.
 - **Example:** a container may only change red, and its first child has a `Graphics` as its mask. Upstream draws that child
-  and the next ones in all colors.
-- **Ported test:** none covers this. `color_masks_and_masks_get_along` in `crates/rpixi-render/tests/gpu/masks.rs` does.
+  and the next ones in all colors. Another container may change green and blue and has a magenta child with
+  `cacheAsTexture`. Upstream adds blue to what is behind it, and green stays.
+- **Ported test:** none covers this. The tests whose names begin with `color_masks` in
+  `crates/rpixi-render/tests/gpu/masks.rs` do.
+
+## Scale mode of alpha masks on WebGPU
+
+- **Upstream:** `mask.wgsl` in `src/filters/mask` reads the mask with the sampler of the content, which is a linear one.
+  `mask.frag` for WebGL uses the scale mode of the texture of the mask.
+- **rpixi:** uses the scale mode of the texture on every backend.
+- **Example:** a sprite of 2 × 1 pixels with the scale mode `nearest`, a white pixel and a black one, is enlarged and
+  masks a picture. rpixi shows the left half. Upstream lets it fade out to the right on WebGPU.
+- **Ported test:** none covers this. `alpha_masks_keep_their_scale_mode` in `crates/rpixi-render/tests/gpu/masks.rs`
+  does.
 
 ## Channels of color masks
 
@@ -603,7 +617,7 @@ Every deviation is listed here and confirmed in review.
   cached group. If that is rotated, the area of a filter in it gets larger than the content. `DisplacementFilter` turns
   its directions with the whole transform of the sprite, and the texture of the group is turned again when it is drawn. If
   a cached group has a blend mode that reads the backdrop itself, the area begins at the origin of the group and not
-  where its content begins.
+  where its content begins. If it has an alpha mask and is not at the origin of the screen, it can disappear.
 - **rpixi:** everything in a cached group looks as if the group had no transform, and the group is blended where it is.
 - **Example:** a cached group has a child from x = 20 to 52 and the mode `difference`. Upstream only shows the child up to
   x = 32. A `BlurFilter` with `repeatEdgePixels` in a cached group does not fade out at the edges. Upstream lets it fade
