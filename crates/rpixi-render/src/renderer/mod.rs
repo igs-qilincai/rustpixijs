@@ -213,6 +213,7 @@ impl WgpuRenderer {
         filter::register(&mut extensions);
         crate::text::register(&mut extensions);
         crate::tiling::register(&mut extensions, &gpu);
+        crate::particles::register(&mut extensions, options.round_pixels);
         Ok(Self {
             info: gpu.info(),
             gpu,
