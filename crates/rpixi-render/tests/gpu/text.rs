@@ -5,8 +5,8 @@
 
 use rpixi_core::graphics::Graphics;
 use rpixi_core::interface::{
-    AlphaMode, BlendMode, CapturedImage, Effects, ElementDesc, MaterialId, NodeId,
-    TextureDescriptor,
+    AlphaMode, BlendMode, CapturedImage, Effects, ElementDesc, Mask, MaskChannel, MaskMethod,
+    MaterialId, NodeId, NodeKind, TextureDescriptor,
 };
 use rpixi_core::math::Matrix;
 use rpixi_render::filter::BlurFilter;
@@ -496,6 +496,109 @@ async fn come_back(backend: Backends, kind: Kind) {
     }
 }
 
+/// Everything that an image shows, but only where `is_shown` says so.
+fn only(image: &CapturedImage, is_shown: impl Fn(u32, u32) -> bool) -> CapturedImage {
+    let mut image = image.clone();
+    let places = (0..image.height).flat_map(|y| (0..image.width).map(move |x| (x, y)));
+    for (pixel, (x, y)) in image.pixels.as_chunks_mut::<4>().0.iter_mut().zip(places) {
+        if !is_shown(x, y) {
+            *pixel = [0; 4];
+        }
+    }
+    image
+}
+
+async fn masks_hide_parts_of_texts(backend: Backends) {
+    for kind in [Kind::Bitmap, Kind::Text] {
+        for is_rectangle in [false, true] {
+            let mut play = Play::new(backend).await;
+            add_fonts(&mut play);
+            let texts = add_texts(&mut play, kind);
+            let node = play.scene.create(NodeKind::Container);
+            play.scene.add_child(play.root, node).unwrap();
+            for text in texts {
+                play.scene.add_child(node, text).unwrap();
+            }
+            let alone = play.capture().await;
+            let shape = Graphics::new();
+            shape.rect(10.0, 8.0, 20.0, 40.0).fill(0xffffff);
+            if !is_rectangle {
+                shape.rect(40.0, 8.0, 20.0, 40.0).fill(0xffffff);
+            }
+            let shape = play.add(shape);
+            play.scene.set_mask(node, Some(Mask::new(shape))).unwrap();
+            let expected = only(&alone, |x, y| {
+                let is_inside = (10..30).contains(&x) || !is_rectangle && (40..60).contains(&x);
+                is_inside && (8..48).contains(&y)
+            });
+            assert!(different(&expected, &alone) > 100);
+            let shown = play.capture().await;
+            assert_eq!(different(&shown, &expected), 0, "{kind:?}, {is_rectangle}");
+        }
+    }
+}
+
+/// As with everything that is not a sprite, the boxes of the letters count, unless the mask is an alpha mask.
+async fn texts_can_be_masks(backend: Backends) {
+    for kind in 0..3 {
+        let mut play = Play::new(backend).await;
+        add_fonts(&mut play);
+        let text = match kind {
+            0 => play.add(BitmapText::new("Ag", style(40.0))),
+            1 => play.add(Text::new("Ag", style(40.0))),
+            _ => {
+                add_fields(&mut play);
+                let style = TextStyle {
+                    font_family: vec!["Fields".to_owned()],
+                    ..style(40.0)
+                };
+                play.add(BitmapText::new("AB", style))
+            }
+        };
+        let alone = play.capture().await;
+        let bounds = play.scene.local_bounds(text).unwrap();
+        let within_bounds = only(&alone, |x, y| {
+            (x as f32) < bounds.max_x && (y as f32) < bounds.max_y
+        });
+        let red = Graphics::new();
+        red.rect(0.0, 0.0, 100.0, 100.0).fill(0xff0000);
+        let red = play.add(red);
+        for (method, inverse) in [
+            (None, false),
+            (None, true),
+            (Some(MaskMethod::Alpha), false),
+            (Some(MaskMethod::Alpha), true),
+        ] {
+            let mask = Mask {
+                method,
+                inverse,
+                channel: MaskChannel::Alpha,
+                ..Mask::new(text)
+            };
+            play.scene.set_mask(red, Some(mask)).unwrap();
+            let shown = play.capture().await;
+            let mut outside = 0;
+            // An alpha mask ends where its bounds do, which some letters cross by a fraction of a pixel.
+            let letters = if method.is_some() && !inverse {
+                &within_bounds
+            } else {
+                &alone
+            };
+            let pairs = letters.pixels.iter().zip(&shown.pixels).skip(3).step_by(4);
+            for (letter, shown) in pairs {
+                let covered = if inverse { 255 - shown } else { *shown };
+                if method.is_some() {
+                    assert!(letter.abs_diff(covered) <= 1, "{letter}, {covered}");
+                } else {
+                    assert!(covered == 255 || *letter == 0 && covered == 0);
+                    outside += usize::from(*letter == 0 && covered == 255);
+                }
+            }
+            assert!(method.is_some() || outside > 100, "{outside}");
+        }
+    }
+}
+
 fn change_text(random: &mut Random, play: &mut Play, node: NodeId) {
     change(play, node, |text, style| match random.below(6) {
         0 => random
@@ -646,9 +749,11 @@ on_all_backends!(
     effects_apply_to_whole_texts,
     fading_texts_only_upload_their_alpha,
     letters_are_rounded_together,
+    masks_hide_parts_of_texts,
     overlapping_texts_fade_evenly,
     shadows_only_change_what_they_cover,
     texts_with_distance_fields_keep_their_resources,
+    texts_can_be_masks,
     texts_fade_evenly,
     texts_come_back_with_a_new_device,
     texts_lie_on_whole_pixels_if_the_renderer_rounds,

@@ -543,6 +543,15 @@ Every deviation is listed here and confirmed in review.
 - **Ported test:** none covers this. `masks_apply_to_what_has_its_own_passes` in
   `crates/rpixi-render/tests/gpu/masks.rs` does.
 
+## Texts as masks
+
+- **Upstream:** a `Text` is a stencil mask, which shows what is inside of the rectangle around the whole text. With
+  `BitmapText`, it is the rectangle around each letter.
+- **rpixi:** the same, but both have a rectangle around each letter, because a `Text` also draws them one by one. With
+  `MaskMethod::Alpha`, which PixiJS only has for sprites, the letters themselves are the mask.
+- **Example:** "I I" in white is the mask of a red square. Upstream shows a red rectangle, rpixi one for each "I".
+- **Ported test:** none covers this. `texts_can_be_masks` in `crates/rpixi-render/tests/gpu/text.rs` does.
+
 ## Color masks around other masks, filters and caches
 
 - **Upstream:** a stencil mask within a color mask ends the color mask: its content and everything that follows changes
