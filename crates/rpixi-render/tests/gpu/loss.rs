@@ -1,8 +1,11 @@
 //! Lost devices, and what comes after them.
+//!
+//! Ported from PixiJS v8.24.0 src/rendering/renderers/gpu/__tests__/GpuDeviceSystem.test.ts, the cases about device loss.
+//! The one with a shared device is `devices_can_be_shared` in targets.rs.
 
 use std::pin::pin;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 use std::task::{Wake, Waker};
 
 use rpixi_core::bounds::Bounds;
@@ -14,7 +17,7 @@ use rpixi_core::interface::{
 use rpixi_core::math::Matrix;
 use rpixi_render::gpu::{Gpu, Screen};
 use rpixi_render::registry::{CustomItem, CustomPipe, DrawPass, PipeContext, TargetInfo};
-use rpixi_render::wgpu::Backends;
+use rpixi_render::wgpu::{Backends, DeviceLostReason};
 use rpixi_render::{RendererOptions, WgpuRenderer};
 
 use crate::graphics::Play;
@@ -488,9 +491,38 @@ async fn destroyed_renderers_only_return_errors(backend: Backends) {
     assert_eq!(waiting.await, Err(RenderError::Destroyed));
 }
 
+/// Whoever draws with the device of a renderer hears that it is gone. The renderer itself does not call that a loss.
+async fn a_device_goes_away_with_its_renderer(backend: Backends) {
+    let mut stage = Stage::new(backend).await;
+    picture(&mut stage);
+    stage.capture(2, 2).await;
+    let device = stage.renderer.gpu().device().clone();
+    let reasons = Arc::new(Mutex::new(Vec::new()));
+    let told = Arc::clone(&reasons);
+    device.set_device_lost_callback(move |reason, _| told.lock().unwrap().push(reason));
+    stage.renderer.destroy();
+    for _ in 0..100 {
+        #[cfg(not(target_arch = "wasm32"))]
+        device
+            .poll(rpixi_render::wgpu::PollType::wait_indefinitely())
+            .unwrap();
+        #[cfg(target_arch = "wasm32")]
+        {
+            _ = device.poll(rpixi_render::wgpu::PollType::Poll);
+            crate::browser::sleep(10).await;
+        }
+        if !reasons.lock().unwrap().is_empty() {
+            break;
+        }
+    }
+    assert_eq!(*reasons.lock().unwrap(), [DeviceLostReason::Destroyed]);
+    assert_eq!(stage.renderer.lost(), None);
+}
+
 on_all_backends!(
     a_new_device_draws_large_graphics,
     a_new_device_draws_the_same,
+    a_device_goes_away_with_its_renderer,
     a_device_can_be_opened_in_the_background,
     reopening_can_be_given_up,
     a_device_can_be_lost_while_drawing,

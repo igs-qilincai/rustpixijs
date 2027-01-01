@@ -163,12 +163,13 @@ impl Readback {
             self.gpu.check()?;
             let outcome = outcome.get();
             if let Poll::Ready(Err(error)) = outcome {
-                return Err(self.gpu.explain(error));
+                return Err(explain(&self.gpu, error).await);
             }
             match mapped {
                 Some(Ok(())) => is_mapped = true,
                 Some(Err(error)) => {
-                    return Err(self.gpu.explain(RenderError::Gpu(error.to_string())));
+                    let error = RenderError::Gpu(error.to_string());
+                    return Err(explain(&self.gpu, error).await);
                 }
                 None => {}
             }
@@ -240,6 +241,23 @@ async fn give_way(gpu: &Gpu) {
 async fn give_way(gpu: &Gpu) {
     crate::web::sleep(0).await;
     _ = gpu.device().poll(wgpu::PollType::Poll);
+}
+
+/// See [`Gpu::explain`].
+#[cfg_attr(
+    not(target_arch = "wasm32"),
+    expect(clippy::unused_async, reason = "browsers need it")
+)]
+async fn explain(gpu: &Gpu, error: RenderError) -> RenderError {
+    // Browsers end everything that waits for the device before they tell that it is lost.
+    #[cfg(target_arch = "wasm32")]
+    for _ in 0..10 {
+        if gpu.check().is_err() {
+            break;
+        }
+        crate::web::sleep(2).await;
+    }
+    gpu.explain(error)
 }
 
 /// Ported from PixiJS v8.24.0 src/rendering/renderers/gl/texture/utils/unpremultiplyAlpha.ts (MIT,
