@@ -22,7 +22,7 @@ use screen::ScreenSurface;
 use crate::batch::Batcher;
 use crate::buffer::Patches;
 use crate::extract::{Readback, Released, check_format};
-use crate::filter::FilterTools;
+use crate::filter::{self, FilterTools};
 use crate::gpu::{Gpu, GpuError, GpuOptions, Screen};
 use crate::graphics;
 use crate::registry::{Clock, Extensions, GpuResources, SystemClock};
@@ -200,6 +200,7 @@ impl WgpuRenderer {
         store.scratch.set_screen(&mut resources, size, resolution);
         let mut extensions = Extensions::default();
         graphics::register(&mut extensions, options.round_pixels);
+        filter::register(&mut extensions);
         Ok(Self {
             info: gpu.info(),
             gpu,

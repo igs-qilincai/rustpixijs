@@ -73,6 +73,10 @@ fn mainVertex(@location(0) aPosition: vec2f) -> VSOutput {
 /// A shader for filters out of its fragment shader, which has to be called `mainFragment`. [`FILTER_WGSL`] is added to
 /// it. Own variables begin with `@group(1)`, and `uBackTexture` can be declared at `@group(0) @binding(3)`.
 ///
+/// WebGL2 only takes uniform structs whose size is a multiple of 16 bytes. An attribute of the last member fills up the
+/// rest: `struct Strength { @size(16) uStrength: f32 }`. It also reads matrices with two rows from the wrong places, so
+/// `vec4f` is better than `mat2x2f`.
+///
 /// Whole shaders, such as those that were written for PixiJS, work with [`ShaderSource::with_entry_points`]. What they
 /// declare as `gfu`, `uTexture`, `uSampler` and `uBackTexture` is filled in.
 pub fn fragment_source(label: impl Into<String>, wgsl: &str) -> ShaderSource {

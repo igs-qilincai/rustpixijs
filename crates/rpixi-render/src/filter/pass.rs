@@ -189,6 +189,12 @@ impl PipeContext<'_> {
         Ok(())
     }
 
+    /// For something that is not there.
+    pub(super) fn filter_placeholder(&mut self) -> (wgpu::TextureView, wgpu::Sampler) {
+        let (_, sampler) = self.store.sampler(self.gpu, &LINEAR);
+        (self.nothing(), sampler)
+    }
+
     /// A transparent texture.
     fn nothing(&mut self) -> wgpu::TextureView {
         let (gpu, resources) = (self.gpu, &mut *self.resources);
