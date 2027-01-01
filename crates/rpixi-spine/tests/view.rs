@@ -172,6 +172,42 @@ fn every_slot_becomes_an_element() {
 }
 
 #[test]
+fn a_skin_activates_bones_before_the_next_animation_update() {
+    let text = SKELETON
+        .replace(
+            r#""name": "arm", "parent""#,
+            r#""name": "arm", "skin": true, "parent""#,
+        )
+        .replace(
+            r#""name": "small hat""#,
+            r#""name": "small hat", "bones": ["arm"]"#,
+        );
+    let mut stage = Stage::with(&text);
+    stage.frame();
+    assert_eq!(stage.order(), ["2"]);
+    assert_eq!(stage.view().bone_transform(1), None);
+
+    stage.view().play(0, "swap", false).expect("an animation");
+    stage.view().set_skins(&["small hat"]).expect("known skin");
+    let arm = stage.view().bone_transform(1).expect("active arm");
+    assert!(near(&[[arm.tx, arm.ty]], &[[10.0, -20.0]]));
+    stage.frame();
+    assert_eq!(stage.order(), ["0", "2", "3"]);
+    let positions = &stage.element(stage.spine, ARM).positions;
+    assert!(positions.iter().any(|p| near(&[*p], &[[14.0, -16.0]])));
+
+    stage.view().update(0.25);
+    let arm = stage.view().bone_transform(1).expect("active arm");
+    assert!((arm.tx - 12.5).abs() < 1e-3);
+    let hanging = stage.view().bone_transform(2);
+    stage.view().set_skins(&[]).expect("default skin");
+    assert_eq!(stage.view().bone_transform(1), None);
+    assert_eq!(stage.view().bone_transform(2), hanging);
+    stage.frame();
+    assert_eq!(stage.order(), ["2"]);
+}
+
+#[test]
 fn two_colors_are_only_used_where_they_are_needed() {
     let mut stage = Stage::with(&SKELETON.replace(r#", "dark": "204060""#, ""));
     stage.frame();

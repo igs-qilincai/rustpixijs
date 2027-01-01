@@ -117,6 +117,8 @@ impl Spine {
                 .map_err(invalid)?;
         }
         self.skeleton.setup_pose_slots();
+        // Newly active bones need world transforms even if the animation is paused.
+        self.skeleton.update_world_transform(Physics::Pose);
         self.changed();
         Ok(())
     }
