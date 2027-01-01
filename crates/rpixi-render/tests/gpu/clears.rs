@@ -287,6 +287,26 @@ async fn everything_is_cleared_on_its_own(backend: Backends) {
     }
 }
 
+/// One job contains more clears than Metal takes in a submission. The first color has to survive all of them.
+async fn one_job_can_clear_many_times(backend: Backends) {
+    let mut stage = clearing_stage(backend).await;
+    let count = 2100;
+    let stencil = Clear {
+        stencil: true,
+        ..Clear::default()
+    };
+    let mut items = vec![
+        Item::Clear(Clear::all(OPAQUE_BLUE)),
+        Item::Stencil(Stencil::Raise),
+    ];
+    items.extend((1..count).map(|_| Item::Clear(stencil)));
+    items.push(Item::Stencil(Stencil::Show));
+    write(&mut stage, items);
+    let picture = stage.capture(1, 1).await;
+    assert_eq!(stage.renderer.stats().passes, 1 + count);
+    assert_eq!(rows(&picture), ["B"]);
+}
+
 /// Within a call and from one call to the next.
 async fn the_stencil_stays_until_it_is_cleared(backend: Backends) {
     let mut stage = clearing_stage(backend).await;
@@ -438,6 +458,7 @@ async fn render_containers_can_clear_the_scene(backend: Backends) {
 
 on_all_backends!(
     everything_is_cleared_on_its_own,
+    one_job_can_clear_many_times,
     the_stencil_stays_until_it_is_cleared,
     drawing_goes_on_after_clearing,
     straight_targets_get_straight_colors,

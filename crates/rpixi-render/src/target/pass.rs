@@ -126,6 +126,8 @@ impl<'a> DrawPass<'a> {
             return Ok(());
         }
         self.end();
+        // A single job can contain many clears. Only change encoders after the previous pass has ended.
+        ctx.parts.divide(ctx.gpu, self.encoder);
         self.options = PassOptions {
             clear: clear.color,
             clear_depth: clear.depth,

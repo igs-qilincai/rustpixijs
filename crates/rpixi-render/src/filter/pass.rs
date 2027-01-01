@@ -183,6 +183,8 @@ impl PipeContext<'_> {
             return Ok(());
         }
         // Also without anything to draw, because the next pass reads the output.
+        // A single blur can need thousands of intermediate passes before the next filter runs.
+        self.parts.divide(self.gpu, encoder);
         let mut pass = pass.begin(encoder);
         self.stats.passes += 1;
         if let Some(prepared) = prepared? {

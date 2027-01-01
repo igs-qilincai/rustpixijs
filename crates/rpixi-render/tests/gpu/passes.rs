@@ -4,7 +4,7 @@ use rpixi_core::interface::{
     BlendMode, CacheOptions, TextureDescriptor, TextureId, TextureRegion, TextureShape,
 };
 use rpixi_core::scene::Sprite;
-use rpixi_render::filter::{AlphaFilter, ColorMatrixFilter};
+use rpixi_render::filter::{AlphaFilter, BlurFilter, ColorMatrixFilter};
 use rpixi_render::wgpu::Backends;
 
 use crate::harness::*;
@@ -70,6 +70,19 @@ async fn nodes_can_have_any_number_of_filters(backends: Backends) {
     let picture = world.capture(4, 4).await;
     assert!(world.renderer.stats().passes > count);
     assert_near(pixel(&picture, 1, 1), [128, 255, 0, 255], 1);
+}
+
+/// One filter can exceed the limit before the renderer gets back to the list of filters.
+async fn a_single_blur_can_have_many_passes(backends: Backends) {
+    let mut world = World::new(backends).await;
+    let node = world.rect(world.root, [0.0, 0.0, 4.0, 4.0], 0xff0000);
+    let blur = BlurFilter::new(1.0);
+    blur.set_quality(1100);
+    blur.set_repeat_edge_pixels(true);
+    world.filter(node, [blur.filter()]);
+    let picture = world.capture(4, 4).await;
+    assert!(world.renderer.stats().passes > 2 * blur.quality());
+    assert_near(pixel(&picture, 1, 1), RED, 1);
 }
 
 /// None of these passes belongs to a filter.
@@ -154,6 +167,7 @@ async fn any_number_of_layers_can_get_mipmaps(backends: Backends) {
 on_all_backends!(
     frames_can_have_any_number_of_passes,
     nodes_can_have_any_number_of_filters,
+    a_single_blur_can_have_many_passes,
     any_number_of_nodes_can_be_cached,
     any_number_of_textures_can_get_mipmaps,
     #[ignore_webgl2 = "wgpu on WebGL2 cannot sample a layer of a D2Array through a D2 view"]
