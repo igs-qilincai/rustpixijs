@@ -2,6 +2,7 @@
 
 use rpixi_core::interface::{
     BlendMode, Buffer, BufferUsage, Geometry, RenderError, Shader, ShaderResource, State,
+    TextureAspect,
 };
 use rpixi_core::math::Matrix;
 
@@ -78,6 +79,8 @@ pub enum ShaderInput<'a> {
         /// `None` for everything after `offset`.
         size: Option<usize>,
     },
+    /// A raw view. On WebGL2 the caller must use the same mip range for all bindings of
+    /// a given texture in one draw. Raw views do not expose their subresource ranges.
     Texture(&'a wgpu::TextureView),
     Sampler(&'a wgpu::Sampler),
 }
@@ -222,6 +225,45 @@ impl Shaders {
     }
 }
 
+/// WebGL2 stores BASE_LEVEL and MAX_LEVEL on the texture, across all texture units.
+/// Follow the GPU object, as two library ids can refer to the same external image.
+#[derive(Default)]
+struct GlViews(Vec<(wgpu::Texture, std::ops::Range<u32>)>);
+
+impl GlViews {
+    fn check(
+        &mut self,
+        image: &wgpu::Texture,
+        resource: Option<&ShaderResource>,
+    ) -> Result<(), String> {
+        let view = match resource {
+            Some(ShaderResource::TextureView { view, .. }) => *view,
+            _ => Default::default(),
+        };
+        if view.aspect == TextureAspect::StencilOnly {
+            return Err("WebGL2 cannot sample the stencil aspect".into());
+        }
+        if image.mip_level_count() > 1 {
+            let first = view.base_mip_level;
+            let end = view
+                .mip_level_count
+                .map_or(image.mip_level_count(), |n| first.saturating_add(n));
+            let range = first..end;
+            if self
+                .0
+                .iter()
+                .any(|(other, levels)| other == image && *levels != range)
+            {
+                return Err(
+                    "WebGL2 cannot sample two mip ranges of one texture in the same draw".into(),
+                );
+            }
+            self.0.push((image.clone(), range));
+        }
+        Ok(())
+    }
+}
+
 impl PipeContext<'_> {
     /// Uploads and creates what is needed to draw a geometry with a shader. The place to call it is
     /// [`CustomPipe::prepare`](crate::registry::CustomPipe::prepare); it only takes long the first time.
@@ -284,6 +326,7 @@ impl PipeContext<'_> {
         let mut offsets: [Vec<u32>; MAX_GROUPS] = Default::default();
         let mut slots = program.slots.iter().peekable();
         let mut bound = Vec::new();
+        let mut gl_views = GlViews::default();
         for (index, group_layout) in program.layouts[layout].groups.iter().enumerate() {
             bound.clear();
             let BindGroupKey {
@@ -393,7 +436,11 @@ impl PipeContext<'_> {
                                 };
                                 let format = texture.view.texture().format();
                                 let descriptor = source.descriptor();
-                                if slot.variable.ty.starts_with("sampler") {
+                                let is_sampler = slot.variable.ty.starts_with("sampler");
+                                if self.gpu.is_gl() && !is_sampler {
+                                    gl_views.check(texture.view.texture(), shared)?;
+                                }
+                                if is_sampler {
                                     slot.check_sampler(
                                         descriptor.style.compare.is_some()
                                             && !crate::texture::integer_format(format),

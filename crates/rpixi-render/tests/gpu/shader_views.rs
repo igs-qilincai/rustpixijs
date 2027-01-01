@@ -2,10 +2,11 @@
 // and gpu/texture/__tests__/GpuTextureSystem.test.ts (MIT, see THIRD_PARTY_NOTICES.md).
 
 use rpixi_core::interface::{
-    NodeId, ShaderResource, TextureAspect, TextureDescriptor, TextureFormat, TextureId,
-    TextureShape, TextureViewDescriptor as View, TextureViewDimension as Dimension,
+    NodeId, Shader, ShaderResource, ShaderSource, TextureAspect, TextureDescriptor, TextureFormat,
+    TextureId, TextureShape, TextureViewDescriptor as View, TextureViewDimension as Dimension,
 };
-use rpixi_render::wgpu::{Backends, DownlevelFlags};
+use rpixi_core::objects::{Mesh, mesh_geometry};
+use rpixi_render::wgpu::{self, Backends, DownlevelFlags};
 
 use crate::harness::*;
 use crate::random::replace_device;
@@ -191,7 +192,125 @@ async fn impossible_views_fail_before_the_bind_group(backend: Backends) {
     assert!(world.renderer.gpu().take_errors().is_empty());
 }
 
+fn quad(world: &mut World, shader: Shader) -> NodeId {
+    let geometry = mesh_geometry(
+        &[[-1., -1.], [1., -1.], [1., 1.], [-1., 1.]],
+        &[[0.; 2]; 4],
+        Some(&[0, 1, 2, 0, 2, 3]),
+    );
+    let node = world.scene.create_view(Mesh::with_shader(geometry, shader));
+    world.scene.add_child(world.root, node).unwrap();
+    node
+}
+
+async fn stencil_sampling_needs_a_selectable_aspect(backend: Backends) {
+    let mut world = World::new(backend).await;
+    let id = world.target(1, 1);
+    let texture = world
+        .renderer
+        .gpu()
+        .device()
+        .create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d::default(),
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            texture_binding_view_dimension: None,
+            format: wgpu::TextureFormat::Depth24PlusStencil8,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+    world
+        .renderer
+        .bind_texture(&world.scene.textures, id, texture);
+    let view = View {
+        aspect: TextureAspect::StencilOnly,
+        ..View::default()
+    };
+    let code = ShaderSource::new(
+        "stencil view",
+        "
+        @group(0) @binding(0) var image: texture_2d<u32>;
+        @vertex fn vs_main(@location(0) aPosition: vec2f) -> @builtin(position) vec4f {
+            return vec4f(aPosition, 0.0, 1.0);
+        }
+        @fragment fn fs_main() -> @location(0) vec4f {
+            let value = textureLoad(image, vec2i(0), 0).r;
+            return vec4f(1.0, f32(value), 0.0, 1.0);
+        }
+    ",
+    );
+    let shader = Shader::new(code).with("image", ShaderResource::TextureView { id, view });
+    quad(&mut world, shader);
+    if backend == Backends::GL {
+        let target = world.target(1, 1);
+        let reason = world.render_to(target).unwrap_err().to_string();
+        assert!(reason.contains("stencil aspect"), "{reason}");
+    } else {
+        assert_eq!(rows(&world.capture(1, 1).await), ["R"]);
+    }
+    assert!(world.renderer.gpu().take_errors().is_empty());
+}
+
+async fn shared_mip_ranges_are_checked_across_groups_and_external_aliases(backend: Backends) {
+    let mut world = World::new(backend).await;
+    let descriptor = TextureDescriptor {
+        mip_level_count: 2,
+        style: NEAREST,
+        ..TextureDescriptor::new(2, 2)
+    };
+    let library = &mut world.scene.textures;
+    let levels = vec![[RED; 4].as_flattened().to_vec(), GREEN.to_vec()];
+    let source = library
+        .create_with_mipmaps(descriptor.clone(), levels)
+        .unwrap();
+    let external = world.renderer.texture(library, source).unwrap();
+    let alias = library.create_target(descriptor).unwrap();
+    world.renderer.bind_texture(library, alias, external);
+    let target = world.target(1, 1);
+    let code = ShaderSource::new(
+        "two views",
+        "
+        @group(0) @binding(0) var first: texture_2d<f32>;
+        @group(1) @binding(0) var second: texture_2d<f32>;
+        @vertex fn vs_main(@location(0) aPosition: vec2f) -> @builtin(position) vec4f {
+            return vec4f(aPosition, 0.0, 1.0);
+        }
+        @fragment fn fs_main() -> @location(0) vec4f {
+            let a = textureLoad(first, vec2i(0), 0);
+            let b = textureLoad(second, vec2i(0), 0);
+            return vec4f(a.r, b.g, 0.0, 1.0);
+        }
+    ",
+    );
+    for other in [source, alias] {
+        for (base, count) in [(0, Some(1)), (1, None), (0, Some(2))] {
+            let view = View {
+                base_mip_level: base,
+                mip_level_count: count,
+                ..View::default()
+            };
+            let shader = Shader::new(code.clone())
+                .with("first", ShaderResource::Texture(source))
+                .with("second", ShaderResource::TextureView { id: other, view });
+            let node = quad(&mut world, shader);
+            if backend == Backends::GL && count != Some(2) {
+                let reason = world.render_to(target).unwrap_err().to_string();
+                assert!(reason.contains("two mip ranges"), "{reason}");
+            } else {
+                let expected = if base == 1 { [255, 255, 0, 255] } else { RED };
+                assert_eq!(pixel(&world.capture(1, 1).await, 0, 0), expected);
+            }
+            world.scene.destroy(node).unwrap();
+        }
+    }
+    assert!(world.renderer.gpu().take_errors().is_empty());
+}
+
 on_all_backends!(
+    stencil_sampling_needs_a_selectable_aspect,
+    shared_mip_ranges_are_checked_across_groups_and_external_aliases,
     the_selected_level_is_level_zero_of_the_view,
     views_follow_reallocations_and_device_loss_but_reject_deleted_sources,
     srgb_views_decode_the_stored_sample_when_enabled,

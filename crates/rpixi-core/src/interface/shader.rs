@@ -186,6 +186,7 @@ pub enum TextureAspect {
 
 /// A view into a texture, for use with [`ShaderResource::TextureView`]. Defaults to the whole
 /// texture with its original shape and format. A view follows the source when it is recreated.
+/// WebGL2 can sample only one mip range of each texture per draw, and cannot sample stencil.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct TextureViewDescriptor {
     /// Use a compatible linear or sRGB variant on devices supporting alternate view formats.
