@@ -49,6 +49,10 @@ wasm-bindgen-futures = "=0.4.81"
 wasm-bindgen-test = "=0.3.81"
 web-sys = "=0.3.108"
 
+# Its tests take every shape out of every picture, which takes minutes without optimizations.
+[profile.dev.package.rpixi-visual]
+opt-level = 2
+
 # For measuring the size of the WASM build.
 [profile.wasm-size]
 inherits = "release"
