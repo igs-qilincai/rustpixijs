@@ -202,20 +202,22 @@ fn collapsed_newlines_in_tags_are_spaces() {
 #[test]
 fn long_text_without_spaces_takes_no_time() {
     let mut fonts = library();
-    let start = std::time::Instant::now();
-    let count = 30_000;
-    let layout = layout_text(&mut fonts, &"中T".repeat(count), &style()).unwrap();
-    assert!(start.elapsed().as_secs() < 15, "{:?}", start.elapsed());
+    for (first, second) in [("中", "T"), ("א", "中")] {
+        let start = std::time::Instant::now();
+        let count = 30_000;
+        let text = [first, second].concat();
+        let layout = layout_text(&mut fonts, &text.repeat(count), &style()).unwrap();
+        assert!(start.elapsed().as_secs() < 15, "{:?}", start.elapsed());
 
-    assert_eq!(layout.glyphs.len(), 2 * count);
-    for (index, glyph) in layout.glyphs.iter().enumerate() {
-        // The first one is three bytes long.
-        let start = index / 2 * 4 + index % 2 * 3;
-        assert_eq!(glyph.cluster.start, start);
+        assert_eq!(layout.glyphs.len(), 2 * count);
+        for (index, glyph) in layout.glyphs.iter().enumerate() {
+            let start = index / 2 * text.len() + index % 2 * first.len();
+            assert_eq!(glyph.cluster.start, start);
+        }
+        let pair = layout.glyphs[2].x;
+        let last = layout.glyphs[2 * count - 2].x;
+        assert!((last / (count - 1) as f32 - pair).abs() < 0.01);
     }
-    let pair = layout.glyphs[2].x;
-    let last = layout.glyphs[2 * count - 2].x;
-    assert!((last / (count - 1) as f32 - pair).abs() < 0.01);
 }
 
 #[test]

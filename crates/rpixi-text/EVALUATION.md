@@ -139,18 +139,18 @@ seeds 111 to 130, outside of the tests:
 
 | Compared | Cases | Different |
 | --- | --- | --- |
-| Lines, widths, heights and font metrics of plain text in all white space modes | 32,637 | 0 |
-| The same for tagged text, with its runs | 21,099 | 0 |
-| Order, position, color and gradient of everything drawn to the canvas | 11,253 | 1 |
-| Position and size of trimmed text | 4,531 | 0 |
-| Position of every line, word and character of split text | 7,809 | 0 |
+| Lines, widths, heights and font metrics of plain text in all white space modes | 33,111 | 0 |
+| The same for tagged text, with its runs | 21,510 | 0 |
+| Order, position, color and gradient of everything drawn to the canvas | 11,378 | 2 |
+| Position and size of trimmed text | 4,561 | 0 |
+| Position of every line, word and character of split text | 7,882 | 0 |
 | Bitmap fonts made from vector fonts: glyphs, kerning, pages, and texts set in them | 21,360 | 2 |
 
 - The texts mix Latin and Chinese words, numbers, combining marks, Hebrew, emoji, all kinds of spaces, soft hyphens and
   newlines, in regular, variable and color fonts. Two of the variable ones have optical sizes.
-- A line that is 0.0017 px wider than allowed breaks upstream, but not in rpixi, see "Line breaking". In the other two
-  cases, PixiJS loses the kerning of a pair, because that of the reverse order is tiny, but not 0. rpixi takes it for a
-  rounding error, see `docs/DEVIATIONS.md`.
+- Two lines break upstream, but not in rpixi: one is 0.0017 px wider than allowed, see "Line breaking", and an emoji fills
+  the other one exactly. In the other two cases, PixiJS loses the kerning of a pair, because that of the reverse order is
+  tiny, but not 0. rpixi takes it for a rounding error, see `docs/DEVIATIONS.md`.
 - Before there were fonts with optical sizes, one of 73,317 cases differed: a word of bitmap text that fills its line
   exactly. Rounding errors decide whether it does, and they are not the same.
 - Rarer things can be asked for, such as sizes of 0.5 and 400 px. There, widths can be off by 1/10,000, PixiJS loses
@@ -221,8 +221,10 @@ Not possible with these libraries:
 - It splits a line at every line break opportunity before shaping, which loses the kerning across hyphens, slashes and
   no-break spaces. `src/variations.rs` reads it from the font and adds it.
 - Its time grows with the square of the length of a text that changes fonts at each line break opportunity, such as
-  "中T中T…". 32,000 characters took 0.5 s. `FontLibrary` shapes long texts without spaces in pieces, unless they have
-  right-to-left letters.
+  "中T中T…". 32,000 characters took 0.5 s, and 100,000 of "א中" 26 s. `FontLibrary` shapes long texts in pieces, if there
+  are places where nothing connects and nothing is reordered across. That makes it 0.2 s. Random texts look the same in
+  pieces and as a whole. Right-to-left text has no such places without Latin letters or ideographs: 100,000 characters of
+  Hebrew words with commas take 0.6 s.
 - Parts of a word from different fonts are set side by side from left to right, also in right-to-left text: the comma in
   "עולם, 100" stood on the far right. `FontLibrary` puts them in order.
 - `cosmic-text` has no way to set an axis other than `wght`. Its `ShapeLine` is public, though, so that the glyphs can be
@@ -508,10 +510,10 @@ The code is not taken from another project. At 100 px, a glyph takes
 | --- | --- | --- | --- | --- |
 | `bitmap-text` | Parser of bitmap fonts | 59,184 | 25,496 | 21,514 |
 | | Everything | 101,969 | 42,313 | 33,999 |
-| `text` | Layout | 1,088,622 | 448,758 | 354,997 |
-| | Everything | 1,346,180 | 557,831 | 441,430 |
-| both | Everything | 1,414,511 | 588,595 | 466,818 |
-| `distance-fields` | Everything | 1,449,740 | 603,231 | 479,299 |
+| `text` | Layout | 1,089,914 | 449,443 | 354,788 |
+| | Everything | 1,347,382 | 558,753 | 441,665 |
+| both | Everything | 1,415,835 | 589,346 | 467,560 |
+| `distance-fields` | Everything | 1,451,064 | 604,357 | 479,894 |
 
 Optical sizes and what was corrected with them take about 10 KB of that, gzipped.
 
@@ -529,7 +531,7 @@ What can be removed:
   0.50, and Cargo picks the newest. `cargo update -p skrifa@0.50.0 --precise 0.40.0` left one version, removed
   nine packages and saved 19 KB gzipped. The evaluation report stayed byte-identical. Only the lock file records
   this, so a later `cargo update` undoes it, and `scripts/check.sh` fails when a second version appears.
-- **Text itself**, for games that only use bitmap fonts. Without the feature `text` a build is about 546 KB
+- **Text itself**, for games that only use bitmap fonts. Without the feature `text` a build is about 547 KB
   smaller after gzip.
 - **cosmic-text.** Calling `harfrust` and `unicode-bidi` directly would remove roughly 80 KB of code before
   compression and the `cosmic-text` traps above, at the cost of owning run splitting and reordering. Estimated from

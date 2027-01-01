@@ -923,7 +923,7 @@ impl FontLibrary {
                 pair.clear();
                 pair.push_str(&texts[first]);
                 pair.push_str(&texts[second]);
-                let word = self.shape_letters(&pair, &faces, chain.size, lettering);
+                let word = self.shape_letters(&pair, &faces, chain.size, lettering, PIECE_LENGTH);
                 let amount = word.advance - (a + b);
                 // Chrome has widths in steps of 1/65536 pixel. A change of half a step or a rounding error is none.
                 let ignored = (0.5 / 65536.0 / font_size).max(4e-7 * word.advance.max(1.0));
@@ -942,14 +942,16 @@ impl FontLibrary {
         faces: &[ResolvedFace],
         size: Option<u32>,
         lettering: Lettering,
+        piece_length: usize,
     ) -> Word {
-        if text.len() <= PIECE_LENGTH || text.contains(may_reorder) {
+        if text.len() <= piece_length || text.contains(is_embedding) {
             return self.shape_piece(text, faces, size, lettering);
         }
+        let reorders = text.contains(may_reorder);
         let mut word = Word::default();
         let mut start = 0;
         while start < text.len() {
-            let piece = first_piece(&text[start..]);
+            let piece = first_piece(&text[start..], piece_length, reorders);
             let mut shaped = self.shape_piece(piece, faces, size, lettering);
             for glyph in &mut shaped.glyphs {
                 glyph.x += word.advance;
@@ -986,7 +988,7 @@ impl FontLibrary {
         size: Option<u32>,
         lettering: Lettering,
     ) -> Word {
-        let mut word = self.shape_letters(text, faces, size, lettering);
+        let mut word = self.shape_letters(text, faces, size, lettering, PIECE_LENGTH);
 
         let starts: Vec<usize> = text
             .grapheme_indices(true)
@@ -1462,7 +1464,7 @@ impl FontLibrary {
 }
 
 fn is_ideograph(text: &str) -> bool {
-    text.starts_with(|c| matches!(c, '\u{3400}'..='\u{9FFF}' | '\u{20000}'..='\u{3FFFF}'))
+    text.starts_with(|c| matches!(c, '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}' | '\u{20000}'..='\u{3FFFF}'))
 }
 
 /// Visits the outline with its curves cut into lines.
@@ -1675,18 +1677,44 @@ fn wants_color(cluster: &str) -> bool {
             || cluster.starts_with(|c| matches!(c, '\u{1F000}'..='\u{1FAFF}')))
 }
 
-/// The beginning of a long text without spaces, such as a Chinese one, up to a place where nothing connects. cosmic-text
-/// takes a time that grows with the square of its length.
-fn first_piece(text: &str) -> &str {
+/// The beginning of a long text, such as a Chinese one without spaces, up to a place where nothing connects. cosmic-text
+/// takes a time that grows with the square of its length. `reorders` tells whether there are right-to-left letters.
+fn first_piece(text: &str, length: usize, reorders: bool) -> &str {
     let mut stands_alone = false;
+    // Lines are set from left to right, so nothing changes places across a letter that also is, unless it is in brackets.
+    let mut is_in_order = true;
+    let mut open = Vec::new();
     let end = text.grapheme_indices(true).find_map(|(at, cluster)| {
-        let after = std::mem::replace(
-            &mut stands_alone,
-            is_ideograph(cluster) || wants_color(cluster),
-        );
-        (after && at >= PIECE_LENGTH && cluster.starts_with(char::is_alphanumeric)).then_some(at)
+        let is_letter = cluster.starts_with(char::is_alphanumeric);
+        let connects = !is_letter || !stands_alone && !cluster.starts_with(may_reorder);
+        let ends = at >= length.max(1) && is_in_order && open.is_empty() && !connects;
+        let is_ideograph = is_ideograph(cluster);
+        let joins = cluster.ends_with('\u{200D}');
+        stands_alone = (is_ideograph || wants_color(cluster)) && !joins;
+        if !reorders {
+        } else if cluster.contains(may_reorder) {
+            is_in_order = false;
+        } else if is_ideograph || cluster.starts_with(|c: char| c.is_ascii_alphabetic()) {
+            is_in_order = true;
+        } else if let Some(index) = BRACKETS.chars().position(|c| cluster.starts_with(c)) {
+            if index % 2 == 0 {
+                open.push(index + 1);
+            } else if open.last() == Some(&index) {
+                open.pop();
+            }
+        }
+        ends.then_some(at)
     });
     &text[..end.unwrap_or(text.len())]
+}
+
+/// All brackets that count as pairs when right-to-left text is put in order.
+const BRACKETS: &str = "()[]{}༺༻༼༽᚛᚜⁅⁆⁽⁾₍₎⌈⌉⌊⌋〈〉❨❩❪❫❬❭❮❯❰❱❲❳❴❵⟅⟆⟦⟧⟨⟩⟪⟫⟬⟭⟮⟯⦃⦄⦅⦆⦇⦈⦉⦊⦋⦌⦍⦐⦏⦎\
+    ⦑⦒⦓⦔⦕⦖⦗⦘⧘⧙⧚⧛⧼⧽⸢⸣⸤⸥⸦⸧⸨⸩⹕⹖⹗⹘⹙⹚⹛⹜〈〉《》「」『』【】〔〕〖〗〘〙〚〛﹙﹚﹛﹜﹝﹞（）［］｛｝｟｠｢｣";
+
+/// Characters that change the direction of everything up to another one.
+fn is_embedding(c: char) -> bool {
+    matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
 }
 
 /// Where cosmic-text divides a word for shaping, because a line can end there, and Chrome does not. Sorted.
@@ -1809,6 +1837,124 @@ mod tests {
                 assert!(glyphs < CACHED_GLYPHS + 2 * length + 10, "{glyphs}");
             }
         }
+    }
+
+    /// Divides random texts wherever it is allowed.
+    #[test]
+    fn pieces_look_like_the_whole_text() {
+        let mut fonts = FontLibrary::new();
+        for name in [
+            "Sans.ttf",
+            "Variable.ttf",
+            "TC.otf",
+            "Hebrew.ttf",
+            "Emoji.ttf",
+        ] {
+            let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fonts");
+            let data = std::fs::read(directory.join(format!("RpixiTest{name}"))).unwrap();
+            fonts.add(data, &FontDescriptor::default()).unwrap();
+        }
+        let parts = [
+            "T",
+            "AV",
+            "office",
+            "x",
+            "To",
+            "中",
+            "繁體",
+            "獲得",
+            "א",
+            "ב",
+            "שלום",
+            "עולם",
+            "ش",
+            "لا",
+            "1",
+            "100",
+            "7",
+            "٣",
+            " ",
+            " ",
+            "  ",
+            ",",
+            ".",
+            "-",
+            "/",
+            "(",
+            ")",
+            "(",
+            ")",
+            "[",
+            "]",
+            "!",
+            "「",
+            "」",
+            "。",
+            "،",
+            "😀",
+            "👍🏽",
+            "❤️",
+            "e\u{301}",
+            "n\u{303}",
+            "ש\u{5B8}",
+            "\u{301}",
+            "\u{A0}",
+            "\u{2003}",
+            "\u{3000}",
+            "\u{200B}",
+            "\u{200D}",
+            "\u{200E}",
+            "\u{200F}",
+            "\u{AD}",
+            "\t",
+        ];
+        let mut state = 1_u32;
+        let mut random = |count: usize| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (state >> 16) as usize % count
+        };
+        let mut divided = 0;
+        for index in 0..1200 {
+            // A combining mark at the beginning gets another glyph without a width if the whole text may be reordered.
+            let mut text: String = (0..3 + random(12))
+                .map(|at| parts[random(if at == 0 { 20 } else { parts.len() })])
+                .collect();
+            if index % 10 == 1 {
+                text.insert(0, '\u{202E}');
+            }
+            let family = ["Rpixi Test Sans", "Rpixi Test Variable"][random(2)];
+            let style = TextStyle {
+                font_family: vec![family.to_owned()],
+                font_weight: [400, 700][random(2)],
+                letter_spacing: random(2) as f32,
+                font_variant: [FontVariant::Normal, FontVariant::SmallCaps]
+                    [usize::from(index % 8 == 0)],
+                ..TextStyle::default()
+            };
+            let chain = fonts.chain(&style).unwrap();
+            let faces = std::mem::take(&mut fonts.chains[chain.index].faces);
+            let lettering = Lettering::new(&style);
+            let mut shape =
+                |length| fonts.shape_letters(&text, &faces, chain.size, lettering, length);
+            let (pieces, whole) = (shape(1), shape(usize::MAX));
+            fonts.chains[chain.index].faces = faces;
+
+            divided += usize::from(first_piece(&text, 1, true).len() < text.len());
+            let is_near = |a: f32, b: f32| (a - b).abs() < 1e-4;
+            assert!(is_near(pieces.advance, whole.advance), "{text:?}");
+            assert_eq!(pieces.glyphs.len(), whole.glyphs.len(), "{text:?}");
+            for (piece, whole) in pieces.glyphs.iter().zip(&whole.glyphs) {
+                assert!(is_near(piece.x, whole.x), "{text:?}");
+                assert!(is_near(piece.advance, whole.advance), "{text:?}");
+                let piece = ShapedGlyph {
+                    x: whole.x,
+                    advance: whole.advance,
+                    ..piece.clone()
+                };
+                assert_eq!(piece, *whole, "{text:?}");
+            }
+        }
+        assert!(divided > 600, "{divided}");
     }
 
     /// A text that grows a little with every frame.
