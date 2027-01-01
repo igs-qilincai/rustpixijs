@@ -80,6 +80,23 @@ Most tests use small skeletons written by hand. `tests/gpu` draws with Metal, an
 node tests/visual/run.mjs test -p rpixi-spine --test gpu
 ```
 
+`compare/run.mjs` draws every animation of Esoteric Software's example projects at five times, with both kinds of atlases,
+with Metal, WebGPU and WebGL2. It compares the pictures with those of PixiJS and `spine-pixi-v8` 4.3.17, by the rules of
+`tests/demos`: where the two differ by more than 4 in a channel, at most 0.6 % of the pixels that are not background may,
+and at most a quarter of any block of 32 × 32. The slots behind them have to be the same, too: their order, blend modes,
+colors, and the positions of their vertices up to 0.05 units. With one of the atlases, both sides also have nodes in some
+slots, except for skeletons with clipping.
+
+```sh
+scripts/fetch-reference.sh pixijs npm
+node crates/rpixi-spine/compare/fetch.mjs
+node crates/rpixi-spine/compare/run.mjs [part of the name of a skeleton]...
+```
+
+All 2,026 shots of 43 skeletons match. The worst of them has 0.3 % of the different pixels that it may have. Left out are
+`spinosaurus-ess`, which has no atlas, and an animation of `diamond-pro` in which the official runtimes for C++ and
+TypeScript do not agree with each other either.
+
 Those in `tests/official_examples.rs` need Esoteric Software's example projects, which are not in this repository. Without
 them, the tests are reported as ignored along with the reason. To run them, get the examples as described in
 [EVALUATION.md](EVALUATION.md#running-it-again). If they are somewhere else, set `SPINE_EXAMPLES_DIR` to the absolute path

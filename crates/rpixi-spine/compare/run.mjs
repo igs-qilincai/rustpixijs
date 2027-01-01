@@ -1,0 +1,356 @@
+// Compares rpixi-spine with the official runtime for PixiJS: both draw every animation of the official example projects at
+// several times, and the pictures and the geometry behind them have to match. README.md describes the rules.
+//
+// usage: node crates/rpixi-spine/compare/run.mjs [options] [part of the name of a skeleton]...
+//
+//   --cells <r_n,r_gpu,r_gl>   what to draw with: Metal, Vulkan or Direct3D, WebGPU, and WebGL2. All by default
+//   --workers <count>          how many skeletons are drawn at the same time, 3 by default
+//   --keep                     writes all pictures, not only those that fail
+//
+// Needs the files of fetch.mjs, the PixiJS package, and the examples as described in EVALUATION.md. Pictures go to
+// target/spine. None of them may be committed. Exit codes: 0 everything matches, 1 something does not, 2 there is no
+// verdict.
+
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import { basename, join } from 'node:path';
+import { parseArgs } from 'node:util';
+
+import { compare } from '../../../tests/demos/driver/compare.mjs';
+import { encodePng } from '../../../tests/demos/driver/png.mjs';
+import { Chrome } from '../../../tests/visual/driver/chrome.mjs';
+import { serve } from '../../../tests/visual/driver/server.mjs';
+import {
+    ROOT, UPSTREAM, findWasmBindgen, runOrThrow, targetDirectory,
+} from '../../../tests/visual/driver/tools.mjs';
+import { compareGeometry } from './geometry.mjs';
+import { unpackShots } from './shots.mjs';
+
+const HERE = import.meta.dirname;
+const EXAMPLES = process.env.SPINE_EXAMPLES_DIR ?? join(UPSTREAM, '../spine-examples/examples');
+const NPM = join(UPSTREAM, '../npm');
+const OUTPUT = join(ROOT, 'target/spine');
+const WEB = join(OUTPUT, 'web');
+
+const SIZE = 512;
+const MARGIN = 16;
+/** Neither black nor white nor gray, so that every blend mode shows. */
+const BACKGROUND = [90, 120, 150];
+/** In seconds. Exact in both number types, and no keys of the examples lie on a multiple of it, see EVALUATION.md. */
+const STEP = 65 / 4096;
+/** Shares of an animation after which it is drawn. The last one is in the second round. */
+const TIMES = [0, 0.25, 0.5, 0.75, 1.1];
+const TIMEOUT = 300_000;
+/** Where the official runtimes disagree with each other, so that there is nothing to compare with. */
+const DISPUTED = [
+    {
+        skeleton: 'diamond-pro',
+        animation: 'rotation',
+        reason: 'the time of a slider is at the end of its animation or at its start, depending on how numbers are rounded',
+    },
+];
+const PAGES = {
+    p_gl: 'official.html?backend=webgl',
+    p_gpu: 'official.html?backend=webgpu',
+    r_gl: 'rpixi.html?backend=webgl',
+    r_gpu: 'rpixi.html?backend=webgpu',
+};
+
+/** All skeletons, each with both of its atlases. */
+async function findSkeletons(wanted) {
+    const found = [];
+    for (const project of (await readdir(EXAMPLES)).sort()) {
+        const directory = join(EXAMPLES, project, 'export');
+        if (!existsSync(directory)) continue;
+        const files = (await readdir(directory)).sort();
+        const atlases = files.filter((file) => file === `${project}.atlas` || file === `${project}-pma.atlas`);
+        for (const file of files.filter((file) => file.endsWith('.skel'))) {
+            for (const atlas of atlases) {
+                const name = `${basename(file, '.skel')} (${atlas})`;
+                if (wanted.length > 0 && !wanted.some((part) => name.includes(part))) continue;
+                const [skeleton, pages] = [file, atlas].map((file) => `${project}/export/${file}`);
+                found.push({ name, files: { skeleton, atlas: pages } });
+            }
+            if (atlases.length === 0) console.log(`skip ${file}: the examples have no atlas for it`);
+        }
+    }
+    return found;
+}
+
+/** Every animation once. Skeletons with skins wear another one in each. */
+function runsOf({ animations, skins, slots, hasClipping }, hasObjects) {
+    // Nodes in slots are not clipped yet, since the renderer has no masks.
+    const occupied = hasObjects && !hasClipping ? [0.2, 0.5, 0.8].map((share) => Math.floor(slots * share)) : [];
+    const wearable = skins.filter((name) => name !== 'default');
+    return animations.map(({ name, duration }, index) => {
+        const steps = Math.ceil(duration / STEP);
+        const shots = new Set(TIMES.map((share) => Math.round(steps * share)));
+        // Physics may move a skeleton without an animation.
+        if (steps === 0) shots.add(30);
+        return {
+            animation: name,
+            skins: wearable.length > 0 ? [wearable[index % wearable.length]] : [],
+            shots: [...shots],
+            slots: [...new Set(occupied)],
+        };
+    });
+}
+
+/** Squares in some of the slots. */
+function objectsOf({ slots }, [scale]) {
+    return slots.map((slot, i) => ({ slot, size: 40 / scale, color: [255, 64, 160], follow: i % 2 === 1 }));
+}
+
+/** Scale and position with which a box fills the picture. */
+function fit([left, top, right, bottom]) {
+    const scale = Math.min((SIZE - 2 * MARGIN) / Math.max(right - left, bottom - top, 1), 2);
+    return [scale, SIZE / 2 - ((left + right) / 2) * scale, SIZE / 2 - ((top + bottom) / 2) * scale];
+}
+
+async function buildWeb() {
+    const target = ['--target', 'wasm32-unknown-unknown'];
+    await runOrThrow('cargo', [...CARGO, ...target]);
+    const wasm = join(await targetDirectory(), target[1], 'release/examples/compare.wasm');
+    await runOrThrow(findWasmBindgen('wasm-bindgen'), [
+        wasm, '--target', 'web', '--no-typescript', '--out-dir', WEB,
+    ]);
+}
+
+const CARGO = ['build', '--quiet', '--release', '--locked', '-p', 'rpixi-spine', '--example', 'compare'];
+
+async function buildDesktop() {
+    await runOrThrow('cargo', CARGO);
+    return join(await targetDirectory(), 'release/examples/compare');
+}
+
+/** examples/compare.rs on the desktop. */
+class Desktop {
+    #child;
+    #output;
+    #failure;
+
+    constructor(program) {
+        this.#child = spawn(program, [EXAMPLES], { stdio: ['pipe', 'pipe', 'inherit'] });
+        this.#output = this.#child.stdout[Symbol.asyncIterator]();
+        this.#child.stdin.on('error', () => {}); // The end of the output tells.
+    }
+
+    async draw(job) {
+        this.#child.stdin.write(`${JSON.stringify(job)}\n`);
+        const runs = [];
+        for (let i = 0; i < job.runs.length; i++) {
+            const length = (await this.#read(4)).readUInt32LE();
+            runs.push(await this.#read(length));
+        }
+        return runs;
+    }
+
+    #rest = Buffer.alloc(0);
+
+    async #read(length) {
+        const parts = [this.#rest];
+        let size = this.#rest.length;
+        while (size < length) {
+            const { value, done } = await this.#output.next();
+            if (done) throw new Error('the program for the desktop has ended');
+            parts.push(value);
+            size += value.length;
+        }
+        const all = Buffer.concat(parts);
+        this.#rest = all.subarray(length);
+        return all.subarray(0, length);
+    }
+
+    close() {
+        this.#child.stdin.end();
+    }
+}
+
+/** A browser with a page for each cell, and a program for the desktop. */
+class Worker {
+    #uploads = new Map();
+    #pages = {};
+
+    static async open(cells, program) {
+        const worker = new Worker();
+        const mounts = { '/compare/': HERE, '/npm/': NPM, '/web/': WEB, '/examples/': EXAMPLES };
+        worker.server = await serve(mounts, '/hidden/', (path, body) => worker.#uploads.set(path, body));
+        worker.chrome = await Chrome.launch();
+        for (const cell of ['p_gl', 'p_gpu', ...cells].filter((cell) => PAGES[cell])) {
+            const page = await worker.chrome.newPage();
+            await page.open(`${worker.server.url}/compare/${PAGES[cell]}`);
+            await page.evaluate(`(${waitUntilReady})()`);
+            worker.#pages[cell] = page;
+        }
+        if (cells.includes('r_n')) worker.desktop = new Desktop(program);
+        return worker;
+    }
+
+    /** Lets PixiJS say what there is to draw, and where. */
+    async plan(files) {
+        const page = this.#pages.p_gl;
+        const call = (name, job) => page.evaluate(`${name}(${JSON.stringify(job)})`, { timeout: TIMEOUT });
+        // One of the two atlases is enough for them.
+        const runs = runsOf(await call('describe', files), !files.atlas.endsWith('-pma.atlas'));
+        const boxes = await call('measure', { ...files, step: STEP, runs });
+        const placed = runs.map((run, i) => {
+            const transform = fit(boxes[i]);
+            return { ...run, transform, objects: objectsOf(run, transform) };
+        });
+        return { ...files, size: SIZE, background: BACKGROUND, step: STEP, runs: placed };
+    }
+
+    /** The shots of all runs by cell. */
+    async draw(job) {
+        const results = {};
+        const inPage = async ([cell, page]) => {
+            const upload = `/${cell}`;
+            await page.evaluate(`draw(${JSON.stringify(job)}, '${upload}')`, { timeout: TIMEOUT });
+            results[cell] = job.runs.map((_, i) => unpackShots(this.#uploads.get(`${upload}/${i}`)));
+            if (page.errors.length > 0) throw new Error(`${cell}: ${page.errors.join('\n')}`);
+        };
+        const onDesktop = async () => {
+            if (this.desktop) results.r_n = (await this.desktop.draw(job)).map(unpackShots);
+        };
+        await Promise.all([...Object.entries(this.#pages).map(inPage), onDesktop()]);
+        this.#uploads.clear();
+        return results;
+    }
+
+    async close() {
+        this.desktop?.close();
+        await this.chrome?.close();
+        await this.server?.close();
+    }
+}
+
+/** Runs in the page. */
+async function waitUntilReady() {
+    while (!globalThis.isReady) await new Promise((resolve) => setTimeout(resolve, 5));
+}
+
+/** What `compare` needs besides the picture. There are no texts. */
+function pictureOf({ width, height, pixels }) {
+    return { width, height, pixels, plain: pixels, texts: [], background: [...BACKGROUND, 255] };
+}
+
+/** Portals, for example, hide everything at first. */
+function hasOneColor({ pixels: { buffer } }) {
+    const colors = new Uint32Array(buffer);
+    return colors.every((color) => color === colors[0]);
+}
+
+/** Compares the shots of a job, and returns what there is to say about each cell. */
+async function judge(name, job, results, cells, { keep }) {
+    const summary = { shots: 0, slots: 0, empty: 0, still: 0, disputed: 0, failures: [], worst: {}, geometry: 0 };
+    for (const [i, run] of job.runs.entries()) {
+        const disputed = DISPUTED.find(({ skeleton, animation }) => {
+            return name.startsWith(`${skeleton} `) && animation === run.animation;
+        });
+        if (disputed) {
+            summary.disputed += run.shots.length;
+            console.log(`skip ${run.animation} of ${name}: ${disputed.reason}`);
+            continue;
+        }
+        for (const [j, number] of run.shots.entries()) {
+            const [p_gl, p_gpu] = ['p_gl', 'p_gpu'].map((cell) => results[cell][i][j]);
+            const [gl, gpu] = [p_gl, p_gpu].map(pictureOf);
+            const what = `${run.animation}${run.skins.length > 0 ? ` with ${run.skins}` : ''}, update ${number}`;
+            summary.shots++;
+            summary.slots += p_gpu.slots.length;
+            const isEmpty = hasOneColor(p_gpu);
+            summary.empty += isEmpty;
+            const before = results.p_gpu[i][j - 1];
+            if (before && compare(gpu, pictureOf(before)).failures.length === 0) summary.still++;
+            for (const cell of cells) {
+                const shot = results[cell][i][j];
+                const references = cell === 'r_gl' ? [gl, gpu] : [gpu];
+                const { failures, differing, allowed } = compare(references[0], pictureOf(shot), references[1]);
+                // There are no texts, so that it says everything twice.
+                const problems = failures.filter((text) => {
+                    return !text.startsWith('without texts') && !(isEmpty && text.includes('only one color'));
+                });
+                summary.worst[cell] = Math.max(summary.worst[cell] ?? 0, differing / allowed);
+                // All builds compute the same geometry, so one of them is enough.
+                if (cell === cells[0]) {
+                    const { failures, distance } = compareGeometry(p_gpu, shot);
+                    summary.geometry = Math.max(summary.geometry, distance * run.transform[0]);
+                    problems.push(...failures);
+                }
+                if (problems.length > 0) summary.failures.push({ what: `${cell} ${what}`, problems });
+                if (problems.length === 0 && !keep) continue;
+                const directory = join(OUTPUT, 'pictures', name, `${run.animation}-${number}`.replaceAll('/', '_'));
+                await mkdir(directory, { recursive: true });
+                for (const [cell_, picture] of [['p_gl', p_gl], ['p_gpu', p_gpu], [cell, shot]]) {
+                    await writeFile(join(directory, `${cell_}.png`), encodePng(picture));
+                }
+            }
+        }
+    }
+    return summary;
+}
+
+async function main() {
+    const { values, positionals } = parseArgs({
+        allowPositionals: true,
+        options: {
+            cells: { type: 'string', default: 'r_n,r_gpu,r_gl' },
+            workers: { type: 'string', default: '3' },
+            keep: { type: 'boolean', default: false },
+        },
+    });
+    const cells = values.cells.split(',');
+    if (cells.some((cell) => !['r_n', 'r_gpu', 'r_gl'].includes(cell))) throw new Error('unknown cell');
+    for (const path of [EXAMPLES, join(NPM, 'pixi.js'), join(NPM, '@esotericsoftware/spine-pixi-v8')]) {
+        if (!existsSync(path)) throw new Error(`${path} is missing, see the comments in run.mjs`);
+    }
+    const queue = await findSkeletons(positionals);
+    if (queue.length === 0) throw new Error('there is no such skeleton');
+    await rm(OUTPUT, { recursive: true, force: true });
+    const program = cells.includes('r_n') ? await buildDesktop() : undefined;
+    if (cells.some((cell) => PAGES[cell])) await buildWeb();
+
+    const start = performance.now();
+    const all = [];
+    const work = async () => {
+        const worker = await Worker.open(cells, program);
+        try {
+            for (let next = queue.shift(); next; next = queue.shift()) {
+                const job = await worker.plan(next.files);
+                const results = await worker.draw(job);
+                const summary = await judge(next.name, job, results, cells, { keep: values.keep });
+                all.push(summary);
+                const { shots, failures, worst, geometry } = summary;
+                const shares = cells.map((cell) => `${cell} ${((worst[cell] ?? 0) * 100).toFixed(1)} %`).join(', ');
+                const verdict = failures.length > 0 ? 'FAIL' : 'ok  ';
+                console.log(
+                    `${verdict} ${next.name}: ${job.runs.length} animations, ${shots} shots, ` +
+                        `of what may differ: ${shares}, vertices: ${geometry.toFixed(3)} px`,
+                );
+                for (const { what, problems } of failures.slice(0, 10)) {
+                    console.log(`     ${what}: ${problems.join('; ')}`);
+                }
+                if (failures.length > 10) console.log(`     and ${failures.length - 10} more`);
+            }
+        } finally {
+            await worker.close();
+        }
+    };
+    const count = Math.min(Number(values.workers), queue.length);
+    await Promise.all(Array.from({ length: count }, work));
+    const sum = (key) => all.reduce((sum, summary) => sum + summary[key], 0);
+    const failures = all.reduce((count, summary) => count + summary.failures.length, 0);
+    console.log(
+        `${all.length} skeletons with one atlas each, ${sum('shots')} shots of ${sum('slots')} slots, ${sum('empty')} without anything to see, ` +
+            `${sum('still')} like the one before, ${sum('disputed')} disputed, ${failures} failures in ${Math.round((performance.now() - start) / 1000)} s`,
+    );
+    return failures === 0;
+}
+
+try {
+    process.exitCode = (await main()) ? 0 : 1;
+} catch (error) {
+    console.error(error.message);
+    process.exitCode = 2;
+}

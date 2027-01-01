@@ -41,6 +41,10 @@ has_reference=true
 $is_macos || [[ -d ${RPIXI_REFERENCE_DIR:-reference}/pixijs ]] || has_reference=false
 has_website=$has_reference
 $is_macos || [[ -d ${RPIXI_REFERENCE_DIR:-reference}/pixijs-site ]] || has_website=false
+# Needs a license of its own, so nobody has to have it.
+has_spine=true
+[[ -d ${RPIXI_REFERENCE_DIR:-reference}/npm/@esotericsoftware/spine-pixi-v8 ]] || has_spine=false
+[[ -d ${SPINE_EXAMPLES_DIR:-${RPIXI_REFERENCE_DIR:-reference}/spine-examples/examples} ]] || has_spine=false
 
 step cargo fmt --check
 step single_version skrifa read-fonts font-types harfrust
@@ -103,6 +107,12 @@ if $is_macos; then
     # Again, comparing the state of WebGL2 with what webgl_filter.js recorded before every draw call.
     step env RPIXI_WEBGL_CALLS=check node tests/visual/run.mjs test --locked -p rpixi-render --test gpu -- --skip webgpu::
     step node tests/visual/run.mjs test --locked -p rpixi-spine --test gpu
+    # A part of them, since all take three minutes.
+    if $has_spine; then
+        step node crates/rpixi-spine/compare/run.mjs spineboy-pro raptor-pro celestial-circus-pro
+    else
+        skip 'the comparison of rpixi-spine with the official runtime, whose files are missing (crates/rpixi-spine/README.md)'
+    fi
     step node tests/visual/run.mjs selftest
     step node tests/visual/run.mjs scenes --milestone M1
     step node tests/visual/run.mjs scenes --milestone M2
@@ -121,7 +131,7 @@ else
     skip 'the tests of rpixi on wasm32: they need Chrome for Testing on macOS'
     skip 'compare-svg.mjs: it needs Chrome for Testing and the fonts of macOS'
     skip 'the pixel tests of rpixi-render with WebGPU and WebGL2, also in check mode: they need Chrome for Testing on macOS'
-    skip 'the pixel tests of rpixi-spine with WebGPU and WebGL2: they need Chrome for Testing on macOS'
+    skip 'the pixel tests of rpixi-spine with WebGPU and WebGL2, and its comparison with the official runtime: they need macOS'
     skip 'the visual scenes of M0 to M6a, and run.mjs selftest: they need Metal and Chrome for Testing on macOS'
     skip 'the self-tests of tests/demos, and drawing a port: they need Metal and Chrome for Testing on macOS'
     skip 'the tests of benchmarks that draw: they need Metal and Chrome for Testing on macOS'

@@ -8,6 +8,8 @@
 # emoji <git blob> <bytes> <path>      from github.com/googlefonts/noto-emoji (OFL)
 # npm   <integrity> <version> <name>   from registry.npmjs.org. gsap, pixi-filters and three are the
 #                                      versions in PixiJS's package-lock.json, pixi.js is the tested release
+# spine <integrity> <version> <name>   from registry.npmjs.org, fetched by crates/rpixi-spine/compare/fetch.mjs. The
+#                                      official Spine runtime, which needs a Spine license like rpixi-spine
 
 site 77ff05b0f8b5d35037b96508faf431637edf5613 3545 blog/examples/events_visible-changed/index.js
 site 204961cb2e3995a428a00af0a27b90764211249b 4063 blog/examples/filters_blur-legacy/index.js
@@ -98,3 +100,7 @@ npm sha512-P8/mMxVLU7o4+55+1TCnQrPmgjPKnwkzkXOK1asnR9Jg2lna4tEY5qBJjMmAaOBDDZWtl
 npm sha512-7RiwAqZAtePa9t52rQkeP/thD6uvfo+mN3/ysJAdTvfYmYhB9Oe7DtDrQ0CZrM03j4dVUC5UbI2VBtGFY1potw== 8.24.0 pixi.js
 npm sha512-Ewb/J+kxAbaNN+0/ATJbglAJG+skGJfh7BIDP3ILIDdD6wWk1p0pGa25pVf1T8hGBOQSUNVAmwwJBwkj+cyLLA== 6.1.5 pixi-filters
 npm sha512-GbHabT+Irv+ihI1/f5kIIsZ+Ef9Sl5A1Y7imvS5RQjWgtTPfPnZ43JmlYI7NtCRDK9zir20lQpfg8/9Yd02OvQ== 0.182.0 three
+
+spine sha512-0Eks3cyI5f7w2W7lTVYga4NcO7XRk683On9wAnBPGhirsCuNG3sorIrnYDZlMk+L4RjFMhIPctnDYK8MFM7XHg== 4.3.17 @esotericsoftware/spine-pixi-v8
+spine sha512-sU5aRFhbhLkasnWX7pSMLarM8ZYqws1Yuc5iNr3NK2Ca5RLkk4Kq9MJAkt/enThv9iEwn07Ccg5pgiXJKx4BAw== 4.3.17 @esotericsoftware/spine-canvas
+spine sha512-y4D0vR98umvmVFEOLqZYY28wAFq1flyXc82lcuZFFRRyD30TYGzkc42oscMvagNa6Jp//QFyA3jdWz12fwsUsA== 4.3.17 @esotericsoftware/spine-core

@@ -89,7 +89,8 @@ impl Spine {
             objects: Vec::new(),
             plan: Plan::default(),
         };
-        spine.update(0.0);
+        // Physics start with the first update, in the pose of the animations that are played by then.
+        spine.skeleton.update_world_transform(Physics::None);
         spine
     }
 

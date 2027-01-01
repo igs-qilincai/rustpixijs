@@ -181,6 +181,21 @@ fn gravity_pulls_down() {
     assert!(y > 1.0, "hanging bone moved to {y}");
 }
 
+/// Otherwise, physics would take the way from the setup pose to the first pose for a movement.
+#[test]
+fn physics_start_in_the_pose_of_the_first_update() {
+    let wave = r#"{ "rotate": [ {}, { "time": 1, "value": 90 } ] }"#;
+    let far = r#"{ "translate": [ { "x": 50, "y": 20 } ] }"#;
+    let skeleton = SKELETON.replace(wave, far);
+    assert_ne!(skeleton, SKELETON);
+    let data = SpineData::from_json(&skeleton, &atlas()).expect("valid skeleton");
+    let mut spine = Spine::new(&data);
+    spine.play(0, "wave", true).expect("an animation");
+    spine.update(0.0);
+    let bone = spine.bone_transform(2).expect("active bone");
+    assert_near(&[bone.tx, bone.ty], &[150.0, -20.0]);
+}
+
 /// The bone lags behind the display object, so relative to it the bone moves the other way.
 #[test]
 fn physics_follows_the_display_object() {

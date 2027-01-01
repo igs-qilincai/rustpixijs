@@ -2639,13 +2639,18 @@ name = "rpixi-spine"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "console_error_panic_hook",
  "log",
  "pollster",
  "rpixi",
  "rpixi-core",
  "rpixi-render",
+ "serde",
+ "serde_json",
  "spine2d",
  "thiserror 2.0.28",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
  "wasm-bindgen-test",
 ]
 
