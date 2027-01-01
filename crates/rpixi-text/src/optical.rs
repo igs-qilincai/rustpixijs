@@ -14,7 +14,7 @@ use crate::font::FaceId;
 use crate::variations::{Use, coords_of};
 
 /// Plans are for a font, a script, a direction and a set of features. Most sizes share them.
-const CACHED_PLANS: usize = 8;
+pub(crate) const CACHED_PLANS: usize = 8;
 
 /// What is kept to shape the next text.
 #[derive(Default)]

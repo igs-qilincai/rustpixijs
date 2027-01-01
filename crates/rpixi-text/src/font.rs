@@ -1850,7 +1850,26 @@ mod tests {
         for outlines in [&fonts.ink_bounds.recent, &fonts.ink_bounds.old] {
             assert!((1..=CACHED_OUTLINES).contains(&outlines.len()));
         }
-        assert!(fonts.sized.plan_count() <= 8);
+
+        fonts
+            .add(
+                include_bytes!("../tests/fonts/RpixiTestSized.ttf").to_vec(),
+                &FontDescriptor::default(),
+            )
+            .unwrap();
+        for family in ["Optical", "Sized"] {
+            for (font_weight, letter_spacing) in [(400, 0.0), (900, 0.0), (400, 1.0), (900, 1.0)] {
+                for font_size in [9.0, 30.0, 140.0] {
+                    let style = TextStyle {
+                        font_weight,
+                        letter_spacing,
+                        ..style(family, font_size)
+                    };
+                    crate::layout::layout_text(&mut fonts, "office 123", &style).unwrap();
+                }
+            }
+        }
+        assert_eq!(fonts.sized.plan_count(), crate::optical::CACHED_PLANS);
 
         // The letters of other fonts are shared by all sizes, even if the texts could use the first font.
         let known = fonts.ink_bounds.known.len();
