@@ -1064,9 +1064,12 @@ The tests are in `crates/rpixi/tests/assets/compressed.rs` and `crates/rpixi/tes
   formats and `COMPRESSED_RG11_EAC`, which PixiJS takes for the signed format and refuses.
 - **KTX2** is read without a worker and without `libktx`. PixiJS supports three formats besides Basis Universal, rpixi all
   those of BC, ETC2 and ASTC and the common ones without compression. With the `basis` feature, rpixi also accepts
-  unsupercompressed 2D UASTC LDR with a basic data format descriptor and explicit levels. As with standalone Basis
-  files, encoded channels retain their layout and the block and output limits below apply. PixiJS also reads UASTC
-  with Zstandard supercompression. rpixi reports an error for supercompressed files.
+  2D UASTC LDR with a basic data format descriptor and explicit levels, with or without Zstandard supercompression.
+  As with standalone Basis files, encoded channels retain their layout and the block and output limits below apply.
+- **Zstandard** in KTX2 is supported for UASTC only. Each level must have one complete frame without a dictionary,
+  with a window up to 8 MiB. The decoder checks the content checksum when present. The frame must expand to the
+  exact UASTC size. For a level of N uncompressed bytes, the loader accepts up to N + floor(N / 8) + 256 bytes
+  of input and ceil(N / 16384) + 16 Zstandard blocks. This bounds work even for empty blocks.
 - **Standalone Basis Universal** files need the [`basis` feature](INTERFACES.md#the-application). The loader accepts a single 2D
   UASTC LDR image in version 0x13 with contiguous slices. It verifies the header, data and slice checksums. ETC1S,
   Y-flipped images, extended data, HDR and video are errors. The Rust decoder runs on the calling thread, yielding

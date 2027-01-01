@@ -74,8 +74,8 @@ impl ContainerKind {
             Self::Ktx2 => match ktx2::read(bytes, ctx)? {
                 ktx2::Image::Native(image) => Ok(image),
                 #[cfg(feature = "basis")]
-                ktx2::Image::Uastc(image) => {
-                    return basis::read_ktx2(bytes, image, ctx).await;
+                ktx2::Image::Uastc { image, zstd } => {
+                    return basis::read_ktx2(bytes, image, zstd, ctx).await;
                 }
             },
         }?;

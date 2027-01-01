@@ -16,7 +16,10 @@ const LEVEL_ENTRY_SIZE: usize = 24;
 pub(super) enum Image {
     Native(Container),
     #[cfg(feature = "basis")]
-    Uastc(Container),
+    Uastc {
+        image: Container,
+        zstd: bool,
+    },
 }
 
 pub(super) fn read(bytes: &[u8], _ctx: &LoadContext) -> Result<Image, AssetError> {
@@ -40,8 +43,8 @@ pub(super) fn read(bytes: &[u8], _ctx: &LoadContext) -> Result<Image, AssetError
     header.check_size(width, height, level_count)?;
     let scheme = header.u32(44)?;
     #[cfg(feature = "basis")]
-    if vk_format == 0 && scheme == 0 {
-        return uastc(header, width, height, level_count, _ctx);
+    if vk_format == 0 && matches!(scheme, 0 | 2) {
+        return uastc(header, width, height, level_count, scheme == 2, _ctx);
     }
     if vk_format == 0 || scheme == 1 {
         return Err(unsupported(KIND, "Basis Universal"));
@@ -59,7 +62,7 @@ pub(super) fn read(bytes: &[u8], _ctx: &LoadContext) -> Result<Image, AssetError
     // while the index starts with the largest one.
     let index_end = LEVEL_INDEX + level_count as usize * LEVEL_ENTRY_SIZE;
     let (alpha_mode, data_start) = metadata(&header, index_end)?;
-    let levels = levels(header, level_count, data_start, |level| {
+    let levels = levels(header, level_count, data_start, false, |level| {
         let length = level_length(format, (width, height), level)?;
         Some(if lacks_alpha { length / 4 * 3 } else { length })
     })?;
@@ -82,6 +85,7 @@ fn uastc(
     width: u32,
     height: u32,
     count: u32,
+    zstd: bool,
     ctx: &LoadContext,
 ) -> Result<Image, AssetError> {
     let index_end = LEVEL_INDEX + count as usize * LEVEL_ENTRY_SIZE;
@@ -102,6 +106,8 @@ fn uastc(
     }
     // One basic descriptor of 40 bytes, one 128-bit color sample per 4 x 4 block.
     // Channels RGB, RGBA, RRR, RRRG and RG retain their encoded component layout.
+    // Earlier KTX2 writers used zero instead of 16 bytes for supercompressed blocks.
+    let plane_bytes = header.u64(index_end + 20)?;
     let dfd = &header.bytes[index_end..index_end + 44];
     if header.u32(index_end)? != 44
         || header.u32(index_end + 4)? != 0
@@ -109,7 +115,7 @@ fn uastc(
         || !matches!(dfd[14], 1 | 2)
         || dfd[15] > 1
         || dfd[16..20] != [3, 3, 0, 0]
-        || header.u64(index_end + 20)? != 16
+        || !(plane_bytes == 16 || zstd && plane_bytes == 0)
         || dfd[28..31] != [0, 0, 127]
         || !matches!(dfd[31], 0 | 3..=6)
         || header.u64(index_end + 32)? != 0
@@ -117,43 +123,48 @@ fn uastc(
     {
         return Err(header.invalid("inconsistent UASTC data format descriptor"));
     }
-    let levels = levels(header, count, data_start, |level| {
+    let levels = levels(header, count, data_start, zstd, |level| {
         let columns = (width >> level).max(1).div_ceil(4) as usize;
         let rows = (height >> level).max(1).div_ceil(4) as usize;
         columns.checked_mul(rows)?.checked_mul(16)
     })?;
-    if levels.iter().any(|range| range.start % 16 != 0) {
+    if !zstd && levels.iter().any(|range| range.start % 16 != 0) {
         return Err(header.invalid("misaligned UASTC blocks"));
     }
-    Ok(Image::Uastc(Container {
-        format: super::basis::target(ctx),
-        alpha_mode,
-        width,
-        height,
-        levels,
-        lacks_alpha: false,
-    }))
+    Ok(Image::Uastc {
+        zstd,
+        image: Container {
+            format: super::basis::target(ctx),
+            alpha_mode,
+            width,
+            height,
+            levels,
+            lacks_alpha: false,
+        },
+    })
 }
 
 fn levels(
     header: Header<'_>,
     level_count: u32,
     data_start: usize,
+    zstd: bool,
     expected: impl Fn(u32) -> Option<usize>,
 ) -> Result<Vec<Range<usize>>, AssetError> {
     let mut end = header.bytes.len();
     let levels = (0..level_count).map(|level| {
         let entry = LEVEL_INDEX + level as usize * LEVEL_ENTRY_SIZE;
         let start = usize::try_from(header.u64(entry)?).ok();
-        let length = expected(level);
         let declared = header.u64(entry + 8)?;
-        if length.map(|length| length as u64) != Some(declared)
-            || declared != header.u64(entry + 16)?
+        let expanded = header.u64(entry + 16)?;
+        if expected(level).map(|length| length as u64) != Some(expanded)
+            || declared == 0
+            || !zstd && declared != expanded
         {
             let message = format!("mipmap level {level} has the wrong length");
             return Err(header.invalid(message));
         }
-        let range = header.level(start, length)?;
+        let range = header.level(start, usize::try_from(declared).ok())?;
         if range.start < data_start || range.end > end {
             return Err(header.invalid(format!("mipmap level {level} overlaps other data")));
         }

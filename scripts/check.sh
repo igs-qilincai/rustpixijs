@@ -35,6 +35,16 @@ single_version() {
     done
 }
 
+# Neither decoder belongs in a default build.
+basis_is_optional() {
+    local tree
+    tree=$(cargo tree --locked -p rpixi -e normal --prefix none "$@")
+    if grep -Eq '^(basisu|ruzstd) v' <<<"$tree"; then
+        echo "The Basis decoder was included without the basis feature." >&2
+        return 1
+    fi
+}
+
 is_macos=false
 [[ $(uname) == Darwin ]] && is_macos=true
 has_reference=true
@@ -56,6 +66,8 @@ step cargo test --locked -p rpixi --lib --no-default-features --features webgpu,
 step cargo test --locked -p rpixi --test assets --no-default-features \
     --features webgpu,webgl,text,png,jpeg,webp,svg -- fonts
 # The optional Basis decoder must work even when the rest of the workspace leaves it disabled.
+step basis_is_optional
+step basis_is_optional --target wasm32-unknown-unknown
 step cargo clippy --locked -p rpixi --features basis --test assets -- -D warnings
 step cargo test --locked -p rpixi --features basis --test assets -- basis::
 if $has_reference; then

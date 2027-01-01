@@ -506,7 +506,7 @@ present             once, if anything was drawn into the screen
 | `.astc` | | | all 14 sizes of blocks, sRGB with `data.srgb` | | |
 | `.dds` | all | | | 8 and 10 bits, floats | |
 | `.ktx` | all | all | all | RGBA with 8 bits | |
-| `.ktx2` | all | all | all | 8 and 10 bits, floats | UASTC LDR with `basis`, no supercompression |
+| `.ktx2` | all | all | all | 8 and 10 bits, floats | UASTC LDR with `basis`, also with Zstd |
 | `.basis` | BC7 | ETC2 RGBA8 | 4 x 4 | RGBA8 | UASTC LDR with `basis` |
 | Metal | on Macs | with GPUs of Apple | with GPUs of Apple | yes | |
 | WebGPU | `texture-compression-bc` | `texture-compression-etc2` | `texture-compression-astc` | yes | |

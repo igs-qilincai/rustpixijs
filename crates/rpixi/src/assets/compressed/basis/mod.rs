@@ -11,6 +11,7 @@ use crate::assets::{AssetError, LoadContext};
 
 mod file;
 mod uastc;
+mod zstd;
 
 // Independent of larger limits an application may set. Bound the work
 // across all levels, and include the replicated edge blocks in the budget.
@@ -42,16 +43,17 @@ pub(super) async fn read(
     let container = file::parse(header, target(ctx))?;
     check_budget(&container, ctx)?;
     file::verify(header, &container, ctx).await?;
-    transcode(header, container, ctx).await
+    transcode(header, container, false, ctx).await
 }
 
 pub(super) async fn read_ktx2(
     bytes: &[u8],
     image: Container,
+    zstd: bool,
     ctx: &LoadContext,
 ) -> Result<(Container, Vec<Vec<u8>>), AssetError> {
     check_budget(&image, ctx)?;
-    transcode(Header::new("KTX2 file", bytes), image, ctx).await
+    transcode(Header::new("KTX2 file", bytes), image, zstd, ctx).await
 }
 
 fn dimensions(width: u32, height: u32, level: u32) -> (u32, u32) {
@@ -86,6 +88,7 @@ fn check_budget(image: &Container, ctx: &LoadContext) -> Result<(), AssetError> 
 async fn transcode(
     header: Header<'_>,
     image: Container,
+    zstd: bool,
     ctx: &LoadContext,
 ) -> Result<(Container, Vec<Vec<u8>>), AssetError> {
     let (w, h) = image.whole_size();
@@ -98,6 +101,15 @@ async fn transcode(
             .bytes
             .get(range.clone())
             .ok_or_else(|| header.truncated())?;
+        let expanded;
+        let source = if zstd {
+            // check_budget already limited every dimension and the total block count.
+            let length = size.0.div_ceil(4) as usize * size.1.div_ceil(4) as usize * 16;
+            expanded = zstd::decode(source, length, ctx).await?;
+            &expanded[..]
+        } else {
+            source
+        };
         let mut data = uastc::decode(source, size, image.format, ctx).await?;
         if blocks(block, size) != blocks(block, wanted) {
             data = extend_blocks(&data, block, blocks(block, size), blocks(block, wanted));

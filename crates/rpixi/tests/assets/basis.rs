@@ -382,3 +382,118 @@ async fn ktx2_uastc_checks_the_descriptor_and_every_level_before_transcoding() {
     let texture: Texture = w.load(name).await;
     assert_eq!(levels(&w, &texture)[1], color(1).repeat(8));
 }
+
+const MAGIC: [u8; 4] = [0x28, 0xb5, 0x2f, 0xfd];
+
+/// Each frame is independent. Use the same synthetic descriptor as for raw UASTC.
+fn zstd_levels(w: u32, h: u32, frames: &[Vec<u8>]) -> Vec<u8> {
+    let mut data = ktx2(w, h, frames.len() as u32, false);
+    data.truncate(80 + frames.len() * 24 + 44);
+    put(&mut data, 44, 2);
+    for (i, frame) in frames.iter().enumerate().rev() {
+        let pos = data.len();
+        put(&mut data, 80 + 24 * i, pos);
+        put(&mut data, 88 + 24 * i, frame.len());
+        data.extend(frame);
+    }
+    data
+}
+
+/// One raw block. No declared frame content size, 1 KiB window.
+fn raw_frame(bytes: &[u8]) -> Vec<u8> {
+    let mut frame = MAGIC.to_vec();
+    frame.extend([0, 0]);
+    let block = (bytes.len() as u32 * 8 + 1).to_le_bytes();
+    frame.extend(&block[..3]);
+    frame.extend(bytes);
+    frame
+}
+
+/// Output of zstd 1.5.7 with a known length and a checksum on our own
+/// 16-byte solid color from blocks(4, 4, 0). The block uses a match.
+fn compressed_frame() -> Vec<u8> {
+    let mut frame = MAGIC.to_vec();
+    frame.extend([
+        0x24, 16, 0x65, 0, 0, 0x30, 0x57, 0x2e, 0x42, 0x06, 0x10, 0, 1, 0, 0x1b, 0x28, 2,
+    ]);
+    frame.extend(0x57c8_c9b4u32.to_le_bytes());
+    frame
+}
+
+#[async_test]
+async fn ktx2_zstd_expands_one_frame_per_level_including_legacy_descriptors() {
+    let frames = [
+        raw_frame(&blocks(9, 7, 0)),
+        raw_frame(&blocks(4, 3, 1)),
+        raw_frame(&blocks(2, 1, 2)),
+        raw_frame(&blocks(1, 1, 3)),
+    ];
+    let mut legacy = zstd_levels(9, 7, &frames);
+    put(&mut legacy, 80 + 24 * 4 + 20, 0);
+    let mut window = raw_frame(&blocks(4, 4, 0));
+    window[5] = 0x68; // Exactly 8 MiB.
+    for supported in [&[TextureCompression::Bc][..], &[]] {
+        let mut world = ready(supported).await;
+        for (bytes, plain) in [
+            (zstd_levels(9, 7, &frames), ktx2(9, 7, 4, false)),
+            (legacy.clone(), ktx2(9, 7, 4, false)),
+            (
+                zstd_levels(4, 4, &[compressed_frame()]),
+                ktx2(4, 4, 1, false),
+            ),
+            (zstd_levels(4, 4, &[window.clone()]), ktx2(4, 4, 1, false)),
+        ] {
+            world.site.add("compressed.ktx2", bytes);
+            world.site.add("raw.ktx2", plain);
+            let a: Texture = world.load("compressed.ktx2").await;
+            let b: Texture = world.load("raw.ktx2").await;
+            assert_eq!(levels(&world, &a), levels(&world, &b));
+            world.unload("compressed.ktx2").await;
+            world.unload("raw.ktx2").await;
+            assert!(world.textures.is_empty());
+        }
+    }
+}
+
+#[async_test]
+async fn ktx2_zstd_limits_expansion_work_window_and_frame_count() {
+    let mut world = ready(&[]).await;
+    let frame = compressed_frame();
+    let mut cases = Vec::new();
+    for n in 0..frame.len() {
+        cases.push(frame[..n].to_vec());
+    }
+    for (at, mask) in [
+        (0, 1),
+        (4, 1),
+        (4, 8),
+        (5, 1),
+        (6, 6),
+        (frame.len() - 1, 128),
+    ] {
+        let mut bad = frame.clone();
+        bad[at] ^= mask;
+        cases.push(bad);
+    }
+    cases.push(frame.repeat(2));
+    cases.push(raw_frame(&[0; 15]));
+    cases.push(raw_frame(&[0; 17]));
+    cases.push(raw_frame(&[0; 320]));
+    let raw = raw_frame(&blocks(4, 4, 0));
+    let mut large = raw.clone();
+    large[5] = 0x69;
+    cases.push(large);
+    // An oversized RLE block and a sequence of empty blocks followed by valid data.
+    cases.push([&raw[..6], &[3, 32, 0, 67]].concat());
+    cases.push([&raw[..6], &[0; 51], &raw[6..]].concat());
+    for bad in cases {
+        world.site.add("frame.ktx2", zstd_levels(4, 4, &[bad]));
+        world.try_load::<Texture>("frame.ktx2").await.unwrap_err();
+        assert!(!world.assets.has("frame.ktx2"));
+        assert!(world.textures.is_empty());
+    }
+    let ok = [&raw[..6], &[0; 48], &raw[6..]].concat();
+    world.site.add("frame.ktx2", zstd_levels(4, 4, &[ok]));
+    let texture: Texture = world.load("frame.ktx2").await;
+    assert_eq!(levels(&world, &texture)[0], color(0).repeat(16));
+}

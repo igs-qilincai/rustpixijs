@@ -11,7 +11,7 @@ workspace = true
 [features]
 default = ["webgpu", "webgl", "text", "bitmap-text", "woff", "png", "jpeg", "webp", "svg"]
 # Transcode Basis Universal textures at load time on both targets.
-basis = ["dep:basisu"]
+basis = ["dep:basisu", "dep:ruzstd"]
 webgpu = ["rpixi-render/webgpu"]
 webgl = ["rpixi-render/webgl"]
 # Text in fonts loaded at run time, about 500 KB of a gzipped WASM build.
@@ -51,6 +51,7 @@ log.workspace = true
 rpixi-core.workspace = true
 rpixi-render.workspace = true
 rpixi-text.workspace = true
+ruzstd = { version = "=0.9.1", default-features = false, features = ["std", "hash"], optional = true }
 serde.workspace = true
 # Animations and images of spritesheets keep the order of the file.
 serde_json = { version = "=1.0.158", features = ["preserve_order"] }
