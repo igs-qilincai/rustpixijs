@@ -491,6 +491,19 @@ Every deviation is listed here and confirmed in review.
 - **Ported test:** none covers this. `views_are_blended_one_after_the_other` in
   `crates/rpixi-render/tests/gpu/blends.rs` does.
 
+## Edges of the backdrop
+
+- **Upstream:** filters and blend modes that read the backdrop copy as many pixels as their area is long
+  (`_copyBackTexture` in `src/filters/FilterSystem.ts`). Some read one more on the right and at the bottom: if the area is
+  antialiased and ends between two pixels, or if the filter has a higher resolution than what is behind it and another
+  filter follows. That pixel is transparent, or what an earlier use of the texture has left in it.
+- **rpixi:** copies this pixel as well.
+- **Example:** a container has a filter with the resolution 0.5 and antialiasing. In it, a black square with the mode
+  `difference` spans x 5 to 15, which changes nothing. Upstream shows a darker line at its right edge, which also takes on
+  colors of an earlier frame.
+- **Ported test:** none covers this. `backdrops_do_not_read_what_others_left` in
+  `crates/rpixi-render/tests/gpu/filters.rs` does.
+
 ## Filters within filters of another resolution
 
 - **Upstream:** a filter only draws the visible part of its input. Its size is that of the root in pixels, divided by the
