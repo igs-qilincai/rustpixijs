@@ -149,6 +149,43 @@ test('what every frame costs rpixi does not hide that it is slower', () => {
     assert.match(near, /\n- sprites\/moving\/1000, R-GPU, time per frame: 0\.080 ms more, near the limit of measuring\n/);
 });
 
+test('the overview has what is slower without being counted, and for how many that are the same rpixi takes longer', () => {
+    const calibrating = { name: 'fill', title: 'Filling', measures: 'Nothing.', isCalibration: true, variants: { layers: {} } };
+    const own = (id, metric, list) => list.map((run) => ({ ...run, id, metric }));
+    const changes = (list, changeMs) => list.map((run) => ({ ...run, result: { ...run.result, changeMs } }));
+    const first = (group, ms) => own('start', 'start', runsOf(1, group, 1)).map((run, i) => ({ ...run, result: { firstFrameMs: ms + i } }));
+    const runs = [
+        ...changes(runsOf(1000, 'P-GPU', 10), 0.2), ...changes(runsOf(1000, 'R-GPU', 5), 0.6),
+        ...changes(runsOf(1000, 'P-GL', 10), 0.2), ...changes(runsOf(1000, 'R-GL', 10.3), 0.2),
+        ...own('fill/layers/200', 'time', [...runsOf(1, 'P-GL', 1), ...runsOf(1, 'R-GL', 2)]),
+        ...first('P-GPU', 100), ...first('R-GPU', 300), ...first('P-GL', 300), ...first('R-GL', 100),
+    ];
+    const fingerprints = new Map(runs.map(({ id }) => [id, 'new']));
+    const text = renderReport(exportAll({ runs, environment: ENVIRONMENT, calibration: { ...CALIBRATION, floor: {} }, fingerprints }), [...SCENES, calibrating]);
+    assert.match(text, /Of 4 comparisons, rpixi is faster in 2, slower in 0, and 2 \(rpixi takes longer for 2\) show no significant difference\./);
+    const [, listed] = text.split('Where it is slower: nowhere.\n\nNot counted above, but slower as well:\n\n');
+    assert.deepEqual(listed.split('\n\n')[0].split('\n'), [
+        '- sprites/moving/1000, R-GPU, changing the scene: 3.00×',
+        '- First frame, R-GPU, from the start of the navigation: 2.96×',
+        '- fill/layers/200, R-GL, processor: 2.00×',
+        '- fill/layers/200, R-GL, changing the scene: 2.00×',
+        '- fill/layers/200, R-GL, time per frame: 2.00×',
+    ]);
+});
+
+test('the overview tells what is not compared, and which scenes there are besides', () => {
+    const others = [
+        { name: 'sprites', title: 'Sprites', measures: 'Something.', variants: { moving: {}, static: {} } },
+        { name: 'text', title: 'Text', measures: 'Letters.', variants: { all: {} }, missing: 'W4 (d)' },
+        { name: 'fill', title: 'Filling', measures: 'Nothing.', isCalibration: true, variants: { layers: {} } },
+    ];
+    const text = renderReport(exportData(RUNS.slice(0, 25)), others);
+    assert.match(text, /\nNot compared, because one side has no complete result: sprites\/moving\/2000 with R-GPU and P-GPU\.\n/);
+    assert.match(text, /\n## Not measured\n\n- Sprites: static\n- Text: not written yet, W4 \(d\)\n\n/);
+    const complete = renderReport(exportData(RUNS), SCENES);
+    assert.doesNotMatch(complete, /Not compared|Not measured/);
+});
+
 test('the report says how many textures are in a batch', () => {
     const runs = RUNS.map((run) => ({ ...run, result: { ...run.result, texturesPerBatch: run.group === 'P-GL' ? 8 : 16 } }));
     assert.match(renderReport(exportData(runs), SCENES), /\n- Textures in a batch: P-GPU 16, P-GL 8, R-GPU 16, R-GL 16\n/);

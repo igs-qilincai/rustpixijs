@@ -5,6 +5,7 @@ import { GROUPS, PAIRS } from './groups.mjs';
 import {
     NOTES,
     compareAll,
+    countLonger,
     countNear,
     describeEnvironment,
     describeSlower,
@@ -91,8 +92,8 @@ export function renderDemos(data, demos, ported) {
     const notPorted = (demo) => (ported.includes(demo.id) ? undefined : `not ported yet (needs ${demo.features.join('; ')})`);
     const known = new Set([...data.runs, ...data.disturbed].map(({ id }) => id.split('/')[0]));
     const missing = demos.filter(({ id }) => !known.has(id));
-    demos = demos.filter(({ id }) => known.has(id));
-    const rows = demos.map((demo) => {
+    const measured = demos.filter(({ id }) => known.has(id));
+    const rows = measured.map((demo) => {
         const copies = copiesOf(data, demo);
         const asIs = new Results(data, `${demo.id}/1`);
         const enlarged = new Results(data, `${demo.id}/${copies}`, { isEnlarged: true });
@@ -112,7 +113,7 @@ export function renderDemos(data, demos, ported) {
         '',
         'Only from the enlarged demos. Near the limit are those that neither side takes twice as long for as for a single sprite. They are not compared. If only one side does, there is no ratio.',
         '',
-        ...overview(rows),
+        ...overview(rows, demos),
     ];
     for (const [metric, title] of Object.entries(METRICS)) {
         parts.push(`## Enlarged: ${title.toLowerCase()} in ms`, '');
@@ -123,7 +124,7 @@ export function renderDemos(data, demos, ported) {
     parts.push(table(['Demo', ...PAIR_HEAD], rows.map(({ demo, asIs }) => [demo.id, ...pairCells(asIs, 'cpu')])), '');
     parts.push('## As they are: draw calls in the last step', '');
     parts.push('What a demo draws into textures by itself is missing for R-N, because rpixi only counts the last drawing.', '');
-    parts.push(table(['Demo', ...ALL], demos.map((demo) => [demo.id, ...ALL.map((group) => drawsOf(data, demo, group))])), '');
+    parts.push(table(['Demo', ...ALL], measured.map((demo) => [demo.id, ...ALL.map((group) => drawsOf(data, demo, group))])), '');
     parts.push(...disturbedRuns(data));
     if (missing.length > 0) {
         const list = missing.map((demo) => `- ${demo.id}: ${notPorted(demo) ?? 'not measured yet'}`);
@@ -147,7 +148,7 @@ function pairCells(results, metric) {
 }
 
 /** Demos that hardly take PixiJS any time are counted apart. demos.toml says which, whatever they take today. */
-function overview(rows) {
+function overview(rows, demos) {
     const enlarged = rows.filter(({ copies }) => copies);
     const [light, usual] = [true, false].map((isLight) => enlarged.filter(({ demo }) => (demo.light ?? false) === isLight));
     const keys = Object.keys(METRICS).flatMap((metric) => PAIRS.map((pair) => ({ metric, pair })));
@@ -158,13 +159,32 @@ function overview(rows) {
         });
     const lines = (rows, needs) => keys.map((key) => overviewOf(verdictsOf(rows, key), key, needs));
     const slower = (rows, heading) => describeSlower(keys.flatMap((key) => verdictsOf(rows, key)), heading);
+    // With one copy, it is the same as enlarged.
+    const asIs = rows.filter(({ copies }) => copies !== 1).flatMap(({ demo, asIs }) =>
+        PAIRS.flatMap((pair) => {
+            const result = asIs.compare(pair, 'cpu');
+            return result ? [{ id: demo.id, ours: pair[0], what: METRICS.cpu.toLowerCase(), ...result }] : [];
+        }),
+    );
     const head = ['', 'P-GL needs', 'Demos', 'Faster', 'No significant difference', 'Slower', 'Near the limit', 'Geometric mean'];
     return [
         table(head, [...lines(usual, '4 ms or more'), ...(light.length > 0 ? lines(light, 'less') : [])]),
         '',
+        ...notCompared(rows, demos),
         ...slower(usual, 'Where rpixi is slower'),
         ...(light.length > 0 ? slower(light, 'Where rpixi is slower, with the demos that P-GL needs less than 4 ms for') : []),
+        ...describeSlower(asIs, 'Not counted above, where rpixi is slower with the demos as they are'),
     ];
+}
+
+/** Demos that PixiJS can run, but that are not in the numbers above. Nobody may take them for demos where rpixi is fast. */
+function notCompared(rows, demos) {
+    const list = PAIRS.flatMap((pair) => {
+        const possible = demos.filter((demo) => demo[CELLS[pair[1]]] === 'run');
+        const ids = possible.map(({ id }) => id).filter((id) => !rows.find(({ demo }) => demo.id === id)?.enlarged.compare(pair, 'time'));
+        return ids.length > 0 ? [`- ${pair.join(' and ')}, ${ids.length} of ${possible.length}: ${ids.join(', ')}`] : [];
+    });
+    return list.length > 0 ? ['Not compared, for the reasons below, so rpixi may be slower there as well:', '', ...list, ''] : [];
 }
 
 function overviewOf(verdicts, { metric, pair }, needs) {
@@ -174,7 +194,7 @@ function overviewOf(verdicts, { metric, pair }, needs) {
     const mean = ratios.length > 0 ? `${geometricMean(ratios).toFixed(2)}× as fast` : '–';
     const without = short > 0 ? `, without ${short} that ${short > 1 ? 'are' : 'is'} too short for a ratio` : '';
     const name = `${METRICS[metric]}, ${pair.join(' and ')}`;
-    return [name, needs, verdicts.length, count('faster'), count('same'), count('slower'), countNear(verdicts), mean + without];
+    return [name, needs, verdicts.length, count('faster'), countLonger(verdicts, 'same'), count('slower'), countNear(verdicts), mean + without];
 }
 
 function drawsOf(data, demo, group) {

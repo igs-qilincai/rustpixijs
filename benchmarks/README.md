@@ -93,6 +93,8 @@ and take several times as long for the same work.
   is less than twice as long with both sides, the report has the difference, but does not say which is faster. The
   overview tells how many there are, and how many of them take rpixi longer. If that is so with only one side, the other
   one is slower for certain, and the report has the difference instead of a ratio. This is not used for the processor.
+- What the overviews do not count, they still list where rpixi is slower: changing the scene, the first frame, the scene
+  for calibration, and demos as they are. They also name what could not be compared, because rpixi may be slower there.
 - If anything changes on either side or in how it is measured, all groups of a scene are measured again. The report only
   uses the files that are there when it is written. `build` notes the commit that they are made from.
 

@@ -68,18 +68,18 @@ export function formatSummary(summary) {
  * @param pair - ours and theirs
  * @param rule.clockMs - see `compare`
  * @param rule.floor - of the calibration, for the time per frame. If both take less than twice as long, the verdict is
- *     `near`, and `isLonger` tells about ours. If only one of them does, it is certain which is faster, but not how many
- *     times, so there is no ratio
+ *     `near`. If only one of them does, it is certain which is faster, but not how many times, so there is no ratio
+ * @returns what `compare` does, and `isLonger`: whether ours takes longer, whatever the verdict is
  */
 export function compareAll(byGroup, pair, repetitions, { clockMs, floor } = {}) {
     const [ours, theirs] = pair.map((group) => byGroup[group]);
     if (![ours, theirs].every((summary) => summary?.count >= repetitions)) return undefined;
-    const result = compare(ours, theirs, { clockMs });
+    const result = { ...compare(ours, theirs, { clockMs }), isLonger: ours.median > theirs.median };
     // One limit for both. With a limit of its own, rpixi could hide what every frame costs it, whatever is drawn.
     const floors = pair.flatMap((group) => floor?.[group]?.frame ?? []);
     const near = [ours, theirs].filter(({ median }) => floors.length > 0 && median < 2 * Math.min(...floors));
     if (near.length > 0) result.ratio = undefined;
-    return near.length < 2 ? result : { ...result, verdict: 'near', isLonger: ours.median > theirs.median };
+    return near.length < 2 ? result : { ...result, verdict: 'near' };
 }
 
 export function formatVerdict(result) {
@@ -125,6 +125,9 @@ export function renderReport(data, scenes) {
     const { repetitions } = options;
     const cases = sort(runs);
     const verdicts = [];
+    // What the tables compare as well, but the overview does not count.
+    const apart = [];
+    const missing = [];
     const { frames, minMs, warmUp } = options;
     const parts = [
         '# Performance of rpixi and PixiJS',
@@ -172,17 +175,25 @@ export function renderReport(data, scenes) {
             section('Memory in MB, of the page and of the GPU process:', memoryRows(cases, ids), ALL);
             const most = mostObjects(ids, time, repetitions);
             if (most) parts.push(`Objects at 60 frames per second: ${most}.`, '');
-            for (const id of isCalibration ? [] : ids) {
-                for (const [what, of] of [['time per frame', time], ['processor', cpu]]) {
+            const counted = isCalibration ? apart : verdicts;
+            const compared = [['time per frame', time, counted], ['processor', cpu, counted]];
+            if (hasChanges) compared.push(['changing the scene', change, apart]);
+            for (const id of ids) {
+                for (const [what, of, list] of compared) {
                     for (const pair of PAIRS) {
                         const verdict = compareAll(of(id), pair, repetitions, ruleOf(of));
-                        if (verdict) verdicts.push({ id, what, ours: pair[0], ...verdict });
+                        if (verdict) list.push({ id, what, ours: pair[0], ...verdict });
+                        else if (of === time && pair.some((group) => time(id)[group])) missing.push(`${id} with ${pair.join(' and ')}`);
                     }
                 }
             }
         }
     }
-    parts.push(...startAndSize(cases, repetitions), ...overview(verdicts));
+    for (const pair of PAIRS) {
+        const verdict = compareAll(summaries('start')('start'), pair, repetitions);
+        if (verdict) apart.push({ id: 'First frame', what: 'from the start of the navigation', ours: pair[0], ...verdict });
+    }
+    parts.push(...startAndSize(cases, repetitions), ...overview({ verdicts, apart, missing }), ...notMeasured(scenes, cases));
     parts.push(...incomplete(data), ...refusedPictures(runs), ...disturbedRuns(data));
     return `${parts.join('\n').trimEnd()}\n`;
 }
@@ -325,17 +336,44 @@ function startAndSize(cases, repetitions) {
     return parts;
 }
 
-function overview(verdicts) {
-    if (verdicts.length === 0) return [];
+/**
+ * @param verdicts - what is counted
+ * @param apart - what is not, but nobody may overlook where rpixi is slower
+ * @param missing - comparisons for which one side has no complete result
+ */
+function overview({ verdicts, apart, missing }) {
+    if (verdicts.length + apart.length === 0) return [];
     const count = (verdict) => verdicts.filter((one) => one.verdict === verdict).length;
     const near = count('near');
     return [
         '## Overview',
         '',
-        `Of ${verdicts.length - near} comparisons, rpixi is faster in ${count('faster')}, slower in ${count('slower')}, and ${count('same')} show no significant difference.${near > 0 ? ` Not compared, because they are near the limit of measuring: ${countNear(verdicts)}.` : ''}`,
+        `Of ${verdicts.length - near} comparisons, rpixi is faster in ${count('faster')}, slower in ${count('slower')}, and ${countLonger(verdicts, 'same')} show no significant difference.${near > 0 ? ` Not compared, because they are near the limit of measuring: ${countNear(verdicts)}.` : ''}`,
         '',
         ...describeSlower(verdicts),
+        ...describeSlower(apart, 'Not counted above, but slower as well'),
+        ...(missing.length > 0 ? [`Not compared, because one side has no complete result: ${missing.join(', ')}.`, ''] : []),
+        'Memory, downloads, draw calls, times of the GPU, and the slowest frames are only in the tables. Nothing here tells where rpixi needs more of them.',
+        '',
     ];
+}
+
+/** Scenes and variants without any result, because a reader cannot know that there are more. */
+function notMeasured(scenes, cases) {
+    const ids = [...cases.keys()];
+    const list = scenes.filter(({ isCalibration }) => !isCalibration).flatMap(({ name, title, missing, variants = {} }) => {
+        if (missing) return [`- ${title}: not written yet, ${missing}`];
+        const left = Object.keys(variants).filter((variant) => !ids.some((id) => id.startsWith(`${name}/${variant}/`)));
+        return left.map((variant) => `- ${title}: ${variant}`);
+    });
+    return list.length > 0 ? ['## Not measured', '', ...list, ''] : [];
+}
+
+/** How many have this verdict, and for how many of them rpixi takes longer, if there are any. */
+export function countLonger(verdicts, verdict) {
+    const all = verdicts.filter((one) => one.verdict === verdict);
+    const longer = all.filter(({ isLonger }) => isLonger).length;
+    return longer > 0 ? `${all.length} (rpixi takes longer for ${longer})` : `${all.length}`;
 }
 
 /** Says how many take rpixi longer, because nobody would expect that among those that are not compared. */

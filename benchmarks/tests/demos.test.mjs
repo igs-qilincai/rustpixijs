@@ -349,6 +349,23 @@ test('a demo that hardly takes longer than a single sprite is not compared', () 
     assert.match(text, /\| Time of the processor, R-GPU and P-GPU \| 4 ms or more \| 4 \| 0 \| 4 \| 0 \| 0 \|/);
 });
 
+test('the overview tells which demos are not in its numbers, and which are slower as they are', () => {
+    const demos = ['a', 'b', 'c', 'd'].map((id) => demoOf(id, { copies: 16 }));
+    Object.assign(demos[2], { p_gpu: 'unsupported' });
+    Object.assign(demos[3], { copies: 1 });
+    const crashed = [0, 1, 2].map(() => [0, 0, 'the page crashed']);
+    const text = reportOf(demos, {
+        'a 16 P-GPU': three(8, 4), 'a 16 R-GPU': three(4, 2), 'a 16 P-GL': three(8, 4), 'a 16 R-GL': three(8.1, 4),
+        'a 1 P-GPU': three(8, 1), 'a 1 R-GPU': three(8, 3),
+        'b 16 P-GPU': three(8, 4), 'b 16 R-GPU': crashed, 'b 16 P-GL': three(8, 4), 'b 16 R-GL': three(4, 2),
+        'd 1 P-GPU': three(8, 1), 'd 1 R-GPU': three(16, 3), 'd 1 P-GL': three(8, 4), 'd 1 R-GL': three(4, 2),
+    });
+    assert.match(text, /\n- R-GPU and P-GPU, 1 of 3: b\n- R-GL and P-GL, 1 of 4: c\n\nWhere rpixi is slower:/);
+    assert.match(text, /\| Time per frame, R-GL and P-GL \| 4 ms or more \| 3 \| 2 \| 1 \(rpixi takes longer for 1\) \| 0 \|/);
+    assert.match(text, /Where rpixi is slower:\n\n- d, R-GPU, time of the processor: 3\.00×\n- d, R-GPU, time per frame: 2\.00×\n\n/);
+    assert.match(text, /with the demos as they are:\n\n- a, R-GPU, time of the processor: 3\.00×\n\n## /);
+});
+
 test('if a comparison was close, only the later repetitions decide', () => {
     const demos = [demoOf('a', { copies: 16 })];
     const late = (time) => [...three(time, 2), ...[0, 1, 2, 3, 4].map((i) => [time * 2 + i / 1000, 2])];

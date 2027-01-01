@@ -237,9 +237,11 @@ const commands = {
         }
         const manifest = await readManifest();
         const { runs } = openStore('demos.jsonl');
-        const demos = chooseDemos(manifest);
+        // All of them, whatever was chosen for measuring, or nobody would know that there are more.
+        const demos = manifest.demo;
+        const measured = new Set(runs.map(({ id }) => id.split('/')[0]));
         const fingerprints = new Map();
-        for (const demo of demos.filter(({ id }) => runs.some((run) => run.id === id))) {
+        for (const demo of demos.filter(({ id }) => measured.has(id))) {
             const fingerprint = await demoFingerprint(manifest, demo);
             for (const end of ['', ...COPIES.map((copies) => `/${copies}`)]) fingerprints.set(demo.id + end, fingerprint);
         }
