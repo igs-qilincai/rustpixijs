@@ -1,10 +1,12 @@
 //! Lost devices, and what comes after them.
 
+use rpixi_core::graphics::{BatchMode, Graphics, GraphicsContext, SmoothGraphics};
 use rpixi_core::interface::{RenderError, Renderer, TextureDescriptor};
 use rpixi_render::gpu::Screen;
 use rpixi_render::wgpu::Backends;
 use rpixi_render::{RendererOptions, WgpuRenderer};
 
+use crate::graphics::Play;
 use crate::harness::*;
 
 /// What the renderer needs to be opened, and a way to take the device from it.
@@ -119,6 +121,61 @@ async fn a_new_device_draws_the_same(backend: Backends) {
     assert_eq!(rows(&stage.capture(2, 2).await), ["RG", "BW"]);
 }
 
+/// While there is no device, one context changes and another one goes.
+async fn a_new_device_draws_large_graphics(backend: Backends) {
+    let device = Device::new();
+    let mut play = Play::with(
+        WgpuRenderer::new(RendererOptions {
+            screen: device.screen(),
+            width: 4.0,
+            height: 4.0,
+            ..options(backend)
+        })
+        .await
+        .unwrap(),
+    );
+    let contexts = [0xff0000, 0x00ff00, 0x0000ff].map(|color| {
+        let context = GraphicsContext::new();
+        context.rect(0.0, 0.0, 10.0, 10.0).fill(color);
+        context.set_batch_mode(BatchMode::NoBatch);
+        context
+    });
+    let [changes, goes, stays] = contexts;
+    let gone = play.add(Graphics::from_context(goes));
+    let nodes = [
+        play.add(Graphics::from_context(changes.clone())),
+        play.add(SmoothGraphics::from_context(stays)),
+    ];
+    play.scene.set_position(nodes[1], [20.0, 0.0]).unwrap();
+    let image = play.capture().await;
+    assert_eq!([5, 25].map(|x| pixel(&image, x, 5)), [RED, BLUE]);
+    let live = play.renderer.stats().live_buffers;
+
+    for (color, shown) in [(0x00ff00, GREEN), (0xffffff, WHITE)] {
+        #[cfg(not(target_arch = "wasm32"))]
+        device.lose(&play.renderer);
+        #[cfg(target_arch = "wasm32")]
+        let extension = device.lose(&play.renderer).await;
+        if play.scene.contains(gone) {
+            play.scene.destroy(gone).unwrap();
+        }
+        changes.clear().rect(0.0, 0.0, 10.0, 10.0).fill(color);
+        play.update();
+        let mut frame = play.scene.render_frame().unwrap();
+        assert!(play.renderer.upload(&mut frame).is_err());
+        #[cfg(target_arch = "wasm32")]
+        if let Some(extension) = extension {
+            crate::browser::sleep(20).await;
+            extension.restore_context();
+            crate::browser::sleep(20).await;
+        }
+        play.renderer.reopen(device.screen()).await.unwrap();
+        let image = play.capture().await;
+        assert_eq!([5, 25].map(|x| pixel(&image, x, 5)), [shown, BLUE]);
+        assert_eq!(play.renderer.stats().live_buffers, live - 2);
+    }
+}
+
 async fn destroyed_renderers_only_return_errors(backend: Backends) {
     let mut stage = Stage::new(backend).await;
     picture(&mut stage);
@@ -142,6 +199,7 @@ async fn destroyed_renderers_only_return_errors(backend: Backends) {
 }
 
 on_all_backends!(
+    a_new_device_draws_large_graphics,
     a_new_device_draws_the_same,
     destroyed_renderers_only_return_errors,
 );

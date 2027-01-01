@@ -777,9 +777,20 @@ masks in each other, each used twice, took longer than that and needed 3 GB unti
 
 - **Upstream:** a `GraphicsContext` with a `customShader` is never batched, so each of its nodes is a draw call.
 - **rpixi:** `GraphicsContext::set_material` takes a material of the batcher, and the drawing is batched with others that
-  have the same one, whatever its size. Only `DashLineShader` works as upstream.
+  have the same one, whatever its size. Only dashed lines are still draw calls of their own.
 - **Example:** 100 small drawings with the same shader are one draw call instead of 100.
 - **Ported test:** none covers this. `batch_modes` in `crates/rpixi-core/src/graphics/tests/modes.rs` does.
+
+## Dashed lines with textures
+
+- **Upstream:** `DashLineShader` (`src/scene/graphics-smooth/shared/DashLineShader.ts`) builds its programs without
+  `textured`, so they have no texture coordinates. A dashed stroke with a texture, a gradient or a pattern has a
+  single color, that of one point of it.
+- **rpixi:** the dashes show it like a stroke without dashes.
+- **Example:** a dashed line of 100 pixels whose stroke is a gradient from red to blue. Upstream draws all dashes in the
+  same color.
+- **Ported test:** none covers this. `dashed_strokes_show_their_texture` in
+  `crates/rpixi-render/tests/gpu/graphics.rs` does.
 
 ## Number of large Graphics on WebGPU
 

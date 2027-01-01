@@ -11,10 +11,10 @@ use rpixi_core::graphics::{
     BatchMode, DashLineShader, GradientTextures, Graphics, GraphicsContext, SmoothGraphics,
 };
 use rpixi_core::interface::{
-    BlendMode, CaptureOptions, CapturedImage, ColorStop, ElementKey, FillStyle, FrameInput,
-    FrameReport, Gradient, GradientKind, GradientOptions, NodeId, NodeKind, Paint, Payload,
-    RenderOptions, Renderer, StrokeStyle, Texture, TextureDescriptor, TextureFrame, TextureSpace,
-    View,
+    BlendMode, CaptureOptions, CapturedImage, ColorStop, CompareFunction, Effects, ElementKey,
+    FillStyle, FrameInput, FrameReport, Gradient, GradientKind, GradientOptions, LineCap, LineJoin,
+    NodeId, NodeKind, Paint, Payload, RenderOptions, Renderer, SamplerStyle, StrokeStyle, Texture,
+    TextureDescriptor, TextureFrame, TextureSpace, View,
 };
 use rpixi_core::math::{Matrix, Point};
 use rpixi_core::scene::Scene;
@@ -22,10 +22,10 @@ use rpixi_core::shapes::Rectangle;
 use rpixi_render::registry::ManualClock;
 use rpixi_render::stats::RenderStats;
 use rpixi_render::wgpu::Backends;
-use rpixi_render::{RendererOptions, WgpuRenderer};
+use rpixi_render::{GenerateTextureOptions, RendererOptions, WgpuRenderer};
 
 use crate::harness::{
-    self, BLUE, GREEN, RED, WHITE, assert_near, on_all_backends, open, options, pixel,
+    self, BLUE, GREEN, RED, WHITE, assert_near, image, on_all_backends, open, options, pixel,
 };
 
 /// A scene and a renderer.
@@ -375,7 +375,7 @@ async fn copies_are_freed_with_their_context(backends: Backends) {
     let mut play = Play::with(WgpuRenderer::new(options).await.unwrap());
     // Something has to be left.
     let other = rect(BatchMode::NoBatch, [0.0, 0.0, 10.0, 10.0], 0x00ff00);
-    play.add(Graphics::from_context(other));
+    let last = play.add(Graphics::from_context(other));
     let live = play.stats().await.live_buffers;
 
     // A gradient belongs to the context as well.
@@ -418,6 +418,12 @@ async fn copies_are_freed_with_their_context(backends: Backends) {
     let report = play.update();
     assert_eq!(report.counters.triangulations, 0);
     assert_eq!(play.pixel(5, 5).await, RED);
+
+    // Also if nothing is drawn any more.
+    for node in [node, last] {
+        play.scene.destroy(node).unwrap();
+    }
+    assert_eq!(play.stats().await.live_buffers, live - 2);
 }
 
 /// From "should ignore inactive batches when pooled graphics data is reused".
@@ -492,7 +498,7 @@ async fn corners_snap_to_whole_pixels(backends: Backends) {
     let rounded = WgpuRenderer::new(options).await.unwrap();
     for (renderer, is_forced) in [(open(backends).await, false), (rounded, true)] {
         let mut play = Play::with(renderer);
-        for mode in [BatchMode::Batch, BatchMode::NoBatch] {
+        for mode in [BatchMode::Batch, BatchMode::NoBatch, BatchMode::Batch] {
             let context = rect(mode, [0.0, 0.0, 10.0, 10.0], 0xff0000);
             let node = play.add(Graphics::from_context(context));
             play.scene.set_position(node, [0.45, 0.0]).unwrap();
@@ -507,6 +513,9 @@ async fn corners_snap_to_whole_pixels(backends: Backends) {
                 assert_eq!(alpha == 255, round || is_forced, "{mode:?} {alpha}");
             }
             play.scene.destroy(node).unwrap();
+            // Another device does the same.
+            play.renderer.destroy();
+            play.renderer.reopen(None).await.unwrap();
         }
     }
 }
@@ -535,6 +544,25 @@ async fn payloads_of_others_are_errors(backends: Backends) {
     let error = stage.renderer.render(&mut frame, &options).unwrap_err();
     assert!(error.to_string().contains("another payload"), "{error}");
     assert_eq!(pixel(&stage.read(target).await, 0, 0), WHITE);
+}
+
+async fn mirrored_fills_are_smooth(backends: Backends) {
+    let mut play = Play::new(backends).await;
+    for scale in [[1.0, 1.0], [-1.0, 1.0], [1.0, -1.0], [-1.0, -1.0]] {
+        let context = rect(BatchMode::NoBatch, [-10.0, -10.0, 20.0, 20.0], 0xff0000);
+        let node = play.add(SmoothGraphics::from_context(context));
+        play.scene.set_position(node, [50.5, 50.5]).unwrap();
+        play.scene.set_scale(node, scale).unwrap();
+        let image = play.capture().await;
+        for (x, y) in [(50, 50), (42, 58), (58, 42)] {
+            assert_eq!(pixel(&image, x, y), RED, "{scale:?}");
+        }
+        for (x, y) in [(40, 50), (60, 50), (50, 40), (50, 60)] {
+            let alpha = pixel(&image, x, y)[3];
+            assert!((120..136).contains(&alpha), "{scale:?} {x} {y} {alpha}");
+        }
+        play.scene.destroy(node).unwrap();
+    }
 }
 
 async fn fills_and_strokes_are_smooth(backends: Backends) {
@@ -640,6 +668,7 @@ async fn gaps_of_dashed_strokes_are_hidden(backends: Backends) {
     let line = graphics.move_to(0.0, 50.0).line_to(100.0, 50.0);
     line.stroke(StrokeStyle::new(6.0, 0xffffff));
     graphics.rect(0.0, 0.0, 20.0, 20.0).fill(0xffffff);
+    let context = graphics.context().clone();
     play.add(graphics);
     let image = play.capture_black().await;
     let red = |image: &CapturedImage, x, y| pixel(image, x, y)[0];
@@ -656,6 +685,117 @@ async fn gaps_of_dashed_strokes_are_hidden(backends: Backends) {
     assert!(stats.uploaded_bytes <= 256);
     assert_eq!(red(&image, 15, 50), 255);
     assert_eq!(red(&image, 25, 50), 0);
+    // Batches never have dashes, so this one is not batched whatever the mode says.
+    context.set_batch_mode(BatchMode::Batch);
+    assert_eq!(play.capture_black().await, image);
+
+    // The dashes go on after a corner, and grow with the line.
+    let graphics = SmoothGraphics::new();
+    graphics.set_dash_line(Some(&DashLineShader::new(10.0, 10.0)));
+    let line = graphics.move_to(5.0, 40.0).line_to(5.0, 20.0);
+    line.line_to(45.0, 20.0)
+        .stroke(StrokeStyle::new(3.0, 0xffffff));
+    let node = play.add(graphics);
+    play.scene.set_scale(node, [2.0; 2]).unwrap();
+    let image = play.capture_black().await;
+    let along = [20, 40, 60, 80].map(|x| red(&image, x, 40));
+    assert_eq!(along, [255, 0, 255, 0]);
+}
+
+/// Plain strokes are drawn four times as large, so that whole pixels can be compared. Pixels at edges are left out.
+async fn smooth_strokes_cover_what_plain_ones_do(backends: Backends) {
+    // The tip of the first one is longer than 4 times its width, but not 10 times. Where a line goes straight back, and
+    // at the inner side of short ones, both are only the same with some alignments. That is so in PixiJS, too.
+    let strokes: [(&[[f32; 2]], &[f32]); 5] = [
+        (
+            &[[20.0, 20.0], [80.0, 30.0], [20.0, 40.0]],
+            &[0.0, 0.5, 1.0],
+        ),
+        (&[[20.0, 50.0], [70.0, 50.0], [30.0, 50.0]], &[0.5]),
+        (&[[30.0, 60.0], [34.0, 60.0], [31.0, 85.0]], &[0.0, 0.5]),
+        (&[[30.0, 65.0], [60.0, 75.0]], &[0.0, 0.5, 1.0]),
+        (&[[70.0, 60.0], [72.0, 60.0]], &[0.5]),
+    ];
+    let caps = [LineCap::Butt, LineCap::Round, LineCap::Square];
+    let joins = [LineJoin::Miter, LineJoin::Round, LineJoin::Bevel];
+    let mut play = Play::new(backends).await;
+    for (index, (points, alignments)) in strokes.into_iter().enumerate() {
+        for style in 0..9 * alignments.len() {
+            let style = StrokeStyle {
+                cap: caps[style % 3],
+                join: joins[style / 3 % 3],
+                alignment: alignments[style / 9],
+                ..StrokeStyle::new(6.0, 0xffffff)
+            };
+            let name = format!("{index}: {style:?}");
+            let context = GraphicsContext::new();
+            context.move_to(points[0][0], points[0][1]);
+            for [x, y] in &points[1..] {
+                context.line_to(*x, *y);
+            }
+            context.stroke(style);
+            let node = play.add(SmoothGraphics::from_context(context.clone()));
+            let smooth = play.capture().await;
+            play.scene.destroy(node).unwrap();
+            let node = play.add(Graphics::from_context(context));
+            play.scene.set_scale(node, [4.0; 2]).unwrap();
+            let options = CaptureOptions {
+                antialias: false,
+                ..image(400, 400)
+            };
+            let plain = play.capture_with(&options).await;
+            play.scene.destroy(node).unwrap();
+
+            for (x, y) in (1..99).flat_map(|y| (1..99).map(move |x| (x, y))) {
+                // With one more sample on each side.
+                let samples = (0..36).map(|index| (x * 4 - 1 + index % 6, y * 4 - 1 + index / 6));
+                let covered = samples.filter(|(x, y)| pixel(&plain, *x, *y)[3] > 0);
+                let expected = match covered.count() {
+                    0 => 0..=40,
+                    36 => 215..=255,
+                    _ => continue,
+                };
+                let alpha = pixel(&smooth, x, y)[3];
+                assert!(expected.contains(&alpha), "{name} {x} {y} {alpha}");
+            }
+        }
+    }
+}
+
+async fn dashed_strokes_show_their_texture(backends: Backends) {
+    let mut play = Play::new(backends).await;
+    let image = play.texture([0, 200, 100, 255]);
+    let colors = [[1.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]];
+    let paints = [
+        Paint::Gradient(gradient(colors, false)),
+        Paint::Texture {
+            texture: image,
+            matrix: None,
+            space: TextureSpace::Local,
+        },
+    ];
+    for (index, fill) in paints.into_iter().enumerate() {
+        let graphics = SmoothGraphics::new();
+        let context = graphics.context().clone();
+        graphics.rect(10.0, 10.0, 80.0, 80.0).stroke(StrokeStyle {
+            fill: paint(fill),
+            ..StrokeStyle::new(6.0, 0xffffff)
+        });
+        let node = play.add(graphics);
+        let expected = play.capture_black().await;
+        // The first dash ends in the middle of the lower side.
+        context.set_dash_line(Some(&DashLineShader::new(200.0, 1000.0)));
+        let image = play.capture_black().await;
+        for (x, y) in [(30, 10), (90, 20), (90, 60), (70, 90)] {
+            let [now, expected] = [&image, &expected].map(|image| pixel(image, x, y));
+            assert_eq!(now, expected, "{index} {x} {y}");
+        }
+        assert_eq!(pixel(&image, 10, 50), [0, 0, 0, 255]);
+        if index == 0 {
+            assert_ne!(pixel(&image, 90, 20), pixel(&image, 90, 60));
+        }
+        play.scene.destroy(node).unwrap();
+    }
 }
 
 async fn contexts_can_be_replaced(backends: Backends) {
@@ -837,28 +977,268 @@ async fn another_renderer_draws_the_same(backends: Backends) {
     }
 }
 
+/// PixiJS cuts off the fraction of alpha.
+async fn alpha_is_not_rounded(backends: Backends) {
+    let mut play = Play::new(backends).await;
+    let context = GraphicsContext::new();
+    context
+        .rect(0.0, 0.0, 10.0, 10.0)
+        .fill(FillStyle::new(0xffffff, 0.5));
+    play.add(Graphics::from_context(context.clone()));
+    let smooth = play.add(SmoothGraphics::from_context(context.clone()));
+    play.scene.set_position(smooth, [20.0, 0.0]).unwrap();
+    for mode in [BatchMode::Batch, BatchMode::NoBatch] {
+        context.set_batch_mode(mode);
+        let image = play.capture().await;
+        for x in [5, 25] {
+            assert_eq!(pixel(&image, x, 5), [255, 255, 255, 127], "{mode:?}");
+        }
+    }
+}
+
+async fn smooth_graphics_do_not_snap(backends: Backends) {
+    let options = RendererOptions {
+        round_pixels: true,
+        ..options(backends)
+    };
+    let rounded = WgpuRenderer::new(options).await.unwrap();
+    for renderer in [open(backends).await, rounded] {
+        let mut play = Play::with(renderer);
+        for mode in [BatchMode::Batch, BatchMode::NoBatch] {
+            let context = rect(mode, [0.0, 0.0, 10.0, 10.0], 0xff0000);
+            let node = play.add(SmoothGraphics::from_context(context));
+            play.scene.set_position(node, [0.45, 0.0]).unwrap();
+            for round in [false, true] {
+                play.scene.set_round_pixels(node, round).unwrap();
+                let alpha = play.pixel(0, 5).await[3];
+                assert!((130..150).contains(&alpha), "{mode:?} {alpha}");
+            }
+            play.scene.destroy(node).unwrap();
+        }
+    }
+}
+
+async fn color_masks_apply_to_large_graphics(backends: Backends) {
+    let mut play = Play::new(backends).await;
+    let context = GraphicsContext::new();
+    context.rect(0.0, 0.0, 10.0, 10.0).fill(0xffffff);
+    let nodes = [
+        play.add(Graphics::from_context(context.clone())),
+        play.add(SmoothGraphics::from_context(context.clone())),
+    ];
+    play.scene.set_position(nodes[1], [20.0, 0.0]).unwrap();
+    for node in nodes {
+        let effects = Effects {
+            color_mask: Some([true, false, true, true]),
+            ..Effects::default()
+        };
+        play.scene.set_effects(node, effects).unwrap();
+    }
+    for mode in [BatchMode::Batch, BatchMode::NoBatch] {
+        context.set_batch_mode(mode);
+        let image = play.capture().await;
+        for x in [5, 25] {
+            assert_eq!(pixel(&image, x, 5), [255, 0, 255, 255], "{mode:?}");
+        }
+    }
+}
+
+/// One fill of several shapes has different texture coordinates for each, in the same element.
+async fn shapes_of_one_fill_have_their_own_coordinates(backends: Backends) {
+    let mut play = Play::new(backends).await;
+    let texture: Texture =
+        harness::texture(&mut play.scene.textures, 2, &[RED, GREEN, BLUE, WHITE]).into();
+    let context = GraphicsContext::new();
+    context
+        .rect(0.0, 0.0, 20.0, 20.0)
+        .rect(40.0, 30.0, 40.0, 20.0)
+        .fill(paint(Paint::Texture {
+            texture,
+            matrix: None,
+            space: TextureSpace::Local,
+        }));
+    for is_smooth in [false, true] {
+        let node = if is_smooth {
+            play.add(SmoothGraphics::from_context(context.clone()))
+        } else {
+            play.add(Graphics::from_context(context.clone()))
+        };
+        for mode in [BatchMode::Batch, BatchMode::NoBatch] {
+            context.set_batch_mode(mode);
+            let image = play.capture().await;
+            for (x, y, width, height) in [(0, 0, 20, 20), (40, 30, 40, 20)] {
+                for (column, row, color) in
+                    [(1, 1, RED), (3, 1, GREEN), (1, 3, BLUE), (3, 3, WHITE)]
+                {
+                    let at = (x + column * width / 4, y + row * height / 4);
+                    assert_eq!(
+                        pixel(&image, at.0, at.1),
+                        color,
+                        "{is_smooth} {mode:?} {at:?}"
+                    );
+                }
+            }
+        }
+        play.scene.destroy(node).unwrap();
+    }
+}
+
+/// Textures that the shader cannot read hide their shapes, like those that are missing.
+async fn unusable_textures_hide_their_shapes(backends: Backends) {
+    let mut play = Play::new(backends).await;
+    let descriptor = TextureDescriptor {
+        style: SamplerStyle {
+            compare: Some(CompareFunction::Less),
+            ..SamplerStyle::default()
+        },
+        ..TextureDescriptor::new(1, 1)
+    };
+    let texture = play.scene.textures.create(descriptor, RED.to_vec());
+    let texture: Texture = texture.unwrap().into();
+    let context = rect(BatchMode::Batch, [0.0, 0.0, 10.0, 10.0], 0x00ff00);
+    context.rect(0.0, 0.0, 10.0, 10.0).fill(&texture);
+    for mode in [BatchMode::Batch, BatchMode::NoBatch] {
+        context.set_batch_mode(mode);
+        let nodes = [
+            play.add(Graphics::from_context(context.clone())),
+            play.add(SmoothGraphics::from_context(context.clone())),
+        ];
+        play.scene.set_position(nodes[1], [20.0, 0.0]).unwrap();
+        let image = play.capture().await;
+        for x in [5, 25] {
+            assert_eq!(pixel(&image, x, 5), GREEN, "{mode:?}");
+        }
+        for node in nodes {
+            play.scene.destroy(node).unwrap();
+        }
+    }
+}
+
+/// Every call draws the context as it is at that time, and a target that a graphic shows is not drawn into itself.
+async fn contexts_can_change_between_calls(backends: Backends) {
+    for mode in [BatchMode::Batch, BatchMode::NoBatch] {
+        let mut play = Play::new(backends).await;
+        let descriptor = TextureDescriptor::new(20, 20);
+        let targets = [(); 2].map(|()| {
+            let library = &mut play.scene.textures;
+            library.create_target(descriptor.clone()).unwrap()
+        });
+        let context = rect(mode, [0.0, 0.0, 20.0, 20.0], 0xff0000);
+        let nodes = [
+            play.add(Graphics::from_context(context.clone())),
+            play.add(SmoothGraphics::from_context(context.clone())),
+        ];
+        let shows_itself = GraphicsContext::new();
+        let texture: Texture = targets[1].into();
+        shows_itself.rect(0.0, 0.0, 9.0, 20.0).fill(&texture);
+        shows_itself.set_batch_mode(mode);
+        for (target, color) in targets.into_iter().zip([0xff0000, 0x0000ff]) {
+            context.clear().rect(0.0, 0.0, 20.0, 20.0).fill(color);
+            play.update();
+            let options = RenderOptions {
+                target: harness::target(target),
+                clear: Some([0.0; 4]),
+                transform: None,
+            };
+            let mut frame = play.scene.render_frame().unwrap();
+            play.renderer.render(&mut frame, &options).unwrap();
+            let shown = [
+                play.add(Graphics::from_context(shows_itself.clone())),
+                play.add(SmoothGraphics::from_context(shows_itself.clone())),
+            ];
+            play.update();
+            let mut frame = play.scene.render_frame().unwrap();
+            let keep = RenderOptions {
+                clear: None,
+                ..options
+            };
+            play.renderer.render(&mut frame, &keep).unwrap();
+            for node in shown {
+                play.scene.destroy(node).unwrap();
+            }
+        }
+        for (target, color) in targets.into_iter().zip([RED, BLUE]) {
+            let library = &play.scene.textures;
+            let image = play
+                .renderer
+                .read_texture(library, target, None, harness::TIMEOUT);
+            let image = image.await.unwrap();
+            assert_eq!(pixel(&image, 15, 10), color, "{mode:?}");
+        }
+        for node in nodes {
+            play.scene.destroy(node).unwrap();
+        }
+    }
+}
+
+/// Pictures of large graphics that large graphics show in turn. Nothing of them is left.
+async fn generated_textures_leave_nothing(backends: Backends) {
+    let mut play = Play::new(backends).await;
+    let context = rect(BatchMode::NoBatch, [0.0, 0.0, 10.0, 10.0], 0xff0000);
+    play.add(Graphics::from_context(context));
+    let mut live = Vec::new();
+    for step in 0..12 {
+        let drawn = rect(BatchMode::NoBatch, [0.0, 0.0, 8.0, 8.0], 0x0000ff);
+        let node = play.add(SmoothGraphics::from_context(drawn));
+        play.update();
+        let mut frame = play.scene.render_frame().unwrap();
+        let region = Rectangle::new(0.0, 0.0, 10.0, 10.0);
+        let options = GenerateTextureOptions::new(region);
+        let id = play
+            .renderer
+            .generate_texture(&mut frame, &options)
+            .unwrap();
+        play.scene.destroy(node).unwrap();
+        let texture: Texture = id.into();
+        let shown = GraphicsContext::new();
+        shown.rect(20.0, 0.0, 10.0, 10.0).fill(&texture);
+        shown.set_batch_mode(BatchMode::NoBatch);
+        let node = play.add(Graphics::from_context(shown));
+        let image = play.capture().await;
+        let colors = [(5, 5, RED), (24, 4, BLUE), (29, 9, RED)];
+        for (x, y, color) in colors {
+            assert_eq!(pixel(&image, x, y), color, "step {step}");
+        }
+        play.scene.destroy(node).unwrap();
+        play.scene.textures.destroy(id);
+        let stats = play.stats().await;
+        live.push((stats.live_buffers, stats.live_textures));
+    }
+    assert!(live[2..].iter().all(|now| *now == live[2]), "{live:?}");
+}
+
 on_all_backends!(
     a_new_device_gets_all_drawings_again,
     alpha_is_applied_once,
+    alpha_is_not_rounded,
     another_renderer_draws_the_same,
     both_ways_look_the_same,
+    color_masks_apply_to_large_graphics,
     contexts_are_uploaded_once,
     contexts_can_be_replaced,
+    contexts_can_change_between_calls,
     copies_are_freed_with_their_context,
     corners_snap_to_whole_pixels,
+    dashed_strokes_show_their_texture,
     edges_are_antialiased_without_multisampling,
     fills_and_strokes_are_smooth,
     gaps_of_dashed_strokes_are_hidden,
+    generated_textures_leave_nothing,
     gradients_have_other_textures_in_every_scene,
     graphics_drawn_again_keep_their_buffers,
     graphics_that_stay_the_same_cost_nothing,
     many_large_graphics_are_drawn,
+    mirrored_fills_are_smooth,
     missing_textures_only_hide_their_shapes,
     more_textures_than_a_draw_call_has,
     payloads_of_others_are_errors,
     plain_and_smooth_views_share_a_context,
+    shapes_of_one_fill_have_their_own_coordinates,
+    smooth_graphics_do_not_snap,
+    smooth_strokes_cover_what_plain_ones_do,
     textured_fills_next_to_plain_ones,
     three_large_rectangles_have_twelve_vertices,
     translucent_gradients_keep_their_colors,
     translucent_textures_keep_their_colors,
+    unusable_textures_hide_their_shapes,
 );

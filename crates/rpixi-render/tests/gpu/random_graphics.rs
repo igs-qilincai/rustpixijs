@@ -7,8 +7,8 @@ use std::rc::Rc;
 use rpixi_core::graphics::{BatchMode, DashLineShader, Graphics, GraphicsContext, SmoothGraphics};
 use rpixi_core::interface::{
     BlendMode, CaptureOptions, CapturedImage, ColorStop, FillStyle, Gradient, GradientKind,
-    GradientOptions, NodeId, NodeKind, Paint, Renderer, SamplerStyle, ScaleMode, StrokeStyle,
-    Texture, TextureDescriptor, TextureSpace, WrapMode,
+    GradientOptions, LineCap, LineJoin, NodeId, NodeKind, Paint, Pattern, Renderer, SamplerStyle,
+    ScaleMode, StrokeStyle, Texture, TextureDescriptor, TextureSpace, WrapMode,
 };
 use rpixi_core::math::{Matrix, Point};
 use rpixi_core::scene::{Scene, Sprite};
@@ -28,6 +28,8 @@ enum Ink {
     Texture(usize, TextureSpace),
     /// Position in the list of gradients.
     Gradient(usize),
+    /// Position in the list of images. All repeat, because that changes the image for everybody who shows it.
+    Pattern(usize, TextureSpace, Matrix),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -38,6 +40,16 @@ enum Outline {
     Line,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct Line {
+    width: f32,
+    alignment: f32,
+    cap: LineCap,
+    join: LineJoin,
+    miter_limit: f32,
+    pixel_line: bool,
+}
+
 #[derive(Clone, Debug)]
 struct Shape {
     outline: Outline,
@@ -46,7 +58,7 @@ struct Shape {
     alpha: f32,
     ink: Ink,
     /// Without one, the shape is filled.
-    stroke: Option<(f32, bool)>,
+    stroke: Option<Line>,
     has_hole: bool,
 }
 
@@ -117,10 +129,19 @@ struct Parts {
 
 fn random_look(random: &mut Random) -> Look {
     let [x, y] = [(); 2].map(|()| random.below(40) as f32);
-    let transform = match random.below(5) {
-        0 => Matrix::new(0.5, 0.3, -0.3, 0.5, x + 8.5, y),
-        1 => Matrix::new(-1.0, 0.0, 0.0, 1.5, x + 20.0, y),
-        2 => Matrix::new(2.0, 0.0, 0.0, 2.0, x, y),
+    let transform = match random.below(7) {
+        // Hardly anything is left, and a small part of everything.
+        0 => {
+            let scale = random.pick(&[0.0, 0.02, 0.2]);
+            Matrix::new(scale, 0.0, 0.0, -scale, x, y)
+        }
+        1 => {
+            let scale = random.pick(&[-30.0, 9.0, 200.0]);
+            Matrix::new(scale, 0.0, 0.5, scale.abs(), -x * scale, -y * scale.abs())
+        }
+        2 => Matrix::new(0.5, 0.3, -0.3, 0.5, x + 8.5, y),
+        3 => Matrix::new(-1.0, 0.0, 0.0, 1.5, x + 20.0, y),
+        4 => Matrix::new(2.0, 0.0, 0.0, 2.0, x, y),
         _ => Matrix::new(1.0, 0.0, 0.0, 1.0, x, y),
     };
     Look {
@@ -149,12 +170,27 @@ fn random_shape(random: &mut Random, images: usize, gradients: usize) -> Shape {
         area: [0, 0, 4, 4].map(|least| (least + random.below(20)) as f32),
         color: [(); 3].map(|()| random.pick(&[1.0, 0.5, 0.0])),
         alpha: random.pick(&[1.0, 1.0, 0.5]),
-        ink: match random.below(5) {
+        ink: match random.below(6) {
+            5 => {
+                let transform = random.pick(&[
+                    Matrix::IDENTITY,
+                    Matrix::new(0.5, 0.5, -0.5, 0.5, 3.0, 0.0),
+                    Matrix::new(-2.0, 0.0, 0.0, 1.0, 0.0, 1.0),
+                ]);
+                Ink::Pattern(random.below(images), space, transform)
+            }
             0 | 1 => Ink::Texture(random.below(images), space),
             2 => Ink::Gradient(random.below(gradients)),
             _ => Ink::Solid,
         },
-        stroke: is_stroke.then(|| (random.pick(&[1.0, 3.0, 6.0]), random.chance(25))),
+        stroke: is_stroke.then(|| Line {
+            width: random.pick(&[1.0, 3.0, 6.0]),
+            alignment: random.pick(&[0.5, 0.5, 0.0, 1.0]),
+            cap: random.pick(&[LineCap::Butt, LineCap::Round, LineCap::Square]),
+            join: random.pick(&[LineJoin::Miter, LineJoin::Round, LineJoin::Bevel]),
+            miter_limit: random.pick(&[10.0, 1.0]),
+            pixel_line: random.chance(25),
+        }),
         has_hole: !is_stroke && random.chance(15),
     }
 }
@@ -241,14 +277,22 @@ fn draw_shape(
                 space,
             },
             Ink::Gradient(index) => Paint::Gradient(gradients[index].clone()),
+            Ink::Pattern(index, space, transform) => Paint::Pattern(Rc::new(Pattern {
+                transform,
+                space,
+                ..Pattern::new(textures[index].clone())
+            })),
         },
     };
-    if let Some((width, pixel_line)) = shape.stroke {
+    if let Some(line) = shape.stroke {
         context.stroke(StrokeStyle {
-            width,
             fill,
-            pixel_line,
-            ..StrokeStyle::default()
+            width: line.width,
+            alignment: line.alignment,
+            cap: line.cap,
+            join: line.join,
+            miter_limit: line.miter_limit,
+            pixel_line: line.pixel_line,
         });
     } else {
         context.fill(fill);

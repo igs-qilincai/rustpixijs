@@ -151,6 +151,10 @@ async fn pipes_are_told_when_calls_end(backend: Backends) {
                 .is_err()
         );
         assert_eq!(told(), ["begin", "prepare", "flush", "end"]);
+        let target = TextureDescriptor::new(1, 1);
+        let target = stage.builder.textures.create_target(target).unwrap();
+        assert!(stage.render_to(target, None, None).is_err());
+        assert_eq!(told(), ["begin", "prepare", "flush", "end"]);
         show(&mut stage, false);
         stage.renderer.upload(&mut stage.builder.frame()).unwrap();
         assert_eq!(told(), ["begin", "prepare", "flush", "end"]);
