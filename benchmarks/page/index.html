@@ -1,0 +1,19 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Benchmark</title>
+<style>
+    body {
+        margin: 0;
+        overflow: hidden;
+    }
+    canvas {
+        display: block;
+    }
+</style>
+<body>
+    <script
+        type="module"
+        src="/page/main.js"
+        onerror="globalThis.benchmark = Promise.reject(new Error('the page is incomplete'))"
+    ></script>
+</body>

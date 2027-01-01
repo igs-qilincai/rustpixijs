@@ -1,0 +1,5 @@
+{
+    "title": "BitmapText",
+    "measures": "Static, and changed in every frame: batches of glyphs from a prepared font.",
+    "missing": "W4 (d)"
+}

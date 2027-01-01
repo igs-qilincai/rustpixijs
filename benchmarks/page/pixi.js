@@ -1,0 +1,39 @@
+// The side of PixiJS: the official production build, set up like the application of rpixi in src/scene.rs.
+
+import { SIZE } from './size.js';
+
+const BLACK = [0, 0, 0, 1];
+
+export async function open(canvas, { backend, scene, count, params, antialias = false }) {
+    const PIXI = await import('/pixi/pixi.min.mjs');
+    // Nothing runs on a clock of its own between the frames, as with rpixi.
+    PIXI.Ticker.system.autoStart = false;
+    PIXI.Ticker.system.stop();
+    const renderer = await PIXI.autoDetectRenderer({
+        canvas,
+        width: SIZE[0],
+        height: SIZE[1],
+        preference: backend === 'webgpu' ? 'webgpu' : 'webgl',
+        preferWebGLVersion: 2,
+    });
+    const isRight =
+        backend === 'webgpu'
+            ? renderer.type === PIXI.RendererType.WEBGPU
+            : renderer.gl instanceof WebGL2RenderingContext;
+    if (!isRight) throw new Error(`PixiJS uses ${renderer.name}, not ${backend}`);
+
+    // The format that rpixi has for textures. The one that PixiJS would take only differs in the order of the channels.
+    const target = PIXI.RenderTexture.create({ width: SIZE[0], height: SIZE[1], antialias, format: 'rgba8unorm' });
+    const stage = new PIXI.Container();
+    const { create } = await import(`/scenes/${scene}/pixi.js`);
+    const change = await create({ PIXI, renderer, stage }, { count, params });
+    return {
+        change,
+        draw: () => renderer.render({ container: stage, target, clearColor: BLACK }),
+        read: () => renderer.extract.pixels({ target }).pixels,
+        info: {
+            version: PIXI.VERSION,
+            texturesPerBatch: renderer.limits.maxBatchableTextures,
+        },
+    };
+}

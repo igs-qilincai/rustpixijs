@@ -1,0 +1,24 @@
+{
+    "title": "Many textures in turn",
+    "measures": "Each batch has room for 16 textures, and the sprites use 64 in turn. So every 16 sprites are a draw call of their own.",
+    "counts": [
+        1000,
+        10000,
+        50000
+    ],
+    "variants": {
+        "moving": {
+            "params": {
+                "moves": true
+            }
+        },
+        "static": {
+            "params": {
+                "moves": false
+            }
+        }
+    },
+    "bracket": [
+        200000
+    ]
+}

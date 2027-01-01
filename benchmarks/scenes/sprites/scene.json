@@ -1,0 +1,26 @@
+{
+    "title": "Sprites",
+    "measures": "Moving: new transforms and uploads for everything. Static: what it costs to draw the same again.",
+    "counts": [
+        1000,
+        10000,
+        50000,
+        100000
+    ],
+    "bracket": [
+        200000,
+        400000
+    ],
+    "variants": {
+        "moving": {
+            "params": {
+                "moves": true
+            }
+        },
+        "static": {
+            "params": {
+                "moves": false
+            }
+        }
+    }
+}

@@ -1,0 +1,32 @@
+{
+    "title": "Graphics",
+    "measures": "Static: shapes that are triangles already. Rebuilt: every shape is cleared and drawn with another size in every frame.",
+    "variants": {
+        "static": {
+            "params": {
+                "redraws": false
+            },
+            "counts": [
+                1000,
+                10000,
+                50000
+            ],
+            "bracket": [
+                200000
+            ]
+        },
+        "rebuilt": {
+            "params": {
+                "redraws": true
+            },
+            "counts": [
+                100,
+                1000,
+                5000
+            ],
+            "bracket": [
+                20000
+            ]
+        }
+    }
+}

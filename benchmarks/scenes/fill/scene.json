@@ -1,0 +1,15 @@
+{
+    "title": "Calibration: filling pixels",
+    "measures": "Nothing that is reported. Twice as many layers have to take the GPU twice as long.",
+    "isCalibration": true,
+    "counts": [
+        100,
+        200,
+        400
+    ],
+    "variants": {
+        "layers": {
+            "params": {}
+        }
+    }
+}

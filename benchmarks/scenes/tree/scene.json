@@ -1,0 +1,24 @@
+{
+    "title": "Deep tree",
+    "measures": "How changes reach what is below them. The containers are in chains of 50, each with a sprite, and some or all of them turn in every frame.",
+    "counts": [
+        1000,
+        10000,
+        50000
+    ],
+    "variants": {
+        "1-percent": {
+            "params": {
+                "percent": 1
+            }
+        },
+        "100-percent": {
+            "params": {
+                "percent": 100
+            }
+        }
+    },
+    "bracket": [
+        200000
+    ]
+}
