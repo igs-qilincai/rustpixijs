@@ -8,7 +8,7 @@ use rpixi_text::font::{FontDescriptor, FontLibrary};
 use rpixi_text::layout::{TextLayout, layout_text, measure_advance};
 use rpixi_text::raster::{GlyphContent, GlyphImage, MAX_GLYPH_SIZE, rasterize};
 use rpixi_text::style::{
-    FontStyle, LineBreak, LineJoin, StrokeStyle, TagStyle, TextAlign, TextStyle,
+    FontStyle, FontVariant, LineBreak, LineJoin, StrokeStyle, TagStyle, TextAlign, TextStyle,
 };
 
 fn font_file(name: &str) -> Vec<u8> {
@@ -305,6 +305,49 @@ fn long_words_are_kerned_everywhere() {
         .map(|pair| [pair[0].advance, pair[1].advance]);
     let pairs: Vec<[f32; 2]> = pairs.take(4999).collect();
     assert!(pairs.iter().all(|pair| *pair == pairs[0]));
+}
+
+/// Chrome draws 17.3 px at 17.29 px, because the nearest `f32` is smaller than 17.3.
+#[test]
+fn font_sizes_are_cut_off_like_in_chrome() {
+    let mut fonts = library(&["Sans"]);
+    for (font_size, is_small, expected) in [
+        (17.3, false, 51.2994),
+        (20.999, false, 62.2773),
+        (14.1, false, 41.8346),
+        // Small capitals have a whole number of pixels, but the capital at the beginning does not.
+        (17.3, true, 48.173),
+    ] {
+        let style = TextStyle {
+            font_size,
+            font_variant: if is_small {
+                FontVariant::SmallCaps
+            } else {
+                FontVariant::Normal
+            },
+            ..style(&["Sans"])
+        };
+        let width = measure_advance(&mut fonts, "T-shirt", &style).unwrap();
+        assert!((width - expected).abs() < 3e-4, "{font_size}: {width}");
+
+        // What is drawn has the same size.
+        let layout = layout_text(
+            &mut fonts,
+            "T",
+            &TextStyle {
+                font_size: 17.3,
+                ..style
+            },
+        )
+        .unwrap();
+        let cut = TextStyle {
+            font_size: 17.29001,
+            ..layout.base_style().unwrap().clone()
+        };
+        let same = layout_text(&mut fonts, "T", &cut).unwrap();
+        let key = |layout: &TextLayout| layout.draws(1.0).next().unwrap().key;
+        assert_eq!(key(&layout), key(&same));
+    }
 }
 
 #[test]

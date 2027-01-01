@@ -23,7 +23,7 @@ use crate::error::TextError;
 use crate::layout::{PositionedGlyph, may_reorder};
 use crate::raster::imitate_styles;
 use crate::style::{
-    FontStyle, FontVariant, TextBaseline, TextStyle, finite, non_negative, unquote,
+    FontStyle, FontVariant, TextBaseline, TextStyle, finite, letter_size, non_negative, unquote,
 };
 use crate::variations::{Variations, made_space, unit_scaler};
 
@@ -169,8 +169,8 @@ impl Lettering {
         Self {
             spaced: finite(style.letter_spacing) != 0.0,
             small_caps: (style.font_variant == FontVariant::SmallCaps).then(|| {
-                let size = non_negative(style.font_size);
-                finite((size * SMALL_CAPS_SCALE).round() / size).to_bits()
+                let size = (non_negative(style.font_size) * SMALL_CAPS_SCALE).round();
+                finite(size / letter_size(style.font_size)).to_bits()
             }),
         }
     }

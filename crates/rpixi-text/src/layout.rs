@@ -9,7 +9,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::error::TextError;
 use crate::font::{ChainId, FaceId, FontLibrary, FontMetrics, Lettering};
 use crate::raster::GlyphKey;
-use crate::style::{StrokeStyle, StyleChange, TextAlign, TextStyle, finite, non_negative};
+use crate::style::{StrokeStyle, StyleChange, TextAlign, TextStyle, finite, letter_size};
 use crate::tagged::{TagEvent, has_tags, parse};
 use crate::wrap::{Lines, split_lines, word_wrap, word_wrap_tagged};
 
@@ -247,7 +247,7 @@ impl TextLayout {
             if base.word_wrap {
                 let lettering = Lettering::new(base);
                 let spacing = finite(base.letter_spacing);
-                let size = non_negative(base.font_size);
+                let size = letter_size(base.font_size);
                 let measure = |token: &str| advance(fonts, *chain, lettering, token, size, spacing);
                 word_wrap(&self.source, base, measure, &mut self.wrapped);
             } else {
@@ -272,7 +272,7 @@ impl TextLayout {
                 |token, style| {
                     let SpanStyle { style, chain, .. } = &styles[style];
                     let spacing = finite(style.letter_spacing);
-                    let size = non_negative(style.font_size);
+                    let size = letter_size(style.font_size);
                     advance(fonts, *chain, Lettering::new(style), token, size, spacing)
                 },
                 &mut self.wrapped,
@@ -362,7 +362,7 @@ impl TextLayout {
             return;
         };
 
-        let metrics = fonts.metrics(*chain, non_negative(base.font_size));
+        let metrics = fonts.metrics(*chain, letter_size(base.font_size));
         let leading = finite(base.leading);
         let base_line_height = Some(finite(base.line_height)).filter(|height| *height != 0.0);
         let mut stroke = base.stroke_width();
@@ -375,7 +375,7 @@ impl TextLayout {
             let mut x = 0.0;
             for run in &self.wrapped.runs[line.runs.clone()] {
                 let SpanStyle { style, chain, .. } = &self.styles[run.style];
-                let size = non_negative(style.font_size);
+                let size = letter_size(style.font_size);
                 let run_metrics = fonts.metrics(*chain, size);
                 ascent = ascent.max(run_metrics.ascent);
                 descent = descent.max(run_metrics.descent);
@@ -555,7 +555,7 @@ pub fn measure_advance(
     style: &TextStyle,
 ) -> Result<f32, TextError> {
     let chain = fonts.chain(style)?;
-    let (size, spacing) = (non_negative(style.font_size), finite(style.letter_spacing));
+    let (size, spacing) = (letter_size(style.font_size), finite(style.letter_spacing));
     Ok(advance(fonts, chain, Lettering::new(style), text, size, spacing) as f32)
 }
 

@@ -17,7 +17,7 @@ use crate::{
     layout::{TextLayout, TextSpan, advances},
     paint::ImageBox,
     raster::rasterize,
-    style::{TextAlign, finite, non_negative},
+    style::{TextAlign, finite, letter_size},
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -128,7 +128,7 @@ impl TextSplit {
                     continue;
                 };
                 let chain = fonts.chain(style)?;
-                let size = non_negative(style.font_size);
+                let size = letter_size(style.font_size);
                 let spacing = finite(style.letter_spacing);
                 let gradient = Gradients::new(layout, span, style);
                 let first_char = self.chars.len();

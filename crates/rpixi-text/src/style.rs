@@ -460,6 +460,15 @@ pub(crate) fn non_negative(value: f32) -> f32 {
     finite(value).max(0.0)
 }
 
+/// Size of the letters for a font size. Chrome cuts off what is smaller than 1/100 pixel. Do not apply this twice: 17.3
+/// has no exact `f32` and becomes 17.29.
+#[cfg(feature = "text")]
+pub(crate) fn letter_size(font_size: f32) -> f32 {
+    let size = non_negative(font_size);
+    let cut = (size * 100.0).floor() / 100.0;
+    if cut.is_finite() { cut } else { size }
+}
+
 pub(crate) fn stroke_width(stroke: Option<&StrokeStyle>) -> f32 {
     stroke.map_or(0.0, |stroke| non_negative(stroke.width))
 }

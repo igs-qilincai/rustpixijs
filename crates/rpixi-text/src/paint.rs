@@ -10,7 +10,7 @@ use rpixi_core::shapes::Rectangle;
 use crate::font::{BANDS, FontLibrary, GlyphProfile};
 use crate::layout::{PositionedGlyph, TextLayout, TextLine, TextSpan};
 use crate::raster::{GlyphImage, GlyphKey};
-use crate::style::{TextStyle, finite, non_negative};
+use crate::style::{TextStyle, finite, letter_size, non_negative};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GlyphPart {
@@ -142,7 +142,7 @@ impl TextLayout {
             for span in &self.spans[line.spans.clone()] {
                 let size = self
                     .style(span)
-                    .map_or(0.0, |style| non_negative(style.font_size));
+                    .map_or(0.0, |style| letter_size(style.font_size));
                 for glyph in &self.glyphs[span.glyphs.clone()] {
                     let Some(profile) = fonts.profile(glyph) else {
                         continue;

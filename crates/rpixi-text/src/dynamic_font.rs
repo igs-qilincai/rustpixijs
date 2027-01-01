@@ -13,7 +13,9 @@ use crate::error::TextError;
 use crate::font::{FontLibrary, Lettering};
 use crate::layout::{TextLayout, advance, layout_text};
 use crate::paint::{GlyphDraw, GlyphPart, ResolvedGradient};
-use crate::style::{FillStyle, FontStyle, FontVariant, TextStyle, finite, non_negative};
+use crate::style::{
+    FillStyle, FontStyle, FontVariant, TextStyle, finite, letter_size, non_negative,
+};
 use unicode_segmentation::UnicodeSegmentation;
 
 /// Font size that the glyphs are measured at, and drawn at unless the font is for one size.
@@ -256,6 +258,11 @@ impl DynamicBitmapFont {
         self.face.metrics().rendered_size / BASE_SIZE
     }
 
+    /// An em in units of the face, as measured at the size of the drawing.
+    fn drawn_em(&self) -> f32 {
+        finite(letter_size(self.face.metrics().rendered_size) / self.scale())
+    }
+
     /// Adds the characters of `text` that the font does not have yet, and returns what has to be drawn for them.
     pub fn ensure_characters(
         &mut self,
@@ -289,7 +296,7 @@ impl DynamicBitmapFont {
 
         let chain = fonts.chain(&self.style)?;
         let lettering = self.lettering();
-        let x_advance = advance(fonts, chain, lettering, character, BASE_SIZE, 0.0) as f32;
+        let x_advance = advance(fonts, chain, lettering, character, self.drawn_em(), 0.0) as f32;
         let measured = layout_text(fonts, character, &self.style)?;
         let (width, height) = self.cell_size(fonts, character, measured.lines.len())?;
         let (width, height) = (
@@ -431,10 +438,11 @@ impl DynamicBitmapFont {
             .map(|glyph| glyph.text.clone())
             .collect();
         let kerning = fonts.pair_kerning(chain, lettering, &texts, known);
+        let em = self.drawn_em();
         for (first, second, amount) in kerning {
             // Upstream also uses it for the two in reverse order, unless that is measured later.
-            self.face.set_kerning(second, first, amount * BASE_SIZE);
-            self.face.set_kerning(first, second, amount * BASE_SIZE);
+            self.face.set_kerning(second, first, amount * em);
+            self.face.set_kerning(first, second, amount * em);
         }
         Ok(())
     }

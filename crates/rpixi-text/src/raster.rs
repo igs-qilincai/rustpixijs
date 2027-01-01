@@ -11,7 +11,7 @@ use crate::color_bitmap;
 use crate::color_layers::{self, ColorLayer};
 use crate::font::{FaceId, FontLibrary, for_each_line};
 use crate::layout::PositionedGlyph;
-use crate::style::{LineJoin, StrokeStyle, non_negative};
+use crate::style::{LineJoin, StrokeStyle, letter_size, non_negative};
 use crate::variations::{unit_scaler, weight_coords};
 
 /// Larger glyphs are not rasterized; they would not fit an atlas page.
@@ -61,7 +61,7 @@ impl GlyphKey {
             face: glyph.face,
             weight: glyph.weight,
             glyph_id: glyph.glyph_id,
-            size: (non_negative(font_size) * glyph.scale * resolution).to_bits(),
+            size: (letter_size(font_size) * glyph.scale * resolution).to_bits(),
             subpixel: (quantized - x * steps) as u8,
             synthetic_bold: glyph.synthetic_bold,
             synthetic_italic: glyph.synthetic_italic,

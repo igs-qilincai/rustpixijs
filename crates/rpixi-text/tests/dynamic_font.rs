@@ -198,6 +198,26 @@ fn metrics_are_for_a_size_of_100() {
     }
 }
 
+/// Chrome draws a font for 17.3 px at 17.29 px, and the advances come from there.
+#[test]
+fn advances_are_those_of_the_drawing() {
+    let mut fonts = library();
+    let style = TextStyle {
+        font_size: 17.3,
+        ..style()
+    };
+    let options = DynamicFontOptions::default();
+    let mut font = DynamicBitmapFont::for_size(&mut fonts, &style, options).unwrap();
+    font.ensure_characters(&mut fonts, "TA").unwrap();
+    let glyph = |text| font.face().find(text).unwrap();
+    for (text, expected) in [("T", 55.5678), ("A", 63.8631)] {
+        let advance = font.face().glyphs()[glyph(text) as usize].x_advance;
+        assert!((advance - expected).abs() < 1e-3, "{text}: {advance}");
+    }
+    let kerning = font.face().kerning(glyph("T"), glyph("A"));
+    assert!((kerning + 6.9959).abs() < 1e-3, "{kerning}");
+}
+
 #[test]
 fn strokes_and_shadows_get_room() {
     let mut fonts = library();
