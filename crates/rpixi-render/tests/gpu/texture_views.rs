@@ -1,9 +1,9 @@
 //! Layers and faces whose binding dimension cannot be inferred from the layer count.
 
 use rpixi_core::interface::{
-    Filter, FilterProgram, NodeId, Payload, PipeId, RenderError, RenderOptions, RenderTarget,
-    Renderer, Shader, ShaderResource, ShaderSource, TextureDescriptor, TextureFormat, TextureId,
-    TextureRegion, TextureShape,
+    AlphaMode, Filter, FilterProgram, NodeId, Payload, PipeId, RenderError, RenderOptions,
+    RenderTarget, Renderer, Shader, ShaderResource, ShaderSource, TextureDescriptor, TextureFormat,
+    TextureId, TextureRegion, TextureShape,
 };
 use rpixi_core::objects::{Mesh, mesh_geometry};
 use rpixi_render::registry::{FilterPass, FilterPipe, PipeContext};
@@ -90,6 +90,7 @@ async fn check_dimensions(backend: Backends, generated: bool) {
         };
         let id = world.scene.textures.create_target(descriptor).unwrap();
         clear(&mut world, id, 0, 0, [1., 0., 0., 1.]).unwrap();
+        assert_eq!(world.renderer.stats().texture_uploads, 0, "{shape:?}");
         if shape.layers(0) > 1 {
             clear(&mut world, id, 0, 5, [0., 1., 0., 1.]).unwrap();
         }
@@ -467,7 +468,104 @@ async fn msaa_restores_the_bound_face_of_an_external_texture(backend: Backends) 
     }
 }
 
+async fn buffer_uploads_respect_the_layer_default_and_explicit_alpha(backend: Backends) {
+    let mut world = World::new(backend).await;
+    for shape in [
+        TextureShape::D2Array { layers: 1 },
+        TextureShape::D2Array { layers: 2 },
+        TextureShape::D3 { depth: 1 },
+        TextureShape::D3 { depth: 2 },
+    ] {
+        for mode in [
+            None,
+            Some(AlphaMode::PremultiplyOnUpload),
+            Some(AlphaMode::Straight),
+            Some(AlphaMode::Premultiplied),
+        ] {
+            let mut desc = TextureDescriptor::buffer(1, 1, shape, TextureFormat::Rgba8Unorm);
+            if let Some(mode) = mode {
+                desc.alpha_mode = mode;
+            }
+            let data = [120, 0, 0, 128].repeat(shape.layers(0) as usize);
+            let id = world.scene.textures.create(desc, data).unwrap();
+            let (kind, read) = if matches!(shape, TextureShape::D3 { .. }) {
+                ("3d", "textureLoad(uSource,vec3i(0),0)")
+            } else {
+                ("2d_array", "textureLoad(uSource,vec2i(0),0,0)")
+            };
+            let node = show(
+                &mut world,
+                id,
+                kind,
+                &format!("return vec4f({read}.rgb,1.);"),
+            );
+            let raw = mode.map_or(shape.layers(0) > 1, |mode| {
+                mode != AlphaMode::PremultiplyOnUpload
+            });
+            let image = world.capture(1, 1).await;
+            assert_near(
+                pixel(&image, 0, 0),
+                [if raw { 120 } else { 60 }, 0, 0, 255],
+                1,
+            );
+            world.scene.destroy(node).unwrap();
+            world.scene.textures.destroy(id);
+        }
+    }
+    assert!(world.renderer.gpu().take_errors().is_empty());
+}
+
+// Ported from PixiJS v8.24.0 src/rendering/renderers/shared/texture/__tests__/BufferImageSource.test.ts
+// (MIT, see THIRD_PARTY_NOTICES.md).
+async fn only_the_selected_texels_cross_layers_on_upload(backend: Backends) {
+    let mut world = World::new(backend).await;
+    for shape in [
+        TextureShape::D2Array { layers: 3 },
+        TextureShape::D3 { depth: 3 },
+    ] {
+        let desc = TextureDescriptor::buffer(3, 2, shape, TextureFormat::Rgba8Unorm);
+        let id = world
+            .scene
+            .textures
+            .create(desc, [RED; 18].as_flattened().to_vec())
+            .unwrap();
+        let (kind, read) = if matches!(shape, TextureShape::D3 { .. }) {
+            ("3d", "textureLoad(uSource,p,0)")
+        } else {
+            ("2d_array", "textureLoad(uSource,p.xy,p.z,0)")
+        };
+        let node = show(
+            &mut world,
+            id,
+            kind,
+            &format!(
+                "
+            let i = i32(pos.x);
+            let p = vec3i(i%3, (i/3)%2, i/6);
+            return {read};
+        "
+            ),
+        );
+        assert_eq!(rows(&world.capture(18, 1).await), ["RRRRRRRRRRRRRRRRRR"]);
+        world.renderer.take_stats();
+        world
+            .scene
+            .textures
+            .write_texels(id, 0, 4..15, [GREEN; 11].as_flattened())
+            .unwrap();
+        world.renderer.texture(&world.scene.textures, id).unwrap();
+        assert_eq!(world.renderer.take_stats().uploaded_bytes, 11 * 4);
+        assert_eq!(rows(&world.capture(18, 1).await), ["RRRRGGGGGGGGGGGRRR"]);
+        assert_eq!(world.renderer.stats().texture_uploads, 0);
+        world.scene.destroy(node).unwrap();
+        world.scene.textures.destroy(id);
+    }
+    assert!(world.renderer.gpu().take_errors().is_empty());
+}
+
 on_all_backends!(
+    only_the_selected_texels_cross_layers_on_upload,
+    buffer_uploads_respect_the_layer_default_and_explicit_alpha,
     filter_intermediates_are_2d_and_only_the_last_pass_selects_a_slice,
     msaa_restores_the_bound_face_of_an_external_texture,
     failed_reads_finish_their_mipmaps_before_release,

@@ -3,8 +3,8 @@
 
 use rpixi_core::graphics::{BatchMode, Graphics};
 use rpixi_core::interface::{
-    CompareFunction, NodeId, RenderOptions, Renderer, SamplerStyle, Shader, ShaderResource,
-    ShaderSource, TextureDescriptor, TextureFormat as F, TextureId, TextureShape,
+    AlphaMode, CompareFunction, NodeId, RenderOptions, Renderer, SamplerStyle, Shader,
+    ShaderResource, ShaderSource, TextureDescriptor, TextureFormat as F, TextureId, TextureShape,
 };
 use rpixi_core::objects::{Mesh, MeshBatchMode, mesh_geometry};
 use rpixi_core::scene::Sprite;
@@ -49,7 +49,7 @@ pub(super) fn reader(id: TextureId, scalar: &str, condition: &str) -> Shader {
 }
 
 /// All 18 formats have integer samples. A zero alpha must leave the first component untouched,
-/// even with the default premultiply-on-upload mode.
+/// even with an explicit premultiply-on-upload mode.
 async fn integer_uploads_keep_their_values(backend: Backends) {
     let mut world = World::new(backend).await;
     for (signed, formats) in [
@@ -83,11 +83,10 @@ async fn integer_uploads_keep_their_values(backend: Backends) {
         ),
     ] {
         for (index, format) in formats.into_iter().enumerate() {
-            let descriptor = TextureDescriptor {
-                format,
-                style: NEAREST,
-                ..TextureDescriptor::new(1, 1)
-            };
+            let mut descriptor = TextureDescriptor::buffer(1, 1, TextureShape::D2, format);
+            assert_eq!(descriptor.alpha_mode, AlphaMode::Straight);
+            descriptor.style = NEAREST;
+            descriptor.alpha_mode = AlphaMode::PremultiplyOnUpload;
             let bytes = 1 << (index / 3);
             let mut data = vec![0; format.block_size().bytes];
             data[..bytes].fill(0xff);

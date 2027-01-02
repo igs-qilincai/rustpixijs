@@ -93,6 +93,57 @@ impl TextureDescriptor {
         }
     }
 
+    /// Defaults for a pixel buffer, matching PixiJS `BufferImageSource`.
+    /// Integer data and images with more than one layer or slice use
+    /// [`AlphaMode::Straight`]. A one-layer RGBA array still premultiplies on
+    /// upload. Set `alpha_mode` after construction to override the default.
+    /// Integer channels are always uploaded verbatim.
+    ///
+    /// Supply every layer to [`TextureLibrary::create`]. For empty GPU storage,
+    /// pass the descriptor to [`TextureLibrary::create_target`] instead.
+    ///
+    /// ```
+    /// use rpixi_core::interface::{AlphaMode, TextureDescriptor, TextureFormat, TextureShape};
+    /// let shape = TextureShape::D2Array { layers: 2 };
+    /// let mut desc = TextureDescriptor::buffer(8, 8, shape, TextureFormat::Rgba8Unorm);
+    /// assert_eq!(desc.alpha_mode, AlphaMode::Straight);
+    /// desc.alpha_mode = AlphaMode::PremultiplyOnUpload;
+    /// ```
+    pub fn buffer(width: u32, height: u32, shape: TextureShape, format: TextureFormat) -> Self {
+        use TextureFormat::*;
+        let integer = matches!(
+            format,
+            R8Uint
+                | R8Sint
+                | Rg8Uint
+                | Rg8Sint
+                | Rgba8Uint
+                | Rgba8Sint
+                | R16Uint
+                | R16Sint
+                | Rg16Uint
+                | Rg16Sint
+                | Rgba16Uint
+                | Rgba16Sint
+                | R32Uint
+                | R32Sint
+                | Rg32Uint
+                | Rg32Sint
+                | Rgba32Uint
+                | Rgba32Sint
+        );
+        Self {
+            shape,
+            format,
+            alpha_mode: if integer || shape.layers(0) > 1 {
+                AlphaMode::Straight
+            } else {
+                AlphaMode::PremultiplyOnUpload
+            },
+            ..Self::new(width, height)
+        }
+    }
+
     /// Size of a mipmap level in pixels.
     pub fn level_size(&self, mip_level: u32) -> (u32, u32) {
         let shrink = |size: u32| size.checked_shr(mip_level).unwrap_or(0).max(1);
@@ -708,6 +759,38 @@ mod tests {
             width,
             height,
             ..TextureRegion::default()
+        }
+    }
+
+    #[test]
+    fn buffer_alpha_defaults_follow_the_format_and_layer_count() {
+        use TextureFormat::{R8Sint, Rgba8Unorm, Rgba32Uint};
+        use TextureShape::{Cube, D2, D2Array, D3};
+        let mut library = TextureLibrary::default();
+        for shape in [
+            D2,
+            D2Array { layers: 1 },
+            D2Array { layers: 2 },
+            D3 { depth: 1 },
+            D3 { depth: 2 },
+            Cube,
+        ] {
+            for format in [Rgba8Unorm, Rgba32Uint, R8Sint] {
+                let mut desc = TextureDescriptor::buffer(2, 2, shape, format);
+                let expected = if format == Rgba8Unorm && shape.layers(0) == 1 {
+                    AlphaMode::PremultiplyOnUpload
+                } else {
+                    AlphaMode::Straight
+                };
+                assert_eq!(desc.alpha_mode, expected);
+                assert_eq!(
+                    desc.level_length(0),
+                    Some(4 * format.block_size().bytes * shape.layers(0) as usize)
+                );
+                desc.alpha_mode = AlphaMode::PremultiplyOnUpload;
+                let id = library.create_target(desc.clone()).unwrap();
+                assert_eq!(library.get(id).unwrap().descriptor(), &desc);
+            }
         }
     }
 
