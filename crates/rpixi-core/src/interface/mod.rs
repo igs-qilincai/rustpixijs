@@ -55,7 +55,7 @@ pub use resources::{
 pub use revision::{Pending, Revision};
 pub use shader::{
     Shader, ShaderOverrides, ShaderResource, ShaderSource, TextureAspect, TextureViewDescriptor,
-    TextureViewDimension, UniformError, UniformGroup, UniformValue,
+    TextureViewDimension, UniformError, UniformGroup, UniformValue, WeakUniformGroup,
 };
 pub use style::{
     ColorStop, FillStyle, Gradient, GradientKind, GradientOptions, LineCap, LineJoin, Paint,

@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 use std::hash::{Hash, Hasher};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use super::{Buffer, ContentId, Revision, SamplerStyle, TextureFormat, TextureId};
 use crate::math::Matrix;
@@ -112,6 +112,16 @@ struct Inner {
 #[derive(Clone, Debug)]
 pub struct UniformGroup(Rc<Inner>);
 
+/// Tells whether a [`UniformGroup`] still exists, without keeping it.
+#[derive(Clone, Debug)]
+pub struct WeakUniformGroup(Weak<Inner>);
+
+impl WeakUniformGroup {
+    pub fn is_alive(&self) -> bool {
+        self.0.strong_count() > 0
+    }
+}
+
 impl UniformGroup {
     pub fn new<N: Into<String>>(uniforms: impl IntoIterator<Item = (N, UniformValue)>) -> Self {
         let values = uniforms
@@ -128,6 +138,10 @@ impl UniformGroup {
 
     pub fn id(&self) -> ContentId {
         self.0.id
+    }
+
+    pub fn downgrade(&self) -> WeakUniformGroup {
+        WeakUniformGroup(Rc::downgrade(&self.0))
     }
 
     pub fn get(&self, name: &str) -> Option<UniformValue> {
@@ -403,6 +417,21 @@ mod tests {
         assert_eq!(ShaderOverrides::new([("a", 0.0); 0]), ShaderOverrides::NONE);
         let nan = ShaderOverrides::new([("a", f64::NAN)]);
         assert_eq!(nan, ShaderOverrides::new([("a", f64::NAN)]));
+    }
+
+    #[test]
+    fn weak_uniforms_follow_the_last_owner_not_the_latest_revision() {
+        let first = UniformGroup::new([("x", 1.0.into())]);
+        let weak = first.downgrade();
+        let last = first.clone();
+        drop(first);
+        last.set("x", 0.5).unwrap();
+        assert!(weak.is_alive());
+        let replacement = UniformGroup::new([("x", 0.5.into())]);
+        assert_ne!(last.id(), replacement.id());
+        drop(last);
+        assert!(!weak.is_alive());
+        assert!(replacement.downgrade().is_alive());
     }
 
     #[test]
