@@ -215,6 +215,33 @@ async fn activation_repeats_and_stops_after_destroy() {
 }
 
 #[wasm_bindgen_test]
+async fn enter_activates_a_button_and_a_link_once_each() {
+    let page = Page::new();
+    let mut stand = page.stand(AccessibilityOptions::default());
+    let [_, _, _, button, link] = sample(&mut stand.app.context());
+    let clicks = Log::default();
+    let cx = stand.app.context();
+    for node in [button, link] {
+        cx.scene.set_event_mode(node, EventMode::Static).unwrap();
+        let events = clicks.clone();
+        cx.scene
+            .on(node, EventType::Click, move |_, event| {
+                events.add(event.target)
+            })
+            .unwrap();
+    }
+    stand.step(16.);
+    for node in [button, link] {
+        tab(false).await;
+        stand.step(16.);
+        assert_eq!(stand.app.context().app.accessibility.focused(), Some(node));
+        drive(&json!({"kind":"enter"})).await;
+        stand.step(16.);
+        assert_eq!(clicks.take(), [Some(node)]);
+    }
+}
+
+#[wasm_bindgen_test]
 async fn browser_input_wakes_an_application_with_a_stopped_ticker() {
     let page = Page::new();
     let stand = page.stand(AccessibilityOptions::default());

@@ -15,12 +15,14 @@ export async function sendInput(page, text) {
         await page.send('Input.dispatchMouseEvent', { type: MOUSE[type], ...input });
     } else if (type === 'Wheel') {
         await page.send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...input });
-    } else if (type === 'Tab') {
+    } else if (type === 'Tab' || type === 'Enter') {
         const key = {
-            key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9,
+            key: type, code: type, windowsVirtualKeyCode: type === 'Tab' ? 9 : 13,
             modifiers: input.shift ? 8 : 0,
         };
-        await page.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...key });
+        // Include keypress for native controls, e.g. Enter on a button.
+        const down = type === 'Enter' ? { type: 'keyDown', text: '\r' } : { type: 'rawKeyDown' };
+        await page.send('Input.dispatchKeyEvent', { ...down, ...key });
         await page.send('Input.dispatchKeyEvent', { type: 'keyUp', ...key });
     } else if (TOUCH[type]) {
         const touchPoints = input.points ?? [];

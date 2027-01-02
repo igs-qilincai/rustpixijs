@@ -106,6 +106,8 @@ pub enum Input {
     Tab {
         shift: bool,
     },
+    /// Activates the focused control.
+    Enter,
     /// Changes the size of the viewport and the device pixel ratio.
     Viewport {
         width: u32,

@@ -195,6 +195,26 @@ impl Mirror {
                     }
                 })?);
         }
+        // Links have a scene action and no href. Leave native button
+        // activation and keys outside this mirror to the browser.
+        this.listeners
+            .push(Listener::new(&this.root, "keydown", |event| {
+                if let Some(key) = event.dyn_ref::<KeyboardEvent>()
+                    && key.key() == "Enter"
+                    && !key.default_prevented()
+                    && let Some(link) = key
+                        .target()
+                        .and_then(|target| target.dyn_into::<HtmlElement>().ok())
+                    && link.tag_name() == "A"
+                    && link.has_attribute(ID)
+                    && !link.has_attribute("href")
+                {
+                    key.prevent_default();
+                    if !key.repeat() {
+                        link.click();
+                    }
+                }
+            })?);
         for kind in ["focusin", "focusout", "click"] {
             let queue = Rc::clone(&this.queue);
             this.listeners
