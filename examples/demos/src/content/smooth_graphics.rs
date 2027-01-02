@@ -99,6 +99,16 @@ fn layout(scene: &mut Scene, stage: NodeId, screen: Rectangle) -> DemoResult {
 }
 
 fn start(cx: &mut Context<'_>, demo: &DemoApp) -> DemoResult {
+    #[cfg(target_arch = "wasm32")]
+    demo.document()?
+        .body()
+        .ok_or("missing page body")?
+        .style()
+        .set_property(
+            "background",
+            "radial-gradient(ellipse at center, #2a3a50, #131a26 55%, #060a10)",
+        )
+        .map_err(|e| format!("setting the page background: {e:?}"))?;
     let stage = demo.stage();
     let background = cx.scene.create_view(card());
     cx.scene.add_child(stage, background)?;
