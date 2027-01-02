@@ -303,7 +303,78 @@ async fn mesh_corners_round_for_the_node_or_the_entire_renderer(backend: Backend
     }
 }
 
+// Seven PipelineSystem cache cases from PixiJS v8.24.0
+// src/rendering/renderers/gpu/pipeline/__tests__/PipelineSystem.test.ts.
+// Draw a base mesh and six variants, changing one part of the key each time.
+async fn a_mesh_pipeline_distinguishes_each_draw_setting(backend: Backends) {
+    use rpixi_core::interface::{BlendMode, ShaderOverrides, ShaderSource};
+    let mut world = World::new(backend).await;
+    world.rect(world.root, [0., 0., 4., 4.], 0x0000ff);
+    let code = "
+        override green: f32 = 0.;
+        struct Input { @location(0) aPosition:vec2f }
+        alias Position = Input;
+        @vertex fn vs_main(p:Position) -> @builtin(position) vec4f {
+            return vec4f(p.aPosition,0.,1.);
+        }
+        @fragment fn fs_main() -> @location(0) vec4f {
+            return vec4f(1. - green, green, 0., 1.);
+        }
+    ";
+    let base = ShaderSource::new("base", code);
+    let half = ShaderSource::new("half", code.replace("1. - green", "0.5 - green"));
+    for case in [0, 1, 2, 3, 4, 5, 6, 0, 6, 5, 4, 3, 2, 1, 0] {
+        let mut positions = [[-1., -1.], [1., -1.], [-1., 1.], [1., 1.]];
+        let mut order = vec![0, 1, 2, 2, 3, 1]; // opposite winding on the two halves
+        if case == 5 {
+            positions = [[-1., 0.25], [1., 0.25], [-1., -0.25], [1., -0.25]];
+            order = vec![0, 1, 2, 3];
+        }
+        let mut geometry = mesh_geometry(&positions, &[[0.; 2]; 4], Some(&order));
+        if case == 1 {
+            let padded = positions.map(|[x, y]| [x, y, 0., 0.]);
+            geometry.attributes[0].buffer =
+                Buffer::new(BufferUsage::Vertex, bytemuck::cast_slice(&padded).to_vec());
+            geometry.attributes[0].stride = 16;
+        }
+        if case == 5 {
+            geometry.topology = Topology::LineList;
+        }
+        let shader = Shader::new(if case == 2 {
+            half.clone()
+        } else {
+            base.clone()
+        });
+        let mut mesh = Mesh::with_shader(geometry, shader);
+        match case {
+            3 => mesh.state.blend = BlendMode::Add,
+            4 => mesh.state.culling = true,
+            6 => mesh.shader.as_mut().unwrap().overrides = ShaderOverrides::new([("green", 1.)]),
+            _ => {}
+        }
+        let node = add(&mut world, mesh);
+        let image = world.capture(4, 4).await;
+        match case {
+            2 => assert_near(pixel(&image, 1, 1), [128, 0, 0, 255], 1),
+            3 => assert_eq!(pixel(&image, 1, 1), [255, 0, 255, 255]),
+            4 => {
+                let corners = [pixel(&image, 0, 3), pixel(&image, 3, 0)];
+                assert!(
+                    corners.contains(&RED) && corners.contains(&BLUE),
+                    "{corners:?}"
+                );
+            }
+            5 => assert_eq!(rows(&image), ["BBBB", "RRRR", "RRRR", "BBBB"]),
+            6 => assert_eq!(rows(&image), ["GGGG"; 4]),
+            _ => assert_eq!(rows(&image), ["RRRR"; 4]),
+        }
+        world.scene.destroy(node).unwrap();
+    }
+    assert!(world.renderer.gpu().take_errors().is_empty());
+}
+
 on_all_backends!(
+    a_mesh_pipeline_distinguishes_each_draw_setting,
     mesh_corners_round_for_the_node_or_the_entire_renderer,
     hits_follow_the_drawn_triangles,
     bad_indices_and_collapsed_faces_leave_no_pixels,
