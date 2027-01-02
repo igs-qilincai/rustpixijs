@@ -150,6 +150,31 @@ async fn textures_can_be_swapped(backend: Backends) {
     }
 }
 
+/// A node can move while all or only some of its elements get another texture.
+async fn moved_elements_include_their_texture_changes(backend: Backends) {
+    let mut stage = Stage::new(backend).await;
+    let [red, green, blue] =
+        [RED, GREEN, BLUE].map(|color| texture(&mut stage.builder.textures, 1, &[color]));
+    let node = stage.builder.node();
+    let mut elements = stripes(&[red, green]);
+    stage.write(|writer| draw(writer, node, &elements));
+    assert_eq!(rows(&stage.capture(3, 1).await), ["RG."]);
+    for (x, updates, expected) in [
+        (1.0, [(1, blue), (0, green)], ".GB"),
+        (0.0, [(0, blue), (0, red)], "RB."),
+    ] {
+        let set = &mut stage.root().instructions;
+        set.begin_frame();
+        let slot = set.element(0).unwrap().slot;
+        for (index, texture) in updates {
+            elements[index].texture = Some(texture);
+            set.update_element(slot, &elements[index]).unwrap();
+        }
+        set.set_node(slot, moved(node, x, 0.).transform, [255; 3], 1., false);
+        assert_eq!(rows(&stage.capture(3, 1).await), [expected]);
+    }
+}
+
 /// Blue takes the last red element's slot. Red returns in another slot,
 /// then in another batch, while the blue element is still drawn.
 async fn texture_slots_survive_repeated_swaps(backend: Backends) {
@@ -530,6 +555,7 @@ on_all_backends!(
     elements_show_textures_and_colors,
     static_frames_upload_nothing,
     textures_can_be_swapped,
+    moved_elements_include_their_texture_changes,
     texture_slots_survive_repeated_swaps,
     destroyed_textures_are_left_out,
     diagonals_look_the_same_in_every_batch,

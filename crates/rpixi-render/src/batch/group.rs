@@ -273,16 +273,20 @@ impl GroupGeometry {
             PendingChanges::Changes(changes) => {
                 for &index in &changes.elements {
                     if let Some(element) = set.element(index) {
-                        divide |= self.change_texture(ctx, &element, index);
+                        divide |= self.change_texture(ctx, element.texture, index);
                         self.forget_bounds(index);
                         self.pack(ctx, materials, &element, index);
                     }
                 }
-                for &slot in &changes.nodes {
-                    for index in set.elements_of(slot) {
-                        let placed = self.placed.get(index as usize);
-                        if placed.is_some_and(|placed| placed.round != self.round) {
-                            self.pack_again(ctx, materials, set, index);
+                // Each changed element is listed once. If the whole set was packed
+                // above, its vertices already include every change of node state.
+                if changes.elements.len() != set.element_count() {
+                    for &slot in &changes.nodes {
+                        for index in set.elements_of(slot) {
+                            let placed = self.placed.get(index as usize);
+                            if placed.is_some_and(|placed| placed.round != self.round) {
+                                self.pack_again(ctx, materials, set, index);
+                            }
                         }
                     }
                 }
@@ -655,18 +659,18 @@ impl GroupGeometry {
     fn change_texture(
         &mut self,
         ctx: &mut BatchContext<'_>,
-        element: &ElementRef<'_>,
+        id: Option<TextureId>,
         index: u32,
     ) -> bool {
         let Some(placed) = self.placed.get(index as usize).copied() else {
             return false;
         };
         let old = placed.texture as usize;
-        if placed.stream == NO_STREAM || self.textures[old].id == element.texture {
+        if placed.stream == NO_STREAM || self.textures[old].id == id {
             return false;
         }
         self.textures[old].uses -= 1;
-        let new = self.use_texture(ctx, element.texture);
+        let new = self.use_texture(ctx, id);
         self.placed[index as usize].texture = new;
 
         let texture = &self.textures[new as usize];
