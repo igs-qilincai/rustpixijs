@@ -102,6 +102,10 @@ pub enum Input {
         points: Vec<TouchPoint>,
     },
     TouchCancel,
+    /// Moves keyboard focus forwards or backwards.
+    Tab {
+        shift: bool,
+    },
     /// Changes the size of the viewport and the device pixel ratio.
     Viewport {
         width: u32,

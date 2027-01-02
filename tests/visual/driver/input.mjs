@@ -15,6 +15,13 @@ export async function sendInput(page, text) {
         await page.send('Input.dispatchMouseEvent', { type: MOUSE[type], ...input });
     } else if (type === 'Wheel') {
         await page.send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...input });
+    } else if (type === 'Tab') {
+        const key = {
+            key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9,
+            modifiers: input.shift ? 8 : 0,
+        };
+        await page.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...key });
+        await page.send('Input.dispatchKeyEvent', { type: 'keyUp', ...key });
     } else if (TOUCH[type]) {
         const touchPoints = input.points ?? [];
         await page.send('Input.dispatchTouchEvent', { type: TOUCH[type], touchPoints });

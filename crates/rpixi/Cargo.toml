@@ -70,6 +70,7 @@ wuff = { version = "=0.2.10", optional = true }
 ttf-parser = "=0.25.1"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+accesskit = "=0.25.2"
 accesskit_winit = "=0.34.3"
 image-webp = { version = "=0.2.5", optional = true }
 moxcms = { version = "=0.8.2", optional = true }
@@ -112,6 +113,7 @@ web-sys = { workspace = true, features = [
     "ImageBitmap",
     "ImageBitmapOptions",
     "ImageData",
+    "KeyboardEvent",
     "MouseEvent",
     "Node",
     "OffscreenCanvas",

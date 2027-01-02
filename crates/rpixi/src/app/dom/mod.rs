@@ -136,6 +136,8 @@ impl Services {
     /// [`App::open`](super::App::open) sets it for an ordinary canvas.
     /// Passing `None` removes the overlay.
     pub fn set_dom_canvas(&mut self, canvas: Option<HtmlCanvasElement>) {
+        self.accessibility
+            .set_canvas(canvas.clone(), self.tasks.work());
         self.dom.set_canvas(canvas);
     }
 }

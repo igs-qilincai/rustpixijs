@@ -62,6 +62,8 @@ pub struct Services {
     pub culler: Option<CullerOptions>,
     /// Input and the mouse cursor.
     pub events: EventSystem,
+    /// Metadata, activation and keyboard focus for the last screen draw.
+    pub accessibility: super::Accessibility,
     pub(super) stage: NodeId,
     pub(super) drawn: Option<NodeId>,
     pub(super) resize_listeners: ResizeListeners,
@@ -137,8 +139,11 @@ impl Services {
     }
 
     /// Whether whoever runs the application should call for a frame.
-    pub(super) const fn wants_frame(&self) -> bool {
-        self.ticker.is_started() || self.is_resize_queued || self.device.is_redraw_due()
+    pub(super) fn wants_frame(&self) -> bool {
+        self.ticker.is_started()
+            || self.is_resize_queued
+            || self.device.is_redraw_due()
+            || (self.drawn.is_some() && self.accessibility.has_requests())
     }
 
     /// How to draw something into the screen like the stage: on top of the background, or of what is there if
@@ -243,8 +248,11 @@ impl Context<'_> {
                 renderer.render(frame, options)
             })
             .unwrap_or(Ok(()));
-        #[cfg(target_arch = "wasm32")]
         if options.target == RenderTarget::Screen && result.is_ok() {
+            if self.app.accessibility.options().is_some() {
+                self.sync_accessibility(node, options.transform);
+            }
+            #[cfg(target_arch = "wasm32")]
             self.app
                 .dom
                 .sync(self.scene, self.app.screen(), node, options.transform);

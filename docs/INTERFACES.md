@@ -662,6 +662,33 @@ most phones only ETC2 and ASTC.
 
 `run` and `WebApp` end if drawing fails, except because of a [lost device](#lost-devices).
 
+## Accessibility
+
+Set `AppOptions::accessibility` to `Some(AccessibilityOptions::default())` to install
+accessibility for a canvas or window. The first Tab activates the tree. Mouse movement
+deactivates it. These two behaviors can be changed independently, and
+`enabled_by_default` starts with the tree active. Use `Services::accessibility.set_active`
+to change it in a callback.
+
+Assign metadata with `cx.app.accessibility.set(node, target)`. An `AccessibleTarget`
+needs `accessible: true`. Its role defaults to `AccessRole::Button`. It can also be
+a heading, link, image or group. The name comes from the hint, text or title, in that order.
+Hiding a node or disabling its `children` hides the whole subtree. Positive tab indices
+are visited first, then zeroes. Ties follow the scene order. Negative indices skip Tab.
+Inspect `focus_order()` and `focused()` after drawing to the screen. Focus changes dispatch
+mouse-over and mouse-out events. Activating a control dispatches click, pointer tap and tap.
+
+On the web, the application mirrors the tree with HTML controls. Call `element(node)` after
+a frame to inspect a control. The `debug` option shows the type, title and tab index.
+The optional `touch_hook` is a focusable button for activating the tree with a touch reader.
+Manual applications process input on `App::frame` or the next screen draw. A canvas attached
+with `Services::set_dom_canvas` also receives the mirror. Detaching the canvas removes the
+controls and listeners.
+
+On the desktop, `run` attaches the AccessKit adapter before showing the window.
+Custom window loops can queue Tab with `tab(reverse)` and get a complete AccessKit
+`TreeUpdate` from `accesskit_tree(scale_factor)` after drawing.
+
 ## Events
 
 `rpixi::events` has the events of PixiJS with the names of its types, such as `EventType::PointerDown`. This is the way

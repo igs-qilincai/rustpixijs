@@ -2596,6 +2596,7 @@ dependencies = [
 name = "rpixi"
 version = "0.1.0"
 dependencies = [
+ "accesskit",
  "accesskit_winit",
  "basisu",
  "flate2",

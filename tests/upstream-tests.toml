@@ -18,7 +18,7 @@ milestone = "M9"
 handling = "partial"
 platform = "both"
 cases = 14
-note = "Activation options, role, title, hint, text and tab order apply to the web DOM mirror and to AccessKit on the desktop, so those cases run on both; the touch hook, keydown listener, element tag and debug HTML cases are web only. Drive them with a real render and real Tab or mouse-move events instead of _addChild, _onKeyDown and _onMouseMove; check listener registration by whether Tab still activates the layer (also after a deactivate, and not after destroy); ignore which pooled element is reused and assert only that no metadata is carried over."
+note = "The accessibility tests exercise the same scene in the DOM mirror and a desktop AccessKit TreeUpdate. They check names, roles, forward and reverse focus, activation, removal and nested controls. Chrome receives Tab, Shift+Tab and mouse moves through the driver. It also checks the touch hook, debug text, recycled metadata and listener lifetime."
 
 [[test.drop]]
 cases = ["AccessibilitySystem > should be plugin for renderer"]
@@ -31,7 +31,7 @@ milestone = "M9"
 handling = "port"
 platform = "native"
 cases = 1
-note = "Checks the default accessibility values of a new node (not accessible, no title, role button, no hint, tab index 0), which is plain node data on every platform."
+note = "The native accessibility tests check AccessibleTarget defaults, including the button role, unset title, hint and text, disabled accessibility and a tab index of zero."
 
 [[test]]
 path = "src/app/__tests__/Application.test.ts"

@@ -4,6 +4,7 @@
 //! [`Context`]. On its own it does nothing: something has to call [`App::frame`]. `run` does that in a window,
 //! `WebApp` on a canvas, and tests do it by hand.
 
+mod accessibility;
 mod animation;
 mod context;
 #[cfg(not(target_arch = "wasm32"))]
@@ -39,6 +40,7 @@ use rpixi_render::registry::Clock;
 use rpixi_render::texture::TexturePool;
 use rpixi_render::{RendererOptions, WgpuRenderer};
 
+pub use accessibility::{AccessRole, Accessibility, AccessibilityOptions, AccessibleTarget};
 #[cfg(feature = "gif")]
 pub use animation::GifSprite;
 pub use animation::{
@@ -88,6 +90,8 @@ pub struct AppOptions<'a> {
     pub auto_start: bool,
     /// Enables automatic culling. By default only explicit calls to [`Scene::cull`] cull nodes.
     pub culler: Option<CullerOptions>,
+    /// Opt in to a desktop AccessKit adapter or a browser mirror of the scene.
+    pub accessibility: Option<AccessibilityOptions>,
     pub event_features: EventFeatures,
     /// What nodes have that are not given a mode themselves, as with [`Scene::set_default_event_mode`].
     pub event_mode: EventMode,
@@ -112,6 +116,7 @@ impl Default for AppOptions<'_> {
             clear_before_render: true,
             auto_start: true,
             culler: None,
+            accessibility: None,
             event_features: EventFeatures::default(),
             event_mode: EventMode::default(),
             resize_to: None,
@@ -194,6 +199,9 @@ impl App {
         })
         .await?;
         let mut app = Self::with_parts(renderer, clock, options.assets, device);
+        if let Some(options) = options.accessibility {
+            app.services.accessibility = Accessibility::new(options);
+        }
         #[cfg(target_arch = "wasm32")]
         app.services.set_dom_canvas(canvas);
         app.scene.set_default_event_mode(options.event_mode);
@@ -250,6 +258,7 @@ impl App {
                 background: default_background(),
                 clear_before_render: true,
                 culler: None,
+                accessibility: Accessibility::default(),
                 events: EventSystem::new(EventFeatures::default()),
                 stage,
                 drawn: None,
@@ -368,6 +377,12 @@ impl App {
             cx.app.ticker.end(now_ms);
         } else if cx.app.device.end_redraw() {
             drawn = Some(cx.draw_stage(0.0));
+        }
+        if drawn.is_none()
+            && cx.app.accessibility.has_requests()
+            && let Some(root) = cx.app.drawn
+        {
+            cx.sync_accessibility(root, None);
         }
         if cx.app.has_ended {
             cx.app.prepare.finish(Err(PrepareError::Cancelled));

@@ -20,6 +20,7 @@ use winit::event::{StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::window::{Window, WindowId};
 
+use super::accessibility::Bridge;
 use super::{App, AppOptions, Context, ResizeTo, Services};
 use cursor::WindowCursor;
 pub use input::WindowInput;
@@ -123,6 +124,7 @@ struct Runner<'a, F> {
 }
 
 struct Running {
+    accessibility: Option<Bridge>,
     window: Arc<Window>,
     app: App,
     input: WindowInput,
@@ -155,8 +157,10 @@ impl Running {
         options: WindowOptions<'_>,
         start: impl FnOnce(&mut Context<'_>),
     ) -> Result<Self, RunError> {
+        let with_accessibility = options.app.accessibility.is_some();
         let renderer = options.app.renderer;
         let attributes = Window::default_attributes()
+            .with_visible(!with_accessibility)
             .with_title(options.title)
             .with_inner_size(LogicalSize::new(renderer.width, renderer.height));
         let window = Arc::new(event_loop.create_window(attributes)?);
@@ -178,9 +182,15 @@ impl Running {
         app.services.set_surface_source(Rc::new(create_surface));
         app.services.window = Some(Arc::clone(&window));
         app.services.resize_to = Some(ResizeTo::Window);
+        // AccessKit must attach before the window is first shown.
+        let accessibility = with_accessibility.then(|| Bridge::new(event_loop, &window));
         app.with(start);
+        if with_accessibility {
+            window.set_visible(true);
+        }
         let input = WindowInput::new(window.inner_size(), window.scale_factor());
         Ok(Self {
+            accessibility,
             window,
             app,
             input,
@@ -254,7 +264,13 @@ impl Running {
             return Ok(());
         }
         self.send_input();
+        if let Some(bridge) = &self.accessibility {
+            bridge.receive(&mut self.app.services.accessibility);
+        }
         let frame = self.app.frame()?;
+        if let Some(bridge) = &mut self.accessibility {
+            bridge.update(&self.app.services.accessibility, self.window.scale_factor());
+        }
         for error in &frame.report.errors {
             log::warn!("{error}");
         }
@@ -358,6 +374,13 @@ impl<F: FnOnce(&mut Context<'_>)> ApplicationHandler for Runner<'_, F> {
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         self.advance(event_loop, |running| {
+            if let Some(bridge) = &mut running.accessibility {
+                bridge.event(
+                    &running.window,
+                    &event,
+                    running.app.services.accessibility.is_active(),
+                );
+            }
             running.input.handle(&event);
             if running.input.is_urgent() {
                 running.send_input();
