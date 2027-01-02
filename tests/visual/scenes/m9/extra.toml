@@ -1,0 +1,121 @@
+# HTMLText uses the same test fonts and layout engine on the web and desktop.
+
+[[scene]]
+id = "m9-html-b"
+milestone = "M9"
+needs = "HTMLText, b"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 1
+strict = { tolerance = 2, max_diff = 0 }
+reason = "Our own b example in the fixed fonts of rpixi-text."
+
+[[scene]]
+id = "m9-html-strong"
+milestone = "M9"
+needs = "HTMLText, strong"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 1
+strict = { tolerance = 2, max_diff = 0 }
+reason = "Our own strong example in the fixed fonts of rpixi-text."
+
+[[scene]]
+id = "m9-html-i"
+milestone = "M9"
+needs = "HTMLText, i"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 1
+strict = { tolerance = 2, max_diff = 0 }
+reason = "Our own i example in the fixed fonts of rpixi-text."
+
+[[scene]]
+id = "m9-html-em"
+milestone = "M9"
+needs = "HTMLText, em"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 1
+strict = { tolerance = 2, max_diff = 0 }
+reason = "Our own em example in the fixed fonts of rpixi-text."
+
+[[scene]]
+id = "m9-html-u"
+milestone = "M9"
+needs = "HTMLText, u"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 1
+strict = { tolerance = 2, max_diff = 0 }
+reason = "Our own u example in the fixed fonts of rpixi-text."
+
+[[scene]]
+id = "m9-html-s"
+milestone = "M9"
+needs = "HTMLText, s"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 1
+strict = { tolerance = 2, max_diff = 0 }
+reason = "Our own s example in the fixed fonts of rpixi-text."
+
+[[scene]]
+id = "m9-html-span-color"
+milestone = "M9"
+needs = "HTMLText, span with color"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 1
+strict = { tolerance = 2, max_diff = 0 }
+reason = "Our own span with color example in the fixed fonts of rpixi-text."
+
+[[scene]]
+id = "m9-html-span-font-size"
+milestone = "M9"
+needs = "HTMLText, span with font-size"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 1
+strict = { tolerance = 2, max_diff = 0 }
+reason = "Our own span with font-size example in the fixed fonts of rpixi-text."
+
+[[scene]]
+id = "m9-html-span-font-family"
+milestone = "M9"
+needs = "HTMLText, span with font-family"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 1
+strict = { tolerance = 2, max_diff = 0 }
+reason = "Our own span with font-family example in the fixed fonts of rpixi-text."
+
+[[scene]]
+id = "m9-html-span-font-weight"
+milestone = "M9"
+needs = "HTMLText, span with font-weight"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 1
+strict = { tolerance = 2, max_diff = 0 }
+reason = "Our own span with font-weight example in the fixed fonts of rpixi-text."
+
+[[scene]]
+id = "m9-html-br"
+milestone = "M9"
+needs = "HTMLText, br"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 1
+strict = { tolerance = 2, max_diff = 0 }
+reason = "Our own br example in the fixed fonts of rpixi-text."
+
+[[scene]]
+id = "m9-html-p"
+milestone = "M9"
+needs = "HTMLText, p"
+backends = ["metal", "webgpu", "webgl2"]
+baseline = "self"
+max_diff = 1
+strict = { tolerance = 2, max_diff = 0 }
+reason = "Our own p example in the fixed fonts of rpixi-text."

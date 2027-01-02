@@ -146,6 +146,7 @@ if $is_macos; then
     step node tests/visual/run.mjs scenes --milestone M5
     step node tests/visual/run.mjs scenes --milestone M6a
     step node tests/visual/run.mjs scenes --milestone M6b
+    step node tests/visual/run.mjs scenes --milestone M9
     step node --test 'tests/demos/tests/*.test.mjs'
     # Only that a port can be built and drawn at all. Each is compared with PixiJS by whoever works on it.
     step node tests/demos/run.mjs build
@@ -159,7 +160,7 @@ else
     skip 'compare-svg.mjs: it needs Chrome for Testing and the fonts of macOS'
     skip 'the library and pixel tests of rpixi-render on wasm32, also in check mode: they need Chrome for Testing on macOS'
     skip 'the pixel tests of rpixi-spine with WebGPU and WebGL2, and its comparison with the official runtime: they need macOS'
-    skip 'the visual scenes of M0 to M6b, and run.mjs selftest: they need Metal and Chrome for Testing on macOS'
+    skip 'the visual scenes of M0 to M6b and M9, and run.mjs selftest: they need Metal and Chrome for Testing on macOS'
     skip 'the self-tests of tests/demos, and drawing a port: they need Metal and Chrome for Testing on macOS'
     skip 'the tests of benchmarks that draw: they need Metal and Chrome for Testing on macOS'
 fi
