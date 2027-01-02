@@ -1,6 +1,6 @@
 // Ported from PixiJS v8.24.0 src/rendering/mask/stencil/__tests__/StencilMaskPipe.test.ts
 // and src/rendering/renderers/ tests
-// __tests__/{SharedMsaaRenderTargets,RenderTargetSystem,copyDepthTexture}.test.ts,
+// __tests__/{SharedMsaaRenderTargets,RenderTarget,RenderTargetSystem,copyDepthTexture}.test.ts,
 // gl/renderTarget/__tests__/{GlRenderTargetDepthClear,GlRenderTargetColorAttachments}.test.ts,
 // gpu/pipeline/__tests__/PipelineSystem.test.ts, gpu/renderTarget/__tests__/GpuRenderTargetAdaptor.test.ts
 // and shared/texture/__tests__/TextureView.test.ts
@@ -597,7 +597,49 @@ async fn a_bad_mip_does_not_consume_the_first_stencil_mask(backend: Backends) {
     assert!(world.renderer.gpu().take_errors().is_empty());
 }
 
+async fn the_caller_owns_resized_depth_only_images_and_copy_destinations(backend: Backends) {
+    let mut world = World::new(backend).await;
+    let [_, source] = images(&mut world, [2, 2], false);
+    let [_, dest] = images(&mut world, [6, 4], false);
+    let src = target(&mut world, &[], source);
+    let dst = target(&mut world, &[], dest);
+    draw(&mut world, src, false, true, true).unwrap();
+    draw(&mut world, dst, false, true, true).unwrap();
+    world.scene.textures.resize_target(source, 6, 4).unwrap();
+    let node = quad(&mut world, [-1., 0.], 0.25, "");
+    draw(&mut world, src, false, true, true).unwrap();
+    world.scene.destroy(node).unwrap();
+    copy(&mut world, RenderTarget::attachments(src), dest).unwrap();
+    assert!(world.scene.textures.destroy_attachment_set(src));
+    assert!(world.scene.textures.destroy_attachment_set(dst));
+    assert!(world.scene.textures.destroy(source));
+    let reader = sample(&mut world, dest, TextureAspect::DepthOnly, "value < 0.5");
+    assert_eq!(
+        rows(&world.capture(6, 4).await),
+        ["RRGGRR", "RRGGRR", "RRRRRR", "RRRRRR"]
+    );
+    world.scene.destroy(reader).unwrap();
+    let desc = world.scene.textures.get(dest).unwrap().descriptor().clone();
+    assert!(world.renderer.gpu().take_errors().is_empty());
+    world.renderer.destroy();
+    assert_eq!(world.scene.textures.get(dest).unwrap().descriptor(), &desc);
+    world.renderer.reopen(None).await.unwrap();
+    // The caller keeps the id. GPU-only contents are re-created on this device.
+    let next = target(&mut world, &[], dest);
+    settings(&mut world, next).depth_clear_value = 0.125;
+    draw(&mut world, next, false, true, true).unwrap();
+    sample(
+        &mut world,
+        dest,
+        TextureAspect::DepthOnly,
+        "abs(value - 0.125) < 0.001",
+    );
+    assert_eq!(rows(&world.capture(6, 4).await), ["GGGGGG"; 4]);
+    assert!(world.renderer.gpu().take_errors().is_empty());
+}
+
 on_all_backends!(
+    the_caller_owns_resized_depth_only_images_and_copy_destinations,
     a_bad_mip_does_not_consume_the_first_stencil_mask,
     cube_faces_reuse_one_depth_image,
     depth_only_draws_and_clears_preserve_both_colors,
