@@ -1,5 +1,9 @@
 {
-    "title": "Mesh with a shader of its own",
-    "measures": "Geometry of the application, and changing materials.",
-    "missing": "W4 (b)"
+    "title": "Meshes with a custom vertex shader",
+    "measures": "Draws per-mesh uniforms on shared indexed geometry, either with a single program or with ten alternating materials.",
+    "counts": [100, 1000, 5000],
+    "variants": {
+        "one-shader": { "params": { "programs": 1 } },
+        "materials": { "params": { "programs": 10 } }
+    }
 }

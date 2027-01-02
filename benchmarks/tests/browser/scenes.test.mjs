@@ -41,6 +41,8 @@ const KNOWN_DRAWS = {
     // PixiJS has a texture for each.
     'text/static': [7, 1],
     'text/changed': 1,
+    'mesh/one-shader': 100,
+    'mesh/materials': 100,
 };
 /** WebGPU passes on the last frame, once the target has any stencil buffer it needs. */
 const KNOWN_PASSES = {
