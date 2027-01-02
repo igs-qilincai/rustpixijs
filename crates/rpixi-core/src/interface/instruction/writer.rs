@@ -60,7 +60,7 @@ impl InstructionWriter {
     pub fn begin_node(&mut self, state: NodeState) -> NodeSlot {
         let slot = NodeSlot(self.set.nodes.len() as u32);
         self.set.nodes.push(state);
-        self.set.items.push(NodeItems::default());
+        self.set.items.push(NodeItems::new(self.set.revision()));
         self.begin_scope(slot);
         slot
     }
@@ -167,8 +167,9 @@ impl InstructionWriter {
             topology: desc.topology,
             first_extra,
             extra_length: desc.extras.len() as u32,
-            listed: None,
+            listed: set.revision(),
         });
+        set.items[slot.index()].element = index;
         match set.instructions.last_mut() {
             Some(Instruction::Elements(range)) => range.end += 1,
             _ => set

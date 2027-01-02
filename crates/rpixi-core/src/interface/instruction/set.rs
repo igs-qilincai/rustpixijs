@@ -42,8 +42,8 @@ pub(super) struct Element {
     pub topology: Topology,
     pub first_extra: u32,
     pub extra_length: u32,
-    /// When it was last put on the list of changes.
-    pub listed: Option<Revision>,
+    /// When it was last put on the list of changes, initially before `finish_structure`.
+    pub listed: Revision,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -67,7 +67,7 @@ pub(super) struct Keyed {
     pub next: Option<u32>,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 pub(super) struct NodeItems {
     pub first: Option<u32>,
     pub last: Option<u32>,
@@ -75,7 +75,22 @@ pub(super) struct NodeItems {
     pub cursor: Option<u32>,
     /// Whether the items are in [`InstructionSet::index`].
     pub indexed: bool,
-    pub listed: Option<Revision>,
+    /// The last element emitted by this node. Only a hint, checked by slot and key.
+    pub element: u32,
+    pub listed: Revision,
+}
+
+impl NodeItems {
+    pub const fn new(before: Revision) -> Self {
+        Self {
+            first: None,
+            last: None,
+            cursor: None,
+            indexed: false,
+            element: u32::MAX,
+            listed: before,
+        }
+    }
 }
 
 /// How many items a search looks at before it uses the index.
@@ -335,7 +350,7 @@ impl InstructionSet {
         if state != current {
             self.nodes[slot.index()] = state;
             let revision = self.touch();
-            if self.items[slot.index()].listed.replace(revision) != Some(revision) {
+            if std::mem::replace(&mut self.items[slot.index()].listed, revision) != revision {
                 self.changes.nodes.push(slot);
             }
         }
@@ -376,6 +391,7 @@ impl InstructionSet {
 
     /// Does the same as [`InstructionSet::update_element`] for a quad with a new texture or place, without comparing
     /// everything that has to stay.
+    #[inline]
     pub(crate) fn update_quad(
         &mut self,
         slot: NodeSlot,
@@ -384,7 +400,16 @@ impl InstructionSet {
         rect: Rectangle,
         uvs: [[f32; 2]; 4],
     ) -> Result<(), ContractError> {
-        let index = self.find_element(slot, key)?;
+        // A sprite has one element. Avoid chasing a link and writing a search cursor for it.
+        let index = if let Some(items) = self.items.get(slot.index())
+            && let Some(element) = self.elements.get(items.element as usize)
+            && element.slot == slot
+            && element.key == key
+        {
+            items.element
+        } else {
+            self.find_element(slot, key)?
+        };
         let element = &mut self.elements[index as usize];
         let Shape::Quad(quad) = element.shape else {
             return Err(ContractError::StructureChanged {
@@ -407,7 +432,7 @@ impl InstructionSet {
 
     fn element_changed(&mut self, index: u32) {
         let revision = self.touch();
-        if self.elements[index as usize].listed.replace(revision) != Some(revision) {
+        if std::mem::replace(&mut self.elements[index as usize].listed, revision) != revision {
             self.changes.elements.push(index);
         }
     }

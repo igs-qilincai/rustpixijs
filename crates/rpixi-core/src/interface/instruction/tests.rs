@@ -213,6 +213,43 @@ fn quad(key: u64, texture: Option<TextureId>, x: f32) -> ElementDesc<'static> {
 }
 
 #[test]
+fn a_quad_with_the_same_key_in_another_node_is_not_updated() {
+    let mut builder = FrameBuilder::new();
+    let [outer, inner, empty] = [(); 3].map(|()| builder.node());
+    let root = builder.root();
+    let errors = builder.write(root, |writer| {
+        writer.begin_node(outer);
+        writer.element(&quad(0, None, 0.0))?;
+        writer.begin_node(inner);
+        writer.element(&quad(0, None, 1.0))?;
+        writer.end_node();
+        writer.begin_node(empty);
+        writer.end_node();
+        writer.element(&quad(1, None, 2.0))
+    });
+    assert_eq!(errors, []);
+    let mut set = builder.groups.remove(root).unwrap().instructions;
+    let first = set.revision();
+    let key = ElementKey(0);
+    let update = |set: &mut InstructionSet, slot| {
+        set.update_quad(NodeSlot(slot), key, None, Rectangle::EMPTY, [[0.0; 2]; 4])
+    };
+    assert_eq!(update(&mut set, 2), Err(ContractError::UnknownKey(key)));
+    assert_eq!(set.revision(), first);
+    for _ in 0..2 {
+        let before = set.revision();
+        set.begin_frame();
+        for slot in [1, 0, 1, 0] {
+            update(&mut set, slot).unwrap();
+        }
+        let PendingChanges::Changes(changes) = set.pending(Some(before)) else {
+            panic!("expected incremental changes");
+        };
+        assert_eq!(changes.elements, [1, 0]);
+    }
+}
+
+#[test]
 fn quads_can_be_updated_alone() {
     let (mut set, errors) = write(|writer| {
         writer.element(&quad(0, None, 0.0))?;
