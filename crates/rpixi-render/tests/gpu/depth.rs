@@ -1,6 +1,9 @@
-// Ported from PixiJS v8.24.0 src/rendering/renderers/gl/renderTarget/__tests__/GlRenderTargetDepthClear.test.ts,
-// gpu/pipeline/__tests__/PipelineSystem.test.ts, shared/texture/__tests__/TextureView.test.ts
-// and __tests__/SharedMsaaRenderTargets.test.ts
+// Ported from PixiJS v8.24.0 src/rendering/mask/stencil/__tests__/StencilMaskPipe.test.ts
+// and src/rendering/renderers/ tests
+// __tests__/{SharedMsaaRenderTargets,RenderTargetSystem,copyDepthTexture}.test.ts,
+// gl/renderTarget/__tests__/{GlRenderTargetDepthClear,GlRenderTargetColorAttachments}.test.ts,
+// gpu/pipeline/__tests__/PipelineSystem.test.ts, gpu/renderTarget/__tests__/GpuRenderTargetAdaptor.test.ts
+// and shared/texture/__tests__/TextureView.test.ts
 // (MIT, see THIRD_PARTY_NOTICES.md).
 
 use rpixi_core::interface::{

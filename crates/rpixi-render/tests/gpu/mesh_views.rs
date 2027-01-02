@@ -265,7 +265,46 @@ async fn a_fresh_renderer_draws_an_unbatched_mesh_after_the_first_is_destroyed(b
     assert!(world.renderer.stats().live_buffers + 3 <= live);
 }
 
+// Ported from PixiJS v8.24.0 src/scene/__tests__/roundPixels.test.ts.
+async fn mesh_corners_round_for_the_node_or_the_entire_renderer(backend: Backends) {
+    let mut capture = image(4, 4);
+    capture.antialias = true;
+    for forced in [false, true] {
+        let mut world = World::with(RendererOptions {
+            round_pixels: forced,
+            ..options(backend)
+        })
+        .await;
+        let white = texture(&mut world.scene.textures, 1, &[WHITE]);
+        let node = add(&mut world, Mesh::new(quad(), white));
+        world.scene.set_position(node, [0.45, 0.]).unwrap();
+        for batch in [
+            MeshBatchMode::Auto,
+            MeshBatchMode::NoBatch,
+            MeshBatchMode::Auto,
+        ] {
+            world.scene.view_mut::<Mesh>(node).unwrap().batch_mode = batch;
+            for round in [false, true, false] {
+                world.scene.set_round_pixels(node, round).unwrap();
+                let image = world.capture_with(&capture).await;
+                let left = pixel(&image, 0, 1)[3];
+                let right = pixel(&image, 2, 1)[3];
+                if round || forced {
+                    assert_eq!((left, right), (255, 0), "{batch:?}");
+                } else {
+                    assert!(
+                        (1..255).contains(&left) && (1..255).contains(&right),
+                        "{batch:?} {left} {right}"
+                    );
+                }
+            }
+        }
+        assert!(world.renderer.gpu().take_errors().is_empty());
+    }
+}
+
 on_all_backends!(
+    mesh_corners_round_for_the_node_or_the_entire_renderer,
     hits_follow_the_drawn_triangles,
     bad_indices_and_collapsed_faces_leave_no_pixels,
     both_paths_follow_the_atlas_and_straight_alpha,

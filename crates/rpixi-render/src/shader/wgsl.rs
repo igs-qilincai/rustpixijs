@@ -739,6 +739,35 @@ mod tests {
     }
 
     #[test]
+    fn vertex_entry_names_are_exact_outside_comments() {
+        let source = "
+            // @vertex fn mainVert(@location(9) hidden: vec4f) -> @builtin(position) vec4f {}
+            /* @vertex fn mainVert(@location(8) hidden: vec4f) -> @builtin(position) vec4f {} */
+            @vertex fn mainVertHelper(@location(3) other: vec4f) -> @builtin(position) vec4f {
+                return other;
+            }
+            struct Input { @location(1) uv: vec2f }
+            @vertex fn mainVert(@location(0) a: vec4f, input: Input) -> @builtin(position) vec4f {
+                return a + vec4f(input.uv,0.,0.);
+            }
+        ";
+        naga::front::wgsl::parse_str(source).unwrap();
+        let declarations = Declarations::parse(source);
+        assert_eq!(
+            declarations.inputs("mainVert"),
+            [
+                &member("a", "vec4f", Some(0)),
+                &member("uv", "vec2f", Some(1))
+            ]
+        );
+        assert_eq!(
+            declarations.inputs("mainVertHelper"),
+            [&member("other", "vec4f", Some(3))]
+        );
+        assert!(declarations.inputs("main").is_empty());
+    }
+
+    #[test]
     fn finds_what_a_vertex_shader_reads() {
         let source = "
             // @group(9) @binding(9) var<uniform> commented: f32;

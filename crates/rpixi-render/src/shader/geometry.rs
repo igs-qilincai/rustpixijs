@@ -143,6 +143,72 @@ mod tests {
 
     const SQUARE: [f32; 8] = [0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0];
 
+    // Ported from PixiJS v8.24.0 src/rendering/renderers/gl/shader/program/__tests__/glEnsureAttributes.test.ts.
+    #[test]
+    fn vertex_layouts_use_only_the_named_inputs_and_their_explicit_formats() {
+        let source = "
+            @vertex fn both(@location(0) a:vec4f, @location(1) b:vec2f) -> @builtin(position) vec4f { return a; }
+            @vertex fn one(@location(0) a:vec4f) -> @builtin(position) vec4f { return a; }
+            @vertex fn missing(@location(0) c:vec4f) -> @builtin(position) vec4f { return c; }
+        ";
+        let declared = crate::shader::wgsl::Declarations::parse(source);
+        let inputs = |entry| {
+            declared
+                .inputs(entry)
+                .into_iter()
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        let mut slots = VertexSlots::default();
+        let mut sources = Vec::new();
+        let a = Attribute {
+            format: VertexFormat::Float32x4,
+            stride: 0,
+            ..points("a", &SQUARE)
+        };
+        let b = Attribute {
+            stride: 0,
+            ..points("b", &SQUARE)
+        };
+        let separate = geometry([a.clone(), b.clone()]);
+        slots
+            .update(&separate, &inputs("both"), &mut sources)
+            .unwrap();
+        assert_eq!(slots.0.len(), 2);
+        for (slot, (stride, format)) in slots.0.iter().zip([
+            (16, wgpu::VertexFormat::Float32x4),
+            (8, wgpu::VertexFormat::Float32x2),
+        ]) {
+            assert_eq!(slot.stride, stride);
+            assert_eq!(slot.attributes[0].format, format);
+            assert_eq!(slot.attributes[0].offset, 0);
+        }
+        let shared = geometry([
+            Attribute {
+                stride: 24,
+                ..a.clone()
+            },
+            Attribute {
+                buffer: a.buffer,
+                stride: 24,
+                offset: 16,
+                ..b
+            },
+        ]);
+        slots
+            .update(&shared, &inputs("both"), &mut sources)
+            .unwrap();
+        assert_eq!(slots.0.len(), 1);
+        assert_eq!(slots.0[0].stride, 24);
+        assert_eq!(slots.0[0].attributes[1].offset, 16);
+        slots.update(&shared, &inputs("one"), &mut sources).unwrap();
+        assert_eq!(slots.0[0].attributes.len(), 1);
+        let error = slots
+            .update(&shared, &inputs("missing"), &mut sources)
+            .unwrap_err();
+        assert!(error.contains("attribute `c`"), "{error}");
+    }
+
     #[test]
     fn vertices_are_counted() {
         let positions = points("aPosition", &SQUARE[..6]);
