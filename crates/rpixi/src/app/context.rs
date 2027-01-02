@@ -143,7 +143,7 @@ impl Services {
         self.ticker.is_started()
             || self.is_resize_queued
             || self.device.is_redraw_due()
-            || (self.drawn.is_some() && self.accessibility.has_requests())
+            || (self.accessibility.last_screen.is_some() && self.accessibility.has_requests())
     }
 
     /// How to draw something into the screen like the stage: on top of the background, or of what is there if

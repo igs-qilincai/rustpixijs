@@ -180,3 +180,61 @@ fn accesskit_exposes_the_same_tree_labels_coordinates_and_focus() {
 
 #[cfg(target_arch = "wasm32")]
 mod web;
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn changing_activation_or_targets_does_not_require_a_running_ticker() {
+    let mut stand = Stand::new();
+    let mut cx = stand.app.context();
+    cx.app.accessibility = Accessibility::new(AccessibilityOptions::default());
+    let [_, title, plain, button, link] = sample(&mut cx);
+    cx.app.ticker.stop();
+    cx.render_stage().unwrap();
+    cx.app.accessibility.set_active(true);
+    stand.step(16.);
+    let tree = &mut stand.app.context().app.accessibility;
+    assert_eq!(tree.focus_order(), [button, link, plain, title]);
+    assert_eq!(tree.focused(), None);
+    tree.remove(plain);
+    stand.step(16.);
+    let tree = &mut stand.app.context().app.accessibility;
+    assert_eq!(tree.focus_order(), [button, link, title]);
+    tree.set_active(false);
+    stand.step(16.);
+    assert!(
+        stand
+            .app
+            .context()
+            .app
+            .accessibility
+            .focus_order()
+            .is_empty()
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn input_between_manual_draws_preserves_the_screen_transform() {
+    use rpixi_core::math::Matrix;
+    let mut stand = Stand::new();
+    let mut cx = stand.app.context();
+    cx.app.accessibility = Accessibility::new(AccessibilityOptions::default());
+    let [_, _, _, button, link] = sample(&mut cx);
+    cx.app.ticker.stop();
+    let mut options = cx.app.screen_options();
+    options.transform = Some(Matrix::new(1., 0., 0., 1., 70., 60.));
+    cx.render(cx.app.stage(), &options).unwrap();
+    cx.app.accessibility.tab(false);
+    cx.app.accessibility.tab(false);
+    stand.step(16.);
+    let tree = &mut stand.app.context().app.accessibility;
+    assert_eq!(tree.focused(), Some(link));
+    tree.tab(true);
+    stand.step(16.);
+    let tree = &stand.app.context().app.accessibility;
+    assert_eq!(tree.focused(), Some(button));
+    assert_eq!(
+        tree.accesskit_tree(1.).nodes[4].1.bounds(),
+        Some(accesskit::Rect::new(75., 67., 103., 87.))
+    );
+}

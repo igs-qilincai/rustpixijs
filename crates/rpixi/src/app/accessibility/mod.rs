@@ -116,7 +116,10 @@ enum Request {
 #[derive(Default)]
 pub struct Accessibility {
     options: Option<AccessibilityOptions>,
+    /// The last successful screen draw, including a manual transform.
+    pub(super) last_screen: Option<(NodeId, Option<Matrix>)>,
     active: bool,
+    dirty: bool,
     targets: IndexMap<NodeId, Rc<AccessibleTarget>>,
     shown: IndexMap<NodeId, Entry>,
     order: Vec<NodeId>,
@@ -141,8 +144,9 @@ impl Accessibility {
         self.options.as_ref()
     }
 
-    /// Adds or updates the node on the next screen draw.
+    /// Adds or updates the node on the next frame or screen draw.
     pub fn set(&mut self, id: NodeId, target: AccessibleTarget) {
+        self.dirty |= self.active;
         self.targets.insert(id, Rc::new(target));
     }
 
@@ -152,7 +156,9 @@ impl Accessibility {
     }
 
     pub fn remove(&mut self, id: NodeId) -> Option<AccessibleTarget> {
-        self.targets.shift_remove(&id).map(Rc::unwrap_or_clone)
+        let removed = self.targets.shift_remove(&id)?;
+        self.dirty |= self.active;
+        Some(Rc::unwrap_or_clone(removed))
     }
 
     pub const fn is_active(&self) -> bool {
@@ -161,6 +167,7 @@ impl Accessibility {
 
     /// Changes the state immediately. The platform sees it with the next frame.
     pub fn set_active(&mut self, active: bool) {
+        self.dirty |= self.active != active;
         if active {
             self.options
                 .get_or_insert_with(AccessibilityOptions::default);
@@ -307,10 +314,11 @@ impl Accessibility {
         if self.mirror.as_ref().is_some_and(web::Mirror::has_requests) {
             return true;
         }
-        !self.pending.is_empty() || !self.events.is_empty()
+        self.dirty || !self.pending.is_empty() || !self.events.is_empty()
     }
 
     fn sync(&mut self, scene: &Scene, root: NodeId, transform: Option<Matrix>) {
+        self.dirty = false;
         let Some(options) = self.options else {
             self.pending.clear();
             return;
@@ -342,6 +350,7 @@ impl Context<'_> {
         #[cfg(target_arch = "wasm32")]
         let screen = self.app.screen();
         let tree = &mut self.app.accessibility;
+        tree.last_screen = Some((root, transform));
         tree.sync(self.scene, root, transform);
         #[cfg(target_arch = "wasm32")]
         tree.sync_mirror(screen);

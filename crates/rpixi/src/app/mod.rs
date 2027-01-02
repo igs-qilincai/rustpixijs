@@ -380,9 +380,9 @@ impl App {
         }
         if drawn.is_none()
             && cx.app.accessibility.has_requests()
-            && let Some(root) = cx.app.drawn
+            && let Some((root, transform)) = cx.app.accessibility.last_screen
         {
-            cx.sync_accessibility(root, None);
+            cx.sync_accessibility(root, transform);
         }
         if cx.app.has_ended {
             cx.app.prepare.finish(Err(PrepareError::Cancelled));

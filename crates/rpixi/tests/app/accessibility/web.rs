@@ -251,6 +251,7 @@ async fn settings_disable_tab_activation_and_mouse_deactivation() {
     tab(false).await;
     stand.step(16.);
     assert!(!page.has_mirror());
+    stand.app.context().app.ticker.stop();
     stand.app.context().app.accessibility.set_active(true);
     stand.step(16.);
     move_mouse().await;

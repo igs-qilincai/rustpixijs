@@ -108,6 +108,7 @@ impl Accessibility {
         work: &Arc<Work>,
     ) {
         self.mirror = None;
+        self.dirty |= self.active;
         self.focus(None);
         if let (Some(canvas), Some(options)) = (canvas, self.options) {
             match Mirror::new(canvas, options, work) {
