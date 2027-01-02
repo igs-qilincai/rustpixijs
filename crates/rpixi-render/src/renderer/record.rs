@@ -627,7 +627,7 @@ impl WgpuRenderer {
         if let Some(filter) = filter {
             for prepared in filter.draws {
                 // They were counted already.
-                prepared.draw(&mut pass, &mut RenderStats::default());
+                prepared.draw_in_pass(&mut pass, &mut RenderStats::default());
             }
             pass.set_masks(first.0, first.1);
         }
