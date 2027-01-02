@@ -6,6 +6,7 @@
 
 mod cache;
 mod masks;
+mod schedule;
 mod targets;
 
 use std::collections::HashSet;

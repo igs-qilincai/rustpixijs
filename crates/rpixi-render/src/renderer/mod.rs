@@ -219,6 +219,7 @@ impl WgpuRenderer {
         crate::text::register(&mut extensions);
         crate::tiling::register(&mut extensions, &gpu);
         crate::particles::register(&mut extensions, options.round_pixels);
+        extensions.stock_draws = true;
         Ok(Self {
             info: gpu.info(),
             gpu,

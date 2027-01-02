@@ -816,6 +816,9 @@ pub struct Extensions {
     materials: HashMap<MaterialId, Rc<dyn BatchMaterial>>,
     /// Counts the materials that were added.
     materials_revision: u32,
+    /// All batch shaders, the graphics pipe and blur are still the built-ins.
+    /// Other implementations can have side effects, even when preparing a shader.
+    pub(crate) stock_draws: bool,
 }
 
 impl Extensions {
@@ -824,6 +827,9 @@ impl Extensions {
         id: PipeId,
         pipe: impl CustomPipe + 'static,
     ) -> Option<Box<dyn CustomPipe>> {
+        if id == rpixi_core::graphics::GraphicsDrawing::PIPE {
+            self.stock_draws = false;
+        }
         self.pipes.insert(id, Box::new(pipe))
     }
 
@@ -836,6 +842,9 @@ impl Extensions {
         id: PipeId,
         filter: impl FilterPipe + 'static,
     ) -> Option<Box<dyn FilterPipe>> {
+        if id == crate::filter::BLUR {
+            self.stock_draws = false;
+        }
         self.filters.insert(id, Box::new(filter))
     }
 
@@ -847,6 +856,7 @@ impl Extensions {
         &mut self,
         material: impl BatchMaterial + 'static,
     ) -> Option<Rc<dyn BatchMaterial>> {
+        self.stock_draws = false;
         self.materials_revision += 1;
         self.materials.insert(material.id(), Rc::new(material))
     }
@@ -889,6 +899,23 @@ mod tests {
 
     #[cfg(target_arch = "wasm32")]
     use wasm_bindgen_test::wasm_bindgen_test as test;
+
+    #[test]
+    fn replacing_builtin_draws_disables_reordering_even_after_reset() {
+        let mut extensions = Extensions::default();
+        crate::filter::register(&mut extensions);
+        extensions.stock_draws = true;
+        crate::mesh::register(&mut extensions, false);
+        assert!(extensions.stock_draws);
+
+        crate::filter::register(&mut extensions);
+        extensions.reset();
+        assert!(!extensions.stock_draws);
+
+        extensions.stock_draws = true;
+        extensions.add_material(crate::text::DistanceFieldMaterial);
+        assert!(!extensions.stock_draws);
+    }
 
     #[test]
     fn projections_include_offset_and_resolution() {

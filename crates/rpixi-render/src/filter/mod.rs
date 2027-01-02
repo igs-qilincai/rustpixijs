@@ -45,9 +45,11 @@ macro_rules! shared_source {
 
 pub(crate) use shared_source;
 
+pub(crate) const BLUR: rpixi_core::interface::PipeId = blur::Blur::ID;
+
 /// Lets the renderer run the filters of this module that are not just a shader.
 pub(crate) fn register(extensions: &mut Extensions) {
-    extensions.add_filter(blur::Blur::ID, blur::Blur);
+    extensions.add_filter(BLUR, blur::Blur);
     extensions.add_filter(displacement::Displacement::ID, displacement::Displacement);
 }
 

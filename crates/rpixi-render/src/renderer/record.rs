@@ -154,6 +154,9 @@ impl WgpuRenderer {
         }
         self.make_target_readable(clear.is_some());
 
+        if self.extensions.stock_draws {
+            self.plan.continue_passes(frame);
+        }
         let prepared = self.prepare_customs(frame);
         let layout = self.batcher.pipelines.globals_layout(&self.gpu);
         let (gpu, resources, stats) = (&self.gpu, &mut self.resources, &mut self.stats);

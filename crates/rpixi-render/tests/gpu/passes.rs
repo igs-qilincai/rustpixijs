@@ -54,7 +54,10 @@ async fn normal_draws_after_advanced_blends(backends: Backends) {
         options.antialias = antialias;
         let picture = world.capture_with(&options).await;
         let stats = world.renderer.stats();
-        assert_eq!((stats.passes, stats.draw_calls), (3 * count, 3 * count + 1));
+        assert_eq!(
+            (stats.passes, stats.draw_calls),
+            (2 * count + 1, 3 * count + 1)
+        );
         for i in 0..count {
             assert_eq!(pixel(&picture, i * 16 + 8, 8), [0, 255, 255, 255]);
         }
@@ -87,7 +90,10 @@ async fn stencil_draws_after_stacked_filters(backends: Backends) {
         options.antialias = antialias;
         let picture = world.capture_with(&options).await;
         let stats = world.renderer.stats();
-        assert_eq!((stats.passes, stats.draw_calls), (11 * count, 12 * count));
+        assert_eq!(
+            (stats.passes, stats.draw_calls),
+            (10 * count + 1, 12 * count)
+        );
         for i in 0..count {
             assert_near(pixel(&picture, i * 16 + 8, 8), color(i + 1), 2);
             assert_eq!(pixel(&picture, i * 16 + 1, 1), [0; 4]);
