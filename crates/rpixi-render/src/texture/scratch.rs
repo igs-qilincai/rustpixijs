@@ -126,7 +126,12 @@ impl ScratchPool {
                 return texture;
             }
         }
-        let descriptor = Self::descriptor(width, height, format, samples);
+        let mut descriptor = Self::descriptor(width, height, format, samples);
+        // Depth is kept for copy_depth_texture. A WebGL2 multisampled depth
+        // attachment can only be a renderbuffer, which cannot be sampled.
+        if format.has_depth_aspect() && (samples == 1 || !gpu.is_gl()) {
+            descriptor.usage |= wgpu::TextureUsages::TEXTURE_BINDING;
+        }
         let texture = resources.create_scratch(gpu, &descriptor);
         self.used.push(texture.clone());
         texture

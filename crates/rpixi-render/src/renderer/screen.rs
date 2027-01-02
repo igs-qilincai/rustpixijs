@@ -153,6 +153,12 @@ impl ScreenSurface {
         self.current.as_ref().map(|texture| &texture.texture)
     }
 
+    /// The pending frame owns its depth until presentation.
+    pub fn depth(&self) -> Option<&wgpu::Texture> {
+        self.current.as_ref()?;
+        self.attachments.as_ref()?.kept_depth()
+    }
+
     /// Takes back what [`ScreenSurface::acquire`] lent.
     pub fn give_back(&mut self, attachments: Attachments) {
         self.attachments = Some(attachments);

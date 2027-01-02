@@ -361,6 +361,106 @@ impl WgpuRenderer {
         true
     }
 
+    /// Copy depth to level zero of a single-sample depth and stencil texture.
+    ///
+    /// Origins and size are in pixels of the selected mip, independent of the draw
+    /// frame and vertical projection. Both rectangles are clipped to their images.
+    /// Pixels outside the copy and all stencil values in the destination survive.
+    /// A multisampled source supplies sample zero, which WebGL2 cannot read.
+    /// Use `auto_present: false` and call this before [`Self::present`] for the screen.
+    pub fn copy_depth_texture(
+        &mut self,
+        library: &TextureLibrary,
+        source: RenderTarget,
+        destination: TextureId,
+        src: [i32; 2],
+        size: [u32; 2],
+        dst: [i32; 2],
+    ) -> Result<(), RenderError> {
+        self.gpu.check()?;
+        self.store.select(&mut self.resources, library);
+        let (image, level) = match source {
+            RenderTarget::Screen => {
+                let screen = self.screen.as_ref().ok_or(RenderError::NoScreen)?;
+                let image = screen.depth().ok_or_else(|| {
+                    RenderError::Attachment(
+                        "there is no pending screen depth before presentation".into(),
+                    )
+                })?;
+                (image.clone(), 0)
+            }
+            RenderTarget::Texture {
+                id,
+                mip_level,
+                layer,
+                ..
+            } => {
+                let image = self.store.kept_depth(
+                    &self.gpu,
+                    &mut self.resources,
+                    library,
+                    &mut self.stats,
+                    (id, mip_level, layer),
+                )?;
+                (image, 0)
+            }
+            RenderTarget::Attachments {
+                id,
+                mip_level,
+                layer,
+                ..
+            } => {
+                let (set, _) = library.render_attachments(id, mip_level, layer)?;
+                if let Some(depth) = set.depth_stencil {
+                    let one = library
+                        .get(depth.id)
+                        .is_some_and(|s| s.descriptor().mip_level_count == 1);
+                    let level = if one { 0 } else { mip_level };
+                    let slice = if set.colors.is_empty() { layer } else { 0 };
+                    let view = self.store.depth_view(
+                        &self.gpu,
+                        &mut self.resources,
+                        library,
+                        &mut self.stats,
+                        (depth.id, level, slice),
+                    )?;
+                    (view.texture().clone(), level)
+                } else {
+                    let image = self.store.kept_depth(
+                        &self.gpu,
+                        &mut self.resources,
+                        library,
+                        &mut self.stats,
+                        (set.colors[0].id, mip_level, layer),
+                    )?;
+                    (image, 0)
+                }
+            }
+            _ => return Err(RenderError::Attachment("unknown depth source".into())),
+        };
+        let dest = self.store.depth_view(
+            &self.gpu,
+            &mut self.resources,
+            library,
+            &mut self.stats,
+            (destination, 0, 0),
+        )?;
+        let submitted = self.store.depth_copy.draw(
+            &self.gpu,
+            &mut self.resources,
+            (&image, level),
+            &dest,
+            (src, size, dst),
+        )?;
+        if submitted {
+            self.stats.buffer_uploads += 1;
+            self.stats.uploaded_bytes += 16;
+        }
+        self.stats.passes += u32::from(submitted);
+        self.stats.finish(&self.resources);
+        self.gpu.check_errors()
+    }
+
     /// Shows `texture`, which other code draws, wherever `library` has `id`.
     ///
     /// The id comes from [`TextureLibrary::create_target`], whose descriptor has the size of the texture and says how

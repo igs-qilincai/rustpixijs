@@ -329,9 +329,195 @@ async fn a_read_only_stencil_keeps_bundles_but_rejects_writing_masks(backend: Ba
 }
 
 on_all_backends!(
+    region_copies_preserve_stencil_and_untouched_depth,
+    automatic_depth_copies_clip_both_origins_and_expire_with_the_target,
     depth_is_shared_between_a_depth_only_and_a_color_pass,
     read_only_depth_switches_pipelines_without_losing_previous_values,
     a_shader_can_only_read_an_attached_read_only_aspect,
     stencil_and_depth_clear_independently_and_invalid_views_expire,
     a_read_only_stencil_keeps_bundles_but_rejects_writing_masks,
 );
+
+fn copy(world: &mut World, source: RenderTarget, dst: TextureId) -> Result<(), RenderError> {
+    world
+        .renderer
+        .copy_depth_texture(&world.scene.textures, source, dst, [1, 1], [4, 2], [2, 0])
+}
+
+async fn region_copies_preserve_stencil_and_untouched_depth(backend: Backends) {
+    let mut world = World::new(backend).await;
+    for antialias in [false, true] {
+        let [source_color, source_depth] = images(&mut world, [6, 4], antialias);
+        let [dest_color, dest_depth] = images(&mut world, [6, 4], false);
+        let src = target(&mut world, &[source_color], source_depth);
+        let dst = target(&mut world, &[dest_color], dest_depth);
+        let d = settings(&mut world, dst);
+        d.stencil_clear_value = 23;
+        d.depth_clear_value = 0.75;
+        draw(&mut world, dst, true, true, true).unwrap();
+        let near = quad(&mut world, [-1., 0.], 0.25, "1.,0.,0.");
+        draw(&mut world, src, true, true, true).unwrap();
+        world.scene.destroy(near).unwrap();
+        let result = copy(&mut world, RenderTarget::attachments(src), dest_depth);
+        if antialias && world.renderer.gpu().adapter().get_info().backend == wgpu::Backend::Gl {
+            let error = result.unwrap_err().to_string();
+            assert!(
+                error.contains("WebGL2 cannot copy multisampled depth"),
+                "{error}"
+            );
+            continue;
+        }
+        result.unwrap();
+        let reader = sample(
+            &mut world,
+            dest_depth,
+            TextureAspect::DepthOnly,
+            "value < 0.5",
+        );
+        assert_eq!(
+            rows(&world.capture(6, 4).await),
+            ["RRGGRR", "RRGGRR", "RRRRRR", "RRRRRR"]
+        );
+        world.scene.destroy(reader).unwrap();
+        let reader = sample(
+            &mut world,
+            dest_depth,
+            TextureAspect::DepthOnly,
+            "abs(value - 0.75) < 0.001",
+        );
+        assert_eq!(
+            rows(&world.capture(6, 4).await),
+            ["GGRRRR", "GGRRRR", "GGGGGG", "GGGGGG"]
+        );
+        world.scene.destroy(reader).unwrap();
+        if world.renderer.gpu().adapter().get_info().backend != wgpu::Backend::Gl {
+            let reader = sample(
+                &mut world,
+                dest_depth,
+                TextureAspect::StencilOnly,
+                "value.r == 23u",
+            );
+            assert_eq!(rows(&world.capture(6, 4).await), ["GGGGGG"; 4]);
+            world.scene.destroy(reader).unwrap();
+        }
+        // Empty after clipping, with origins that cannot safely be added in i32.
+        world
+            .renderer
+            .copy_depth_texture(
+                &world.scene.textures,
+                RenderTarget::attachments(src),
+                dest_depth,
+                [i32::MIN, 0],
+                [u32::MAX; 2],
+                [i32::MAX, 0],
+            )
+            .unwrap();
+        let reader = sample(
+            &mut world,
+            dest_depth,
+            TextureAspect::DepthOnly,
+            "value < 0.5",
+        );
+        assert_eq!(
+            rows(&world.capture(6, 4).await),
+            ["RRGGRR", "RRGGRR", "RRRRRR", "RRRRRR"]
+        );
+        world.scene.destroy(reader).unwrap();
+    }
+    assert!(world.renderer.gpu().take_errors().is_empty());
+}
+
+async fn automatic_depth_copies_clip_both_origins_and_expire_with_the_target(backend: Backends) {
+    let mut world = World::new(backend).await;
+    let source = world.target(6, 4);
+    let [color, depth] = images(&mut world, [6, 4], false);
+    let dst = target(&mut world, &[color], depth);
+    draw(&mut world, dst, true, true, true).unwrap();
+    let quad = quad(&mut world, [-1., 0.], 0.25, "1.,0.,0.");
+    world.render_to(source).unwrap();
+    world.scene.destroy(quad).unwrap();
+    world
+        .renderer
+        .copy_depth_texture(
+            &world.scene.textures,
+            RenderTarget::texture(source),
+            depth,
+            [-1, 0],
+            [5, 4],
+            [1, -1],
+        )
+        .unwrap();
+    let reader = sample(&mut world, depth, TextureAspect::DepthOnly, "value < 0.5");
+    assert_eq!(
+        rows(&world.capture(6, 4).await),
+        ["RRGGGR", "RRGGGR", "RRGGGR", "RRRRRR"]
+    );
+    world.scene.destroy(reader).unwrap();
+    assert!(copy(&mut world, RenderTarget::attachments(dst), depth).is_err());
+    assert!(copy(&mut world, RenderTarget::texture(source), color).is_err());
+    world.scene.textures.unload(source).unwrap();
+    assert!(copy(&mut world, RenderTarget::texture(source), depth).is_err());
+    assert!(world.renderer.gpu().take_errors().is_empty());
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn pending_screen_depth(backend: Backends) {
+    use rpixi_render::{RendererOptions, gpu::Screen};
+    for antialias in [false, true] {
+        let canvas = web_sys::OffscreenCanvas::new(6, 4).unwrap();
+        let mut world = World::with(RendererOptions {
+            screen: Some(Screen::OffscreenCanvas(canvas)),
+            width: 6.,
+            height: 4.,
+            auto_present: false,
+            antialias,
+            ..options(backend)
+        })
+        .await;
+        let [color, depth] = images(&mut world, [6, 4], false);
+        let dst = target(&mut world, &[color], depth);
+        draw(&mut world, dst, true, true, true).unwrap();
+        let near = quad(&mut world, [-1., 0.], 0.25, "1.,0.,0.");
+        let (renderer, mut frame) = world.parts();
+        renderer
+            .render(
+                &mut frame,
+                &RenderOptions {
+                    clear: Some([0.; 4]),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        world.scene.destroy(near).unwrap();
+        let result = copy(&mut world, RenderTarget::Screen, depth);
+        assert!(world.renderer.present());
+        assert!(copy(&mut world, RenderTarget::Screen, depth).is_err());
+        if antialias && backend == Backends::GL {
+            let error = result.unwrap_err().to_string();
+            assert!(
+                error.contains("WebGL2 cannot copy multisampled depth"),
+                "{error}"
+            );
+        } else {
+            result.unwrap();
+            sample(&mut world, depth, TextureAspect::DepthOnly, "value < 0.5");
+            assert_eq!(
+                rows(&world.capture(6, 4).await),
+                ["RRGGRR", "RRGGRR", "RRRRRR", "RRRRRR"]
+            );
+        }
+        assert!(world.renderer.gpu().take_errors().is_empty());
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen_test::wasm_bindgen_test]
+async fn webgpu_copies_pending_screen_depth() {
+    pending_screen_depth(Backends::BROWSER_WEBGPU).await;
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen_test::wasm_bindgen_test]
+async fn webgl2_copies_pending_screen_depth() {
+    pending_screen_depth(Backends::GL).await;
+}

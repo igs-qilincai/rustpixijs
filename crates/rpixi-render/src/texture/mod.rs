@@ -3,6 +3,7 @@
 mod attachments;
 mod bind_groups;
 mod blit;
+mod depth;
 mod format;
 mod pool;
 mod sampler;
@@ -152,6 +153,7 @@ pub struct TextureStore {
     white: Option<(BindingKey, TextureBinding)>,
     samplers: Samplers,
     pub(crate) blitter: Blitter,
+    pub(crate) depth_copy: depth::DepthCopy,
     pub(crate) scratch: ScratchPool,
     /// Work that has to be done before anything is drawn.
     commands: Vec<wgpu::CommandBuffer>,
@@ -244,6 +246,7 @@ impl TextureStore {
                         .is_some_and(|handle| resources.textures.collectable(handle, max_idle_ms))
             });
         }
+        self.depth_copy.release_idle(resources, max_idle_ms);
         self.scratch.release_idle(resources, max_idle_ms);
     }
 

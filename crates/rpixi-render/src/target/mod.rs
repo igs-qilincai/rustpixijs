@@ -266,6 +266,14 @@ impl Attachments {
         self.color.texture().format().is_depth_stencil_format()
     }
 
+    /// Depth from the last drawing pass, when that pass stored it.
+    pub(crate) fn kept_depth(&self) -> Option<&wgpu::Texture> {
+        self.depth_stencil
+            .as_ref()
+            .filter(|_| self.depth_kept)
+            .map(|d| d.view.texture())
+    }
+
     pub fn depth_stencil(&self) -> Option<&wgpu::TextureView> {
         self.explicit
             .as_deref()

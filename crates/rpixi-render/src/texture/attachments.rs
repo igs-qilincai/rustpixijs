@@ -144,6 +144,29 @@ impl TextureStore {
         Ok(super::subresource(image, level, layer))
     }
 
+    /// A color target's automatic depth attachment. A new allocation or
+    /// a different subresource cannot expose an earlier allocation's depth.
+    pub(crate) fn kept_depth(
+        &mut self,
+        gpu: &Gpu,
+        resources: &mut GpuResources,
+        library: &TextureLibrary,
+        stats: &mut RenderStats,
+        (id, level, layer): (TextureId, u32, u32),
+    ) -> Result<wgpu::Texture, RenderError> {
+        let source = library.render_color(id, level, layer)?;
+        let missing = || RenderError::Attachment("the selected target has no stored depth".into());
+        self.synchronize(gpu, resources, source, stats, id)
+            .ok_or_else(missing)?;
+        self.copies
+            .entries
+            .get(&id)
+            .and_then(|entry| entry.targets.iter().find(|(at, _)| *at == (level, layer)))
+            .and_then(|(_, target)| target.kept_depth())
+            .cloned()
+            .ok_or_else(missing)
+    }
+
     pub(crate) fn take_set(
         &mut self,
         gpu: &Gpu,
