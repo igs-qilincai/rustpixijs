@@ -45,6 +45,8 @@ pub enum PlayerError {
     Font { url: String, error: AssetError },
     #[error("the font {url}: {error}")]
     InvalidFont { url: String, error: TextError },
+    #[error("could not seek a video: {0}")]
+    Video(AssetError),
     #[error(transparent)]
     Gpu(#[from] GpuError),
     #[error(transparent)]
@@ -308,7 +310,7 @@ impl Player {
     /// The first part of a step: moves the clock, passes on the input, and waits for what that has started. Has to be
     /// called with 1, 2, 3 and so on.
     ///
-    /// Videos seek here, once rpixi has them.
+    /// Videos seek here after the input. Their textures update in the frame.
     pub async fn prepare(&mut self, step: u32) -> Result<(), PlayerError> {
         self.prepare_with_controls(step, &[]).await
     }
@@ -341,6 +343,13 @@ impl Player {
             let apply = |cx: &mut Context<'_>| input::apply(event, step, scale, cx, shared);
             self.app.with(|cx| report(on_stage(stage, cx, apply)));
             self.app.settled().await;
+        }
+        if !self.shared.video_seeks.borrow().is_empty() {
+            let seconds = self.clock.now_ms() / 1000.;
+            let videos = self.shared.video_seeks.borrow().clone();
+            for seek in videos {
+                seek(seconds).await.map_err(PlayerError::Video)?;
+            }
         }
         Ok(())
     }

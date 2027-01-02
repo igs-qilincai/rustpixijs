@@ -513,3 +513,60 @@ fn manual_and_scripted_controls_each_run_once_and_settle_before_the_next() {
     step(&mut player, 2);
     assert!(take_notes().is_empty());
 }
+
+#[test]
+fn videos_seek_after_the_input_and_update_textures_in_the_frame() {
+    fn start(cx: &mut Context<'_>, demo: &DemoApp) -> DemoResult {
+        demo.on_control("#play", |cx, _| {
+            note("input");
+            cx.spawn(std::future::ready(()), |_, ()| note("settled"));
+            Ok(())
+        });
+        for name in ["first", "second"] {
+            demo.on_video_seek(move |time| async move {
+                note(format!("{name} {time:.6}"));
+                Ok(())
+            });
+        }
+        demo.on_tick(cx, |_, _| {
+            note("upload");
+            Ok(())
+        });
+        Ok(())
+    }
+    let play = InputEvent {
+        target: Some("#play".into()),
+        ..event(1, InputKind::Click, None)
+    };
+    let mut player = open(start, 1, vec![play]);
+    pollster::block_on(player.prepare(1)).unwrap();
+    assert_eq!(
+        take_notes(),
+        ["input", "settled", "first 0.016667", "second 0.016667"]
+    );
+    player.frame().unwrap();
+    assert_eq!(take_notes(), ["upload"]);
+    step(&mut player, 2);
+    assert_eq!(
+        take_notes(),
+        ["first 0.033333", "second 0.033333", "upload"]
+    );
+}
+
+#[test]
+fn a_missing_video_frame_fails_preparation() {
+    let mut player = open(
+        |_, demo| {
+            demo.on_video_seek(|_| async { Err(AssetError::Missing("frame".into())) });
+            Ok(())
+        },
+        1,
+        Vec::new(),
+    );
+    let result = pollster::block_on(player.prepare(1));
+    assert!(matches!(
+        result,
+        Err(PlayerError::Video(AssetError::Missing(_)))
+    ));
+    assert!(!player.has_drawn());
+}

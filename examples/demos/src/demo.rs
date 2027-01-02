@@ -5,8 +5,9 @@ use std::error::Error;
 use std::rc::Rc;
 
 use rpixi::app::{Context, Tick, TickerId, UpdatePriority};
+use rpixi::assets::AssetError;
 use rpixi::events::{EventType, FederatedEvent, ListenerId, SceneEvents};
-use rpixi_core::interface::{NodeId, SceneError};
+use rpixi_core::interface::{LocalFuture, NodeId, SceneError};
 use rpixi_core::math::Point;
 use rpixi_core::shapes::Rectangle;
 
@@ -120,6 +121,7 @@ pub(crate) fn report(result: DemoResult) {
 
 pub(crate) type MouseListener = Box<dyn FnMut(&mut Context<'_>, Point) -> DemoResult>;
 pub(crate) type ControlListener = Box<dyn FnMut(&mut Context<'_>, &str) -> DemoResult>;
+pub(crate) type VideoSeek = Rc<dyn Fn(f64) -> LocalFuture<'static, Result<(), AssetError>>>;
 
 /// What all copies of a demo share.
 #[derive(Default)]
@@ -131,6 +133,7 @@ pub(crate) struct Shared {
     pub pointer: Cell<Mouse>,
     pub mouse: RefCell<Vec<MouseListener>>,
     pub controls: RefCell<Vec<(String, ControlListener)>>,
+    pub video_seeks: RefCell<Vec<VideoSeek>>,
 }
 
 /// Runs something that belongs to one copy of a demo. For it, the stage of the application is that of the copy.
@@ -330,5 +333,17 @@ impl DemoApp {
             Box::new(move |cx, value| on_stage(stage, cx, |cx| listener(cx, value)));
         let mut controls = self.shared.controls.borrow_mut();
         controls.push((target.to_owned(), listener));
+    }
+
+    /// Seek to the step's time in seconds, after all input has settled.
+    /// Only wait for a frame here. Update its texture in [`Self::on_tick`].
+    pub fn on_video_seek<F>(&self, seek: impl Fn(f64) -> F + 'static)
+    where
+        F: Future<Output = Result<(), AssetError>> + 'static,
+    {
+        self.shared
+            .video_seeks
+            .borrow_mut()
+            .push(Rc::new(move |seconds| Box::pin(seek(seconds))));
     }
 }

@@ -255,11 +255,10 @@ of its update callback explicitly. See [the fighter](src/objects/animated_sprite
 - `demo.on_mouse_move` is `mousemove` on the canvas or window, in whole pixels as in Chrome. `demo.on_control` is what
   an HTML control does.
 
-## What is missing
+## HTML and video input
 
-These parts of rpixi do not exist yet. Whoever adds one connects it here, in one place each:
+Use `demo.document()` and `demo.canvas()` to build the page on the web. Register its controls with
+`demo.on_control`. The player delivers manual and scripted input once per event and waits for its tasks to settle.
 
-| Missing | Where it belongs |
-|---|---|
-| Videos | `Player::prepare`, which has to seek them after the input |
-| HTML of demos with `page = true` | `web/page.js`, which makes the page and shows what the input sets. `on_control` gets that already |
+Use `demo.on_video_seek` to wait for the frame at the given time in seconds. The player seeks after all input for the
+step, before measurement begins. Keep the texture update in `demo.on_tick` so drawing and upload are both timed.
