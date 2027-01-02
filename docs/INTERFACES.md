@@ -268,7 +268,7 @@ resource:
 - **New characters** are added to the pages in `prepare`. Nothing that is there moves.
 - **Distance fields** are drawn with `MaterialId::DISTANCE_FIELD`, which `rpixi-render/src/text` has.
 
-`rpixi_text::text::Text` is the view for all other text. It uses two shared resources, `FontLibrary` and `GlyphAtlas`.
+`rpixi_text::text::Text` is the view for text in fonts loaded at run time. It uses two shared resources, `FontLibrary` and `GlyphAtlas`.
 The application inserts both.
 
 - **Glyphs** are drawn one by one from the pages of the atlas. Those of ordinary fonts are white there, so that a page
@@ -289,6 +289,18 @@ The application inserts both.
   them with `GlyphAtlas::filter_again`. Later changes of a filter have no effect until the text changes, as in PixiJS.
 - **Padding of filters:** `GlyphAtlas::set_filter_padding` says how much room a filter needs. The application knows that
   of `BlurFilter`. Others set `Filter::padding`, or the style has enough `padding`.
+
+`rpixi_text::html_text::HtmlText` uses the same resources and the `text` feature on both platforms.
+Pass markup and a `TextStyle` to `HtmlText::new`, then add the view with `Scene::create_view`.
+The source stays available through `text()`. The last measured `layout()` exposes visible lines and
+styled spans. Use `layout_html_text` to measure a string without a scene.
+
+The parser recognizes `b`, `strong`, `i`, `em`, `u`, `s`, `br`, `p` and `span`. A span can specify
+`color`, `font-family`, `font-size` in pixels, ems or percent, and `font-weight` in a quoted style
+attribute. Other tags are ignored. Markup never enters a browser document. HTML text always paints
+as one picture, including underlines and strike-through lines. The sampler and mipmaps follow the
+view. `set_default_auto_generate_mipmaps` changes the default for new HTML texts on the thread.
+Use `with_auto_generate_mipmaps` to override it for one view.
 
 `rpixi_text::split_text::SplitText` and `SplitBitmapText` are no views, but own nodes: a container with one container for each
 line, in these one for each word, and in these a `Text` or `BitmapText` for each character. `node`, `lines`, `words` and

@@ -21,6 +21,7 @@ mod gc;
 mod graphics;
 mod groups;
 mod harness;
+mod html_text;
 mod integer_textures;
 #[cfg(target_os = "macos")]
 mod layers;

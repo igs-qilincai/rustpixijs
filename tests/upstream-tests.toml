@@ -2214,7 +2214,7 @@ reason = "gpu/mesh_views.rs forces rounding on the renderer with the mesh flag d
 cases = ["Round Pixels > renderer round pixels should override text items round pixels if false"]
 owner = "W4.5"
 milestone = "M9"
-reason = "Checks both Text and HTMLText with only the renderer option set, so it is complete once HTMLText exists; W3.5b checked the Text half in rpixi-render/tests/gpu/text.rs."
+reason = "gpu/text.rs and gpu/html_text.rs compare integer and fractional placements with the node flag off. Both Text and HtmlText must draw identical pixels only when the renderer forces rounding."
 
 [[test.deferred]]
 cases = ["Round Pixels > renderer round pixels should override non batched items round pixels if false"]
@@ -2247,7 +2247,7 @@ reason = "Needs Graphics rendering."
 cases = ["rendering a container with a second renderer > should render an html text"]
 owner = "W4.5"
 milestone = "M9"
-reason = "Needs HTMLText; the wait for the asynchronously generated texture has no counterpart in rpixi's own layout engine."
+reason = "gpu/html_text.rs draws the same HtmlText with a second renderer, checks a fresh texture upload and compares every pixel of the nonempty captures. The layout engine paints synchronously."
 
 [[test]]
 path = "src/scene/container/__tests__/Container.Culling.test.ts"
@@ -3048,7 +3048,7 @@ milestone = "M9"
 handling = "partial"
 platform = "both"
 cases = 20
-note = "Width limits are recomputed with the fixed test font, texture scale mode and mipmaps are observed through sampled pixels instead of the pooled texture object, and the destroy and resize cases through the live texture count in RenderStats returning to its earlier value."
+note = "The html_text tests in rpixi-text measure the fixed font and check the sampler, mipmap overrides and page release. gpu/html_text.rs checks nearest sampling, mip pixels, live texture counts across removal and resize, independent pictures and device restoration."
 
 [[test.drop]]
 cases = ["HTMLText > texture generation > should not error when destroyed while its texture is generating"]
@@ -3138,7 +3138,7 @@ milestone = "M9"
 handling = "partial"
 platform = "native"
 cases = 21
-note = "The private methods return an XHTML string; the kept cases are rephrased to assert the visible text, line breaks and run styles the rpixi parser yields for the same input, with div, hr and img replaced by tags PLAN 1 supports."
+note = "rpixi-text --test html_text checks visible lines and run styles for malformed markup, entities and breaks, including edits through HtmlText::set_text. Cases using div or img exercise the corresponding supported tags from PLAN 1."
 
 [[test.drop]]
 cases = ["HTMLText > text sanitization > _sanitiseText > should replace <hr> tags with self-closing <hr/> tags"]
