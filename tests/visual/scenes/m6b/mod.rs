@@ -36,6 +36,7 @@ pub const SCENES: &[Scene] = &[
     groups::LAYOUTS,
     surfaces::SHEET,
     shaders::TRIANGLE,
+    mrt::READ,
     cube::CUBE,
     layers::PACKED,
     mrt::MIP,

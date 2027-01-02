@@ -142,6 +142,19 @@ if $is_macos; then
     step node tests/visual/run.mjs scenes --milestone M4
     step node tests/visual/run.mjs scenes --milestone M5
     step node tests/visual/run.mjs scenes --milestone M6a
+    # The M6b scenes other than depth reads and copies.
+    step node tests/visual/run.mjs scenes --milestone M6b --scene color-read --scene cube-texture \
+        --scene cube-texture-rg11b10ufloat --scene culling-flipy --scene culling-flipy-rebind \
+        --scene culling-texture --scene custom-mesh --scene custom-mesh-instanced \
+        --scene front-facing-winding --scene fully-custom-mesh --scene geometry-from-path \
+        --scene mesh-textures --scene meshplane --scene meshrope --scene mrt-render-to-mip-level \
+        --scene multiple-render-targets --scene perspective-mesh --scene rebind-repointed-bindgroup \
+        --scene render-to-3d-slice --scene render-to-array-layer --scene render-to-cube-face \
+        --scene render-to-cube-face-depth --scene render-to-mip-level \
+        --scene render-to-mip-level-with-frame --scene shared-bind-group-layout \
+        --scene shared-bindgroup-cross-program --scene shared-buffer-second-renderer \
+        --scene sprite-sheet-mesh --scene texture-2d-array --scene texture-3d --scene texture-3d-mipmaps \
+        --scene texture-ranged-update --scene triangle
     step node --test 'tests/demos/tests/*.test.mjs'
     # Only that a port can be built and drawn at all. Each is compared with PixiJS by whoever works on it.
     step node tests/demos/run.mjs build
@@ -155,7 +168,7 @@ else
     skip 'compare-svg.mjs: it needs Chrome for Testing and the fonts of macOS'
     skip 'the library and pixel tests of rpixi-render on wasm32, also in check mode: they need Chrome for Testing on macOS'
     skip 'the pixel tests of rpixi-spine with WebGPU and WebGL2, and its comparison with the official runtime: they need macOS'
-    skip 'the visual scenes of M0 to M6a, and run.mjs selftest: they need Metal and Chrome for Testing on macOS'
+    skip 'the visual scenes of M0 to M6b, and run.mjs selftest: they need Metal and Chrome for Testing on macOS'
     skip 'the self-tests of tests/demos, and drawing a port: they need Metal and Chrome for Testing on macOS'
     skip 'the tests of benchmarks that draw: they need Metal and Chrome for Testing on macOS'
 fi

@@ -94,3 +94,82 @@ fn draw(cx: &mut SceneContext, mip: bool) -> Result<(), SceneError> {
     }
     Ok(())
 }
+
+// PixiJS v8.24.0 tests/visual/scenes/textures/color-read.scene.ts
+// (MIT, see THIRD_PARTY_NOTICES.md).
+pub const READ: Scene = Scene::new("color-read", |cx| Box::pin(async { read(cx) }));
+
+fn read(cx: &mut SceneContext) -> Result<(), SceneError> {
+    use super::shaders::attribute;
+    use rpixi::{Geometry, ShaderResource, StepMode};
+
+    let mut shared = None;
+    for pass in 0..2 {
+        let scene = cx.stage.scene();
+        let color = scene
+            .textures
+            .create_target(TextureDescriptor::new(128, 128))?;
+        let target = scene.textures.create_attachment_set(AttachmentSet {
+            colors: vec![ColorAttachment {
+                clear_value: Some([0., 0., 0., 1.]),
+                ..ColorAttachment::new(color)
+            }],
+            depth_stencil: None,
+        });
+        let mesh = if let Some(previous) = shared {
+            let code = format!(
+                "
+                {UV_VERTEX}
+                @group(0) @binding(1) var uColorTexture: texture_2d<f32>;
+                @fragment fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {{
+                    let coord = vec2i(uv * vec2f(textureDimensions(uColorTexture)));
+                    return textureLoad(uColorTexture, coord, 0);
+                }}
+            "
+            );
+            let shader = Shader::new(ShaderSource::new("read color", code))
+                .with("uColorTexture", ShaderResource::Texture(previous));
+            Mesh::with_shader(screen(false), shader)
+        } else {
+            let positions = [
+                [-1., -1.],
+                [0., -1.],
+                [0., 1.],
+                [-1., -1.],
+                [0., 1.],
+                [-1., 1.],
+            ];
+            let geometry = Geometry {
+                attributes: vec![attribute("aPosition", &positions, StepMode::Vertex)],
+                ..Geometry::default()
+            };
+            let shader = Shader::new(ShaderSource::new(
+                "write color",
+                "
+                struct Vertex { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
+                @vertex fn vs_main(@location(0) aPosition: vec2f) -> Vertex {
+                    return Vertex(vec4f(aPosition,0.,1.), aPosition * 0.5 + 0.5);
+                }
+                @fragment fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
+                    return vec4f(1. - uv.x, uv.x, uv.y, 1.);
+                }
+            ",
+            ));
+            Mesh::with_shader(geometry, shader)
+        };
+        let node = scene.create_view(mesh);
+        cx.stage.app.context().render(
+            node,
+            &RenderOptions {
+                target: RenderTarget::attachments(target),
+                clear: Some([0., 0., 0., 1.]),
+                transform: None,
+            },
+        )?;
+        if pass == 1 {
+            cx.stage.add(Sprite::new(color))?;
+        }
+        shared = Some(color);
+    }
+    Ok(())
+}
