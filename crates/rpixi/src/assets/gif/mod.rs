@@ -37,7 +37,8 @@ impl GifSource {
     }
 
     /// Accepts [`TextureOptions`] and an `fps` fallback (default 30) for images
-    /// without a graphic control extension. The pixel limit covers all frames.
+    /// before the first graphic control extension. Subsequent frames inherit
+    /// the latest extension. The pixel limit covers all frames.
     pub fn with_options(
         textures: &mut TextureLibrary,
         bytes: &[u8],

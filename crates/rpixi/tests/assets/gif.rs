@@ -24,6 +24,11 @@ fn assert_source(source: &GifSource, textures: &TextureLibrary) {
     // Previous restores the red first frame. Background clears the
     // entire screen, including pixels outside the small blue patch.
     let expected = ["RRR..R", "RRG.GR", "RRRB.R", ".....G", "R....G"];
+    assert_frames(source, textures, &expected);
+}
+
+fn assert_frames(source: &GifSource, textures: &TextureLibrary, expected: &[&str]) {
+    assert_eq!(source.total_frames(), expected.len());
     for (texture, expected) in source.textures().iter().zip(expected) {
         let frame = textures.get(texture.source()).unwrap();
         let TextureContent::Pixels(levels) = frame.content() else {
@@ -166,6 +171,29 @@ async fn missing_control_uses_fps_but_an_explicit_zero_delay_uses_100_ms() {
     assert_eq!(&levels[0][..8], &[0; 8]);
     world.unload("plain.gif").await;
     assert_eq!(world.textures.len(), 0);
+}
+
+#[test]
+fn missing_later_control_repeats_the_last_delay_transparency_and_disposal() {
+    let mut bytes = patches();
+    let at = bytes
+        .windows(3)
+        .enumerate()
+        .filter(|(_, marker)| *marker == [0x21, 0xf9, 4])
+        .nth(1)
+        .unwrap()
+        .0;
+    bytes.drain(at..at + 8);
+    let mut textures = TextureLibrary::default();
+    let source = GifSource::from_bytes(&mut textures, &bytes).unwrap();
+    // The second frame now keeps the first frame's 40 ms delay and Keep disposal.
+    // Transparent indices leave the red pixels intact. Frame three keeps the green.
+    assert_eq!(source.delays_ms(), [40., 40., 30., 100., 10.]);
+    assert_frames(
+        &source,
+        &textures,
+        &["RRR..R", "RRG.GR", "RRGBGR", ".....G", "R....G"],
+    );
 }
 
 #[async_test]

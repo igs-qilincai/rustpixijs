@@ -1,5 +1,5 @@
 // Frame composition follows PixiJS v8.24.0 src/gif/GifSource.ts (MIT, see THIRD_PARTY_NOTICES.md).
-// The gif crate decodes the image data and handles local palettes and interlacing.
+// The gif crate decodes the image data and handles interlacing.
 
 use std::num::NonZeroU64;
 
@@ -92,7 +92,7 @@ pub(super) fn decode(
         return Err(invalid("fps must give a positive, finite frame duration"));
     }
     let mut options = DecodeOptions::new();
-    options.set_color_output(ColorOutput::RGBA);
+    options.set_color_output(ColorOutput::Indexed);
     options.check_frame_consistency(true);
     let limit = limits.image_pixels.saturating_mul(4).min(isize::MAX as u64);
     let budget = NonZeroU64::new(limit).ok_or_else(|| invalid("empty pixel budget"))?;
@@ -108,24 +108,33 @@ pub(super) fn decode(
     let stride = width as usize * 4;
     let mut base: Option<usize> = None;
     let mut frames: Vec<(Vec<u8>, f64)> = Vec::with_capacity(present.len());
+    // PixiJS validateAndFix reuses the last control extension, including its
+    // transparent palette index. The index has to be applied before expansion.
+    let global = reader.global_palette().map(<[u8]>::to_vec);
+    let mut dispose = DisposalMethod::Background;
+    let mut delay = fallback;
+    let mut transparent = None;
     for has_control in present {
         let frame = reader
             .read_next_frame()
             .map_err(invalid)?
             .ok_or_else(|| invalid("missing frame"))?;
-        // PixiJS uses the fallback only if the entire extension is missing.
-        let (dispose, delay) = if has_control {
-            (
-                frame.dispose,
-                if frame.delay == 0 {
-                    100.
-                } else {
-                    f64::from(frame.delay) * 10.
-                },
-            )
-        } else {
-            (DisposalMethod::Background, fallback)
-        };
+        if has_control {
+            dispose = frame.dispose;
+            transparent = frame.transparent;
+            delay = if frame.delay == 0 {
+                100.
+            } else {
+                f64::from(frame.delay) * 10.
+            };
+        }
+        let palette = frame
+            .palette
+            .as_deref()
+            .or(global.as_deref())
+            .ok_or_else(|| invalid("missing color table"))?
+            .as_chunks::<3>()
+            .0;
         let x = usize::from(frame.left) * 4;
         let y = usize::from(frame.top);
         let row_size = usize::from(frame.width) * 4;
@@ -134,7 +143,7 @@ pub(super) fn decode(
             || row_size == 0
             || x + row_size > stride
             || y + rows > height as usize
-            || frame.buffer.len() != row_size * rows
+            || frame.buffer.len() != row_size / 4 * rows
         {
             return Err(invalid("invalid frame rectangle"));
         }
@@ -142,16 +151,19 @@ pub(super) fn decode(
             || vec![0_u8; stride * height as usize],
             |i| frames[i].0.clone(),
         );
-        for (offset, row) in frame.buffer.chunks_exact(row_size).enumerate() {
+        for (offset, row) in frame.buffer.chunks_exact(row_size / 4).enumerate() {
             let start = (y + offset) * stride + x;
-            for (pixel, color) in shown[start..start + row_size]
+            for (pixel, &index) in shown[start..start + row_size]
                 .as_chunks_mut::<4>()
                 .0
                 .iter_mut()
-                .zip(row.as_chunks::<4>().0)
+                .zip(row)
             {
-                if color[3] != 0 {
-                    *pixel = *color;
+                if Some(index) != transparent {
+                    let &[r, g, b] = palette
+                        .get(usize::from(index))
+                        .ok_or_else(|| invalid("color outside the palette"))?;
+                    *pixel = [r, g, b, 255];
                 }
             }
         }

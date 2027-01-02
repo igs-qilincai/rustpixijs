@@ -552,7 +552,8 @@ present             once, if anything was drawn into the screen
   `assets.load::<Rc<GifSource>>("example.gif")` or call `GifSource::from_bytes` with a texture library.
   All frames share the logical screen dimensions and have separate textures. `AssetLimits::image_pixels`
   covers their total pixel count. `TextureOptions` apply to every frame. The `fps` field of `AssetData`
-  defaults to 30 and sets the delay when there is no graphic control extension. An explicit zero delay
+  defaults to 30 and sets the delay before the first graphic control extension. A later frame without
+  an extension inherits the previous delay, transparency index and disposal method. An explicit zero delay
   means 100 ms in PixiJS 8.24.0. Transparent pixels preserve the canvas underneath. Disposal 2 clears
   the whole canvas after that frame, even for a small patch. Disposal 3 restores the canvas as it was
   before the frame. Unload through `Assets` or release a source created from bytes with `GifSource::destroy`.
