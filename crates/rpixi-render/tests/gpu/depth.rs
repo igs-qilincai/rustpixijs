@@ -6,7 +6,7 @@
 use rpixi_core::interface::{
     AttachmentSet, AttachmentSetId, BlendMode, ColorAttachment, DepthStencilAttachment, Mask,
     NodeId, RenderError, RenderOptions, RenderTarget, Renderer, Shader, ShaderResource,
-    ShaderSource, TextureAspect, TextureDescriptor, TextureFormat, TextureId,
+    ShaderSource, TextureAspect, TextureDescriptor, TextureFormat, TextureId, TextureShape,
     TextureViewDescriptor,
 };
 use rpixi_core::objects::{Mesh, mesh_geometry};
@@ -492,7 +492,112 @@ async fn multisampled_color_and_depth_belong_to_the_textures(backend: Backends) 
     assert!(world.renderer.gpu().take_errors().is_empty());
 }
 
+async fn cube_faces_reuse_one_depth_image(backend: Backends) {
+    let mut world = World::new(backend).await;
+    let [_, depth] = images(&mut world, [2, 2], false);
+    let cube = world
+        .scene
+        .textures
+        .create_target(TextureDescriptor {
+            shape: TextureShape::Cube,
+            ..TextureDescriptor::new(2, 2)
+        })
+        .unwrap();
+    let id = target(&mut world, &[cube], depth);
+    for (layer, z) in [0.8, 0.95, 0.6, 0.95, 0.4, 0.95].into_iter().enumerate() {
+        let node = quad(&mut world, [-1., 1.], z, "0.,1.,0.");
+        let (renderer, mut frame) = world.parts();
+        renderer
+            .render(
+                &mut frame,
+                &RenderOptions {
+                    target: RenderTarget::Attachments {
+                        id,
+                        mip_level: 0,
+                        layer: layer as u32,
+                        frame: None,
+                        flip_y: false,
+                        clear_depth: Some(layer == 0),
+                        clear_stencil: Some(true),
+                    },
+                    clear: Some([0.; 4]),
+                    transform: None,
+                },
+            )
+            .unwrap();
+        world.scene.destroy(node).unwrap();
+        let reader = sample(
+            &mut world,
+            depth,
+            TextureAspect::DepthOnly,
+            [
+                "abs(value - 0.8) < 0.001",
+                "abs(value - 0.6) < 0.001",
+                "abs(value - 0.4) < 0.001",
+            ][layer / 2],
+        );
+        assert_eq!(rows(&world.capture(2, 2).await), ["GG"; 2]);
+        world.scene.destroy(reader).unwrap();
+    }
+    assert!(world.renderer.gpu().take_errors().is_empty());
+}
+
+async fn depth_only_draws_and_clears_preserve_both_colors(backend: Backends) {
+    let mut world = World::new(backend).await;
+    for aa in [true, false] {
+        let [a, depth] = images(&mut world, [2, 1], aa);
+        let [b, _] = images(&mut world, [2, 1], aa);
+        let id = target(&mut world, &[a, b], depth);
+        let colors = &mut world.scene.textures.attachment_set_mut(id).unwrap().colors;
+        colors[0].clear_value = Some([1., 0., 0., 1.]);
+        colors[1].clear_value = Some([0., 0., 1., 1.]);
+        draw(&mut world, id, true, true, true).unwrap();
+        for (d, s) in [(false, true), (true, false), (true, true)] {
+            let node = quad(&mut world, [-1., 0.], 0.2, "");
+            draw(&mut world, id, false, d, s).unwrap();
+            world.scene.destroy(node).unwrap();
+            assert_eq!(rows(&world.read(a).await), ["RR"]);
+            assert_eq!(rows(&world.read(b).await), ["BB"]);
+        }
+        let node = quad(&mut world, [-1., 1.], 0.7, "0.,1.,0.");
+        draw(&mut world, id, false, false, false).unwrap();
+        world.scene.destroy(node).unwrap();
+        assert_eq!(rows(&world.read(a).await), ["RG"]);
+        assert_eq!(rows(&world.read(b).await), ["BB"]);
+    }
+    assert!(world.renderer.gpu().take_errors().is_empty());
+}
+
+async fn a_bad_mip_does_not_consume_the_first_stencil_mask(backend: Backends) {
+    let mut world = World::new(backend).await;
+    let node = world.rect(world.root, [0., 0., 4., 1.], 0xff0000);
+    let mask = world.rects(
+        world.root,
+        &[([0., 0., 1., 1.], 0xffffff), ([2., 0., 1., 1.], 0xffffff)],
+    );
+    world.scene.set_mask(node, Some(Mask::new(mask))).unwrap();
+    let id = world.target(4, 1);
+    let (renderer, mut frame) = world.parts();
+    let options = RenderOptions {
+        target: RenderTarget::Texture {
+            id,
+            mip_level: 1,
+            layer: 0,
+            frame: None,
+        },
+        clear: Some([0.; 4]),
+        transform: None,
+    };
+    assert!(renderer.render(&mut frame, &options).is_err());
+    world.render_to(id).unwrap();
+    assert_eq!(rows(&world.read(id).await), ["R.R."]);
+    assert!(world.renderer.gpu().take_errors().is_empty());
+}
+
 on_all_backends!(
+    a_bad_mip_does_not_consume_the_first_stencil_mask,
+    cube_faces_reuse_one_depth_image,
+    depth_only_draws_and_clears_preserve_both_colors,
     late_depth_inherits_only_the_same_sets_automatic_samples,
     multisampled_color_and_depth_belong_to_the_textures,
     region_copies_preserve_stencil_and_untouched_depth,

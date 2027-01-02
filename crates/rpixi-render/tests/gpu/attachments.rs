@@ -381,6 +381,19 @@ async fn float_and_integer_attachments_keep_independent_contents_and_types(backe
     let node = draw(&mut world, reader(data, "u32", "a.r == 0xffffffffu"));
     assert_eq!(rows(&world.capture(1, 1).await), ["G"]);
     world.scene.destroy(node).unwrap();
+    let single = group(&mut world, &[data]);
+    world
+        .scene
+        .textures
+        .attachment_set_mut(single)
+        .unwrap()
+        .colors[0]
+        .clear_value = Some([42., 0., 0., 0.]);
+    render(&mut world, single, Some([0.; 4])).unwrap();
+    render(&mut world, id, None).unwrap();
+    let node = draw(&mut world, reader(data, "u32", "a.r == 42u"));
+    assert_eq!(rows(&world.capture(1, 1).await), ["G"]);
+    world.scene.destroy(node).unwrap();
     let shader = |ty| {
         format!(
             "
