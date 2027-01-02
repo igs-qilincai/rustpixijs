@@ -32,7 +32,11 @@ async function start() {
     const controls = new Map(entry.input.filter(({ target }) => target).map(({ target, kind }) => [target, kind]));
     for (const [target, kind] of controls) {
         const click = kind === 'click';
-        document.addEventListener(click ? 'click' : 'input', (event) => {
+        // The origin demo starts its rotation over when the user releases
+        // a slider. The HTML form updates while dragging.
+        const slider = entry.id === 'container_transform_origin' && (target === '#originX' || target === '#originY');
+        const name = click ? 'click' : slider ? 'change' : 'input';
+        document.addEventListener(name, (event) => {
             if (scripting) return;
             const element = document.querySelector(target);
             if (element?.contains(event.target)) manual.push([target, click ? '' : element.value]);
