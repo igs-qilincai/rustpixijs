@@ -109,21 +109,26 @@ fn quad(world: &mut World, [left, right]: [f32; 2], z: f32, color: &str) -> Node
 }
 
 fn sample(world: &mut World, depth: TextureId, aspect: TextureAspect, check: &str) -> NodeId {
-    let (ty, component) = if aspect == TextureAspect::StencilOnly {
-        ("texture_2d<u32>", "")
+    let (ty, sampler, read) = if aspect == TextureAspect::StencilOnly {
+        ("texture_2d<u32>", "", "textureLoad(image,vec2i(p.xy),0)")
     } else if world.renderer.gpu().adapter().get_info().backend == wgpu::Backend::Gl {
-        ("texture_2d<f32>", ".r")
+        (
+            "texture_2d<f32>",
+            "@group(0) @binding(1) var imageSampler:sampler;",
+            "textureSampleLevel(image,imageSampler,p.xy/vec2f(textureDimensions(image)),0.).r",
+        )
     } else {
-        ("texture_depth_2d", "")
+        ("texture_depth_2d", "", "textureLoad(image,vec2i(p.xy),0)")
     };
     let code = format!(
         "
         @group(0) @binding(0) var image: {ty};
+        {sampler}
         @vertex fn vs_main(@location(0) aPosition:vec2f) -> @builtin(position) vec4f {{
             return vec4f(aPosition,0.,1.);
         }}
         @fragment fn fs_main(@builtin(position) p:vec4f) -> @location(0) vec4f {{
-            let value=textureLoad(image,vec2i(p.xy),0){component};
+            let value={read};
             return select(vec4f(1.,0.,0.,1.),vec4f(0.,1.,0.,1.),{check});
         }}
     "
@@ -630,13 +635,24 @@ async fn the_caller_owns_resized_depth_only_images_and_copy_destinations(backend
     let next = target(&mut world, &[], dest);
     settings(&mut world, next).depth_clear_value = 0.125;
     draw(&mut world, next, false, true, true).unwrap();
-    sample(
+    let reader = sample(
         &mut world,
         dest,
         TextureAspect::DepthOnly,
         "abs(value - 0.125) < 0.001",
     );
     assert_eq!(rows(&world.capture(6, 4).await), ["GGGGGG"; 4]);
+    world.scene.set_visible(reader, false).unwrap();
+    let [_, other] = images(&mut world, [6, 4], false);
+    let source = target(&mut world, &[], other);
+    settings(&mut world, source).depth_clear_value = 0.75;
+    draw(&mut world, source, false, true, true).unwrap();
+    copy(&mut world, RenderTarget::attachments(source), dest).unwrap();
+    world.scene.set_visible(reader, true).unwrap();
+    assert_eq!(
+        rows(&world.capture(6, 4).await),
+        ["GGRRRR", "GGRRRR", "GGGGGG", "GGGGGG"]
+    );
     assert!(world.renderer.gpu().take_errors().is_empty());
 }
 

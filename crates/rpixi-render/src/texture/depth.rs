@@ -11,6 +11,7 @@ use crate::target::DEPTH_STENCIL;
 pub(crate) struct DepthCopy {
     pipelines: [Option<wgpu::RenderPipeline>; 2],
     offset: Option<Handle<wgpu::Buffer>>,
+    nearest: Option<wgpu::Sampler>,
 }
 
 /// Offset in the source, offset in the destination, common length.
@@ -30,28 +31,37 @@ fn clip(src: i32, dst: i32, size: u32, available: u32, room: u32) -> Option<(u32
 }
 
 fn shader(multisampled: bool, gl: bool) -> String {
-    let (ty, component) = if multisampled {
-        ("texture_depth_multisampled_2d", "")
+    let (ty, sampler, read) = if multisampled {
+        (
+            "texture_depth_multisampled_2d",
+            "",
+            "textureLoad(image,coord,0)",
+        )
     } else if gl {
-        // Naga cannot translate textureLoad on sampler2DShadow. Loading
-        // without a sampler infers an unfilterable float binding, which wgpu
-        // permits for the depth-only view of a depth and stencil texture.
-        ("texture_2d<f32>", ".r")
+        // A depth image with WebGL's default linear filtering is incomplete.
+        // Force nearest sampling at the center of the selected texel.
+        (
+            "texture_2d<f32>",
+            "@group(0) @binding(2) var nearest:sampler;",
+            "textureSampleLevel(image,nearest,(vec2f(coord)+0.5)/vec2f(textureDimensions(image)),0.).r",
+        )
     } else {
-        ("texture_depth_2d", "")
+        ("texture_depth_2d", "", "textureLoad(image,coord,0)")
     };
     format!(
         "
         @group(0) @binding(0) var image: {ty};
         struct Offset {{ xy: vec4i }}
         @group(0) @binding(1) var<uniform> offset: Offset;
+        {sampler}
         @vertex fn vs_main(@builtin(vertex_index) i:u32) -> @builtin(position) vec4f {{
             let x = f32((i << 1u) & 2u);
             let y = f32(i & 2u);
             return vec4f(2. * x - 1., 2. * y - 1., 0., 1.);
         }}
         @fragment fn fs_main(@builtin(position) p:vec4f) -> @builtin(frag_depth) f32 {{
-            return textureLoad(image, vec2i(p.xy) + offset.xy.xy, 0){component};
+            let coord=vec2i(p.xy) + offset.xy.xy;
+            return {read};
         }}
     "
     )
@@ -59,13 +69,51 @@ fn shader(multisampled: bool, gl: bool) -> String {
 
 fn pipeline(gpu: &Gpu, multisampled: bool) -> wgpu::RenderPipeline {
     let device = gpu.device();
+    let gl_layout = gpu.is_gl().then(|| {
+        let slot = |binding, ty| wgpu::BindGroupLayoutEntry {
+            binding,
+            ty,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            count: None,
+        };
+        let group = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("copy depth"),
+            entries: &[
+                slot(
+                    0,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                ),
+                slot(
+                    1,
+                    wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                ),
+                slot(
+                    2,
+                    wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering),
+                ),
+            ],
+        });
+        device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("copy depth"),
+            bind_group_layouts: &[Some(&group)],
+            immediate_size: 0,
+        })
+    });
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("copy depth"),
         source: wgpu::ShaderSource::Wgsl(shader(multisampled, gpu.is_gl()).into()),
     });
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("copy depth"),
-        layout: None,
+        layout: gl_layout.as_ref(),
         vertex: wgpu::VertexState {
             module: &module,
             entry_point: Some("vs_main"),
@@ -178,19 +226,29 @@ impl DepthCopy {
         let device = gpu.device();
         let pipeline = self.pipelines[usize::from(multisampled)]
             .get_or_insert_with(|| pipeline(gpu, multisampled));
+        let mut entries = vec![
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: buffer.as_entire_binding(),
+            },
+        ];
+        if gpu.is_gl() {
+            let nearest = self
+                .nearest
+                .get_or_insert_with(|| device.create_sampler(&wgpu::SamplerDescriptor::default()));
+            entries.push(wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::Sampler(nearest),
+            });
+        }
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("depth copy"),
             layout: &pipeline.get_bind_group_layout(0),
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: buffer.as_entire_binding(),
-                },
-            ],
+            entries: &entries,
         });
         let mut encoder = device.create_command_encoder(&Default::default());
         let times = gpu.time_next_pass();

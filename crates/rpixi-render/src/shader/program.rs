@@ -72,6 +72,8 @@ pub(super) struct Slot {
 pub(super) struct Layout {
     /// Which uniforms have a dynamic offset, by their position among the slots.
     dynamic: u32,
+    /// Depth images exposed as float textures and their nearest samplers.
+    nearest: u32,
     /// Identifies the first bind group layout. The others have the next numbers.
     pub id: u32,
     pub groups: Vec<wgpu::BindGroupLayout>,
@@ -251,8 +253,22 @@ impl Slot {
         }
     }
 
-    fn layout_type(&self, dynamic: bool) -> Result<wgpu::BindingType, String> {
+    fn layout_type(&self, dynamic: bool, nearest: bool) -> Result<wgpu::BindingType, String> {
         let mut ty = self.binding.clone()?;
+        if nearest {
+            match &mut ty {
+                wgpu::BindingType::Sampler(mode)
+                    if *mode == wgpu::SamplerBindingType::Filtering =>
+                {
+                    *mode = wgpu::SamplerBindingType::NonFiltering
+                }
+                wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable },
+                    ..
+                } => *filterable = false,
+                _ => {}
+            }
+        }
         if let wgpu::BindingType::Buffer {
             has_dynamic_offset, ..
         } = &mut ty
@@ -302,12 +318,22 @@ impl Slot {
         dimension: Option<wgpu::TextureViewDimension>,
         features: wgpu::Features,
     ) -> Result<(), String> {
+        self.check_view(format, dimension, features, false)
+    }
+
+    pub fn check_view(
+        &self,
+        format: wgpu::TextureFormat,
+        dimension: Option<wgpu::TextureViewDimension>,
+        features: wgpu::Features,
+        nearest: bool,
+    ) -> Result<(), String> {
         let name = &self.variable.name;
         let wgpu::BindingType::Texture {
             sample_type,
             view_dimension,
             ..
-        } = self.binding.clone()?
+        } = self.layout_type(false, nearest)?
         else {
             return Err(format!(
                 "`{name}` has another type than the texture given for it"
@@ -456,9 +482,18 @@ impl Program {
     }
 
     /// Position of the layout in which the slots of `dynamic` have dynamic offsets.
-    pub fn layout(&mut self, gpu: &Gpu, next_id: &mut u32, dynamic: u32) -> Result<usize, String> {
+    pub fn layout(
+        &mut self,
+        gpu: &Gpu,
+        next_id: &mut u32,
+        dynamic: u32,
+        nearest: u32,
+    ) -> Result<usize, String> {
         let known = self.layouts.iter();
-        if let Some(position) = known.clone().position(|layout| layout.dynamic == dynamic) {
+        if let Some(position) = known
+            .clone()
+            .position(|layout| layout.dynamic == dynamic && layout.nearest == nearest)
+        {
             return Ok(position);
         }
         self.module()?;
@@ -471,11 +506,11 @@ impl Program {
         }
         let mut entries: [Vec<wgpu::BindGroupLayoutEntry>; MAX_GROUPS] = Default::default();
         for (index, slot) in self.slots.iter().enumerate() {
-            let is_dynamic = dynamic >> index & 1 == 1;
+            let is_dynamic = index < 32 && dynamic >> index & 1 == 1;
             entries[slot.variable.group as usize].push(wgpu::BindGroupLayoutEntry {
                 binding: slot.variable.binding,
                 visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                ty: slot.layout_type(is_dynamic)?,
+                ty: slot.layout_type(is_dynamic, index < 32 && nearest >> index & 1 == 1)?,
                 count: None,
             });
         }
@@ -499,6 +534,7 @@ impl Program {
         *next_id += count as u32 + 1;
         self.layouts.push(Layout {
             dynamic,
+            nearest,
             id,
             groups,
             pipeline,

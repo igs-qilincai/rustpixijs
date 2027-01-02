@@ -320,7 +320,26 @@ impl PipeContext<'_> {
             found.map(|(_, input)| *input)
         };
         let mut dynamic = 0;
+        let mut nearest = 0;
         for (index, slot) in program.slots.iter().enumerate() {
+            let name = slot.variable.name.as_str();
+            if self.gpu.is_gl()
+                && input(name).is_none()
+                && (slot.variable.ty == "texture_2d<f32>" || slot.variable.ty == "sampler")
+            {
+                let source = call
+                    .shader
+                    .get(name)
+                    .or_else(|| call.shader.get(name.strip_suffix("Sampler")?));
+                if let Some(ShaderResource::TextureView { view, .. }) = source
+                    && view.aspect == TextureAspect::DepthOnly
+                {
+                    if index >= 32 {
+                        return Err("too many variables".to_owned());
+                    }
+                    nearest |= 1 << index;
+                }
+            }
             let is_dynamic = matches!(input(&slot.variable.name), Some(ShaderInput::Uniforms(_)));
             if is_dynamic {
                 if index >= 32 {
@@ -329,7 +348,7 @@ impl PipeContext<'_> {
                 dynamic |= 1 << index;
             }
         }
-        let layout = program.layout(self.gpu, next_layout, dynamic)?;
+        let layout = program.layout(self.gpu, next_layout, dynamic, nearest)?;
 
         let mut groups = [const { None }; MAX_GROUPS];
         let mut offsets: [Vec<u32>; MAX_GROUPS] = Default::default();
@@ -478,10 +497,11 @@ impl PipeContext<'_> {
                                         .store
                                         .shader_view(*id, descriptor.shape, *view)
                                         .map_err(|why| format!("texture view `{name}`: {why}"))?;
-                                    slot.check_texture(
+                                    slot.check_view(
                                         sampled.format,
                                         Some(sampled.dimension),
                                         sampling_features(self.gpu, sampled.format),
+                                        self.gpu.is_gl() && view.aspect == TextureAspect::DepthOnly,
                                     )?;
                                     entries.push(sampled.key.number());
                                     Bound::Texture(sampled.view)
