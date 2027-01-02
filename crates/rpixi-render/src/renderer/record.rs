@@ -142,8 +142,11 @@ impl WgpuRenderer {
         let planned = plan.build(&mut ctx, frame, transform, target, clear);
         self.plan = plan;
         planned?;
-        if integer || restricted {
-            self.check_color_targets(frame, restricted)?;
+        if integer {
+            self.check_integer_target(frame)?;
+        }
+        if restricted {
+            self.split_color_passes(frame);
         }
         self.make_target_readable(clear.is_some());
 
@@ -207,44 +210,19 @@ impl WgpuRenderer {
         result.and(finished)
     }
 
-    fn check_color_targets(
-        &mut self,
-        frame: &RenderFrame<'_>,
-        restricted: bool,
-    ) -> Result<(), RenderError> {
+    fn check_integer_target(&self, frame: &RenderFrame<'_>) -> Result<(), RenderError> {
         // Built-in pipelines only write a floating-point color at location zero.
-        // Limit their pass to that attachment where independent masks are missing.
-        for job in &mut self.plan.jobs {
+        for job in &self.plan.jobs {
             let incompatible = match job {
                 Job::Pass(pass) => {
-                    let mut stock = false;
-                    let mut custom = false;
-                    for step in &pass.steps {
-                        match step {
-                            Step::Batches { .. } | Step::Quad { .. } => stock = true,
-                            Step::Custom(c) => {
-                                if let Some(item) = item(frame, c) {
-                                    if item.custom.pipe
-                                        == rpixi_core::graphics::GraphicsDrawing::PIPE
-                                    {
-                                        stock = true;
-                                    } else {
-                                        custom = true;
-                                    }
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
-                    if stock && restricted && pass.info.color_formats[1].is_some() {
-                        if custom {
-                            return Err(RenderError::Attachment(
-                                "mixing batches and custom draws in a multi-color pass requires independent color masks".into()
-                            ));
-                        }
-                        pass.info.color_formats[1..].fill(None);
-                    }
-                    stock && crate::texture::integer_format(pass.info.format)
+                    crate::texture::integer_format(pass.info.format)
+                        && pass.steps.iter().any(|step| match step {
+                            Step::Batches { .. } | Step::Quad { .. } => true,
+                            Step::Custom(custom) => item(frame, custom).is_some_and(|item| {
+                                item.custom.pipe == rpixi_core::graphics::GraphicsDrawing::PIPE
+                            }),
+                            _ => false,
+                        })
                 }
                 Job::Filter(job) => crate::texture::integer_format(job.target.format),
             };
@@ -255,6 +233,72 @@ impl WgpuRenderer {
             }
         }
         Ok(())
+    }
+
+    /// WebGL2 can select draw buffers between draws. The wgpu interface instead
+    /// selects them at the start of each pass. Keep the original order and masks,
+    /// and never replay geometry when the set of outputs changes.
+    fn split_color_passes(&mut self, frame: &RenderFrame<'_>) {
+        use rpixi_core::objects::mesh::{Material, MeshDraw};
+        let jobs = std::mem::take(&mut self.plan.jobs);
+        for job in jobs {
+            let Job::Pass(mut pass) = job else {
+                self.plan.jobs.push(job);
+                continue;
+            };
+            let count = pass.info.color_formats.iter().flatten().count();
+            if count <= 1 {
+                self.plan.jobs.push(Job::Pass(pass));
+                continue;
+            }
+            let mut info = pass.info;
+            let mut scissor = pass.scissor;
+            let mut active = None;
+            for step in std::mem::take(&mut pass.steps) {
+                let needed = match &step {
+                    Step::Batches { .. } | Step::Quad { .. } => Some(1),
+                    Step::Custom(c) => item(frame, c).map(|item| {
+                        if item.custom.pipe == rpixi_core::graphics::GraphicsDrawing::PIPE {
+                            return 1;
+                        }
+                        let Some(mesh) = item.custom.payload.get::<MeshDraw>() else {
+                            return count;
+                        };
+                        match &mesh.material {
+                            Material::Texture { .. } => 1,
+                            Material::Shader { shader, .. } => {
+                                self.shaders.color_count(&self.gpu, shader, count)
+                            }
+                        }
+                    }),
+                    Step::State(state) => {
+                        state.apply(&mut info);
+                        scissor = state.scissor;
+                        None
+                    }
+                    Step::Nothing => None,
+                };
+                if let Some(needed) = needed {
+                    if active.is_some_and(|prior| prior != needed) {
+                        let next = Pass {
+                            info,
+                            scissor,
+                            clear: None,
+                            steps: Vec::new(),
+                            ..pass
+                        };
+                        pass.resolve = false;
+                        pass.last = false;
+                        self.plan.jobs.push(Job::Pass(pass));
+                        pass = next;
+                    }
+                    active = Some(needed);
+                    pass.info.color_formats[needed..].fill(None);
+                }
+                pass.steps.push(step);
+            }
+            self.plan.jobs.push(Job::Pass(pass));
+        }
     }
 
     /// Canvases with WebGL2 cannot be read, so they are replaced by a texture if a filter needs its backdrop.
@@ -497,7 +541,7 @@ impl WgpuRenderer {
             clear_depth: clear.is_some(),
             clear_stencil: clear.is_some(),
             depth_stencil: job.info.depth_stencil.is_some(),
-            primary_only: job.info.color_formats[1].is_none(),
+            color_count: job.info.color_formats.iter().flatten().count(),
             resolve: job.resolve,
             last: job.last && !job.clears,
         };

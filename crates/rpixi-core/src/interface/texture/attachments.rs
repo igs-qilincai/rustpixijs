@@ -62,9 +62,8 @@ impl DepthStencilAttachment {
 /// scalar kind to the corresponding texture. Omitted outputs keep the loaded or
 /// cleared value. Do not sample a color texture during the same render call.
 /// Filters operate on the first color. On devices without independent blending,
-/// each output of a multi-color shader needs the same blending and write mask.
-/// Built-in batches can draw to the first color alone, but mixing these batches
-/// with custom draws in the same pass requires independent color masks.
+/// use consecutive locations starting at zero and one blend mode for all of them.
+/// The renderer splits consecutive batches and meshes when their output counts differ.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AttachmentSet {
     /// Up to four colors in order from location zero. With no colors an explicit depth

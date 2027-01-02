@@ -235,6 +235,10 @@ fn render(
 }
 
 fn quad(world: &mut World, code: &str) -> NodeId {
+    blended(world, code, BlendMode::None)
+}
+
+fn blended(world: &mut World, code: &str, blend: BlendMode) -> NodeId {
     let code = format!(
         "
         @vertex fn vs_main(@location(0) aPosition:vec2f) -> @builtin(position) vec4f {{
@@ -250,7 +254,7 @@ fn quad(world: &mut World, code: &str) -> NodeId {
     );
     let shader = Shader::new(ShaderSource::new("attachment test", code));
     let mut mesh = Mesh::with_shader(geometry, shader);
-    mesh.state.blend = BlendMode::None;
+    mesh.state.blend = blend;
     let node = world.scene.create_view(mesh);
     world.scene.add_child(world.root, node).unwrap();
     node
@@ -484,7 +488,113 @@ async fn bundles_and_cached_groups_switch_between_single_and_multiple_colors(bac
     assert!(world.renderer.gpu().take_errors().is_empty());
 }
 
+// GlRenderTargetColorAttachments.test.ts, PixiJS v8.24.0.
+async fn changing_output_counts_preserves_the_early_and_late_draws(backend: Backends) {
+    let mut world = World::new(backend).await;
+    let [a, b] = [(); 2].map(|_| world.target(4, 1));
+    let id = group(&mut world, &[a, b]);
+    world.rect(world.root, [0., 0., 4., 1.], 0x0000ff);
+    quad(
+        &mut world,
+        "
+        struct Colors { @location(0) a: vec4f, @location(1) b: vec4f }
+        @fragment fn fs_main(@builtin(position) p: vec4f) -> Colors {
+            if p.x < 1. { discard; }
+            return Colors(vec4f(0.,1.,0.,1.),vec4f(1.,0.,0.,1.));
+        }
+    ",
+    );
+    let rect = world.rect(world.root, [2., 0., 1., 1.], 0xffffff);
+    let mask = world.rect(world.root, [2., 0., 1., 1.], 0xffffff);
+    world.scene.set_mask(rect, Some(Mask::new(mask))).unwrap();
+    quad(
+        &mut world,
+        "
+        @fragment fn fs_main(@builtin(position) p: vec4f) -> @location(0) vec4f {
+            if p.x < 3. { discard; }
+            return vec4f(1.,0.,0.,1.);
+        }
+    ",
+    );
+    quad(
+        &mut world,
+        "
+        @fragment fn fs_main() -> @location(2) vec4f { return vec4f(1.); }
+    ",
+    );
+    render(&mut world, id, Some([0.; 4])).unwrap();
+    assert_eq!(rows(&world.read(a).await), ["BGWR"]);
+    assert_eq!(rows(&world.read(b).await), [".RRR"]);
+    assert!(world.renderer.gpu().take_errors().is_empty());
+}
+
+async fn blending_preserves_integer_ids_and_reports_missing_device_support(backend: Backends) {
+    use crate::integer_textures::{draw, reader};
+    let mut world = World::new(backend).await;
+    let color = world.target(1, 1);
+    let descriptor = TextureDescriptor {
+        format: TextureFormat::R32Uint,
+        ..TextureDescriptor::new(1, 1)
+    };
+    let data = world
+        .scene
+        .textures
+        .create_target(descriptor.clone())
+        .unwrap();
+    let id = group(&mut world, &[color, data]);
+    let node = blended(
+        &mut world,
+        "
+        struct Colors { @location(0) a: vec4f, @location(1) b: u32 }
+        @fragment fn fs_main() -> Colors { return Colors(vec4f(0.5,0.,0.,0.5),42u); }
+    ",
+        BlendMode::Normal,
+    );
+    let result = render(&mut world, id, Some([0., 0., 1., 1.]));
+    world.scene.destroy(node).unwrap();
+    if world
+        .renderer
+        .gpu()
+        .adapter()
+        .get_downlevel_capabilities()
+        .flags
+        .contains(wgpu::DownlevelFlags::INDEPENDENT_BLEND)
+    {
+        result.unwrap();
+        assert_near(pixel(&world.read(color).await, 0, 0), [128, 0, 128, 255], 1);
+        let node = draw(&mut world, reader(data, "u32", "a.r == 42u"));
+        assert_eq!(rows(&world.capture(1, 1).await), ["G"]);
+        world.scene.destroy(node).unwrap();
+    } else {
+        let error = result.unwrap_err().to_string();
+        assert!(error.contains("cannot vary blending"), "{error}");
+    }
+    render(&mut world, id, Some([7., 0., 0., 0.])).unwrap();
+    let node = draw(&mut world, reader(data, "u32", "a.r == 7u"));
+    assert_eq!(rows(&world.capture(1, 1).await), ["G"]);
+    world.scene.destroy(node).unwrap();
+    let msaa = [TextureDescriptor::new(1, 1), descriptor].map(|d| {
+        world
+            .scene
+            .textures
+            .create_target(TextureDescriptor {
+                antialias: true,
+                ..d
+            })
+            .unwrap()
+    });
+    let id = group(&mut world, &msaa);
+    let error = render(&mut world, id, None).unwrap_err().to_string();
+    assert!(
+        error.contains("color 1") && error.contains("R32Uint"),
+        "{error}"
+    );
+    assert!(world.renderer.gpu().take_errors().is_empty());
+}
+
 on_all_backends!(
+    changing_output_counts_preserves_the_early_and_late_draws,
+    blending_preserves_integer_ids_and_reports_missing_device_support,
     four_locations_support_component_aliases_and_reject_unknown_indices,
     bundles_and_cached_groups_switch_between_single_and_multiple_colors,
     float_and_integer_attachments_keep_independent_contents_and_types,

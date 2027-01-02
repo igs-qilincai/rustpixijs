@@ -90,6 +90,11 @@ impl TextureStore {
                 .ok_or_else(invalid)?;
             let texture = self.texture(id).ok_or_else(invalid)?;
             let format = texture.format();
+            if descriptor.antialias && super::integer_format(format) {
+                return Err(error(format!(
+                    "color {index} is {format:?} and cannot be resolved from multisampling"
+                )));
+            }
             if !texture
                 .usage()
                 .contains(wgpu::TextureUsages::RENDER_ATTACHMENT)

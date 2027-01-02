@@ -456,7 +456,54 @@ async fn render_containers_can_clear_the_scene(backend: Backends) {
     }
 }
 
+async fn explicit_clears_keep_each_attachments_load_and_color(backend: Backends) {
+    use rpixi_core::interface::{
+        AttachmentSet, ColorAttachment, RenderOptions, RenderTarget, Renderer,
+    };
+    let mut stage = clearing_stage(backend).await;
+    for antialias in [false, true] {
+        let [a, b, c] = [(); 3].map(|_| target_of(&mut stage, 1, antialias));
+        write(&mut stage, vec![]);
+        stage.render_to(b, Some(OPAQUE_BLUE), None).unwrap();
+        let id = stage.builder.textures.create_attachment_set(AttachmentSet {
+            colors: vec![
+                ColorAttachment::new(a),
+                ColorAttachment {
+                    load: true,
+                    ..ColorAttachment::new(b)
+                },
+                ColorAttachment {
+                    clear_value: Some([1., 0., 0., 1.]),
+                    ..ColorAttachment::new(c)
+                },
+            ],
+            depth_stencil: None,
+        });
+        let options = RenderOptions {
+            target: RenderTarget::attachments(id),
+            clear: None,
+            transform: None,
+        };
+        write(
+            &mut stage,
+            vec![Item::Clear(Clear {
+                color: Some([0., 1., 0., 1.]),
+                ..Default::default()
+            })],
+        );
+        stage
+            .renderer
+            .render(&mut stage.builder.frame(), &options)
+            .unwrap();
+        for (color, expected) in [(a, "G"), (b, "B"), (c, "R")] {
+            assert_eq!(rows(&stage.read(color).await), [expected]);
+        }
+    }
+    assert!(stage.renderer.gpu().take_errors().is_empty());
+}
+
 on_all_backends!(
+    explicit_clears_keep_each_attachments_load_and_color,
     everything_is_cleared_on_its_own,
     one_job_can_clear_many_times,
     the_stencil_stays_until_it_is_cleared,

@@ -45,8 +45,8 @@ pub(crate) struct PassOptions {
     pub clear_stencil: bool,
     /// Whether the pass needs depth and stencil.
     pub depth_stencil: bool,
-    /// Stock pipelines on devices without independent color masks.
-    pub primary_only: bool,
+    /// Number of consecutive colors actually bound for this pass.
+    pub color_count: usize,
     /// Whether somebody reads the image after this pass.
     pub resolve: bool,
     /// Whether no other pass of the same call follows.
@@ -104,7 +104,7 @@ pub(crate) struct Attachments {
     place: (u32, u32),
     /// Applies to a single call. Cleared before the target is returned to the store.
     flip_y: bool,
-    first: Option<Box<FirstPass>>,
+    settings: Option<Box<DrawSettings>>,
     samples: u32,
     /// Whether the pixels are not premultiplied.
     straight: bool,
@@ -120,7 +120,7 @@ pub(crate) struct Attachments {
 }
 
 #[derive(Debug)]
-struct FirstPass {
+struct DrawSettings {
     color: ColorAttachment,
     clear_depth: Option<bool>,
     clear_stencil: Option<bool>,
@@ -144,7 +144,7 @@ impl Attachments {
             viewport: [0, 0, width, height],
             place: (0, 0),
             flip_y: false,
-            first: None,
+            settings: None,
             samples,
             straight: false,
             once,
@@ -184,7 +184,7 @@ impl Attachments {
         clear_stencil: Option<bool>,
     ) {
         self.flip_y = flip_y;
-        self.first = Some(Box::new(FirstPass {
+        self.settings = Some(Box::new(DrawSettings {
             color,
             clear_depth,
             clear_stencil,
@@ -197,7 +197,7 @@ impl Attachments {
 
     pub fn end_draw(&mut self) {
         self.flip_y = false;
-        self.first = None;
+        self.settings = None;
     }
 
     pub fn scissor(&self, rect: [u32; 4]) -> [u32; 4] {
@@ -426,13 +426,12 @@ impl Attachments {
         options: &PassOptions,
     ) -> wgpu::LoadOp<wgpu::Color> {
         let transparent = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
-        let first = self.first.take();
         let mut clear = options.clear.map(|channels| channels.map(f64::from));
-        if let Some(first) = first {
-            if first.color.load {
+        if let Some(settings) = &self.settings {
+            if settings.color.load {
                 clear = None;
-            } else if clear.is_some() && first.color.clear_value.is_some() {
-                clear = first.color.clear_value;
+            } else if clear.is_some() && settings.color.clear_value.is_some() {
+                clear = settings.color.clear_value;
             }
         }
         let load = match clear {
@@ -500,14 +499,14 @@ impl Attachments {
     ) -> wgpu::RenderPass<'e> {
         self.complete(gpu, resources, pool, options.depth_stencil);
         let clear_depth = self
-            .first
-            .as_ref()
-            .and_then(|f| f.clear_depth)
+            .settings
+            .as_mut()
+            .and_then(|settings| settings.clear_depth.take())
             .unwrap_or(options.clear_depth);
         let clear_stencil = self
-            .first
-            .as_ref()
-            .and_then(|f| f.clear_stencil)
+            .settings
+            .as_mut()
+            .and_then(|settings| settings.clear_stencil.take())
             .unwrap_or(options.clear_stencil);
         let mut loads = [wgpu::LoadOp::Load; 4];
         loads[0] = self.prepare_color(gpu, encoder, blitter, options);
@@ -560,15 +559,15 @@ impl Attachments {
             colors[i] = Some(target.color_attachment(loads[i], options));
         }
         let mut colors = &colors[..1 + self.additional.len()];
-        if options.primary_only && colors.len() > 1 {
+        if colors.len() > options.color_count {
             // Secondary attachments only need their load, clear and resolve here.
             // No geometry is replayed, so stencil and depth update exactly once.
             drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("preserve secondary colors"),
-                color_attachments: &colors[1..],
+                color_attachments: &colors[options.color_count..],
                 ..Default::default()
             }));
-            colors = &colors[..1];
+            colors = &colors[..options.color_count];
         }
         let times = gpu.time_next_pass();
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {

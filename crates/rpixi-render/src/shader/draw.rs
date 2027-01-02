@@ -202,6 +202,15 @@ enum Bound {
 }
 
 impl Shaders {
+    pub(crate) fn color_count(
+        &mut self,
+        gpu: &Gpu,
+        shader: &rpixi_core::interface::Shader,
+        limit: usize,
+    ) -> usize {
+        self.programs.get(gpu, &shader.source).0.color_count(limit)
+    }
+
     /// Uploads what was collected for the current call.
     pub(crate) fn flush(&mut self, gpu: &Gpu, resources: &GpuResources, stats: &mut RenderStats) {
         self.buffers.flush(gpu, resources, stats);

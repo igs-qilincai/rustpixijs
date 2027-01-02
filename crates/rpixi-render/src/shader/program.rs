@@ -359,6 +359,18 @@ fn with_details(mut error: String, module: &wgpu::ShaderModule) -> String {
 }
 
 impl Program {
+    /// Last output that can reach an attachment. Keep one slot for draws
+    /// with no color writes, and all slots when reflection needs diagnostics.
+    pub(super) fn color_count(&self, limit: usize) -> usize {
+        let Some(outputs) = self.outputs else {
+            return limit;
+        };
+        outputs[..limit]
+            .iter()
+            .rposition(Option::is_some)
+            .map_or(1, |last| last + 1)
+    }
+
     fn new(gpu: &Gpu, source: &ShaderSource) -> Self {
         let (wgsl, declarations) = fill_uniforms(source.wgsl());
         let mut slots: Vec<_> = declarations

@@ -136,6 +136,20 @@ covered by `crates/rpixi-core/src/objects/mesh/surface_tests.rs`.
 - **Ported test:** none covers this. `depth_and_culling_follow_the_state` in `crates/rpixi-render/tests/gpu/shaders.rs`
   does.
 
+## Blending with several color attachments
+
+PixiJS can enable individual outputs of a fragment shader on WebGL2 with `drawBuffers` and blend a color
+while overwriting an integer ID. wgpu 31 sets the active attachments at the start of a pass. When a device
+lacks `INDEPENDENT_BLEND`, all attachments in that pass must have identical blending and write masks.
+The renderer changes passes when consecutive batches or meshes write different numbers of outputs.
+It preserves their order, depth, stencil and multisample contents without drawing a triangle twice.
+
+On those devices, use consecutive fragment locations starting at zero. Writing both a blended color and
+an integer ID in one draw returns an error, since integer targets cannot enable blending. Disabling blending
+supports both outputs together. On all devices, a multi-color shader needs literal output locations so that the
+renderer can tell which colors to preserve. The tests in `crates/rpixi-render/tests/gpu/attachments.rs`
+check these cases against `GlRenderTargetColorAttachments.test.ts`, including the capability-dependent error.
+
 ## Empty texture trim
 
 PixiJS `TextureMatrix.update` in `src/rendering/renderers/shared/texture/TextureMatrix.ts` divides by the trim
