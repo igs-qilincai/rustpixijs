@@ -26,6 +26,8 @@ pub enum Asset {
     Spritesheet(Rc<Spritesheet>),
     #[cfg(feature = "gif")]
     Gif(Rc<super::GifSource>),
+    #[cfg(feature = "video")]
+    Video(Rc<super::VideoSource>),
     #[cfg(feature = "bitmap-text")]
     BitmapFont(Rc<BitmapFont>),
     #[cfg(feature = "text")]
@@ -64,6 +66,8 @@ impl Asset {
             Self::Spritesheet(_) => "spritesheet",
             #[cfg(feature = "gif")]
             Self::Gif(_) => "GIF",
+            #[cfg(feature = "video")]
+            Self::Video(_) => "video",
             #[cfg(feature = "bitmap-text")]
             Self::BitmapFont(_) => "bitmap font",
             #[cfg(feature = "text")]
@@ -84,6 +88,8 @@ impl Asset {
             (Self::Spritesheet(a), Self::Spritesheet(b)) => Rc::ptr_eq(a, b),
             #[cfg(feature = "gif")]
             (Self::Gif(a), Self::Gif(b)) => Rc::ptr_eq(a, b),
+            #[cfg(feature = "video")]
+            (Self::Video(a), Self::Video(b)) => Rc::ptr_eq(a, b),
             #[cfg(feature = "bitmap-text")]
             (Self::BitmapFont(a), Self::BitmapFont(b)) => Rc::ptr_eq(a, b),
             #[cfg(feature = "text")]
@@ -107,6 +113,8 @@ impl Asset {
         match self {
             Self::Texture(texture) => test(texture.source()),
             Self::Textures(textures) => textures.iter().any(|texture| test(texture.source())),
+            #[cfg(feature = "video")]
+            Self::Video(video) => test(video.texture().source()),
             Self::CustomWithTextures { textures, .. } => textures.iter().copied().any(test),
             Self::Spritesheet(sheet) => test(sheet.source().source()),
             #[cfg(feature = "gif")]
@@ -203,13 +211,27 @@ macro_rules! from_asset {
     )*};
 }
 
+impl FromAsset for Texture {
+    const KIND: &'static str = "texture";
+
+    fn from_asset(asset: &Asset) -> Option<Self> {
+        match asset {
+            Asset::Texture(texture) => Some(texture.clone()),
+            #[cfg(feature = "video")]
+            Asset::Video(video) => Some(video.texture()),
+            _ => None,
+        }
+    }
+}
+
 from_asset! {
-    Texture(Texture) = "texture",
     Textures(Rc<[Texture]>) = "list of textures",
     GraphicsContext(GraphicsContext) = "graphics context",
     Spritesheet(Rc<Spritesheet>) = "spritesheet",
     #[cfg(feature = "gif")]
     Gif(Rc<super::GifSource>) = "GIF",
+    #[cfg(feature = "video")]
+    Video(Rc<super::VideoSource>) = "video",
     #[cfg(feature = "bitmap-text")]
     BitmapFont(Rc<BitmapFont>) = "bitmap font",
     #[cfg(feature = "text")]

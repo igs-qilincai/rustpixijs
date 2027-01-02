@@ -97,6 +97,8 @@ pub(super) struct Shared {
     pub files: RefCell<HashMap<String, Bytes>>,
     /// The URLs of the textures in the library.
     pub origins: RefCell<HashMap<TextureId, Rc<str>>>,
+    #[cfg(all(target_arch = "wasm32", feature = "video"))]
+    pub videos: RefCell<Vec<std::rc::Weak<super::VideoSource>>>,
     /// Destroyed textures that a task may still hold, and bring back when it is done.
     pub lost: RefCell<HashSet<TextureId>>,
     /// What [`Assets::init`](super::Assets::init) does, once it was called or something was loaded.
@@ -129,6 +131,8 @@ impl Shared {
             background: Background::default(),
             files: RefCell::default(),
             origins: RefCell::default(),
+            #[cfg(all(target_arch = "wasm32", feature = "video"))]
+            videos: RefCell::default(),
             lost: RefCell::default(),
             init: RefCell::default(),
             seen_releases: Cell::new(None),
@@ -238,6 +242,10 @@ impl Shared {
             }
             #[cfg(feature = "gif")]
             if let Asset::Gif(source) = &asset {
+                source.destroy(textures);
+            }
+            #[cfg(feature = "video")]
+            if let Asset::Video(source) = &asset {
                 source.destroy(textures);
             }
             drop(asset);

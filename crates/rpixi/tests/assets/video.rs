@@ -34,3 +34,6 @@ fn a_size_change_updates_the_same_texture_and_bad_frames_leave_it_intact() {
     assert!(!video.is_valid());
     assert!(video.upload(&mut textures, 1, 1, vec![1; 4]).is_err());
 }
+
+#[cfg(target_arch = "wasm32")]
+mod web;

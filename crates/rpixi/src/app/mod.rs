@@ -338,7 +338,13 @@ impl App {
                         callback(&mut cx, &tick);
                         cx.app.ticker.put_back(id, callback);
                     }
-                    Step::Animate => cx.app.animations.update(cx.scene, tick.delta_time),
+                    Step::Animate => {
+                        #[cfg(all(feature = "video", target_arch = "wasm32"))]
+                        cx.app
+                            .assets
+                            .advance_videos(&mut cx.scene.textures, tick.delta_ms);
+                        cx.app.animations.update(cx.scene, tick.delta_time);
+                    }
                     Step::Draw => drawn = Some(cx.draw_stage(tick.delta_ms as f32)),
                 }
             }

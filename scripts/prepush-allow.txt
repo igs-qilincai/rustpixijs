@@ -33,6 +33,8 @@ bf62d038646ceabca2d70495e854ae652757631a tests/visual/scenes/m0/baselines/m0-spr
 98ec60a2f1543d2c9764b723e7d19ffb3a94d045 crates/rpixi/src/assets/platform/tiny.avif: made by us to find out whether the browser reads AVIF
 33c6cae88387a1106e27e8bd82c0ef33e8941463 crates/rpixi/tests/fixtures/RpixiTestSans.woff: our subset of Noto Sans (OFL 1.1, license in crates/rpixi-text/tests/fonts), compressed
 1b8f45edbcff373d2cb074b837373e48401742ed crates/rpixi/tests/fixtures/RpixiTestSans.woff2: our subset of Noto Sans (OFL 1.1, license in crates/rpixi-text/tests/fonts), compressed
+e3df4c0117d06d3bebc6398844060f32b9aa718f crates/rpixi/tests/fixtures/cards.mp4: three solid colors made by our video.py to test video seeking, 16x16, H.264, no audio
+f65d97594cffd478dee69c41277901063086d442 crates/rpixi/tests/fixtures/cards.webm: three solid colors made by our video.py to test video seeking, 16x16, VP9, no audio
 e7c5421544e75bc5612c1557c27dade0f6565f69 crates/rpixi/tests/fixtures/photo-alpha.webp: drawn by our own generate.py: gradient with alpha
 3c36f278ab8fd933d318665cc62aa3b7ca194a14 crates/rpixi/tests/fixtures/photo-cmyk.jpg: drawn by our own generate.py: gradient, 24x16, CMYK
 ff81c8736f01f52fb7e5c2d87613316016532862 crates/rpixi/tests/fixtures/photo-gray.jpg: drawn by our own generate.py: gradient, 24x16, gray

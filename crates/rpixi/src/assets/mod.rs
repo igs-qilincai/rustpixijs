@@ -254,6 +254,8 @@ impl Assets {
         assets.add_parser(parsers::LoadTexture);
         #[cfg(feature = "gif")]
         assets.add_parser(gif::LoadGif);
+        #[cfg(all(feature = "video", target_arch = "wasm32"))]
+        assets.add_parser(video::LoadVideo);
         for &kind in ContainerKind::ALL {
             assets.add_parser(parsers::LoadCompressed(kind));
         }

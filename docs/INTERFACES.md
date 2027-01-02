@@ -571,6 +571,17 @@ present             once, if anything was drawn into the screen
   including changes in size. `VideoSource::destroy` releases the texture. Desktop programs supply their
   own decoded frames. Format preference for video files comes from `Platform::supports_video`, which
   defaults to false. On the web the browser's `canPlayType` selects MP4, M4V, WebM and Ogg video.
+- **Web videos** can be loaded as either `Texture` or `Rc<VideoSource>` through `Assets`. The parser
+  fetches a complete file within the asset limits and makes a temporary object URL for the video
+  element. Unloading revokes the URL, cancels pending work and releases the frame texture.
+  The application updates playing videos at HIGH priority. In `AssetData`, `autoPlay`, `autoUpdate`,
+  `muted` and `playsinline` default to true. `loop` and `preload` default to false. Preloading waits
+  for `canplaythrough`. `updateFPS` limits uploads, with zero allowing one per tick. For manual steps
+  set `autoPlay` and `autoUpdate` to false, await `source.seek(seconds)`, then call
+  `source.refresh(&mut scene.textures)`. A seek waits for `seeked` if the time changed. The two
+  operations can also be combined with `seek_and_refresh`. A standalone `VideoSource::from_element`
+  leaves ownership of the element and URL with the caller. Await `load()` and refresh the texture
+  manually. Loading and seeking default to a 30 second timeout, configurable with `preloadTimeoutMs`.
 - **Clearing:** `Services::clear_before_render` is `clearBeforeRender`, and says what `Services::screen_options` does.
   Without it, a frame starts out transparent and keeps what callbacks drew into the screen before the stage.
 - **Another ticker** can replace `Services::ticker`. It advances animations and draws the stage. User callbacks

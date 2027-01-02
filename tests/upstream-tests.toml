@@ -111,7 +111,7 @@ milestone = "M9"
 handling = "port"
 platform = "web"
 cases = 5
-note = "Needs VideoSource on an HTMLVideoElement, which PLAN 1 puts in M9 and on the Web only, so it does not belong to the M5 asset tests."
+note = "rpixi/tests/assets/video/web.rs loads synthetic MP4 and WebM color cards as both files and data URLs. It checks that unload clears the texture and element, and revokes the blob URL."
 
 [[test]]
 path = "src/assets/__tests__/unresolved.test.ts"
@@ -2115,7 +2115,7 @@ milestone = "M9"
 handling = "port"
 platform = "web"
 cases = 10
-note = "Rephrase the private-field checks: with autoUpdate off a playing video causes no texture uploads, preload resolves load() at once when the element is already ready, and a play event before the video has a size neither recurses nor marks the source valid."
+note = "rpixi/tests/assets/video/web.rs checks the loaded MIME type, dimensions, settings and immediate reload of preloaded media. Play before the media has a size leaves it invalid. rpixi/tests/app/video.rs checks both GPU backends after seeked and counts uploads while playing, including with autoUpdate off."
 
 [[test]]
 path = "src/rendering/renderers/shared/texture/utils/__tests__/ScreenSizeRegistry.test.ts"

@@ -1,6 +1,13 @@
 // VideoSource corresponds to PixiJS v8.24.0 src/rendering/renderers/shared/texture/sources/VideoSource.ts
 // (MIT, see THIRD_PARTY_NOTICES.md).
 
+#[cfg(target_arch = "wasm32")]
+mod wait;
+#[cfg(target_arch = "wasm32")]
+mod web;
+#[cfg(target_arch = "wasm32")]
+pub(super) use web::LoadVideo;
+
 use std::cell::Cell;
 
 use rpixi_core::interface::{ContentId, Texture, TextureDescriptor, TextureLibrary};
@@ -16,6 +23,8 @@ pub struct VideoSource {
     dimensions: Cell<(u32, u32)>,
     limits: AssetLimits,
     destroyed: Cell<bool>,
+    #[cfg(target_arch = "wasm32")]
+    media: Option<web::Media>,
 }
 
 impl VideoSource {
@@ -51,6 +60,8 @@ impl VideoSource {
             dimensions: Cell::new((width, height)),
             limits,
             destroyed: Cell::new(false),
+            #[cfg(target_arch = "wasm32")]
+            media: None,
         })
     }
 
@@ -97,6 +108,10 @@ impl VideoSource {
     /// Releases the shared texture. Use the same library that created it.
     pub fn destroy(&self, textures: &mut TextureLibrary) {
         if self.library == textures.id() && !self.destroyed.replace(true) {
+            #[cfg(target_arch = "wasm32")]
+            if let Some(media) = &self.media {
+                media.close();
+            }
             self.dimensions.set((0, 0));
             textures.destroy(self.texture.source());
         }
