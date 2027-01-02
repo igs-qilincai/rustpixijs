@@ -1,7 +1,7 @@
 //! Buffers with uniforms and vertices, and the bind groups made of them.
 
 use rpixi_core::interface::{
-    Buffer, BufferUsage, ContentId, Pending, Revision, UniformGroup, WeakBuffer,
+    Buffer, BufferUsage, ContentId, Pending, Revision, UniformGroup, WeakBuffer, WeakUniformGroup,
 };
 
 use super::uniforms;
@@ -51,12 +51,25 @@ fn write(gpu: &Gpu, stats: &mut RenderStats, buffer: &wgpu::Buffer, start: usize
     stats.uploaded_bytes += bytes.len() as u64;
 }
 
+enum Source {
+    Buffer(WeakBuffer),
+    Uniforms(WeakUniformGroup),
+}
+
+impl Source {
+    fn is_alive(&self) -> bool {
+        match self {
+            Self::Buffer(buffer) => buffer.is_alive(),
+            Self::Uniforms(group) => group.is_alive(),
+        }
+    }
+}
+
 struct Copy {
     handle: Handle<wgpu::Buffer>,
     revision: Revision,
     size: usize,
-    /// `None` for uniform groups, which cannot be asked whether they still exist.
-    source: Option<WeakBuffer>,
+    source: Source,
 }
 
 /// A buffer that is written once per call of the renderer, and divided among many instructions.
@@ -76,6 +89,9 @@ pub(super) struct Dynamic {
 #[derive(Default)]
 pub(super) struct Buffers {
     copies: IdMap<ContentId, Copy>,
+    /// Groups created on the previous and current calls, separated at `previous`.
+    recent: Vec<ContentId>,
+    previous: usize,
     chunks: Vec<Chunk>,
     /// Contents of all chunks one after the other for the current call.
     data: Vec<u8>,
@@ -135,7 +151,7 @@ impl Buffers {
                 handle,
                 revision: source.revision(),
                 size,
-                source: Some(source.downgrade()),
+                source: Source::Buffer(source.downgrade()),
             },
         );
         (handle, size)
@@ -175,9 +191,10 @@ impl Buffers {
             handle,
             revision,
             size: bytes.len(),
-            source: None,
+            source: Source::Uniforms(group.downgrade()),
         };
         self.copies.insert(group.id(), copy);
+        self.recent.push(group.id());
         Some((handle, bytes.len()))
     }
 
@@ -231,13 +248,38 @@ impl Buffers {
         self.data.clear();
     }
 
+    /// Called after submission, even without idle collection. A scene can replace all of its
+    /// groups each frame. Check last call's additions once, then revisit survivors on the
+    /// same schedule as bind groups, even if no more groups are created.
+    pub fn end_call(&mut self, resources: &mut GpuResources, sweep: bool) {
+        if sweep {
+            self.copies.retain(|_, copy| {
+                if let Source::Uniforms(group) = &copy.source
+                    && !group.is_alive()
+                {
+                    resources.release_buffer(copy.handle);
+                    return false;
+                }
+                true
+            });
+            self.recent.drain(..self.previous);
+        } else {
+            for id in self.recent.drain(..self.previous) {
+                if let Some(copy) = self.copies.get(&id)
+                    && !copy.source.is_alive()
+                {
+                    resources.release_buffer(copy.handle);
+                    self.copies.remove(&id);
+                }
+            }
+        }
+        self.previous = self.recent.len();
+    }
+
     /// Frees what belongs to nothing any more, or was not used for a while.
     pub fn release_idle(&mut self, resources: &mut GpuResources, max_idle_ms: Option<f64>) {
         self.copies.retain(|_, copy| {
-            let is_gone = copy
-                .source
-                .as_ref()
-                .is_some_and(|source| !source.is_alive());
+            let is_gone = !copy.source.is_alive();
             let is_idle =
                 max_idle_ms.is_some_and(|max| resources.buffers.collectable(copy.handle, max));
             if is_gone || is_idle {
@@ -256,6 +298,8 @@ const MIN_NEW: usize = 256;
 
 struct CachedBindGroup<G> {
     bind_group: G,
+    /// All groups contributing a uniform buffer. None of them may disappear while this key is in use.
+    uniforms: Box<[WeakUniformGroup]>,
     last_used_ms: f64,
     last_call: u32,
 }
@@ -293,15 +337,26 @@ impl<G> Default for BindGroups<G> {
 }
 
 impl<G: Clone> BindGroups<G> {
-    pub fn get(&mut self, key: &BindGroupKey, now_ms: f64, create: impl FnOnce() -> G) -> G {
+    #[cfg(test)]
+    fn get(&mut self, key: &BindGroupKey, now_ms: f64, create: impl FnOnce() -> G) -> G {
+        self.get_with_uniforms(key, now_ms, || (create(), Box::default()))
+    }
+
+    pub fn get_with_uniforms(
+        &mut self,
+        key: &BindGroupKey,
+        now_ms: f64,
+        create: impl FnOnce() -> (G, Box<[WeakUniformGroup]>),
+    ) -> G {
         if let Some(cached) = self.cached.get_mut(key) {
             cached.last_used_ms = now_ms;
             cached.last_call = self.call;
             return cached.bind_group.clone();
         }
-        let bind_group = create();
+        let (bind_group, uniforms) = create();
         let cached = CachedBindGroup {
             bind_group: bind_group.clone(),
+            uniforms,
             last_used_ms: now_ms,
             last_call: self.call,
         };
@@ -310,8 +365,8 @@ impl<G: Clone> BindGroups<G> {
         bind_group
     }
 
-    /// Ends a call of the renderer.
-    pub fn end_call(&mut self) {
+    /// Returns whether this call also checked the owners of uniform buffers.
+    pub fn end_call(&mut self) -> bool {
         self.call = self.call.wrapping_add(1);
         let call = self.call;
         if call.is_multiple_of(MAX_IDLE_CALLS) {
@@ -320,16 +375,20 @@ impl<G: Clone> BindGroups<G> {
                 self.added = 0;
             }
             self.cached.retain(|key, cached| {
-                !has_many && !key.entries.contains(&GIVEN)
-                    || call.wrapping_sub(cached.last_call) <= MAX_IDLE_CALLS
+                (!has_many && !key.entries.contains(&GIVEN)
+                    || call.wrapping_sub(cached.last_call) <= MAX_IDLE_CALLS)
+                    && cached.uniforms.iter().all(WeakUniformGroup::is_alive)
             });
+            return true;
         }
+        false
     }
 
     /// Keys never come back once a buffer or texture was replaced, so all of them go sooner or later.
     pub fn release_idle(&mut self, now_ms: f64, max_idle_ms: f64) {
         self.cached.retain(|_, cached| {
             !crate::registry::expired(now_ms, cached.last_used_ms, max_idle_ms)
+                && cached.uniforms.iter().all(WeakUniformGroup::is_alive)
         });
     }
 }
@@ -373,6 +432,69 @@ mod tests {
         groups.get(&numbered, 300.0, || unreachable!("created again"));
         groups.release_idle(300.0, 0.0);
         assert_eq!(groups.cached.len(), 1);
+    }
+
+    #[test]
+    fn every_uniform_in_a_binding_must_still_have_an_owner() {
+        use std::rc::Rc;
+
+        let first = UniformGroup::new([("x", 1.0.into())]);
+        let second = UniformGroup::new([("y", 2.0.into())]);
+        let last = second.clone();
+        let numbered = BindGroupKey {
+            entries: vec![1, 2],
+            ..BindGroupKey::default()
+        };
+        let mut groups = BindGroups::default();
+        let resource = Rc::new(());
+        let weak = Rc::downgrade(&resource);
+        groups.get_with_uniforms(&numbered, 0.0, || {
+            (resource, Box::new([first.downgrade(), second.downgrade()]))
+        });
+        drop(second);
+        for _ in 0..2 * MAX_IDLE_CALLS {
+            groups.end_call();
+        }
+        assert_eq!(weak.strong_count(), 1);
+        groups.get(&numbered, 0.0, || unreachable!("a clone still owns it"));
+        drop(last);
+        for _ in 0..MAX_IDLE_CALLS {
+            groups.end_call();
+        }
+        assert_eq!(weak.strong_count(), 0);
+        assert!(groups.cached.is_empty());
+
+        let resource = Rc::new(());
+        let weak = Rc::downgrade(&resource);
+        groups.get_with_uniforms(&numbered, 0.0, || (resource, Box::new([first.downgrade()])));
+        groups.release_idle(0.0, 0.0);
+        assert_eq!(weak.strong_count(), 1);
+        drop(first);
+        groups.release_idle(0.0, 0.0);
+        assert_eq!(weak.strong_count(), 0);
+    }
+
+    #[test]
+    fn transient_bindings_are_bounded_even_without_later_insertions() {
+        let mut groups = BindGroups::default();
+        let mut peak = 0;
+        for call in 0..100 {
+            for slot in 0..8 {
+                let owner = UniformGroup::new([("x", 1.0.into())]);
+                let key = BindGroupKey {
+                    entries: vec![call * 8 + slot],
+                    ..BindGroupKey::default()
+                };
+                groups.get_with_uniforms(&key, 0.0, || ((), Box::new([owner.downgrade()])));
+            }
+            peak = peak.max(groups.cached.len());
+            groups.end_call();
+        }
+        assert!(peak <= 8 * MAX_IDLE_CALLS as usize, "{peak}");
+        for _ in 0..MAX_IDLE_CALLS {
+            groups.end_call();
+        }
+        assert!(groups.cached.is_empty());
     }
 
     #[test]

@@ -2,7 +2,7 @@
 
 use rpixi_core::interface::{
     BlendMode, Buffer, BufferUsage, Geometry, RenderError, Shader, ShaderResource, State,
-    TextureAspect,
+    TextureAspect, UniformGroup,
 };
 use rpixi_core::math::Matrix;
 
@@ -198,8 +198,9 @@ pub struct Shaders {
 }
 
 /// What is bound to a slot.
-enum Bound {
+enum Bound<'a> {
     Buffer {
+        owner: Option<&'a UniformGroup>,
         buffer: wgpu::Buffer,
         offset: u64,
         size: u64,
@@ -224,10 +225,15 @@ impl Shaders {
     /// Uploads what was collected for the current call.
     pub(crate) fn flush(&mut self, gpu: &Gpu, resources: &GpuResources, stats: &mut RenderStats) {
         self.buffers.flush(gpu, resources, stats);
-        self.bind_groups.end_call();
         // So that nothing outlives its bind group here.
         self.key.views.clear();
         self.key.samplers.clear();
+    }
+
+    /// The current frame can use the last copy of a uniform group. Free it only after submission.
+    pub(crate) fn end_call(&mut self, resources: &mut GpuResources) {
+        let sweep = self.bind_groups.end_call();
+        self.buffers.end_call(resources, sweep);
     }
 
     pub(crate) fn release_idle(&mut self, resources: &mut GpuResources, max_idle_ms: Option<f64>) {
@@ -410,6 +416,7 @@ impl PipeContext<'_> {
                         entries.extend([place.buffer.number(), 0, size as u64]);
                         let buffer = self.resources.buffers.get(place.buffer);
                         Bound::Buffer {
+                            owner: None,
                             buffer: buffer.cloned().ok_or("a buffer is gone")?,
                             offset: 0,
                             size: size as u64,
@@ -428,7 +435,7 @@ impl PipeContext<'_> {
                             (name, buffer, offset, size),
                         )?;
                         fits(size)?;
-                        bound_buffer(self.resources, entries, handle, offset, size)?
+                        bound_buffer(self.resources, entries, handle, offset, size, None)?
                     }
                     Some(ShaderInput::Texture(view)) => {
                         if self.store.has_attachment(view.texture()) {
@@ -463,7 +470,7 @@ impl PipeContext<'_> {
                                     .uniforms(self.gpu, self.resources, self.stats, group)
                                     .ok_or_else(|| format!("`{name}` has an unknown type"))?;
                                 fits(size)?;
-                                bound_buffer(self.resources, entries, handle, 0, size)?
+                                bound_buffer(self.resources, entries, handle, 0, size, Some(group))?
                             }
                             Some(
                                 ShaderResource::Texture(id)
@@ -558,6 +565,7 @@ impl PipeContext<'_> {
                                 buffer,
                                 offset,
                                 size,
+                                ..
                             } => wgpu::BindingResource::Buffer(wgpu::BufferBinding {
                                 buffer,
                                 offset: *offset,
@@ -574,15 +582,26 @@ impl PipeContext<'_> {
                         },
                     })
                     .collect();
-                self.gpu
+                let group = self
+                    .gpu
                     .device()
                     .create_bind_group(&wgpu::BindGroupDescriptor {
                         label: Some(call.shader.source.label()),
                         layout: group_layout,
                         entries: &entries,
+                    });
+                let owners = bound
+                    .iter()
+                    .filter_map(|(_, resource)| match resource {
+                        Bound::Buffer {
+                            owner: Some(owner), ..
+                        } => Some(owner.downgrade()),
+                        _ => None,
                     })
+                    .collect();
+                (group, owners)
             };
-            groups[index] = Some(bind_groups.get(group_key, now, create));
+            groups[index] = Some(bind_groups.get_with_uniforms(group_key, now, create));
         }
 
         vertices.update(call.geometry, &program.inputs, sources)?;
@@ -698,17 +717,19 @@ const fn filled(size: usize) -> usize {
 }
 
 /// Always adds the same number of entries, so that no two bind groups of a layout have the same key.
-fn bound_buffer(
+fn bound_buffer<'a>(
     resources: &GpuResources,
     entries: &mut Vec<u64>,
     handle: Handle<wgpu::Buffer>,
     offset: usize,
     size: usize,
-) -> Result<Bound, String> {
+    owner: Option<&'a UniformGroup>,
+) -> Result<Bound<'a>, String> {
     let buffer = resources.buffers.get(handle);
     let (offset, size) = (offset as u64, filled(size).min(MAX_UNIFORM_SIZE) as u64);
     entries.extend([handle.number(), offset, size]);
     Ok(Bound::Buffer {
+        owner,
         buffer: buffer.cloned().ok_or("a buffer is gone")?,
         offset,
         size,
@@ -716,7 +737,7 @@ fn bound_buffer(
 }
 
 /// wgpu would panic or reject the frame if a texture was bound as a sampler, for example.
-fn check_kind(variable: &super::wgsl::Variable, bound: &Bound) -> Result<(), String> {
+fn check_kind(variable: &super::wgsl::Variable, bound: &Bound<'_>) -> Result<(), String> {
     let fits = match bound {
         Bound::Buffer { .. } => variable.address_space == "uniform",
         Bound::Texture(_) | Bound::GivenTexture(_) => variable.ty.starts_with("texture"),

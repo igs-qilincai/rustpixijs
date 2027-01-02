@@ -1099,6 +1099,7 @@ impl WgpuRenderer {
         self.store.scratch.end_frame();
         self.extensions.end(&mut self.resources);
         self.batcher.pipelines.bind_groups.end_call();
+        self.shaders.end_call(&mut self.resources);
         self.release_idle();
         self.stats.finish(&self.resources);
     }
