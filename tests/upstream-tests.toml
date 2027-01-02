@@ -806,7 +806,7 @@ note = "Upstream runs the suite on WebGL and WebGPU. The setStencilMode spies an
 cases = ["should mask on the first successful bind after the target rejects a mip level"]
 owner = "W4b"
 milestone = "M6b"
-reason = "needs the option to render into a mip level, which belongs with the M6b render target features"
+reason = "The first valid render after a bad mip must still apply the mask. See a_bad_mip_does_not_consume_the_first_stencil_mask in gpu/depth.rs."
 
 [[test]]
 path = "src/rendering/renderers/__tests__/BindGroup.test.ts"
@@ -1055,7 +1055,7 @@ cases = [
 ]
 owner = "W4b"
 milestone = "M6b"
-reason = "Depth-only render targets come with depth textures."
+reason = "gpu/depth.rs and core texture/attachments.rs check zero colors, the required depth texture and resizing the depth-only target through its source."
 
 [[test.deferred]]
 cases = [
@@ -1065,7 +1065,7 @@ cases = [
 ]
 owner = "W4b"
 milestone = "M6b"
-reason = "User-visible depth-stencil textures and copyDepthTexture come with depth textures."
+reason = "An attachment set borrows explicit textures. gpu/depth.rs checks automatic sample release and a second copy into the same caller-owned destination after renderer destruction."
 
 [[test]]
 path = "src/rendering/renderers/__tests__/RenderTargetSystem.test.ts"
@@ -1147,7 +1147,7 @@ cases = [
 ]
 owner = "W4b"
 milestone = "M6b"
-reason = "Needs depth: a depth-only clear must keep the colour, and one depth texture must serve all six cube faces."
+reason = "gpu/depth.rs checks partial clears and binds all six cube faces in turn with the same 2D depth texture."
 
 [[test.deferred]]
 cases = [
@@ -1160,7 +1160,7 @@ cases = [
 ]
 owner = "W4b"
 milestone = "M6b"
-reason = "flipY is only visible with custom meshes: check the orientation and that back-face culling still keeps the front faces; front-face inversion follows flipY on every backend, as on WebGPU."
+reason = "gpu/attachments.rs and the culling-flipy scenes check the projection, culling, filters and rebinding with the opposite flip_y and no clear. The target carries its own orientation."
 
 [[test]]
 path = "src/rendering/renderers/__tests__/Renderer.test.ts"
@@ -1210,7 +1210,7 @@ milestone = "M6b"
 handling = "partial"
 platform = "both"
 cases = 14
-note = "Pixel tests with depth textures and custom meshes; the tile-based and non-tile-based variants collapse into one run per backend, and freed multisample buffers are read from the RenderStats live texture count."
+note = "gpu/depth.rs checks shared color and depth samples across alternating sets, read-only passes, resize, unload, direct drawing and set destruction. Late attachment uses retained depth at 502 pixels and resolution 1.75. RenderStats tracks live textures. Each backend exercises its own memory architecture."
 
 [[test.drop]]
 cases = ["render targets sharing an antialiased texture on ${name} > should free the samples when the renderer is destroyed with the textures still alive"]
@@ -1231,7 +1231,7 @@ milestone = "M6b"
 handling = "port"
 platform = "both"
 cases = 1
-note = "Runs for antialias off and on; PLAN 5 expects that copying multisampled depth may not be possible on the wgpu WebGL2 backend, which W4b must confirm."
+note = "gpu/depth.rs copies clipped regions, preserves untouched depth and stencil, resizes the source and repeats the copy. Multisampled copies read sample zero on Metal and WebGPU. WebGL2 checks the explicit error for multisampled depth and runs the single-sample pixel checks."
 
 [[test]]
 path = "src/rendering/renderers/gl/renderTarget/__tests__/GlRenderTargetColorAttachments.test.ts"
@@ -1257,7 +1257,7 @@ milestone = "M6b"
 handling = "port"
 platform = "both"
 cases = 3
-note = "Differs from the n/a suggested for renderers/gl: depth clearing, antialiased depth testing and depth copies are visible in pixels; framebuffer status and GL error checks become absence of validation errors."
+note = "gpu/depth.rs checks depth-only clears, depth testing with and without antialiasing, and copies before presentation. WebGL2 has no readable multisampled depth in wgpu, so the multisampled copy must return a specific error."
 
 [[test]]
 path = "src/rendering/renderers/gl/shader/__tests__/GenerateShaderSyncCode.test.ts"
@@ -1282,7 +1282,7 @@ milestone = "M6b"
 handling = "port"
 platform = "native"
 cases = 4
-note = "Differs from the n/a suggested for renderers/gl: the WebGPU pipeline uses the same function to fill in missing attribute format, offset and stride from the shader; port with WGSL programs and observe the console warning as a log record or returned error."
+note = "shader/geometry.rs checks separate buffers with automatic stride, interleaved offsets, unused attributes and the error for a missing shader input. Rust requires Attribute.format at construction, so the upstream warning for omitting a format on an unused attribute is covered by the type."
 
 [[test]]
 path = "src/rendering/renderers/gl/shader/program/__tests__/logProgramError.test.ts"
@@ -1324,7 +1324,7 @@ milestone = "M6b"
 handling = "partial"
 platform = "both"
 cases = 9
-note = "Integer textures are only readable from custom shaders; the premultiply case is observed by reading rgba8uint texels with alpha below 255 back unchanged instead of the GL unpack flag."
+note = "gpu/integer_textures.rs verifies 18 integer formats and zero-alpha texels. TextureDescriptor::buffer selects straight alpha for integers. Even an explicit premultiply request preserves all integer channels."
 
 [[test.drop]]
 cases = [
@@ -1461,7 +1461,7 @@ reason = "Compares pipeline cache key values only; the matching draws are kept i
 cases = ["PipelineSystem depth-read-only cache > switches to a separate pipeline cache bucket when the depth attachment is read-only"]
 owner = "W4b"
 milestone = "M6b"
-reason = "Read-only depth attachments come with depth textures."
+reason = "gpu/depth.rs alternates read-only and writable depth on the same shaders and checks the pixels after each pass."
 
 [[test.deferred]]
 cases = [
@@ -1471,13 +1471,13 @@ cases = [
 ]
 owner = "W4b"
 milestone = "M6b"
-reason = "Needs several colour attachments, integer formats or a shader without colour output."
+reason = "gpu/attachments.rs and gpu/depth.rs cover changing format order, integer output and preservation of a loaded color when the shader writes only depth."
 
 [[test.deferred]]
 cases = ["PipelineSystem pipeline cache > should give the same draw the same pipeline, and a draw that differs in any part of its key its own"]
 owner = "W4b"
 milestone = "M6b"
-reason = "Needs the public Shader, Geometry and State API: each of the seven draws, including line topology and override constants, must show its own result."
+reason = "gpu/mesh_views.rs checks the pixels of seven draws in both orders. The variants change stride, program, blending, culling, line topology or overrides relative to the base mesh."
 
 [[test]]
 path = "src/rendering/renderers/gpu/pipeline/__tests__/bakeOverridesIntoSource.test.ts"
@@ -1540,7 +1540,7 @@ cases = [
 ]
 owner = "W4b"
 milestone = "M6b"
-reason = "Needs depth: a depth copy in the middle of a frame, and a depth-only clear that keeps the antialiased colour."
+reason = "gpu/depth.rs copies pending canvas depth before presentation and preserves multisampled color on a depth-only clear."
 
 [[test.deferred]]
 cases = [
@@ -1551,7 +1551,7 @@ cases = [
 ]
 owner = "W4b"
 milestone = "M6b"
-reason = "Needs several colour attachments or per-attachment loadOp and clearValue."
+reason = "gpu/attachments.rs, gpu/clears.rs and gpu/depth.rs check both multisampled colors on reopening, per-attachment loads and clears, and restoring the target after a filter."
 
 [[test]]
 path = "src/rendering/renderers/gpu/shader/utils/__tests__/createUboElementsWGSL.test.ts"
@@ -1578,7 +1578,7 @@ milestone = "M6b"
 handling = "port"
 platform = "native"
 cases = 8
-note = "Differs from the mostly n/a suggested for renderers/gpu: custom geometry is matched to WGSL inputs by name, so rpixi needs the same name, location and format reflection, built on naga; an unknown entry point may be an error instead of an empty map."
+note = "shader/wgsl.rs matches the exact entry point, ignores comments and includes every location in mixed inline and struct parameters. The lightweight parser resolves struct aliases and uses Naga as a test oracle. Computed vertex locations yield a diagnostic."
 
 [[test]]
 path = "src/rendering/renderers/gpu/shader/utils/__tests__/extractFragmentOutputMaskFromGpuProgram.test.ts"
@@ -1587,7 +1587,7 @@ milestone = "M6b"
 handling = "partial"
 platform = "native"
 cases = 6
-note = "rpixi needs the written locations to mask attachments a shader does not output; reflect them with naga."
+note = "The WGSL parser identifies literal output locations and excludes builtins. Tests compare it with Naga. Multiple color attachments require known locations and scalar types."
 
 [[test.drop]]
 cases = ["extractFragmentOutputMaskFromGpuProgram > returns null when the outputs can't be read, so every target stays written"]
@@ -1637,7 +1637,7 @@ cases = [
 ]
 owner = "W4b"
 milestone = "M6b"
-reason = "Needs several colour attachments and integer formats."
+reason = "The mixed-format draw checks blending on a color alongside an exact integer ID. Devices lacking independent blending reject that combination."
 
 [[test]]
 path = "src/rendering/renderers/gpu/texture/__tests__/GpuIntegerTexture.test.ts"
@@ -1945,7 +1945,7 @@ cases = [
 ]
 owner = "W4b"
 milestone = "M6b"
-reason = "Needs 3D and 2D-array textures (depth or arrayLayerCount), which arrive in M6b."
+reason = "TextureDescriptor::buffer applies the layer-dependent alpha default. create_target allocates empty GPU storage for all layers and create takes initialized bytes. gpu/texture_views.rs checks both the uploaded byte count and the individual texels across layers and slices."
 
 [[test]]
 path = "src/rendering/renderers/shared/texture/__tests__/CanvasPool.test.ts"
@@ -2081,7 +2081,7 @@ cases = [
 ]
 owner = "W4b"
 milestone = "M6b"
-reason = "Shape rules for 3D, 2D-array and cube textures, which arrive in M6b; invalid combinations return an error unless the shape type already rules them out."
+reason = "TextureShape selects one of D2, D3, D2Array and Cube, so depth and array layers cannot be combined. A 3D texture with antialiasing fails descriptor validation."
 
 [[test]]
 path = "src/rendering/renderers/shared/texture/__tests__/TextureView.test.ts"
@@ -2090,7 +2090,7 @@ milestone = "M6b"
 handling = "port"
 platform = "native"
 cases = 3
-note = "Texture views are only used to bind one aspect (depth or stencil) to a custom shader, hence M6b. Observe by drawing: after the source is reallocated the view samples the new texture, and using a view of a destroyed source returns an error."
+note = "gpu/shader_views.rs and gpu/depth.rs check reallocation, device loss, stale IDs and separate depth and stencil views. WebGL2 rejects stencil sampling and uses an explicit nearest sampler for depth."
 
 [[test]]
 path = "src/rendering/renderers/shared/texture/__tests__/Textures.test.ts"
@@ -2190,7 +2190,7 @@ reason = "Checks the default and the setter of the roundPixels flag on the Sprit
 cases = ["Round Pixels > Round pixels correctly on a mesh"]
 owner = "W4b"
 milestone = "M6b"
-reason = "Checks the roundPixels flag on the Mesh node."
+reason = "gpu/mesh_views.rs toggles pixel rounding at a fractional offset and measures coverage at both edges for Auto and NoBatch."
 
 [[test.deferred]]
 cases = ["Round Pixels > Round pixels correctly on a graphics"]
@@ -2208,7 +2208,7 @@ reason = "rpixi-core/src/objects/tiling/tests.rs checks that the node retains th
 cases = ["Round Pixels > renderer round pixels should override batched items round pixels if false"]
 owner = "W4b"
 milestone = "M6b"
-reason = "Renders a sprite, graphics, tiling sprite and mesh with only the renderer option set, so it is complete once Mesh exists; observe pixel-aligned edges at fractional positions, and let earlier lines check their own node type."
+reason = "gpu/mesh_views.rs forces rounding on the renderer with the mesh flag disabled. The other object tests cover their own node types."
 
 [[test.deferred]]
 cases = ["Round Pixels > renderer round pixels should override text items round pixels if false"]
@@ -2834,7 +2834,7 @@ milestone = "M6b"
 handling = "port"
 platform = "native"
 cases = 6
-note = "Emptied _gpuData is observed as RenderStats live buffers returning to the previous count, and the normal-npm state through the blended pixels of a non-premultiplied texture; the itLocalOnly case \"should render a non-batched mesh with a WebGPU renderer after another one was destroyed\" runs only locally upstream and has to be ported too."
+note = "Tests in objects/mesh and gpu/mesh_views.rs cover ownership, tint and straight-alpha blending in both paths. Live buffer counts fall when private geometry is released. The unbatched case redraws the mesh on a fresh renderer after destroying the previous one."
 
 [[test]]
 path = "src/scene/particle-container/shared/__tests__/Particle.test.ts"

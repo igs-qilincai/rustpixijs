@@ -154,6 +154,38 @@ In the development runs with wgpu 31, Metal and WebGPU reported `INDEPENDENT_BLE
 both the blended pixel and the exact ID of 42. WebGL2 lacked the flag. The same test verified that the
 draw was rejected with a specific error and that clearing the integer attachment still worked.
 
+## Depth copies and shader reads on WebGL2
+
+PixiJS can copy depth between framebuffers in WebGL2. The wgpu WebGL2 backend exposes neither
+a depth blit nor a way to sample multisampled depth. `WgpuRenderer::copy_depth_texture` returns an
+attachment error for that combination, including a pending canvas. On Metal and WebGPU it reads
+sample zero. All three backends copy regions from single-sample sources and preserve the destination's
+stencil and any depth outside the clipped rectangle. Copy the screen before `present` with
+`auto_present` disabled.
+
+In wgpu 31 the GLSL writer rejects `textureLoad` on `texture_depth_2d`. A float view with no sampler
+can silently read zero because WebGL2 leaves depth textures with linear filtering. For a WebGL2 shader,
+bind a `DepthOnly` view as `image: texture_2d<f32>` and declare `imageSampler: sampler`. Let the renderer
+bind the nearest sampler. Read `textureSampleLevel(image, imageSampler, uv, 0.).r` at the pixel center.
+Use the global names directly in the call, keeping `Sampler` as the suffix of the image name.
+The renderer rejects unpaired loads, sampler overrides and forwarding the image through a helper.
+Metal and WebGPU support `textureLoad` on `texture_depth_2d`.
+
+Sampling an attached aspect also requires a read-only binding and the device capability
+`READ_ONLY_DEPTH_STENCIL`. WebGL2 cannot sample stencil. The regression tests in
+`crates/rpixi-render/tests/gpu/depth.rs` check the capability errors, clipped copies, resize and reuse
+after reopening the renderer. The three single-sample copy scenes ran on Metal, WebGPU and WebGL2.
+The two multisampled copies and the read-only scene ran on Metal and WebGPU.
+
+## Shader locations and vertex formats
+
+PixiJS infers some vertex formats from its shader declarations. Rust requires a `VertexFormat` for
+each attribute. When the stride is zero the renderer uses the format's byte width. A missing input
+reports its name.
+The WGSL parser reads both direct parameters and fields of input structs, including aliases up to
+16 levels. Use literal locations for vertex inputs and multiple color outputs. Constant expressions
+for those locations return a diagnostic. The shader tests compare the parser with Naga.
+
 ## Empty texture trim
 
 PixiJS `TextureMatrix.update` in `src/rendering/renderers/shared/texture/TextureMatrix.ts` divides by the trim
