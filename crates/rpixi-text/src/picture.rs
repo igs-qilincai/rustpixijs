@@ -305,7 +305,7 @@ fn scaled(color: [u8; 4], by: u8) -> [u8; 4] {
     }
 }
 
-fn over(below: &mut [u8; 4], color: [u8; 4]) {
+pub(crate) fn over(below: &mut [u8; 4], color: [u8; 4]) {
     // Saves time, because most of what shadows cover is empty.
     if *below == [0; 4] {
         *below = color;

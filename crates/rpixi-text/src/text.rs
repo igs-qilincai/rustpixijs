@@ -184,12 +184,21 @@ impl Text {
         &self.layout
     }
 
-    fn lay_out(&mut self, ctx: &mut PrepareContext<'_>) -> Result<(), Box<dyn Error>> {
+    fn lay_out(&mut self, ctx: &mut PrepareContext<'_>, html: bool) -> Result<(), Box<dyn Error>> {
         let mut fonts = ctx.resources().get_mut::<FontLibrary>()?;
-        let change = self.layout.update(&mut fonts, &self.text, &self.style)?;
+        let change = if html {
+            self.layout
+                .update_html(&mut fonts, &self.text, &self.style)?
+        } else {
+            self.layout.update(&mut fonts, &self.text, &self.style)?
+        };
         if change != StyleChange::None {
             self.drawn = None;
-            self.compositing = self.layout.compositing(&mut fonts);
+            self.compositing = if html {
+                Compositing::Always
+            } else {
+                self.layout.compositing(&mut fonts)
+            };
         }
         let mut size = (self.layout.width, self.layout.height);
         if self.style.trim {
@@ -444,14 +453,15 @@ impl Text {
         let mut pixels = std::mem::take(&mut atlas.pixels);
         pixels.clear();
         pixels.resize(width as usize * height as usize * 4, 0);
+        let mut target = Target {
+            pixels: &mut pixels,
+            width: width as usize,
+            height: height as usize,
+            left,
+            top,
+        };
         let result = painter.paint(
-            &mut Target {
-                pixels: &mut pixels,
-                width: width as usize,
-                height: height as usize,
-                left,
-                top,
-            },
+            &mut target,
             layout.draws(resolution),
             &Options {
                 resolution,
@@ -463,6 +473,7 @@ impl Text {
                 layout.gradient_with(padding, draw.line, draw.span, draw.part, gradient)
             },
         );
+        crate::html_text::lines::paint(layout, resolution, &mut target);
         let placed = Placed {
             left,
             top,
@@ -607,21 +618,28 @@ fn drawn_bounds(
     atlas: &mut GlyphAtlas,
     fonts: &mut FontLibrary,
 ) -> Option<Rectangle> {
-    layout.drawn_bounds(resolution, |key| {
+    let ink = layout.drawn_bounds(resolution, |key| {
         let image = atlas.image(key, fonts)?;
         Some(ImageBox::from(&*image))
-    })
+    });
+    crate::html_text::lines::bounds(layout, resolution, ink)
 }
 
-impl View for Text {
-    fn prepare(&mut self, ctx: &mut PrepareContext<'_>) {
-        if let Err(error) = self.lay_out(ctx) {
+impl Text {
+    pub(crate) fn prepare_source(&mut self, ctx: &mut PrepareContext<'_>, html: bool) {
+        if let Err(error) = self.lay_out(ctx, html) {
             self.layout = TextLayout::default();
             self.area = Rectangle::default();
             self.compositing = Compositing::Direct;
             self.drawn = None;
             ctx.report(error);
         }
+    }
+}
+
+impl View for Text {
+    fn prepare(&mut self, ctx: &mut PrepareContext<'_>) {
+        self.prepare_source(ctx, false);
     }
 
     fn bounds(&self) -> Bounds {

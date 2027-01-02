@@ -6,7 +6,11 @@
 //! with inline color, font-size, font-weight and font-family declarations.
 //! Other tags are ignored. Use [`TextStyle::tag_styles`] to style a tag.
 
+pub(crate) mod lines;
 mod parse;
+mod view;
+
+pub use view::{HtmlText, default_auto_generate_mipmaps, set_default_auto_generate_mipmaps};
 
 pub(crate) use parse::{Decoration, parse_html};
 

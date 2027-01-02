@@ -1,6 +1,10 @@
 // Based on PixiJS v8.24.0 src/scene/text-html/__tests__
 // (MIT, see THIRD_PARTY_NOTICES.md). Measure the visible lines and styles
 // with a fixed font instead of comparing intermediate XHTML or CSS strings.
+mod common;
+#[path = "html_text/view.rs"]
+mod view;
+
 use std::rc::Rc;
 
 use rpixi_text::font::{FontDescriptor, FontLibrary};
