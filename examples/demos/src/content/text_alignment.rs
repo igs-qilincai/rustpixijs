@@ -216,8 +216,9 @@ impl Preview {
     fn enter(&self, scene: &mut Scene, t: f64) -> DemoResult {
         let fade = |delay, duration, ease| sample(t - delay, duration, ease);
         scene.set_alpha(self.panel, fade(0., 0.45, Ease::Power1Out))?;
-        let height = self.height * fade(0.08, 0.55, Ease::Power2Out);
         for (i, guide) in self.guides.into_iter().enumerate() {
+            let delay = 0.08 * (1 + i) as f64;
+            let height = self.height * fade(delay, 0.55, Ease::Power2Out);
             scene.set_scale(guide, [1., height])?;
             scene.set_alpha(
                 guide,
@@ -274,6 +275,9 @@ impl Preview {
                 [LEFT - 8. + lerp(x0, x1, p), TOP + 1. + LEADING * i as f32],
             )?;
             scene.set_scale(node, [lerp(w0, w1, p), 1.])?;
+            if new.align == TextAlign::Justify {
+                scene.set_alpha(node, pulse(t - 0.42, i, self.markers.len()))?;
+            }
         }
         let distance = (factor(new.align) - factor(old.align)) * self.room;
         let next = self.paragraphs[index % 2];
@@ -292,6 +296,15 @@ impl Preview {
         }
         Ok(())
     }
+}
+
+// Dim successive lines as they meet both edges, then restore them in reverse.
+fn pulse(seconds: f64, line: usize, count: usize) -> f32 {
+    let step = 0.015;
+    let duration = 0.12;
+    let turn = duration + step * (count - 1) as f64;
+    let local = seconds.min(2. * turn - seconds) - line as f64 * step;
+    1. - 0.16 * sample(local, duration, Ease::SineInOut)
 }
 
 fn dot_x(index: usize) -> f32 {
@@ -365,6 +378,17 @@ fn start(cx: &mut Context<'_>, demo: &DemoApp) -> DemoResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_last_line_dims_last_and_recovers_first() {
+        assert_eq!(pulse(0., 0, 8), 1.);
+        assert_eq!(pulse(0.06, 0, 8), 0.92);
+        assert_eq!(pulse(0.06, 7, 8), 1.);
+        assert!(pulse(0.225, 7, 8) < 0.85);
+        assert_eq!(pulse(0.39, 7, 8), 1.);
+        assert_eq!(pulse(0.39, 0, 8), 0.92);
+        assert_eq!(pulse(0.45, 0, 8), 1.);
+    }
+
     #[test]
     fn alignment_changes_the_marker_position_and_justifies_all_but_the_last() {
         assert_eq!(bar(TextAlign::Left, 232., false), (0., 0.5));
