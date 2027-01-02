@@ -24,6 +24,8 @@ pub enum Asset {
     /// The shapes of an SVG file.
     GraphicsContext(GraphicsContext),
     Spritesheet(Rc<Spritesheet>),
+    #[cfg(feature = "gif")]
+    Gif(Rc<super::GifSource>),
     #[cfg(feature = "bitmap-text")]
     BitmapFont(Rc<BitmapFont>),
     #[cfg(feature = "text")]
@@ -60,6 +62,8 @@ impl Asset {
             Self::Textures(_) => "list of textures",
             Self::GraphicsContext(_) => "graphics context",
             Self::Spritesheet(_) => "spritesheet",
+            #[cfg(feature = "gif")]
+            Self::Gif(_) => "GIF",
             #[cfg(feature = "bitmap-text")]
             Self::BitmapFont(_) => "bitmap font",
             #[cfg(feature = "text")]
@@ -78,6 +82,8 @@ impl Asset {
             (Self::Textures(a), Self::Textures(b)) => Rc::ptr_eq(a, b),
             (Self::GraphicsContext(a), Self::GraphicsContext(b)) => a.same_as(b),
             (Self::Spritesheet(a), Self::Spritesheet(b)) => Rc::ptr_eq(a, b),
+            #[cfg(feature = "gif")]
+            (Self::Gif(a), Self::Gif(b)) => Rc::ptr_eq(a, b),
             #[cfg(feature = "bitmap-text")]
             (Self::BitmapFont(a), Self::BitmapFont(b)) => Rc::ptr_eq(a, b),
             #[cfg(feature = "text")]
@@ -103,6 +109,11 @@ impl Asset {
             Self::Textures(textures) => textures.iter().any(|texture| test(texture.source())),
             Self::CustomWithTextures { textures, .. } => textures.iter().copied().any(test),
             Self::Spritesheet(sheet) => test(sheet.source().source()),
+            #[cfg(feature = "gif")]
+            Self::Gif(source) => source
+                .all_textures()
+                .iter()
+                .any(|texture| test(texture.source())),
             #[cfg(feature = "bitmap-text")]
             Self::BitmapFont(font) => font.pages.iter().any(|page| test(page.source())),
             _ => false,
@@ -197,6 +208,8 @@ from_asset! {
     Textures(Rc<[Texture]>) = "list of textures",
     GraphicsContext(GraphicsContext) = "graphics context",
     Spritesheet(Rc<Spritesheet>) = "spritesheet",
+    #[cfg(feature = "gif")]
+    Gif(Rc<super::GifSource>) = "GIF",
     #[cfg(feature = "bitmap-text")]
     BitmapFont(Rc<BitmapFont>) = "bitmap font",
     #[cfg(feature = "text")]

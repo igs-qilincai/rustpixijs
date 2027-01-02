@@ -14,6 +14,11 @@ mod facade;
 mod files;
 #[cfg(any(feature = "text", feature = "bitmap-text"))]
 mod fonts;
+#[cfg(feature = "gif")]
+mod gif;
+#[cfg(feature = "gif")]
+#[path = "../shared/gif_fixture.rs"]
+mod gif_fixture;
 mod images;
 mod loader;
 mod path;

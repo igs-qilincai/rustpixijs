@@ -844,7 +844,7 @@ impl LoadContext {
     ) -> Result<Texture, AssetError> {
         descriptor.label = shorten(url).into_owned();
         let shared = self.shared.clone();
-        let url = url.to_owned();
+        let url = Rc::from(url);
         self.commit(move |stores| {
             let id = stores.textures.create_with_mipmaps(descriptor, levels)?;
             shared.origins.borrow_mut().insert(id, url);
@@ -865,7 +865,11 @@ impl LoadContext {
 
     /// The URL from which a texture was loaded.
     pub fn origin(&self, texture: &Texture) -> Option<String> {
-        self.shared.origins.borrow().get(&texture.source()).cloned()
+        self.shared
+            .origins
+            .borrow()
+            .get(&texture.source())
+            .map(ToString::to_string)
     }
 
     /// Loads another file that this one needs. `None` if no parser knows it.

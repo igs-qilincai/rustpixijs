@@ -548,6 +548,14 @@ present             once, if anything was drawn into the screen
   the animation and call `AnimatedSprite::destroy`. To step it yourself, use `AnimatedSprite::new` and `update`.
   The callbacks receive the sprite and scene. A loop callback runs before the texture changes, a frame change
   callback runs after the new texture and anchor are installed, and completion follows the last frame.
+- **GIF files** use the default `gif` feature on both platforms. Load a file with
+  `assets.load::<Rc<GifSource>>("example.gif")` or call `GifSource::from_bytes` with a texture library.
+  All frames share the logical screen dimensions and have separate textures. `AssetLimits::image_pixels`
+  covers their total pixel count. `TextureOptions` apply to every frame. The `fps` field of `AssetData`
+  defaults to 30 and sets the delay when there is no graphic control extension. An explicit zero delay
+  means 100 ms in PixiJS 8.24.0. Transparent pixels preserve the canvas underneath. Disposal 2 clears
+  the whole canvas after that frame, even for a small patch. Disposal 3 restores the canvas as it was
+  before the frame. Unload through `Assets` or release a source created from bytes with `GifSource::destroy`.
 - **Clearing:** `Services::clear_before_render` is `clearBeforeRender`, and says what `Services::screen_options` does.
   Without it, a frame starts out transparent and keeps what callbacks drew into the screen before the stage.
 - **Another ticker** can replace `Services::ticker`. It advances animations and draws the stage. User callbacks

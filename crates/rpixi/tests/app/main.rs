@@ -14,6 +14,11 @@ mod drawing;
 mod events;
 mod extract;
 mod frames;
+#[cfg(feature = "gif")]
+mod gif;
+#[cfg(feature = "gif")]
+#[path = "../shared/gif_fixture.rs"]
+mod gif_fixture;
 mod prepare;
 mod reuse;
 mod support;

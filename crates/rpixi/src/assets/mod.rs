@@ -40,6 +40,8 @@ mod cache;
 mod compressed;
 mod detections;
 mod error;
+#[cfg(feature = "gif")]
+mod gif;
 mod image;
 mod loader;
 mod parsers;
@@ -57,6 +59,8 @@ pub use asset::{Asset, Custom, FromAsset, Json, LoadedAssets};
 pub use cache::{Cache, CacheParser};
 pub use detections::FormatDetection;
 pub use error::AssetError;
+#[cfg(feature = "gif")]
+pub use gif::GifSource;
 pub use image::{ImageData, ImageFormat};
 pub use loader::{LoadContext, LoadOptions, LoadStrategy, LoaderParser};
 #[cfg(feature = "bitmap-text")]
@@ -244,6 +248,8 @@ impl Assets {
             shared: Rc::new(Shared::new(Rc::new(platform))),
         }));
         assets.add_parser(parsers::LoadTexture);
+        #[cfg(feature = "gif")]
+        assets.add_parser(gif::LoadGif);
         for &kind in ContainerKind::ALL {
             assets.add_parser(parsers::LoadCompressed(kind));
         }
@@ -274,6 +280,8 @@ impl Assets {
                 priority,
             });
         }
+        #[cfg(feature = "gif")]
+        assets.add_detection(gif::LoadGif);
         assets
     }
 

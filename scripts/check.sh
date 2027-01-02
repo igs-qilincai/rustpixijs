@@ -106,6 +106,8 @@ for text in '' text bitmap-text text,bitmap-text; do
     done
 done
 step cargo clippy --locked --target wasm32-unknown-unknown -p rpixi --examples -- -D warnings
+# The GIF loader and animation work without the other decoders or text.
+wasm_check -p rpixi --no-default-features --features webgpu,webgl,gif
 wasm_check -p rpixi --features basis --test assets
 wasm_check -p rpixi-spine --features rpixi-render/webgpu,rpixi-render/webgl
 wasm_check -p spine-player

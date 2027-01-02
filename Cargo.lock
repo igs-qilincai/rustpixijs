@@ -2599,6 +2599,7 @@ dependencies = [
  "accesskit_winit",
  "basisu",
  "flate2",
+ "gif",
  "image-webp",
  "indexmap",
  "js-sys",

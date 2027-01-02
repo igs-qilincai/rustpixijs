@@ -469,7 +469,7 @@ milestone = "M9"
 handling = "partial"
 platform = "both"
 cases = 4
-note = "After unload, check that the frame textures are released (RenderStats live textures, use of the source returns an error) instead of null fields. The fps option case only checks the type upstream; also assert that frames without a delay last 1000/15 ms."
+note = "rpixi/tests/assets/gif.rs loads files and data URLs, checks alias removal and the 15 fps fallback without a control extension. rpixi/tests/app/gif.rs checks every frame and confirms both the live texture count and a readback error after unload."
 
 [[test.drop]]
 cases = ["GifSpriteLoader > should have a loader"]
@@ -482,7 +482,7 @@ milestone = "M9"
 handling = "port"
 platform = "native"
 cases = 3
-note = "Decoding from bytes is the same CPU code on both platforms. The missing-argument half of the error case is a compile error in Rust; the empty buffer must return an error. Null fields after destroy become released textures."
+note = "rpixi/tests/assets/gif.rs checks decoded frames, delays, texture options, disposal and release on both platforms. A missing argument is a compile error in Rust. An empty buffer returns an error."
 
 [[test]]
 path = "src/gif/__tests__/GifSprite.test.ts"

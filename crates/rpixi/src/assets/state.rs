@@ -96,7 +96,7 @@ pub(super) struct Shared {
     /// Files in memory, by absolute URL.
     pub files: RefCell<HashMap<String, Bytes>>,
     /// The URLs of the textures in the library.
-    pub origins: RefCell<HashMap<TextureId, String>>,
+    pub origins: RefCell<HashMap<TextureId, Rc<str>>>,
     /// Destroyed textures that a task may still hold, and bring back when it is done.
     pub lost: RefCell<HashSet<TextureId>>,
     /// What [`Assets::init`](super::Assets::init) does, once it was called or something was loaded.
@@ -236,6 +236,10 @@ impl Shared {
             {
                 library.remove(id, textures);
             }
+            #[cfg(feature = "gif")]
+            if let Asset::Gif(source) = &asset {
+                source.destroy(textures);
+            }
             drop(asset);
             self.release_dependencies(&entry, None);
         }
@@ -285,7 +289,7 @@ mod tests {
         let mut textures = TextureLibrary::default();
         let descriptor = TextureDescriptor::new(1, 1);
         let id = textures.create(descriptor, vec![0; 4]).unwrap();
-        shared.origins.borrow_mut().insert(id, "a.png".to_owned());
+        shared.origins.borrow_mut().insert(id, "a.png".into());
         shared.forget_destroyed(&mut AssetStores::new(&mut textures));
         textures.destroy(id);
         let (_completer, never) = Promise::<()>::new();
