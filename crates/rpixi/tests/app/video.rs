@@ -59,6 +59,8 @@ mod media {
     async fn seek_then_capture_a_known_browser_video_frame(backends: Backends) {
         let clock = ManualClock::default();
         let mut settings = options(backends);
+        // A screenless frame updates the scene but never uploads a texture.
+        settings.renderer.screen = Some(crate::canvas::new_canvas().into());
         settings.renderer.clock = Rc::new(clock.clone());
         let mut app = App::open(settings).await.unwrap();
         let capture = CaptureOptions {
@@ -122,7 +124,9 @@ mod media {
             renderer.take_stats();
             let tick = |app: &mut App| {
                 clock.advance(25.);
-                let report = app.frame().unwrap().report;
+                let frame = app.frame().unwrap();
+                assert!(frame.is_presented);
+                let report = frame.report;
                 assert!(report.errors.is_empty(), "{report:?}");
                 let renderer = app.context().app.wgpu().unwrap();
                 assert!(renderer.gpu().take_errors().is_empty());
