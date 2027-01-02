@@ -39,6 +39,56 @@ fn references_use_the_local_mount() {
     );
 }
 
+#[test]
+fn desktop_overlay_is_only_hidden_for_the_canvas_capture() {
+    fn draw(cx: &mut Context<'_>, demo: &DemoApp) -> DemoResult {
+        let texture = cx
+            .scene
+            .textures
+            .create(TextureDescriptor::new(1, 1), vec![255; 4])?;
+        let canvas = cx.scene.create(Sprite::new(texture));
+        let overlay = cx.scene.create(Sprite::new(texture));
+        cx.scene.add_child(demo.stage(), canvas)?;
+        cx.scene.add_child(demo.stage(), overlay)?;
+        demo.set_page_overlay(overlay);
+        demo.on_tick(cx, |_, _| {
+            note("tick");
+            Ok(())
+        });
+        Ok(())
+    }
+    fn drawn(player: &mut Player) -> Vec<NodeId> {
+        let renderer: &dyn std::any::Any = player.app.context().app.renderer();
+        let recorder = renderer.downcast_ref::<TestRenderer>().unwrap();
+        recorder
+            .inner
+            .recording()
+            .order()
+            .into_iter()
+            .map(|(node, _)| node)
+            .collect()
+    }
+    let demo = Demo::new("test", draw);
+    for has_texts in [true, false] {
+        let clock = Rc::new(StepClock::default());
+        let mut app = App::with_renderer(TestRenderer::new(), Rc::<StepClock>::clone(&clock));
+        app.context().app.ticker.start();
+        let mut player = Player::new(app, clock, vec![]);
+        player.watch_drawing(has_texts, Some(Output::Picture { antialias: false }));
+        pollster::block_on(player.start(draw, 1)).unwrap();
+        let nodes = player.app.context().scene.children(player.root).to_vec();
+        for number in 1..=2 {
+            step(&mut player, number);
+            assert_eq!(drawn(&mut player), nodes);
+            let (_, page) = pollster::block_on(player.desktop_pictures(&demo, has_texts)).unwrap();
+            assert!(page.is_some());
+            assert_eq!(drawn(&mut player), nodes[..1]);
+            assert!(player.app.context().scene.renderable(nodes[1]));
+            assert_eq!(take_notes(), ["tick"]);
+        }
+    }
+}
+
 type Log = Rc<RefCell<Vec<String>>>;
 
 thread_local! {

@@ -195,7 +195,9 @@ backend, if a file is missing or comes from another build, or if a picture has o
 may have one color if that of PixiJS does.
 
 With `page = true` the web cells also compare the page with its HTML. Texts on the canvas are treated as above, those in
-HTML like everything else. The desktop compares the canvas alone.
+HTML like everything else. The desktop compares the canvas for every demo. In `misc_screen-shot` it also compares the
+whole page. A sprite displays the decoded PNG in place of the HTML image. The regular frame includes this sprite and
+the desktop comparison captures a second picture with the overlay hidden, without advancing time.
 
 The limits are in `driver/compare.mjs`. They are not loosened for a demo.
 
@@ -214,6 +216,8 @@ On the desktop, a program writes the files to `target/demos/rpixi/r_n/<id>`. The
 
 - `<step>.png`, for every shot: RGBA, alpha not multiplied in.
 - `<step>-plain.png`: the same without texts, from a second run.
+- For `misc_screen-shot`, `<step>-page.png` and `<step>-page-plain.png` show the whole page with and without texts.
+  The JSON includes `"place": [0, 0, 1]` because the canvas covers the page.
 - `<step>.json`: `{ "background": [r, g, b, a], "texts": [...] }`, where the texts are those of the scene in the order
   they are drawn, as `describeTexts` in `page/pixi.js` returns them. `padding` can be left out.
 - `result.json`: `{ "errors": [], "backend": "metal", "build": "<anything that names the build>" }`. `errors` has

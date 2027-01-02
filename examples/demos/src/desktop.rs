@@ -146,6 +146,7 @@ fn build() -> Result<String, std::io::Error> {
 struct Shot {
     step: u32,
     image: CapturedImage,
+    page: Option<CapturedImage>,
     background: [u8; 4],
     texts: Vec<TextDescription>,
 }
@@ -154,6 +155,8 @@ struct Shot {
 struct ShotFile<'a> {
     background: [u8; 4],
     texts: &'a [TextDescription],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    place: Option<[u32; 3]>,
 }
 
 #[derive(Serialize)]
@@ -200,17 +203,24 @@ fn capture(
         for shot in shots {
             let end = if has_texts { "" } else { "-plain" };
             let base = directory.join(format!("{}{end}", shot.step));
-            let CapturedImage {
-                width,
-                height,
-                pixels,
-            } = shot.image;
-            let format = image::ExtendedColorType::Rgba8;
-            image::save_buffer(base.with_extension("png"), &pixels, width, height, format)?;
+            let save = |path, image: &CapturedImage| {
+                image::save_buffer(
+                    path,
+                    &image.pixels,
+                    image.width,
+                    image.height,
+                    image::ExtendedColorType::Rgba8,
+                )
+            };
+            save(base.with_extension("png"), &shot.image)?;
+            if let Some(page) = &shot.page {
+                save(directory.join(format!("{}-page{end}.png", shot.step)), page)?;
+            }
             if has_texts {
                 let description = ShotFile {
                     background: shot.background,
                     texts: &shot.texts,
+                    place: shot.page.as_ref().map(|_| [0, 0, 1]),
                 };
                 let json = serde_json::to_string_pretty(&description)?;
                 fs::write(base.with_extension("json"), json)?;
@@ -266,9 +276,11 @@ async fn draw(
         player.prepare(step).await?;
         player.frame()?;
         if entry.shots.contains(&step) {
+            let (image, page) = player.desktop_pictures(demo, has_texts).await?;
             shots.push(Shot {
                 step,
-                image: player.picture().await?,
+                image,
+                page,
                 background: player.background(),
                 texts: player.describe_texts()?,
             });

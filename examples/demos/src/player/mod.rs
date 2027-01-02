@@ -374,6 +374,31 @@ impl Player {
         Ok(picture.ok_or(PlayerError::NoPicture)?.await?)
     }
 
+    /// The canvas and, when a desktop demo draws an HTML substitute, the whole page.
+    /// The regular frame includes the overlay. Only the comparison needs another draw.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn desktop_pictures(
+        &mut self,
+        demo: &Demo,
+        has_texts: bool,
+    ) -> Result<(CapturedImage, Option<CapturedImage>), PlayerError> {
+        let picture = self.picture().await?;
+        let Some(overlay) = self.shared.page_overlay.get() else {
+            return Ok((picture, None));
+        };
+        let mut cx = self.app.context();
+        let options = capture_options(&mut cx, demo.setup.antialias);
+        let was_renderable = cx.scene.renderable(overlay);
+        cx.scene.set_renderable(overlay, false)?;
+        let hidden = (!has_texts).then(|| texts::hide(cx.scene, self.root));
+        let canvas = cx.capture(self.root, 1., &options);
+        if let Some(hidden) = hidden {
+            texts::show(cx.scene, hidden);
+        }
+        cx.scene.set_renderable(overlay, was_renderable)?;
+        Ok((canvas.await?, Some(picture)))
+    }
+
     /// The background as it is now: red, green, blue and alpha from 0 to 255.
     pub fn background(&mut self) -> [u8; 4] {
         let background = self.app.context().app.background.to_array();
@@ -452,17 +477,21 @@ fn draw_into(cx: &mut Context<'_>, target: TextureId) {
     }
 }
 
-/// The frame that was just updated.
-fn take_picture(cx: &mut Context<'_>, antialias: bool) -> Option<Picture> {
+fn capture_options(cx: &mut Context<'_>, antialias: bool) -> CaptureOptions {
     let (width, height) = cx.app.renderer().size();
-    let options = CaptureOptions {
+    CaptureOptions {
         width,
         height,
         clear: cx.app.background.to_array(),
         transform: None,
         antialias,
         timeout: Duration::from_secs(10),
-    };
+    }
+}
+
+/// The frame that was just updated.
+fn take_picture(cx: &mut Context<'_>, antialias: bool) -> Option<Picture> {
+    let options = capture_options(cx, antialias);
     let mut frame = cx.scene.render_frame()?;
     Some(cx.app.renderer().capture(&mut frame, &options))
 }

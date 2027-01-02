@@ -124,7 +124,8 @@ export async function judge(demo, cell, { builds, output = OUTPUT }) {
         problems.push(...found.map((text) => `PixiJS, ${name}: ${text}`));
     }
     if (cell === 'r_n' && demo.rasterized) problems.push(...(await svgProblems(candidate, directories[0])));
-    const hasPage = demo.page && cell !== 'r_n';
+    // The desktop screenshot demo draws a decoded PNG sprite in place of HTML.
+    const hasPage = demo.page && (cell !== 'r_n' || demo.id === 'misc_screen-shot');
     const notes = [];
     for (const step of demo.shots) {
         let shots;

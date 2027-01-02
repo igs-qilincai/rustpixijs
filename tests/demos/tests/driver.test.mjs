@@ -352,6 +352,38 @@ test('a run that went wrong fails, even with the right pictures', async () => {
     }
 });
 
+test('the desktop screenshot needs the canvas and the PNG preview with and without texts', async () => {
+    const output = await mkdtemp(join(tmpdir(), 'rpixi-results-'));
+    const demo = { ...DEMO, id: 'misc_screen-shot', page: true, r_n: 'adapted', shots: [61] };
+    const canvas = drawText();
+    const page = drawText({ behind: [BOX, [200, 20, 80, 80, WHITE]] });
+    const shot = { ...canvas, page, step: 61, place: [0, 0, 1] };
+    const run = { shots: [shot], errors: [], build: 'a' };
+    const pathOf = (cell) => directoryOf(cell, demo, { output });
+    const problems = async () => {
+        const builds = { pixi: 'a', desktop: 'a' };
+        return (await judge(demo, 'r_n', { builds, output })).problems.join('\n');
+    };
+    const check = async (change) => {
+        await store(pathOf('r_n'), { ...run, backends: ['metal'], shots: [{ ...shot, ...change }] });
+        return problems();
+    };
+    try {
+        await store(pathOf('p_gpu'), { ...run, backends: ['webgpu'] });
+        assert.equal(await check({}), '');
+        assert.match(await check({ page: canvas }), /page: 6400 pixels differ/);
+        assert.match(await check({ page: { ...page, plain: canvas.plain } }), /page: without texts: 6400 pixels differ/);
+        assert.match(await check({ page: { ...page, pixels: page.plain } }), /page: text 0/);
+        assert.match(await check({ pixels: page.pixels }), /canvas: 6400 pixels differ/);
+        assert.match(await check({ page: undefined }), /61-page\.png is missing/);
+        assert.equal(await check({}), '');
+        await rm(join(pathOf('r_n'), '61-page-plain.png'));
+        assert.match(await problems(), /61-page-plain\.png is missing/);
+    } finally {
+        await rm(output, { recursive: true, force: true });
+    }
+});
+
 test('the desktop has to draw SVG files with the textures of Chrome', async () => {
     const output = await mkdtemp(join(tmpdir(), 'rpixi-results-'));
     const demo = { ...DEMO, rasterized: ['a/tiger.svg'], shots: [1] };

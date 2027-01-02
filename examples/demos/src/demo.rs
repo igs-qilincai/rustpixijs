@@ -124,6 +124,8 @@ pub(crate) type ControlListener = Box<dyn FnMut(&mut Context<'_>, &str) -> DemoR
 /// What all copies of a demo share.
 #[derive(Default)]
 pub(crate) struct Shared {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub page_overlay: Cell<Option<NodeId>>,
     pub random: Random,
     pub timers: RefCell<Timers>,
     pub pointer: Cell<Mouse>,
@@ -191,6 +193,13 @@ impl DemoApp {
     /// `app.stage`.
     pub const fn stage(&self) -> NodeId {
         self.stage
+    }
+
+    /// A desktop sprite or container that takes the place of HTML above the canvas.
+    /// Leave it on stage. The desktop comparison also captures the canvas without it.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn set_page_overlay(&self, node: NodeId) {
+        self.shared.page_overlay.set(Some(node));
     }
 
     /// `app.screen`.
