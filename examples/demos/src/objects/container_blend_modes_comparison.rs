@@ -90,7 +90,11 @@ fn add_cells(
             font_family: vec!["short-stack".into()],
             ..TextStyle::default()
         };
-        let label = cx.scene.create_view(Text::new(name, style));
+        // As in PixiJS, each label ends at its canvas boundary. Descenders
+        // outside it would otherwise blend with the gradient in the next row.
+        let mut label = Text::new(name, style);
+        label.set_clip_to_canvas(true);
+        let label = cx.scene.create_view(label);
         let size = cx.scene.size(label)?;
         let (x, y) = ((CELL - size.x) / 2.0, CELL - size.y);
         cx.scene.set_position(label, [x, y])?;
