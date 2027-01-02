@@ -31,7 +31,8 @@ fn grid(pixel_line: bool) -> Graphics {
     grid
 }
 
-fn start(cx: &mut Context<'_>, demo: &DemoApp) -> DemoResult {
+// The documentation demo pixelLine has exactly the same drawing and animation.
+pub(crate) fn start(cx: &mut Context<'_>, demo: &DemoApp) -> DemoResult {
     let pair = cx.scene.create(NodeKind::Container);
     for (left, pixel_line) in [(-100.0, false), (0.0, true)] {
         let lines = cx.scene.create(grid(pixel_line));

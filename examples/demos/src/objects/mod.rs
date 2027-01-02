@@ -18,7 +18,7 @@ mod graphics_curves_arcs_holes_textures;
 mod graphics_dynamic;
 mod graphics_fill_stroke_gradient;
 mod graphics_mask_animation;
-mod graphics_pixel_line_antialiasing;
+pub(crate) mod graphics_pixel_line_antialiasing;
 mod graphics_smooth_comparison;
 mod graphics_smooth_dash_line;
 mod graphics_smooth_pixel_line;
