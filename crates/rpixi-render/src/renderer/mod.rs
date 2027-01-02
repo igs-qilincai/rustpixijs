@@ -907,7 +907,7 @@ impl Renderer for WgpuRenderer {
                     &mut self.resources,
                     frame.textures,
                     &mut self.stats,
-                    set,
+                    (id, set),
                     (mip_level, layer),
                 )?;
                 let color = set
@@ -925,7 +925,7 @@ impl Renderer for WgpuRenderer {
                     part.map(|part| frame_pixels(&part, source.resolution, mip_level, size)),
                 );
                 attachments.set_place(mip_level, layer);
-                attachments.configure(color, flip_y, clear_depth, clear_stencil);
+                attachments.configure(Some(id), color, flip_y, clear_depth, clear_stencil);
                 (Target::Texture(place), attachments)
             }
             RenderTarget::Texture {

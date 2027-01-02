@@ -69,6 +69,9 @@ pub struct AttachmentSet {
     /// Up to four colors in order from location zero. With no colors an explicit depth
     /// and stencil attachment is required.
     pub colors: Vec<ColorAttachment>,
+    /// Adding an unused, single-layer multisampled depth texture to a set
+    /// retains its automatic depth and stencil samples when both were stored.
+    /// A previously drawn explicit texture keeps its own contents.
     pub depth_stencil: Option<DepthStencilAttachment>,
 }
 

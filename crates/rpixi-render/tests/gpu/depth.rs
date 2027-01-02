@@ -1,5 +1,6 @@
 // Ported from PixiJS v8.24.0 src/rendering/renderers/gl/renderTarget/__tests__/GlRenderTargetDepthClear.test.ts,
-// gpu/pipeline/__tests__/PipelineSystem.test.ts and shared/texture/__tests__/TextureView.test.ts
+// gpu/pipeline/__tests__/PipelineSystem.test.ts, shared/texture/__tests__/TextureView.test.ts
+// and __tests__/SharedMsaaRenderTargets.test.ts
 // (MIT, see THIRD_PARTY_NOTICES.md).
 
 use rpixi_core::interface::{
@@ -328,7 +329,172 @@ async fn a_read_only_stencil_keeps_bundles_but_rejects_writing_masks(backend: Ba
     assert!(world.renderer.gpu().take_errors().is_empty());
 }
 
+async fn late_depth_inherits_only_the_same_sets_automatic_samples(backend: Backends) {
+    let mut world = World::new(backend).await;
+    for late in [false, true] {
+        for other_first in [false, true] {
+            let [color, depth] = [
+                TextureFormat::Rgba8Unorm,
+                TextureFormat::Depth24PlusStencil8,
+            ]
+            .map(|format| {
+                world
+                    .scene
+                    .textures
+                    .create_target(TextureDescriptor {
+                        format,
+                        resolution: 1.75,
+                        antialias: true,
+                        style: NEAREST,
+                        ..TextureDescriptor::new(502, 112)
+                    })
+                    .unwrap()
+            });
+            let first = target(&mut world, &[color], depth);
+            let second = target(&mut world, &[color], depth);
+            if late {
+                world
+                    .scene
+                    .textures
+                    .attachment_set_mut(first)
+                    .unwrap()
+                    .depth_stencil = None;
+            }
+            let node = if other_first {
+                quad(&mut world, [-1., 1.], 0.1, "0.,0.,1.")
+            } else {
+                quad(&mut world, [-1., 0.], 0.3, "0.,1.,0.")
+            };
+            draw(&mut world, first, true, true, true).unwrap();
+            world.scene.destroy(node).unwrap();
+            if late && !other_first {
+                // An unrelated explicit clear must leave the automatic samples alone.
+                let other = world
+                    .scene
+                    .textures
+                    .create_target(
+                        world
+                            .scene
+                            .textures
+                            .get(depth)
+                            .unwrap()
+                            .descriptor()
+                            .clone(),
+                    )
+                    .unwrap();
+                let intervening = target(&mut world, &[color], other);
+                draw(&mut world, intervening, false, true, true).unwrap();
+            }
+            world
+                .scene
+                .textures
+                .attachment_set_mut(first)
+                .unwrap()
+                .depth_stencil = Some(DepthStencilAttachment::new(depth));
+            if other_first {
+                let near = quad(&mut world, [-1., 0.], 0.3, "0.,1.,0.");
+                draw(&mut world, second, false, true, false).unwrap();
+                world.scene.destroy(near).unwrap();
+            } else {
+                let far = quad(&mut world, [-1., 1.], 0.8, "0.,0.,1.");
+                draw(&mut world, first, false, false, false).unwrap();
+                world.scene.destroy(far).unwrap();
+            }
+            let red = quad(&mut world, [-1., 1.], 0.6, "1.,0.,0.");
+            draw(
+                &mut world,
+                if other_first { first } else { second },
+                false,
+                false,
+                false,
+            )
+            .unwrap();
+            world.scene.destroy(red).unwrap();
+            let row = "G".repeat(251) + &"R".repeat(251);
+            assert_eq!(rows(&world.read(color).await), vec![row; 112]);
+        }
+    }
+    assert!(world.renderer.gpu().take_errors().is_empty());
+}
+
+async fn multisampled_color_and_depth_belong_to_the_textures(backend: Backends) {
+    let mut world = World::new(backend).await;
+    let [color, depth] = images(&mut world, [4, 1], true);
+    let first = target(&mut world, &[color], depth);
+    let second = target(&mut world, &[color], depth);
+    for (step, width) in [4, 8, 8].into_iter().enumerate() {
+        if step == 1 {
+            for id in [color, depth] {
+                world.scene.textures.resize_target(id, width, 1).unwrap();
+            }
+        } else if step == 2 {
+            world.scene.textures.unload(depth).unwrap();
+        }
+        let near = quad(&mut world, [-1., 0.], 0.3, "0.,1.,0.");
+        draw(&mut world, first, true, true, true).unwrap();
+        world.scene.destroy(near).unwrap();
+        let far = quad(&mut world, [-1., 1.], 0.6, "1.,0.,0.");
+        draw(&mut world, second, false, false, false).unwrap();
+        world.scene.destroy(far).unwrap();
+        let blue = quad(&mut world, [-1., 1.], 0.8, "0.,0.,1.");
+        settings(&mut world, first).depth_read_only = true;
+        draw(&mut world, first, false, false, false).unwrap();
+        settings(&mut world, first).depth_read_only = false;
+        assert_eq!(
+            rows(&world.read(color).await),
+            [if width == 4 { "GGRR" } else { "GGGGRRRR" }]
+        );
+        draw(&mut world, second, true, true, true).unwrap();
+        world.scene.destroy(blue).unwrap();
+        let green = quad(&mut world, [-1., 0.], 0.3, "0.,1.,0.");
+        draw(&mut world, first, false, false, false).unwrap();
+        world.scene.destroy(green).unwrap();
+        assert_eq!(
+            rows(&world.read(color).await),
+            [if width == 4 { "GGBB" } else { "GGGGBBBB" }]
+        );
+    }
+    let live = world.renderer.stats().live_textures;
+    let red = quad(&mut world, [-1., 1.], 0.6, "1.,0.,0.");
+    assert!(world.scene.textures.destroy_attachment_set(first));
+    draw(&mut world, second, false, false, false).unwrap();
+    world.scene.destroy(red).unwrap();
+    assert_eq!(rows(&world.read(color).await), ["GGGGRRRR"]);
+    assert!(world.scene.textures.destroy_attachment_set(second));
+    let third = target(&mut world, &[color], depth);
+    let blue = quad(&mut world, [-1., 1.], 0.45, "0.,0.,1.");
+    draw(&mut world, third, false, false, false).unwrap();
+    world.scene.destroy(blue).unwrap();
+    assert_eq!(rows(&world.read(color).await), ["GGGGBBBB"]);
+    assert_eq!(world.renderer.stats().live_textures, live);
+    let strip = quad(&mut world, [-0.25, 0.25], 0.1, "1.,0.,0.");
+    let (renderer, mut frame) = world.parts();
+    renderer
+        .render(
+            &mut frame,
+            &RenderOptions {
+                target: RenderTarget::texture(color),
+                clear: None,
+                transform: None,
+            },
+        )
+        .unwrap();
+    world.scene.destroy(strip).unwrap();
+    assert_eq!(rows(&world.read(color).await), ["GGGRRBBB"]);
+    let before = world.renderer.stats().live_textures;
+    for id in [color, depth] {
+        assert!(world.scene.textures.destroy(id));
+    }
+    let empty = world.target(1, 1);
+    world.render_to(empty).unwrap();
+    // Color, MSAA samples and at least the explicit depth image went away.
+    assert!(world.renderer.stats().live_textures + 2 <= before);
+    assert!(world.renderer.gpu().take_errors().is_empty());
+}
+
 on_all_backends!(
+    late_depth_inherits_only_the_same_sets_automatic_samples,
+    multisampled_color_and_depth_belong_to_the_textures,
     region_copies_preserve_stencil_and_untouched_depth,
     automatic_depth_copies_clip_both_origins_and_expire_with_the_target,
     depth_is_shared_between_a_depth_only_and_a_color_pass,
@@ -421,6 +587,24 @@ async fn region_copies_preserve_stencil_and_untouched_depth(backend: Backends) {
         assert_eq!(
             rows(&world.capture(6, 4).await),
             ["RRGGRR", "RRGGRR", "RRRRRR", "RRRRRR"]
+        );
+        world.scene.destroy(reader).unwrap();
+        for id in [source_color, source_depth] {
+            world.scene.textures.resize_target(id, 5, 3).unwrap();
+        }
+        let full = quad(&mut world, [-1., 1.], 0.1, "1.,0.,0.");
+        draw(&mut world, src, true, true, true).unwrap();
+        world.scene.destroy(full).unwrap();
+        copy(&mut world, RenderTarget::attachments(src), dest_depth).unwrap();
+        let reader = sample(
+            &mut world,
+            dest_depth,
+            TextureAspect::DepthOnly,
+            "value < 0.5",
+        );
+        assert_eq!(
+            rows(&world.capture(6, 4).await),
+            ["RRGGGG", "RRGGGG", "RRRRRR", "RRRRRR"]
         );
         world.scene.destroy(reader).unwrap();
     }

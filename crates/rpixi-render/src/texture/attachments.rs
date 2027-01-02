@@ -1,7 +1,8 @@
 //! Check the complete set before lending its first image to a pass.
 
 use rpixi_core::interface::{
-    AttachmentSet, RenderError, TextureAspect, TextureFormat, TextureId, TextureLibrary,
+    AttachmentSet, AttachmentSetId, RenderError, TextureAspect, TextureFormat, TextureId,
+    TextureLibrary, TextureShape,
 };
 
 use super::{
@@ -173,18 +174,25 @@ impl TextureStore {
         resources: &mut GpuResources,
         library: &TextureLibrary,
         stats: &mut RenderStats,
-        set: &AttachmentSet,
+        (set_id, set): (AttachmentSetId, &AttachmentSet),
         (level, layer): (u32, u32),
     ) -> Result<Attachments, RenderError> {
         let error = RenderError::Attachment;
         if set.colors.len() > 4 {
             return Err(error("at most four color attachments are supported".into()));
         }
-        let explicit = if let Some(depth) = set.depth_stencil {
-            let descriptor = library
+        let mut fresh = false;
+        let mut explicit = if let Some(depth) = set.depth_stencil {
+            let source = library
                 .get(depth.id)
-                .ok_or_else(|| error("missing depth attachment".into()))?
-                .descriptor();
+                .ok_or_else(|| error("missing depth attachment".into()))?;
+            let descriptor = source.descriptor();
+            fresh = descriptor.antialias
+                && descriptor.shape == TextureShape::D2
+                && descriptor.mip_level_count == 1
+                && !source.is_unloaded(source.revision())
+                && !self.copies.entries.contains_key(&depth.id)
+                && !self.copies.external.contains_key(&depth.id);
             let level = if descriptor.mip_level_count == 1 {
                 0
             } else {
@@ -263,7 +271,7 @@ impl TextureStore {
             match self.take_target(gpu, resources, library, stats, (color.id, level, layer)) {
                 Ok(mut additional) => {
                     additional.set_place(level, layer);
-                    additional.configure(color, false, None, None);
+                    additional.configure(None, color, false, None, None);
                     target.additional.push((color.id, additional));
                 }
                 Err(reason) => {
@@ -271,6 +279,21 @@ impl TextureStore {
                     return Err(reason);
                 }
             }
+        }
+        // No copy or resolve can preserve individual MSAA depth and stencil
+        // samples. Only replace a new, private allocation, before any view of
+        // it has escaped. A texture used first by another set already wins.
+        if fresh
+            && let Some(pair) = explicit.as_mut()
+            && let Some(entry) = self.copies.entries.get_mut(&pair.0.id)
+            && let Some(handle) = entry.handle
+            && let Some(kept) = target.take_automatic_depth(set_id)
+        {
+            resources.release_texture(handle);
+            entry.handle = Some(kept.handle);
+            entry.texture = kept.view.texture().clone();
+            entry.binding.view = kept.view;
+            pair.1 = super::subresource(&entry.texture, 0, 0);
         }
         target.explicit = explicit;
         self.active_depth = set.depth_stencil;

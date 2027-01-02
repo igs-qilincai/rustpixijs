@@ -2,7 +2,7 @@
 
 mod pass;
 
-use rpixi_core::interface::{ColorAttachment, DepthStencilAttachment, TextureId};
+use rpixi_core::interface::{AttachmentSetId, ColorAttachment, DepthStencilAttachment, TextureId};
 use rpixi_core::shapes::Rectangle;
 
 pub use pass::{Clear, DrawPass};
@@ -112,6 +112,8 @@ pub(crate) struct Attachments {
     once: bool,
     multisampled: Option<ScratchTexture>,
     depth_stencil: Option<ScratchTexture>,
+    /// Set that most recently wrote the automatic depth and stencil samples.
+    automatic_owner: Option<AttachmentSetId>,
     /// Borrowed for one render call. Never enters the scratch texture pool.
     pub(crate) explicit: Option<Box<(DepthStencilAttachment, wgpu::TextureView)>>,
     /// Whether something was drawn. Otherwise the content counts as transparent.
@@ -123,6 +125,7 @@ pub(crate) struct Attachments {
 
 #[derive(Debug)]
 struct DrawSettings {
+    set: Option<AttachmentSetId>,
     color: ColorAttachment,
     clear_depth: Option<bool>,
     clear_stencil: Option<bool>,
@@ -152,6 +155,7 @@ impl Attachments {
             once,
             multisampled: None,
             depth_stencil: None,
+            automatic_owner: None,
             explicit: None,
             drawn: false,
             samples_kept: false,
@@ -181,6 +185,7 @@ impl Attachments {
 
     pub fn configure(
         &mut self,
+        set: Option<AttachmentSetId>,
         color: ColorAttachment,
         flip_y: bool,
         clear_depth: Option<bool>,
@@ -188,6 +193,7 @@ impl Attachments {
     ) {
         self.flip_y = flip_y;
         self.settings = Some(Box::new(DrawSettings {
+            set,
             color,
             clear_depth,
             clear_stencil,
@@ -272,6 +278,18 @@ impl Attachments {
             .as_ref()
             .filter(|_| self.depth_kept)
             .map(|d| d.view.texture())
+    }
+
+    /// Move a set's retained samples into its newly added depth texture. A
+    /// different set over the same color must not inherit this automatic buffer.
+    pub(crate) fn take_automatic_depth(&mut self, set: AttachmentSetId) -> Option<ScratchTexture> {
+        if self.automatic_owner != Some(set) || !self.depth_kept || !self.stencil_kept {
+            return None;
+        }
+        self.automatic_owner = None;
+        self.depth_kept = false;
+        self.stencil_kept = false;
+        self.depth_stencil.take()
     }
 
     pub fn depth_stencil(&self) -> Option<&wgpu::TextureView> {
@@ -549,6 +567,15 @@ impl Attachments {
         let explicit = self.explicit.as_ref().map(|pair| pair.0);
         let depth_kept = (explicit.is_some() || self.depth_kept) && !clear_depth;
         let stencil_kept = (explicit.is_some() || self.stencil_kept) && !clear_stencil;
+        let set = self.settings.as_ref().and_then(|settings| settings.set);
+        if explicit.is_some() {
+            // A different set may use its own explicit buffer between draws.
+            if self.automatic_owner == set {
+                self.automatic_owner = None;
+            }
+        } else if options.depth_stencil {
+            self.automatic_owner = set;
+        }
         if explicit.is_none() {
             // A pass without depth or stencil keeps the previous scratch attachment
             // unless the caller cleared it. An explicit attachment never replaces it.
