@@ -44,7 +44,13 @@ impl VertexSlots {
         for input in inputs {
             let mut attributes = (0..).zip(&geometry.attributes);
             let found = attributes.find(|(_, attribute)| attribute.name == input.name);
-            let (Some((index, attribute)), Some(location)) = (found, input.location) else {
+            let Some(location) = input.location else {
+                return Err(format!(
+                    "cannot resolve vertex input `{}`, use literal locations and shorter aliases",
+                    input.name
+                ));
+            };
+            let Some((index, attribute)) = found else {
                 return Err(format!("the geometry has no attribute `{}`", input.name));
             };
             let format = vertex_format(attribute.format)
@@ -207,6 +213,31 @@ mod tests {
             .update(&shared, &inputs("missing"), &mut sources)
             .unwrap_err();
         assert!(error.contains("attribute `c`"), "{error}");
+    }
+
+    #[test]
+    fn computed_vertex_locations_do_not_drop_an_input() {
+        let source = "
+            const CHANNEL = 1;
+            struct Data { @location(1u << 1u) a:vec2f }
+            alias Input = Data;
+            @vertex fn indirect(data:Input) -> @builtin(position) vec4f { return vec4f(data.a,0.,1.); }
+            @vertex fn direct(@location(CHANNEL) a:vec2f) -> @builtin(position) vec4f { return vec4f(a,0.,1.); }
+        ";
+        naga::front::wgsl::parse_str(source).unwrap();
+        let declared = crate::shader::wgsl::Declarations::parse(source);
+        let shape = geometry([points("a", &SQUARE)]);
+        for entry in ["direct", "indirect"] {
+            let inputs = declared
+                .inputs(entry)
+                .into_iter()
+                .cloned()
+                .collect::<Vec<_>>();
+            let error = VertexSlots::default()
+                .update(&shape, &inputs, &mut Vec::new())
+                .unwrap_err();
+            assert!(error.contains("literal locations"), "{error}");
+        }
     }
 
     #[test]

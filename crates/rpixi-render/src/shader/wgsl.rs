@@ -517,6 +517,7 @@ impl Declarations {
     }
 
     /// The vertex attributes that an entry point reads, whether they are parameters or in a struct.
+    /// Include unresolved locations for a diagnostic when matching vertex slots.
     pub fn inputs(&self, entry_point: &str) -> Vec<&Member> {
         let mut functions = self.functions.iter();
         let Some(function) = functions.find(|function| function.name == entry_point) else {
@@ -524,13 +525,19 @@ impl Declarations {
         };
         let mut inputs = Vec::new();
         for parameter in &function.parameters {
-            if parameter.location.is_some() {
+            let ty = self.resolve(&parameter.ty);
+            if parameter.location.is_some()
+                || parameter.location_expression
+                || self.aliases.iter().any(|(name, _)| name == ty)
+            {
                 inputs.push(parameter);
-            }
-            let mut structs = self.structs.iter();
-            if let Some(found) = structs.find(|other| other.name == parameter.ty) {
-                let members = found.members.iter();
-                inputs.extend(members.filter(|member| member.location.is_some()));
+            } else if let Some(found) = self.find(ty) {
+                inputs.extend(
+                    found
+                        .members
+                        .iter()
+                        .filter(|member| member.location.is_some() || member.location_expression),
+                );
             }
         }
         inputs
@@ -747,7 +754,9 @@ mod tests {
                 return other;
             }
             struct Input { @location(1) uv: vec2f }
-            @vertex fn mainVert(@location(0) a: vec4f, input: Input) -> @builtin(position) vec4f {
+            alias Vertex = Input;
+            alias Datum = Vertex;
+            @vertex fn mainVert(@location(0) a: vec4f, input: Datum) -> @builtin(position) vec4f {
                 return a + vec4f(input.uv,0.,0.);
             }
         ";
