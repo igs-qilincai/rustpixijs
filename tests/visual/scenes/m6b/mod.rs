@@ -10,6 +10,7 @@ mod faces;
 mod groups;
 mod layers;
 mod levels;
+mod mrt;
 mod quad;
 mod shaders;
 mod surfaces;
@@ -37,6 +38,8 @@ pub const SCENES: &[Scene] = &[
     shaders::TRIANGLE,
     cube::CUBE,
     layers::PACKED,
+    mrt::MIP,
+    mrt::COLORS,
     volume::SLICES,
     layers::ARRAY,
     layers::CUBE_DEPTH,
