@@ -6,6 +6,8 @@
 // and shared/texture/__tests__/TextureView.test.ts
 // (MIT, see THIRD_PARTY_NOTICES.md).
 
+use std::rc::Rc;
+
 use rpixi_core::interface::{
     AttachmentSet, AttachmentSetId, BlendMode, ColorAttachment, DepthStencilAttachment, Mask,
     NodeId, RenderError, RenderOptions, RenderTarget, Renderer, Shader, ShaderResource,
@@ -13,6 +15,8 @@ use rpixi_core::interface::{
     TextureViewDescriptor,
 };
 use rpixi_core::objects::{Mesh, mesh_geometry};
+use rpixi_render::RendererOptions;
+use rpixi_render::registry::ManualClock;
 use rpixi_render::wgpu::{self, Backends, DownlevelFlags};
 
 use crate::harness::*;
@@ -604,6 +608,53 @@ async fn a_bad_mip_does_not_consume_the_first_stencil_mask(backend: Backends) {
     assert!(world.renderer.gpu().take_errors().is_empty());
 }
 
+async fn depth_copy_buffer_expires_from_its_last_copy_and_rebuilds(backend: Backends) {
+    let clock = ManualClock::default();
+    let mut world = World::with(RendererOptions {
+        clock: Rc::new(clock.clone()),
+        max_idle_ms: Some(0.),
+        ..options(backend)
+    })
+    .await;
+    let [_, source] = images(&mut world, [6, 4], false);
+    let [_, dest] = images(&mut world, [6, 4], false);
+    let src = target(&mut world, &[], source);
+    let dst = target(&mut world, &[], dest);
+    draw(&mut world, src, false, true, true).unwrap();
+    draw(&mut world, dst, false, true, true).unwrap();
+    clock.advance(1.);
+    world.renderer.collect_garbage();
+    let idle = world.renderer.stats().live_buffers;
+
+    // A copy between frames must use its own timestamp, even at a zero limit.
+    clock.advance(1.);
+    copy(&mut world, RenderTarget::attachments(src), dest).unwrap();
+    world.renderer.collect_garbage();
+    assert_eq!(world.renderer.stats().live_buffers, idle + 1);
+
+    assert!(world.renderer.set_max_idle_ms(Some(10.)));
+    clock.advance(9.);
+    copy(&mut world, RenderTarget::attachments(src), dest).unwrap();
+    clock.advance(9.);
+    world.renderer.collect_garbage();
+    assert_eq!(world.renderer.stats().live_buffers, idle + 1);
+    clock.advance(1.);
+    world.renderer.collect_garbage();
+    assert_eq!(world.renderer.stats().live_buffers, idle);
+
+    settings(&mut world, src).depth_clear_value = 0.25;
+    draw(&mut world, src, false, true, true).unwrap();
+    let before = world.renderer.stats().live_buffers;
+    copy(&mut world, RenderTarget::attachments(src), dest).unwrap();
+    assert_eq!(world.renderer.stats().live_buffers, before + 1);
+    sample(&mut world, dest, TextureAspect::DepthOnly, "value < 0.5");
+    assert_eq!(
+        rows(&world.capture(6, 4).await),
+        ["RRGGGG", "RRGGGG", "RRRRRR", "RRRRRR"]
+    );
+    assert!(world.renderer.gpu().take_errors().is_empty());
+}
+
 async fn the_caller_owns_resized_depth_only_images_and_copy_destinations(backend: Backends) {
     let mut world = World::new(backend).await;
     let [_, source] = images(&mut world, [2, 2], false);
@@ -657,6 +708,7 @@ async fn the_caller_owns_resized_depth_only_images_and_copy_destinations(backend
 }
 
 on_all_backends!(
+    depth_copy_buffer_expires_from_its_last_copy_and_rebuilds,
     the_caller_owns_resized_depth_only_images_and_copy_destinations,
     a_bad_mip_does_not_consume_the_first_stencil_mask,
     cube_faces_reuse_one_depth_image,

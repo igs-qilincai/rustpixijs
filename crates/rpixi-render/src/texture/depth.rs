@@ -143,7 +143,7 @@ fn pipeline(gpu: &Gpu, multisampled: bool) -> wgpu::RenderPipeline {
 impl DepthCopy {
     pub(super) fn release_idle(&mut self, resources: &mut GpuResources, max_idle_ms: f64) {
         if let Some(handle) = self.offset
-            && resources.buffers.is_idle(handle, max_idle_ms)
+            && resources.buffers.collectable(handle, max_idle_ms)
         {
             resources.release_buffer(handle);
             self.offset = None;

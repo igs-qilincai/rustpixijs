@@ -378,6 +378,7 @@ impl WgpuRenderer {
         dst: [i32; 2],
     ) -> Result<(), RenderError> {
         self.gpu.check()?;
+        self.resources.time().advance();
         self.store.select(&mut self.resources, library);
         let (image, level) = match source {
             RenderTarget::Screen => {
