@@ -2,6 +2,8 @@
 
 The three 16 by 16 images are solid red, green and blue. Each is a keyframe
 lasting half a second. The RGB values below are the entire input.
+Convert the RGB input to limited-range BT.709 YUV and label that matrix
+explicitly. An untagged clip can be decoded with a different matrix.
 """
 
 import subprocess
@@ -14,6 +16,8 @@ options = [
     "-map_metadata", "-1", "-metadata:s:v:0", "encoder=",
     "-fflags", "+bitexact", "-flags:v", "+bitexact",
     "-threads", "1", "-g", "1", "-pix_fmt", "yuv420p",
+    "-vf", "scale=out_color_matrix=bt709:out_range=tv,"
+    "setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv",
 ]
 mp4 = [
     "-codec:v", "libx264", "-profile:v", "baseline", "-crf", "8",

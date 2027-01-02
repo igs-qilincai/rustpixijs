@@ -194,3 +194,5 @@ bff1ef62e534ea47990a53be87e1ed0042a972db tests/visual/scenes/m4/baselines/m4-tex
 b5320faa3061e8b19bd8ab314da359a558b13754 tests/visual/scenes/m4/baselines/m4-text-word-wrap.png: drawn by rpixi: text in the fonts of our own tests, and colors of the scene
 6dd8d767ac11a5f34c751187be16e8c1d0980dbe tests/visual/scenes/m5/svg_decimal_resolution.rs: MIT scene port with a handwritten 80x80 SVG of a white circle with a red stroke at two resolutions
 ac7e3fd87852dedde1d31ad03cc931c865d15b46 tests/visual/scenes/m6b/baselines/mesh-textures.png: drawn by rpixi on Metal using two circular ropes and text in our own Rpixi Test Sans
+0192069b8b6f7af607305bf65073b6f29cfad46b crates/rpixi/tests/fixtures/cards.mp4: three solid colors made by our video.py to test video seeking, explicit BT.709 conversion, 16x16, H.264, no audio
+140083ffd8d686aa984c43635b937698326d859d crates/rpixi/tests/fixtures/cards.webm: three solid colors made by our video.py to test video seeking, explicit BT.709 conversion, 16x16, VP9, no audio
