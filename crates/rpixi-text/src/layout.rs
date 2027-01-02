@@ -9,6 +9,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::error::TextError;
 use crate::font::{ChainId, FaceId, FontLibrary, FontMetrics, Lettering};
+use crate::html_text::{Decoration, parse_html};
 use crate::raster::GlyphKey;
 use crate::style::{StrokeStyle, StyleChange, TextAlign, TextStyle, finite, letter_size};
 use crate::tagged::{TagEvent, has_tags, parse};
@@ -111,6 +112,9 @@ pub struct TextLayout {
     pub spans: Vec<TextSpan>,
     pub glyphs: Vec<PositionedGlyph>,
     pub is_tagged: bool,
+    /// One entry per HTML style, starting with the base style. Ordinary
+    /// tagged text and plain text have no decorations.
+    pub(crate) decorations: Option<Box<[Decoration]>>,
     styles: Vec<SpanStyle>,
     source: String,
     /// Version of the fonts. `None` if there is nothing to go on with.
@@ -139,11 +143,37 @@ impl TextLayout {
         text: &str,
         style: &TextStyle,
     ) -> Result<StyleChange, TextError> {
+        self.update_source(fonts, text, style, false)
+    }
+
+    pub(crate) fn update_html(
+        &mut self,
+        fonts: &mut FontLibrary,
+        text: &str,
+        style: &TextStyle,
+    ) -> Result<StyleChange, TextError> {
+        self.update_source(fonts, text, style, true)
+    }
+
+    fn update_source(
+        &mut self,
+        fonts: &mut FontLibrary,
+        text: &str,
+        style: &TextStyle,
+        html: bool,
+    ) -> Result<StyleChange, TextError> {
         let version = rpixi_core::interface::SharedResource::version(fonts);
-        let change = match self.styles.first() {
-            Some(base) if self.version == Some(version) => style.change_from(&base.style),
+        let mut change = match self.styles.first() {
+            Some(base) if self.version == Some(version) && self.decorations.is_some() == html => {
+                style.change_from(&base.style)
+            }
             _ => StyleChange::Layout,
         };
+        // Inline declarations may have affected any run. Their style indices
+        // are specific to this parse and do not index TextStyle::tag_styles.
+        if html && (self.source != text || change != StyleChange::None) {
+            change = StyleChange::Layout;
+        }
         if change == StyleChange::Paint {
             self.repaint(style);
         }
@@ -152,6 +182,7 @@ impl TextLayout {
         }
 
         self.version = None;
+        self.decorations = html.then(Box::default);
         if change == StyleChange::Layout {
             let chain = fonts.chain(style)?;
             self.styles.clear();
@@ -248,7 +279,7 @@ impl TextLayout {
             return Ok(());
         };
 
-        self.is_tagged = has_tags(&self.source, base);
+        self.is_tagged = self.decorations.is_some() || has_tags(&self.source, base);
         if !self.is_tagged {
             if base.word_wrap {
                 let lettering = Lettering::new(base);
@@ -299,12 +330,13 @@ impl TextLayout {
         } = self;
         plain.clear();
         let base = &styles[0].style;
-        let collapse_newlines = base.white_space.collapses_newlines();
+        let html = self.decorations.is_some().then(|| base.clone());
+        let collapse_newlines = html.is_none() && base.white_space.collapses_newlines();
         let tags = base.tag_styles.clone().unwrap_or_default();
         let mut count = 1;
         let mut result = Ok(());
 
-        parse(source, &tags, |event| match event {
+        let mut visit = |event: TagEvent<'_, '_>| match event {
             TagEvent::Open { parent, index, tag } => {
                 // Most updates have the same tags as the last one.
                 let origin = (parent, index);
@@ -345,7 +377,15 @@ impl TextLayout {
                     }
                 }
             }
-        });
+        };
+        if let Some(base) = html {
+            self.decorations = Some(parse_html(source, &base, &mut visit).into_boxed_slice());
+            if plain.runs.is_empty() && plain.lines.is_empty() {
+                return result;
+            }
+        } else {
+            parse(source, &tags, visit);
+        }
         styles.truncate(count);
         if plain.runs.len() > plain.lines.last().map_or(0, |line| line.runs.end)
             || plain.lines.is_empty()
@@ -444,8 +484,13 @@ impl TextLayout {
             let others = self.lines.len().saturating_sub(1) as f32;
             line_height.max(metrics.font_size + stroke) + others * (line_height + leading)
         };
-        self.width = max_line_width + stroke + shadow;
-        self.height = height + shadow;
+        if self.decorations.is_some() && self.lines.is_empty() {
+            self.width = 0.;
+            self.height = 0.;
+        } else {
+            self.width = max_line_width + stroke + shadow;
+            self.height = height + shadow;
+        }
         self.max_line_width = max_line_width;
         self.line_height = line_height + leading;
         self.font_metrics = metrics;

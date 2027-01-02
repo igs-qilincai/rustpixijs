@@ -3061,6 +3061,7 @@ milestone = "M9"
 handling = "partial"
 platform = "native"
 cases = 13
+note = "rpixi-text --test html_text checks constructor settings and independent changes to the cloned style, its shadow and its tag styles."
 
 [[test.drop]]
 cases = ["HTMLTextStyle > should create an instance"]
@@ -3091,7 +3092,7 @@ milestone = "M9"
 handling = "partial"
 platform = "native"
 cases = 5
-note = "Upstream collects this list for embedding fonts in the SVG; the kept cases are rephrased to assert which font families the parsed runs carry, with the custom tag replaced by a supported tag that has a tag style."
+note = "rpixi-text --test html_text checks the font families on the parsed runs from the base style, a supported tag with a tag style and an inline span."
 
 [[test.drop]]
 cases = ["extractFontFamilies > should not return duplicate fonts"]
@@ -3128,7 +3129,7 @@ milestone = "M9"
 handling = "port"
 platform = "native"
 cases = 2
-note = "Measured by the rpixi rich text layout with the fixed test font instead of a DOM element."
+note = "rpixi-text --test html_text measures with the fixed test font and checks both dimensions of empty and nonempty text."
 
 [[test]]
 path = "src/scene/text-html/__tests__/sanitiseText.test.ts"

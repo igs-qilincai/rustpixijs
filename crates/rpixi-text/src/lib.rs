@@ -32,6 +32,8 @@ pub mod dynamic_font;
 #[cfg(feature = "text")]
 pub mod font;
 #[cfg(feature = "text")]
+pub mod html_text;
+#[cfg(feature = "text")]
 pub mod layout;
 #[cfg(any(feature = "bitmap-text", feature = "text"))]
 mod mesh;
