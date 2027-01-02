@@ -135,6 +135,19 @@ pub(super) struct Spaces {
 }
 
 impl Spaces {
+    /// New instructions will contain the state anyway.
+    #[inline]
+    fn note_move(&mut self, id: NodeId, node: &mut Node) -> Option<()> {
+        if !node.has(Flags::MOVED) {
+            let space = self.get_mut(node.space)?;
+            if !space.outdated || node.has(Flags::COPIED) {
+                node.flags.insert(Flags::MOVED);
+                space.moved.push(id);
+            }
+        }
+        Some(())
+    }
+
     fn insert(&mut self, space: Space) -> u32 {
         if let Some(index) = self.free.pop() {
             self.entries[index as usize] = Some(space);
@@ -396,6 +409,31 @@ impl Scene {
         }
     }
 
+    /// A shown leaf whose only change is its scale is already waiting to write its quad.
+    /// Its paint, place and visibility stay. If an ancestor changes too, `settle` will
+    /// propagate that change through the whole subtree as usual.
+    #[inline]
+    pub(super) fn refresh_fitted_leaf(&mut self, id: NodeId, parent: NodeId) {
+        let Some(parent) = self.nodes.get(parent) else {
+            return;
+        };
+        let space = parent.space;
+        let transform = parent.state.transform;
+        let shown = parent.has(Flags::SHOWN);
+        if parent.has(Flags::ENTERED)
+            && let Some(node) = self.nodes.get_mut(id)
+            && node.space == space
+        {
+            if shown {
+                node.state.transform = super::node::product(&transform, &node.placed_transform());
+                _ = self.spaces.note_move(id, node);
+            } else {
+                node.flags.remove(Flags::SHOWN);
+                self.reach_changed = true;
+            }
+        }
+    }
+
     pub(super) fn refresh_dirty(&mut self, id: NodeId, space: u32, depth: u32) {
         let Some(node) = self.nodes.get_mut(id) else {
             return;
@@ -549,14 +587,7 @@ impl Scene {
             node.flags.insert(Flags::SHOWN);
             self.reach_changed = true;
         }
-        if !node.has(Flags::MOVED) {
-            let space = self.spaces.get_mut(around.space)?;
-            // New instructions will contain it anyway.
-            if !space.outdated || node.has(Flags::COPIED) {
-                node.flags.insert(Flags::MOVED);
-                space.moved.push(id);
-            }
-        }
+        self.spaces.note_move(id, node)?;
         // A question about a sprite prepares and validates it, but those who draw it elsewhere have not seen it yet.
         const UP_TO_DATE: Flags = Flags::PREPARED
             .union(Flags::VALIDATED)

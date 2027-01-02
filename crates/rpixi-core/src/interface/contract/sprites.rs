@@ -20,6 +20,65 @@ fn add_sprite(stage: &mut Stage, sprite: Sprite) -> NodeId {
 }
 
 #[test]
+fn a_fitted_sprite_updates_its_quad_and_inherited_transform_together() {
+    let mut stage = Stage::new();
+    let parent = stage.container();
+    stage.move_to(parent, 10.0, 20.0);
+    let first = texture(&mut stage, 4);
+    let second = texture(&mut stage, 8);
+    let mut view = Sprite::new(first);
+    view.set_anchor(Point::new(0.5, 0.25));
+    let node = stage.scene.create(view);
+    stage.scene.add_child(parent, node).unwrap();
+    stage.move_to(node, 5.0, 1.0);
+    stage.scene.set_scale(node, [-1.0, 1.0]).unwrap();
+    stage.scene.set_width(node, 12.0).unwrap();
+    stage.scene.set_height(node, 10.0).unwrap();
+    stage.frame();
+    let frame = TextureFrame {
+        frame: Some(Rectangle::new(2.0, 1.0, 3.0, 2.0)),
+        orig: Some(Rectangle::new(0.0, 0.0, 8.0, 4.0)),
+        trim: Some(Rectangle::new(1.0, 1.0, 3.0, 2.0)),
+        ..Default::default()
+    };
+    let cropped = Texture::new(second, frame);
+    let replace = |stage: &mut Stage, next: Texture| {
+        stage
+            .scene
+            .view_mut::<Sprite>(node)
+            .unwrap()
+            .set_texture(next);
+        let report = stage.update();
+        assert!(report.errors.is_empty() && report.rebuilt_groups.is_empty());
+        assert_eq!(report.updated_views, [node]);
+        stage.draw();
+    };
+    replace(&mut stage, cropped.clone());
+    let drawn = stage.element(node, 0);
+    assert_eq!(drawn.texture, Some(second));
+    assert_eq!(drawn.positions[0], [19.5, 21.0]);
+    assert_eq!(drawn.positions[2], [15.0, 26.0]);
+    assert_eq!(drawn.uvs[0], [0.25, 0.125]);
+    assert_eq!(drawn.uvs[2], [0.625, 0.375]);
+    assert_eq!(stage.scene.scale(node), Point::new(-1.5, 2.5));
+
+    stage.move_to(parent, 20.0, 30.0);
+    stage.scene.set_alpha(parent, 0.5).unwrap();
+    replace(&mut stage, first.into());
+    let drawn = stage.element(node, 0);
+    assert_eq!(drawn.positions[0], [31.0, 28.5]);
+    assert_eq!(drawn.positions[2], [19.0, 38.5]);
+    assert_eq!(drawn.colors[0][3], 0.5);
+
+    // Another pending change on the sprite itself must still be applied.
+    stage.scene.set_alpha(node, 0.5).unwrap();
+    replace(&mut stage, cropped);
+    let drawn = stage.element(node, 0);
+    assert_eq!(drawn.positions[0], [29.5, 31.0]);
+    assert_eq!(drawn.colors[0][3], 0.25);
+}
+
+#[test]
 fn sprites_follow_the_size_and_frame_of_their_texture() {
     let mut stage = Stage::new();
     let id = texture(&mut stage, 2);

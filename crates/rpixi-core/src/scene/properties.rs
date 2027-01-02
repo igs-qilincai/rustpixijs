@@ -418,6 +418,16 @@ impl Scene {
                 node.set_scale(scale);
                 if in_frame {
                     // Those who measured it heard of it in `view_mut`.
+                    if node.children.is_empty()
+                        && node.has(Flags::ENTERED | Flags::SHOWN | Flags::QUEUED)
+                        && !node
+                            .flags
+                            .intersects(Flags::OWNER | Flags::NEW | Flags::DIRTY)
+                        && let Some(parent) = node.parent
+                    {
+                        self.refresh_fitted_leaf(id, parent);
+                        continue;
+                    }
                     node.flags.insert(Flags::DIRTY);
                     let (space, depth) = (node.space, node.depth);
                     self.refresh_dirty(id, space, depth);
