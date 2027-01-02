@@ -266,6 +266,9 @@ async fn calls_that_change_nothing_are_dropped() {
 /// wgpu empties its framebuffer before every pass, whether there was something or not.
 #[wasm_bindgen_test]
 async fn empty_points_are_not_emptied_again() {
+    // Ten more inputs take ten passes. Crossing the limit of 16 filters per
+    // batch adds one more pass to composite their results.
+    const EXTRA_PASSES: u32 = 11;
     for (filter, expected) in [(true, 2.0), (false, 9.0)] {
         let canvas = OffscreenCanvas::new(4, 4).unwrap();
         let counts = count(&context(&canvas));
@@ -281,10 +284,11 @@ async fn empty_points_are_not_emptied_again() {
             let before = names.map(|name| number(&counts, name));
             world.capture(4, 4).await;
             let after = names.map(|name| number(&counts, name));
-            totals.push(after[0] + after[1] - before[0] - before[1]);
+            let calls = after[0] + after[1] - before[0] - before[1];
+            totals.push((world.renderer.stats().passes, calls));
         }
-        // Each filter has a pass for its content, and one behind it.
-        let calls = (totals[1] - totals[0]) / 20.0;
+        assert_eq!(totals[1].0 - totals[0].0, EXTRA_PASSES);
+        let calls = (totals[1].1 - totals[0].1) / f64::from(EXTRA_PASSES);
         if filter {
             // The last texture is detached, and the next one attached.
             assert_eq!(calls, expected);
