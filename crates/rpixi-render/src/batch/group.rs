@@ -884,7 +884,7 @@ impl GroupGeometry {
     pub fn draw(
         &mut self,
         ctx: &mut DrawContext<'_>,
-        pass: &mut wgpu::RenderPass<'_>,
+        pass: &mut crate::target::DrawPass<'_>,
         batches: Range<u32>,
         target: &TargetFormat,
         globals: &GroupGlobals<'_>,

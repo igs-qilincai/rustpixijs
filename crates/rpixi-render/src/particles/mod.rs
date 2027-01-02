@@ -120,7 +120,7 @@ impl CustomPipe for ParticlePipe {
         _: &TargetInfo,
     ) -> Result<(), RenderError> {
         if let Some(Some(prepared)) = self.prepared.get(self.next) {
-            prepared.draw(pass, ctx.stats);
+            prepared.draw_in_pass(pass, ctx.stats);
             if let Some(draw) = item.custom.payload.get::<ParticleDraw>() {
                 ctx.stats.elements = ctx
                     .stats

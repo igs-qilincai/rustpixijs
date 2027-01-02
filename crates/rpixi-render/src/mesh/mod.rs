@@ -147,7 +147,7 @@ impl CustomPipe for MeshPipe {
         })?;
         self.next += 1;
         if let Some(prepared) = draw {
-            prepared.draw(pass, ctx.stats);
+            prepared.draw_in_pass(pass, ctx.stats);
             ctx.stats.elements += 1;
         }
         Ok(())

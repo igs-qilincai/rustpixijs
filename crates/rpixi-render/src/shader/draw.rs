@@ -13,7 +13,7 @@ use super::wgsl::UNIFORM_UNIT;
 use super::{Blend, GlobalUniforms, columns, premultiplied};
 use crate::batch::TargetFormat;
 use crate::gpu::Gpu;
-use crate::registry::{CustomItem, GpuResources, Handle, PipeContext, TargetInfo};
+use crate::registry::{CustomItem, DrawPass, GpuResources, Handle, PipeContext, TargetInfo};
 use crate::stats::RenderStats;
 
 /// An adapter can allow filtering one of the float formats without allowing all of them.
@@ -155,13 +155,23 @@ impl PreparedShader {
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, stats: &mut RenderStats) {
         pass.set_pipeline(&self.pipeline);
         pass.set_stencil_reference(self.stencil_reference);
+        self.record(pass, stats);
+    }
+
+    pub(crate) fn draw_in_pass(&self, pass: &mut DrawPass<'_>, stats: &mut RenderStats) {
+        pass.set_pipeline(&self.pipeline);
+        pass.set_stencil_reference(self.stencil_reference);
+        self.record(pass, stats);
+    }
+
+    fn record<'a>(&self, pass: &mut impl wgpu::util::RenderEncoder<'a>, stats: &mut RenderStats) {
         for (index, (group, offsets)) in (0..).zip(self.groups.iter().zip(&self.offsets)) {
             if let Some(group) = group {
-                pass.set_bind_group(index, group, offsets);
+                pass.set_bind_group(index, Some(group), offsets);
             }
         }
         for (slot, (buffer, offset)) in (0..).zip(&self.vertices) {
-            pass.set_vertex_buffer(slot, buffer.slice(*offset..));
+            pass.set_vertex_buffer(slot, Some(buffer.slice(*offset..)));
         }
         let instances = 0..self.instances;
         match &self.indices {

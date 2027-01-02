@@ -278,7 +278,7 @@ impl Batcher {
     pub fn draw(
         &mut self,
         gpu: &Gpu,
-        pass: &mut wgpu::RenderPass<'_>,
+        pass: &mut crate::target::DrawPass<'_>,
         stats: &mut RenderStats,
         id: RenderGroupId,
         batches: Range<u32>,
@@ -305,7 +305,7 @@ impl Batcher {
     pub fn draw_quad(
         &mut self,
         gpu: &Gpu,
-        pass: &mut wgpu::RenderPass<'_>,
+        pass: &mut crate::target::DrawPass<'_>,
         stats: &mut RenderStats,
         quads: &Quads,
         vertices: Range<u32>,
