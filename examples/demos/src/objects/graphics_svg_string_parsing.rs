@@ -12,12 +12,10 @@ pub const DEMO: Demo = Demo::new("graphics_svg_string-parsing", start).with_setu
 });
 
 const DIAGRAM: &str = r#"<svg width="450" height="400" xmlns="http://www.w3.org/2000/svg">
-    <g stroke-width="4">
-        <path stroke="red" d="M100 350 l150 -300"/>
-        <path stroke="red" d="M250 50 l150 300"/>
-        <path stroke="green" d="M175 200 l150 0"/>
-        <path stroke="blue" fill="none" d="M100 350 q150 -300 300 0"/>
-    </g>
+    <path stroke-width="4" stroke="red" d="M100 350 l150 -300"/>
+    <path stroke-width="4" stroke="red" d="M250 50 l150 300"/>
+    <path stroke-width="4" stroke="green" d="M175 200 l150 0"/>
+    <path stroke-width="4" stroke="blue" fill="none" d="M100 350 q150 -300 300 0"/>
     <g fill="black" stroke="black" stroke-width="3">
         <circle r="4" cx="100" cy="350"/>
         <circle r="4" cx="250" cy="50"/>

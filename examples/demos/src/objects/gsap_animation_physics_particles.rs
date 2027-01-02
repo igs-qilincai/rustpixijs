@@ -24,10 +24,10 @@ impl Ring {
     fn draw(&self, cx: &mut Context<'_>, elapsed: f64) -> DemoResult {
         if let Some(phase) = self.cycle.at(elapsed) {
             let xy = self.trajectory.at(self.origin, phase.time);
-            let scale = Ease::Power1Out.value(1.0, 0.1, phase.progress);
+            // The stock demo loads PixiPlugin but never registers the PixiJS
+            // namespace with it. In the reference the rings fade at constant size.
             let alpha = Ease::Power1Out.value(1.0, 0.0, phase.progress);
             cx.scene.set_position(self.node, xy.map(|v| v as f32))?;
-            cx.scene.set_scale(self.node, [scale as f32; 2])?;
             cx.scene.set_alpha(self.node, alpha as f32)?;
         }
         Ok(())

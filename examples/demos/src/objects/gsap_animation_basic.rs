@@ -64,7 +64,7 @@ fn add_words(cx: &mut Context<'_>, demo: &DemoApp) -> DemoResult {
         cx.scene.set_alpha(group, 0.0)?;
         cx.scene.set_angle(group, angle as f32)?;
         cx.scene.add_child(wrapper, group)?;
-        row.push((group, x, angle));
+        row.push((group, x, None));
     }
     cx.scene.set_pivot(wrapper, [spacing / 2.0, 0.0])?;
     cx.scene.add_child(demo.stage(), wrapper)?;
@@ -76,18 +76,28 @@ fn add_words(cx: &mut Context<'_>, demo: &DemoApp) -> DemoResult {
         repeat_delay: 1.0,
         ..Timing::new(1.0 + offsets.offset(row.len() - 1, row.len()))
     };
+    let count = row.len();
+    let app = demo.clone();
     let mut elapsed = 0.0;
     demo.on_tick_with(cx, UpdatePriority::HIGH, move |cx, tick| {
         elapsed += tick.delta_ms / 1000.0;
         let Some(position) = cycle.at(elapsed) else {
             return Ok(());
         };
-        for (index, &(group, x, angle)) in row.iter().enumerate() {
+        for (index, (node, x, active)) in row.iter_mut().enumerate() {
             let phase = Timing {
-                delay: offsets.offset(index, row.len()),
+                delay: offsets.offset(index, count),
                 ..Timing::new(1.0)
             };
-            let t = phase.at(position.time).map_or(0.0, |p| p.progress);
+            // GSAP's staggered from() samples an angle during setup and
+            // samples it again once, when the word starts its own tween.
+            let at = phase.at(position.time);
+            if at.is_some() && active.is_none() {
+                *active = Some(random::range(app.random(), -80.0, 80.0));
+            }
+            let Some(angle) = *active else { continue };
+            let (group, x) = (*node, *x);
+            let t = at.map_or(0.0, |p| p.progress);
             cx.scene
                 .set_position(group, [x, Ease::BACK.value(-100.0, 0.0, t) as f32])?;
             cx.scene
