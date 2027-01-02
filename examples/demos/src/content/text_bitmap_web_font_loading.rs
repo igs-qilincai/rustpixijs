@@ -1,7 +1,9 @@
 // Ported from PixiJS v8.24.0 examples/text_bitmap_web-font_loading.ts (MIT, see THIRD_PARTY_NOTICES.md).
 
+use std::rc::Rc;
+
 use rpixi::app::Context;
-use rpixi::assets::LoadOptions;
+use rpixi::assets::{FontAsset, LoadOptions};
 use rpixi_text::style::TextStyle;
 use rpixi_text::text::Text;
 
@@ -20,6 +22,17 @@ const FONTS: [(&str, &str, &str); 4] = [
 ];
 
 fn start(cx: &mut Context<'_>, demo: &DemoApp) -> DemoResult {
+    // ChaChicle has all the letters on screen, but lacks |, É and Å in
+    // PixiJS's font measurement sample. Load the manifest's Latin system
+    // fallback first so bundle completion order cannot select another face.
+    let fallback = DemoApp::reference("fonts/arimo/Arimo[wght].ttf");
+    let loading = cx.app.assets.load::<Rc<FontAsset>>(fallback);
+    let app = demo.clone();
+    demo.wait_for(cx, loading, move |cx, _| load_bundle(cx, &app));
+    Ok(())
+}
+
+fn load_bundle(cx: &mut Context<'_>, demo: &DemoApp) -> DemoResult {
     let assets = &cx.app.assets;
     if !assets.is_added("ChaChicle") {
         let files = FONTS.map(|(family, _, name)| {
