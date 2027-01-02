@@ -125,6 +125,25 @@ fn font_families_come_from_the_style_the_tag_and_the_inline_declaration() {
 }
 
 #[test]
+fn a_greater_than_sign_in_a_quoted_attribute_does_not_end_the_tag() {
+    let mut fonts = fonts();
+    for markup in [
+        r#"<span title="3 > 2" style="font-weight: bold">y</span>"#,
+        r#"<span title='3 > 2' style='font-weight: bold'>y</span>"#,
+        r#"<span title="broken<b>y</b>"#,
+    ] {
+        let layout = layout_html_text(&mut fonts, markup, &style()).unwrap();
+        assert_eq!(layout.text, "y");
+        assert_eq!(span(&layout, "y").font_weight, 700);
+    }
+    let markup = r#"<span style="font-family: 'a > b'; font-weight: bold">y</span>"#;
+    let layout = layout_html_text(&mut fonts, markup, &style()).unwrap();
+    assert_eq!(layout.text, "y");
+    assert_eq!(span(&layout, "y").font_family, ["a > b"]);
+    assert_eq!(span(&layout, "y").font_weight, 700);
+}
+
+#[test]
 fn inline_styles_inherit_and_end_at_the_matching_tag() {
     let mut fonts = fonts();
     let markup = r#"<b>A<i>B</i><span STYLE = 'color: #336699; font-size: 150%; font-weight: 300;'>C<span style="font-size:0.5em">D</span></span>E</b><strong>F</strong><em>G</em>H"#;

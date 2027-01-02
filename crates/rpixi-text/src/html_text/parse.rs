@@ -56,7 +56,7 @@ pub(crate) fn parse_html(
         };
         // A second opening bracket ends a broken tag. An incomplete one at
         // the end of the input is discarded.
-        let Some(end) = after.find(['<', '>']) else {
+        let Some(end) = tag_boundary(after) else {
             break;
         };
         if after.as_bytes()[end] == b'<' {
@@ -126,6 +126,22 @@ pub(crate) fn parse_html(
         });
     }
     decorations
+}
+
+// An unescaped '<' starts recovery from a broken tag even if the preceding
+// attribute never closed. A '>' in a quoted value is ordinary text.
+fn tag_boundary(after: &str) -> Option<usize> {
+    let mut quote = None;
+    for (offset, byte) in after.bytes().enumerate() {
+        match byte {
+            b'<' => return Some(offset),
+            b'>' if quote.is_none() => return Some(offset),
+            b'"' | b'\'' if quote.is_none() => quote = Some(byte),
+            _ if quote == Some(byte) => quote = None,
+            _ => {}
+        }
+    }
+    None
 }
 
 /// Recognize a quoted style attribute even when it follows unrelated attributes.
