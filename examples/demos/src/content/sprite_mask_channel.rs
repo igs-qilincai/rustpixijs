@@ -14,13 +14,15 @@ use crate::demo::{Demo, DemoApp, DemoResult};
 
 pub const DEMO: Demo = Demo::new("sprite_mask-channel", start).with_setup(STANDARD_SETUP);
 
-const RADIUS: f32 = 62.;
+// The nominal radius also sets the outline around the texture preview.
+// Keep the fractional geometry until generate_texture truncates the extent.
+const RADIUS: f32 = 76.;
 const PREVIEW_SCALE: f32 = 0.38;
 
 fn texture(cx: &mut Context<'_>) -> Result<TextureId, Box<dyn std::error::Error>> {
     let g = Graphics::new();
-    g.circle(0., 0., RADIUS).fill(0x000000);
-    g.star(0., 0., 6, RADIUS * 0.92, RADIUS * 0.46, 0.)
+    g.circle(0., 0., RADIUS * 0.82).fill(0x000000);
+    g.star(0., 0., 6, RADIUS * 0.75, RADIUS * 0.38, 0.)
         .fill(0xdd2200);
     let node = cx.scene.create(g);
     let region = cx.scene.local_bounds(node)?.rectangle();
@@ -112,7 +114,7 @@ fn start(cx: &mut Context<'_>, demo: &DemoApp) -> DemoResult {
         cx.scene.set_scale(preview, Point::splat(PREVIEW_SCALE))?;
         let outline = Graphics::new();
         outline
-            .circle(640., 362., 34.88)
+            .circle(640., 362., RADIUS * PREVIEW_SCALE + 6.)
             .stroke(StrokeStyle::new(1., 0x313d4e));
         let outline = cx.scene.create(outline);
         cx.scene.add_child(stage, outline)?;
