@@ -62,4 +62,70 @@ async fn uploaded_gif_frames_survive_until_unload(backends: Backends) {
     assert!(renderer.gpu().take_errors().is_empty());
 }
 
-on_all_backends!(uploaded_gif_frames_survive_until_unload);
+async fn gif_preparation_uploads_the_whole_sequence_before_playback(backends: Backends) {
+    use std::task::{Context, Poll, Waker};
+
+    use rpixi_render::registry::ManualClock;
+
+    let clock = ManualClock::default();
+    let mut settings = options(backends);
+    settings.renderer.clock = Rc::new(clock.clone());
+    let mut app = App::open(settings).await.unwrap();
+    let mut cx = app.context();
+    let source = Rc::new(GifSource::from_bytes(&mut cx.scene.textures, &patches()).unwrap());
+    let node = cx.gif_sprite(source, Default::default()).unwrap();
+    let mut done = cx.prepare().add(node).upload();
+    for uploads in [4, 1] {
+        clock.advance(16.);
+        let report = app.frame().unwrap().report;
+        assert!(report.errors.is_empty(), "{report:?}");
+        assert_eq!(
+            app.context()
+                .app
+                .wgpu()
+                .unwrap()
+                .take_stats()
+                .texture_uploads,
+            uploads
+        );
+    }
+    assert!(matches!(
+        done.as_mut().poll(&mut Context::from_waker(Waker::noop())),
+        Poll::Ready(Ok(()))
+    ));
+    let capture = CaptureOptions {
+        width: 3,
+        height: 2,
+        clear: [0.; 4],
+        transform: None,
+        antialias: false,
+        timeout: TIMEOUT,
+    };
+    app.context().app.animations.gif_mut(node).unwrap().play();
+    // A partial first frame, then step through every boundary and wrap.
+    for (ms, expected) in [
+        (20., ["RRR", "..R"]),
+        (20., ["RRG", ".GR"]),
+        (20., ["RRR", "B.R"]),
+        (30., ["...", "..G"]),
+        (100., ["R..", "..G"]),
+        (10., ["RRR", "..R"]),
+    ] {
+        clock.advance(ms);
+        let report = app.frame().unwrap().report;
+        assert!(report.errors.is_empty(), "{report:?}");
+        let mut cx = app.context();
+        let image = cx.capture(node, 1., &capture).await.unwrap();
+        assert_eq!(rows(&image), expected);
+        let renderer = cx.app.wgpu().unwrap();
+        assert_eq!(renderer.take_stats().texture_uploads, 0);
+        assert!(renderer.gpu().take_errors().is_empty());
+    }
+}
+
+on_all_backends!(
+    uploaded_gif_frames_survive_until_unload,
+    gif_preparation_uploads_the_whole_sequence_before_playback
+);
+
+mod playback;

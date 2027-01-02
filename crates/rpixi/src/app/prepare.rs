@@ -250,7 +250,7 @@ impl Prepare<'_> {
     fn add_node(&mut self, node: NodeId) {
         let texture = match self.scene.kind(node) {
             Some(NodeKind::Sprite(sprite)) => {
-                if let Some(animation) = self.animations.get(node) {
+                if let Some(animation) = self.animations.for_prepare(node) {
                     self.add_animation(animation);
                     return;
                 }

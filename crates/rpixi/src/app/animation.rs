@@ -1,6 +1,11 @@
 // AnimatedSprite playback follows PixiJS v8.24.0 src/scene/sprite-animated/AnimatedSprite.ts
 // (MIT, see THIRD_PARTY_NOTICES.md).
 
+#[cfg(feature = "gif")]
+mod gif;
+#[cfg(feature = "gif")]
+pub use gif::GifSprite;
+
 use indexmap::IndexMap;
 use rpixi_core::interface::{NodeId, Texture};
 use rpixi_core::scene::Scene;
@@ -15,34 +20,72 @@ use crate::assets::{AssetError, Assets};
 /// Animations registered with the application. Their nodes belong to its scene.
 #[derive(Default)]
 pub struct Animations {
-    sprites: IndexMap<NodeId, AnimatedSprite>,
+    sprites: IndexMap<NodeId, Playback>,
+}
+
+// Both kinds run in registration order within the same HIGH ticker step.
+enum Playback {
+    Sprite(AnimatedSprite),
+    #[cfg(feature = "gif")]
+    Gif(Box<GifSprite>),
 }
 
 impl Animations {
     /// Registers a sprite created in this application's scene. The node stays where it is.
     pub fn insert(&mut self, sprite: AnimatedSprite) -> NodeId {
         let node = sprite.node();
-        self.sprites.insert(node, sprite);
+        self.sprites.insert(node, Playback::Sprite(sprite));
         node
     }
 
     pub fn get(&self, node: NodeId) -> Option<&AnimatedSprite> {
-        self.sprites.get(&node)
+        match self.sprites.get(&node)? {
+            Playback::Sprite(sprite) => Some(sprite),
+            #[cfg(feature = "gif")]
+            Playback::Gif(_) => None,
+        }
     }
 
     pub fn get_mut(&mut self, node: NodeId) -> Option<&mut AnimatedSprite> {
-        self.sprites.get_mut(&node)
+        match self.sprites.get_mut(&node)? {
+            Playback::Sprite(sprite) => Some(sprite),
+            #[cfg(feature = "gif")]
+            Playback::Gif(_) => None,
+        }
     }
 
     /// Takes back control of a sprite. Use [`AnimatedSprite::destroy`] to remove its node as well.
     pub fn remove(&mut self, node: NodeId) -> Option<AnimatedSprite> {
-        self.sprites.shift_remove(&node)
+        self.get(node)?;
+        match self.sprites.shift_remove(&node)? {
+            Playback::Sprite(sprite) => Some(sprite),
+            #[cfg(feature = "gif")]
+            Playback::Gif(_) => None,
+        }
+    }
+
+    pub(super) fn for_prepare(&self, node: NodeId) -> Option<&AnimatedSprite> {
+        match self.sprites.get(&node)? {
+            Playback::Sprite(sprite) => Some(sprite),
+            #[cfg(feature = "gif")]
+            Playback::Gif(gif) => gif.animation(),
+        }
     }
 
     pub(super) fn update(&mut self, scene: &mut Scene, delta_time: f64) {
         self.sprites.retain(|node, sprite| {
-            if sprite.auto_update {
-                sprite.update(scene, delta_time);
+            match sprite {
+                Playback::Sprite(sprite) if sprite.auto_update => sprite.update(scene, delta_time),
+                Playback::Sprite(_) => {}
+                #[cfg(feature = "gif")]
+                Playback::Gif(gif) => {
+                    if !gif.attached(scene) {
+                        return false;
+                    }
+                    if gif.options.auto_update {
+                        gif.advance(scene, delta_time);
+                    }
+                }
             }
             scene.contains(*node)
         });

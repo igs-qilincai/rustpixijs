@@ -164,7 +164,7 @@ impl Playhead {
         }
     }
 
-    fn position(&self) -> f64 {
+    pub(super) fn position(&self) -> f64 {
         self.origin + self.elapsed
     }
 

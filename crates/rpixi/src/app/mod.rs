@@ -37,6 +37,8 @@ use rpixi_render::registry::Clock;
 use rpixi_render::texture::TexturePool;
 use rpixi_render::{RendererOptions, WgpuRenderer};
 
+#[cfg(feature = "gif")]
+pub use animation::GifSprite;
 pub use animation::{
     AnimatedSprite, AnimatedSpriteOptions, AnimationError, AnimationFrames, Animations, FrameObject,
 };

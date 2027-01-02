@@ -557,6 +557,14 @@ present             once, if anything was drawn into the screen
   means 100 ms in PixiJS 8.24.0. Transparent pixels preserve the canvas underneath. Disposal 2 clears
   the whole canvas after that frame, even for a small patch. Disposal 3 restores the canvas as it was
   before the frame. Unload through `Assets` or release a source created from bytes with `GifSource::destroy`.
+- **GIF playback** uses the timed `AnimatedSprite` clock. Call `Context::gif_sprite(source, options)` and
+  attach the returned node, or play a `GifSprite` by hand. `GifSprite::new` starts playing immediately.
+  Explicit `AnimatedSpriteOptions` default to paused, so set `auto_play` for automatic playback.
+  Use `Services::animations.gif_mut(node)` to play, stop or seek. `Prepare::add(node)` includes all frames.
+  `GifSprite::clone_in` starts a new node on frame zero, sharing frame textures and callbacks.
+  On wrapping, GIFs report a frame change first and a single loop even if a tick spans several cycles.
+  Remove a registered GIF with `Animations::remove_gif`, then call `GifSprite::destroy` to delete its node.
+  Releasing the source invalidates all clones and the ticker drops their registrations on its next update.
 - **Clearing:** `Services::clear_before_render` is `clearBeforeRender`, and says what `Services::screen_options` does.
   Without it, a frame starts out transparent and keeps what callbacks drew into the screen before the stage.
 - **Another ticker** can replace `Services::ticker`. It advances animations and draws the stage. User callbacks

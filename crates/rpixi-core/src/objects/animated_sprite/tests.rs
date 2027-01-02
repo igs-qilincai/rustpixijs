@@ -242,6 +242,22 @@ fn reverse_timed_playback_keeps_the_fraction_already_played_across_zero() {
 }
 
 #[test]
+fn current_time_is_only_defined_for_timed_sequences() {
+    let (mut scene, mut sprite) = sprite();
+    sprite.play();
+    sprite.update(&mut scene, 1.5);
+    assert_eq!(sprite.current_time_ms(), None);
+    sprite.set_frames(&mut scene, timed(&[40., 60.]).unwrap());
+    assert_eq!(sprite.current_time_ms(), Some(0.));
+    sprite.goto_and_play(&mut scene, 1).unwrap();
+    assert_eq!(sprite.current_time_ms(), Some(40.));
+    sprite.update(&mut scene, 1.5);
+    assert_eq!(sprite.current_time_ms(), Some(65.));
+    sprite.update(&mut scene, 3.);
+    assert_eq!(sprite.current_time_ms(), Some(15.));
+}
+
+#[test]
 fn timed_frames_respect_durations_and_speed_changes() {
     let (mut scene, mut sprite) = sprite();
     sprite.set_frames(&mut scene, timed(&[125.0, 250.0, 125.0]).unwrap());

@@ -105,6 +105,14 @@ impl AnimatedSprite {
         self.frames.index(&self.time)
     }
 
+    /// Elapsed milliseconds in the current cycle of a timed animation.
+    /// Uniform animations use frames as their unit and return `None`.
+    pub fn current_time_ms(&self) -> Option<f64> {
+        self.frames
+            .durations_ms()
+            .map(|_| self.time.position() / 60.)
+    }
+
     pub const fn playing(&self) -> bool {
         self.playing
     }

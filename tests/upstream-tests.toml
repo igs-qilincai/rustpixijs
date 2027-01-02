@@ -491,7 +491,7 @@ milestone = "M9"
 handling = "port"
 platform = "native"
 cases = 14
-note = "An out-of-range frame returns an error instead of throwing. Observe the dirty flag through the displayed texture and the frame-change callback, cloned callbacks by calling them (closures cannot be compared), and stop on destroy through the ticker listener count."
+note = "rpixi/tests/app/gif/playback.rs checks out-of-range errors, seeks through the displayed texture and change callback, and cloned callbacks by invoking them. A tick after destroy verifies registration removal, a stable listener count and no more callbacks. The HIGH step is built into the application ticker."
 
 [[test]]
 path = "src/html-source/__tests__/HTMLSource.test.ts"
