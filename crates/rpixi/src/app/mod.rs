@@ -9,6 +9,8 @@ mod context;
 #[cfg(not(target_arch = "wasm32"))]
 mod desktop;
 mod device;
+#[cfg(target_arch = "wasm32")]
+mod dom;
 mod extract;
 mod listeners;
 mod prepare;
@@ -46,6 +48,8 @@ pub use context::{Context, Services};
 #[cfg(not(target_arch = "wasm32"))]
 pub use desktop::{RunError, WindowInput, WindowOptions, run};
 pub use device::{DeviceEvent, DeviceListenerId, Opened, ScreenSource};
+#[cfg(target_arch = "wasm32")]
+pub use dom::DomContainer;
 pub use extract::{ExtractError, ExtractOptions, ExtractTarget, ExtractedCanvas, ExtractedImage};
 pub use prepare::{Prepare, PrepareSource};
 pub use renderer::AppRenderer;
@@ -177,6 +181,11 @@ impl App {
         if let Some(smoothness) = options.bezier_smoothness {
             set_default_bezier_smoothness(smoothness);
         }
+        #[cfg(target_arch = "wasm32")]
+        let canvas = match options.renderer.screen.as_ref() {
+            Some(rpixi_render::gpu::Screen::Canvas(canvas)) => Some(canvas.clone()),
+            _ => None,
+        };
         let clock = Rc::clone(&options.renderer.clock);
         let device = Device::new(options.renderer.screen.as_ref());
         let renderer = WgpuRenderer::new(RendererOptions {
@@ -185,6 +194,8 @@ impl App {
         })
         .await?;
         let mut app = Self::with_parts(renderer, clock, options.assets, device);
+        #[cfg(target_arch = "wasm32")]
+        app.services.set_dom_canvas(canvas);
         app.scene.set_default_event_mode(options.event_mode);
         app.services.background = options.background;
         app.services.clear_before_render = options.clear_before_render;
@@ -208,6 +219,8 @@ impl App {
         device: Device,
     ) -> Self {
         let mut scene = Scene::new();
+        #[cfg(target_arch = "wasm32")]
+        let dom = dom::Overlay::new(&mut scene);
         #[cfg(feature = "text")]
         {
             let mut atlas = rpixi_text::atlas::GlyphAtlas::new();
@@ -243,6 +256,8 @@ impl App {
                 is_resize_queued: false,
                 #[cfg(target_arch = "wasm32")]
                 page: web::Page::default(),
+                #[cfg(target_arch = "wasm32")]
+                dom,
                 #[cfg(not(target_arch = "wasm32"))]
                 window: None,
                 renderer: Box::new(renderer),

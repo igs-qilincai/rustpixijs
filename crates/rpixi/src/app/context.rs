@@ -69,6 +69,8 @@ pub struct Services {
     pub(super) is_resize_queued: bool,
     #[cfg(target_arch = "wasm32")]
     pub(super) page: super::web::Page,
+    #[cfg(target_arch = "wasm32")]
+    pub(super) dom: super::dom::Overlay,
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) window: Option<std::sync::Arc<winit::window::Window>>,
     pub(super) renderer: Box<dyn AppRenderer>,
@@ -236,10 +238,18 @@ impl Context<'_> {
             }
             _ => self.app.renderer.resolution(),
         };
-        self.with_frame(node, resolution, delta_ms, |renderer, frame| {
-            renderer.render(frame, options)
-        })
-        .unwrap_or(Ok(()))
+        let result = self
+            .with_frame(node, resolution, delta_ms, |renderer, frame| {
+                renderer.render(frame, options)
+            })
+            .unwrap_or(Ok(()));
+        #[cfg(target_arch = "wasm32")]
+        if options.target == RenderTarget::Screen && result.is_ok() {
+            self.app
+                .dom
+                .sync(self.scene, self.app.screen(), node, options.transform);
+        }
+        result
     }
 
     /// Draws a part of a node into a new texture. It is transparent if the node is hidden.

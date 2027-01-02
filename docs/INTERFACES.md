@@ -582,6 +582,14 @@ present             once, if anything was drawn into the screen
   operations can also be combined with `seek_and_refresh`. A standalone `VideoSource::from_element`
   leaves ownership of the element and URL with the caller. Await `load()` and refresh the texture
   manually. Loading and seeking default to a 30 second timeout, configurable with `preloadTimeoutMs`.
+- **DOM overlays** are available on the web. Pass `DomContainer::from_element(element)` to
+  `scene.create_view`, optionally with `.with_anchor(Point::splat(0.5))` to center the element.
+  Screen draws through `App::frame`, `Context::render_stage` and `Context::render` place it above
+  the HTML canvas. It receives ordinary browser input. Its local bounds use the element's layout
+  size, which can be zero before the first draw. A resize observer follows layout changes even
+  with the ticker stopped. The overlay is outside the canvas, including for filters and captures.
+  `Services::dom_container_root()` returns its parent div. When drawing to an offscreen canvas, call
+  `Services::set_dom_canvas(Some(canvas))` to use the position of an HTML canvas on the page.
 - **Clearing:** `Services::clear_before_render` is `clearBeforeRender`, and says what `Services::screen_options` does.
   Without it, a frame starts out transparent and keeps what callbacks drew into the screen before the stage.
 - **Another ticker** can replace `Services::ticker`. It advances animations and draws the stage. User callbacks

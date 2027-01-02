@@ -10,6 +10,8 @@ mod application;
 mod canvas;
 mod culling;
 mod device;
+#[cfg(target_arch = "wasm32")]
+mod dom;
 mod drawing;
 mod events;
 mod extract;

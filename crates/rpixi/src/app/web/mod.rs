@@ -74,7 +74,7 @@ impl WebApp {
         Ok(Self::run(app, canvas, auto_density, resize_to, start))
     }
 
-    /// Runs an application that exists already, for example one with another renderer. `canvas` only gives it input.
+    /// Runs an application that exists already, for example one with another renderer. `canvas` provides input and positions the DOM overlay.
     pub fn with_app(
         app: App,
         canvas: HtmlCanvasElement,
@@ -101,6 +101,7 @@ impl WebApp {
             }
         });
         let sink = listener.as_ref().unchecked_ref::<js_sys::Function>();
+        app.services.set_dom_canvas(canvas.clone());
         let mut page = Page::new(canvas, auto_density, sink.clone());
         page.watch_window(resize_to.is_some());
         let screen = app.services.screen();

@@ -269,7 +269,7 @@ milestone = "M9"
 handling = "partial"
 platform = "web"
 cases = 4
-note = "The kept cases state that the DOM overlay leaves no ticker listener behind; compare the public listener count before and after, with and without a DOM node, without deleting ResizeObserver and without the intermediate +1 that belongs to the fallback."
+note = "rpixi --test app dom checks the ticker count with and without an overlay, and checks that resizing after teardown no longer updates the elements. ResizeObserver is available on the supported browsers."
 
 [[test.drop]]
 cases = ["CanvasObserver > removes the fallback ticker listener on destroy"]
@@ -286,7 +286,7 @@ milestone = "M9"
 handling = "partial"
 platform = "web"
 cases = 18
-note = "From the default-values case keep the div element and the zero anchor, not renderPipeId and batched. The onViewUpdate spy for a changed element becomes: bounds follow the size of the new element. The case with an OffscreenCanvas needs one on the main thread only."
+note = "rpixi --test app dom covers the default div and zero anchor, element replacement through its effect on bounds, an OffscreenCanvas on the main thread and positioning on both a manual App and a WebApp. Render-pipe internals are specific to PixiJS."
 
 [[test.drop]]
 cases = ["DOMContainer > anchor > should set anchor with PointData"]

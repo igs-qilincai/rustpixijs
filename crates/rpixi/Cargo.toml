@@ -118,6 +118,7 @@ web-sys = { workspace = true, features = [
     "OffscreenCanvasRenderingContext2d",
     "PointerEvent",
     "PremultiplyAlpha",
+    "ResizeObserver",
     "Response",
     "ShadowRoot",
     "ShadowRootMode",
