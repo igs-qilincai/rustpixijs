@@ -2,7 +2,7 @@
 
 mod pass;
 
-use rpixi_core::interface::{ColorAttachment, TextureId};
+use rpixi_core::interface::{ColorAttachment, DepthStencilAttachment, TextureId};
 use rpixi_core::shapes::Rectangle;
 
 pub use pass::{Clear, DrawPass};
@@ -112,6 +112,8 @@ pub(crate) struct Attachments {
     once: bool,
     multisampled: Option<ScratchTexture>,
     depth_stencil: Option<ScratchTexture>,
+    /// Borrowed for one render call. Never enters the scratch texture pool.
+    pub(crate) explicit: Option<Box<(DepthStencilAttachment, wgpu::TextureView)>>,
     /// Whether something was drawn. Otherwise the content counts as transparent.
     drawn: bool,
     samples_kept: bool,
@@ -150,6 +152,7 @@ impl Attachments {
             once,
             multisampled: None,
             depth_stencil: None,
+            explicit: None,
             drawn: false,
             samples_kept: false,
             depth_kept: false,
@@ -198,6 +201,7 @@ impl Attachments {
     pub fn end_draw(&mut self) {
         self.flip_y = false;
         self.settings = None;
+        self.explicit = None;
     }
 
     pub fn scissor(&self, rect: [u32; 4]) -> [u32; 4] {
@@ -258,8 +262,15 @@ impl Attachments {
         (self.output().texture().dimension() == wgpu::TextureDimension::D3).then_some(self.place.1)
     }
 
+    pub fn depth_only(&self) -> bool {
+        self.color.texture().format().is_depth_stencil_format()
+    }
+
     pub fn depth_stencil(&self) -> Option<&wgpu::TextureView> {
-        self.depth_stencil.as_ref().map(|texture| &texture.view)
+        self.explicit
+            .as_deref()
+            .map(|(_, view)| view)
+            .or_else(|| self.depth_stencil.as_ref().map(|texture| &texture.view))
     }
 
     /// Continues with another empty image of the same size and format, such as the next one of a window.
@@ -368,11 +379,11 @@ impl Attachments {
             };
             resources.create_scratch(gpu, &descriptor)
         };
-        if self.samples > 1 && self.multisampled.is_none() {
+        if self.samples > 1 && self.multisampled.is_none() && !self.depth_only() {
             self.multisampled = Some(create(format));
             self.samples_kept = false;
         }
-        if depth_stencil && self.depth_stencil.is_none() {
+        if depth_stencil && self.depth_stencil.is_none() && self.explicit.is_none() {
             self.depth_stencil = Some(create(DEPTH_STENCIL));
             self.depth_kept = false;
             self.stencil_kept = false;
@@ -509,7 +520,10 @@ impl Attachments {
             .and_then(|settings| settings.clear_stencil.take())
             .unwrap_or(options.clear_stencil);
         let mut loads = [wgpu::LoadOp::Load; 4];
-        loads[0] = self.prepare_color(gpu, encoder, blitter, options);
+        let depth_only = self.depth_only();
+        if !depth_only {
+            loads[0] = self.prepare_color(gpu, encoder, blitter, options);
+        }
         for (index, (_, other)) in self.additional.iter_mut().enumerate() {
             other.complete(gpu, resources, pool, false);
             loads[index + 1] = other.prepare_color(gpu, encoder, blitter, options);
@@ -522,43 +536,61 @@ impl Attachments {
                 wgpu::StoreOp::Discard
             }
         };
-        let depth_kept = self.depth_kept && !clear_depth;
-        let stencil_kept = self.stencil_kept && !clear_stencil;
+        let explicit = self.explicit.as_ref().map(|pair| pair.0);
+        let depth_kept = (explicit.is_some() || self.depth_kept) && !clear_depth;
+        let stencil_kept = (explicit.is_some() || self.stencil_kept) && !clear_stencil;
+        if explicit.is_none() {
+            // A pass without depth or stencil keeps the previous scratch attachment
+            // unless the caller cleared it. An explicit attachment never replaces it.
+            self.depth_kept = if options.depth_stencil {
+                keep
+            } else {
+                depth_kept
+            };
+            self.stencil_kept = if options.depth_stencil {
+                keep
+            } else {
+                stencil_kept
+            };
+        }
         let depth_stencil = self
-            .depth_stencil
-            .as_ref()
+            .depth_stencil()
             .filter(|_| options.depth_stencil)
-            .map(|texture| wgpu::RenderPassDepthStencilAttachment {
-                view: &texture.view,
-                depth_ops: Some(wgpu::Operations {
-                    load: if depth_kept {
-                        wgpu::LoadOp::Load
-                    } else {
-                        wgpu::LoadOp::Clear(1.0)
-                    },
-                    store: store(keep),
+            .map(|view| wgpu::RenderPassDepthStencilAttachment {
+                view,
+                depth_ops: (!explicit.is_some_and(|d| d.depth_read_only)).then(|| {
+                    wgpu::Operations {
+                        load: if depth_kept {
+                            wgpu::LoadOp::Load
+                        } else {
+                            wgpu::LoadOp::Clear(explicit.map_or(1., |d| d.depth_clear_value))
+                        },
+                        store: store(keep),
+                    }
                 }),
-                stencil_ops: Some(wgpu::Operations {
-                    load: if stencil_kept {
-                        wgpu::LoadOp::Load
-                    } else {
-                        wgpu::LoadOp::Clear(0)
-                    },
-                    store: store(keep),
+                stencil_ops: (!explicit.is_some_and(|d| d.stencil_read_only)).then(|| {
+                    wgpu::Operations {
+                        load: if stencil_kept {
+                            wgpu::LoadOp::Load
+                        } else {
+                            wgpu::LoadOp::Clear(
+                                explicit.map_or(0, |d| u32::from(d.stencil_clear_value)),
+                            )
+                        },
+                        store: store(keep),
+                    }
                 }),
             });
-        // A pass without depth and stencil leaves them as they are, except that clearing concerns them too.
-        let is_attached = depth_stencil.is_some();
-        self.depth_kept = if is_attached { keep } else { depth_kept };
-        self.stencil_kept = if is_attached { keep } else { stencil_kept };
         let mut colors = [const { None }; 4];
-        for (i, target) in std::iter::once(&*self)
+        for (i, target) in (!depth_only)
+            .then_some(&*self)
+            .into_iter()
             .chain(self.additional.iter().map(|(_, a)| a))
             .enumerate()
         {
             colors[i] = Some(target.color_attachment(loads[i], options));
         }
-        let mut colors = &colors[..1 + self.additional.len()];
+        let mut colors = &colors[..usize::from(!depth_only) + self.additional.len()];
         if colors.len() > options.color_count {
             // Secondary attachments only need their load, clear and resolve here.
             // No geometry is replayed, so stencil and depth update exactly once.

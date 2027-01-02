@@ -131,6 +131,7 @@ impl WgpuRenderer {
             depth: self.settings.depth,
             pads_filters: self.pads_filters,
         };
+        let explicit = target.explicit.is_some();
         let integer = crate::texture::integer_format(target.color().texture().format());
         let restricted = !target.additional.is_empty()
             && !self
@@ -142,6 +143,9 @@ impl WgpuRenderer {
         let planned = plan.build(&mut ctx, frame, transform, target, clear);
         self.plan = plan;
         planned?;
+        if explicit {
+            self.check_depth_target()?;
+        }
         if integer {
             self.check_integer_target(frame)?;
         }
@@ -208,6 +212,34 @@ impl WgpuRenderer {
         }
         self.parts.submit(&self.gpu, encoder);
         result.and(finished)
+    }
+
+    fn check_depth_target(&self) -> Result<(), RenderError> {
+        let modifies = |stencil: StencilUse| {
+            stencil.operation != wgpu::StencilOperation::Keep && stencil.write_mask != 0
+        };
+        for job in &self.plan.jobs {
+            match job {
+                Job::Pass(pass)
+                    if pass.info.stencil_read_only
+                        && (modifies(pass.info.stencil)
+                            || pass.steps.iter().any(
+                                |s| matches!(s, Step::State(state) if modifies(state.stencil)),
+                            )) =>
+                {
+                    return Err(RenderError::Attachment(
+                        "a stencil mask cannot modify a read-only stencil".into(),
+                    ));
+                }
+                Job::Filter(job) if job.target.color_formats[0].is_none() => {
+                    return Err(RenderError::Attachment(
+                        "a filter requires a color attachment".into(),
+                    ));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
     }
 
     fn check_integer_target(&self, frame: &RenderFrame<'_>) -> Result<(), RenderError> {
@@ -419,6 +451,8 @@ impl WgpuRenderer {
             format,
             color_formats: [Some(format), None, None, None],
             depth_stencil: self.settings.depth.then_some(DEPTH_STENCIL),
+            depth_read_only: false,
+            stencil_read_only: false,
             sample_count: sample_count(&self.gpu, format, self.settings.antialias),
             stencil_reference: 0,
             stencil: StencilUse::TEST,

@@ -469,6 +469,11 @@ impl PipeContext<'_> {
                                 } else if let Some(ShaderResource::TextureView { view, .. }) =
                                     shared
                                 {
+                                    self.store.check_depth_read(
+                                        self.gpu,
+                                        texture.view.texture(),
+                                        view.aspect,
+                                    )?;
                                     let sampled = self
                                         .store
                                         .shader_view(*id, descriptor.shape, *view)

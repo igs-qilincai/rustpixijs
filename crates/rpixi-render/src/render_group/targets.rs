@@ -30,6 +30,9 @@ impl PlanTarget {
         &self,
         format: wgpu::TextureFormat,
     ) -> [Option<wgpu::TextureFormat>; 4] {
+        if format.is_depth_stencil_format() {
+            return [None; 4];
+        }
         let mut colors = [Some(format), None, None, None];
         if let Some(target) = &self.attachments {
             for (slot, (_, other)) in colors[1..].iter_mut().zip(&target.additional) {
@@ -37,6 +40,14 @@ impl PlanTarget {
             }
         }
         colors
+    }
+
+    pub(super) fn explicit_depth(&self) -> Option<rpixi_core::interface::DepthStencilAttachment> {
+        self.attachments
+            .as_ref()?
+            .explicit
+            .as_ref()
+            .map(|pair| pair.0)
     }
 
     pub(super) fn flip_y(&self) -> bool {

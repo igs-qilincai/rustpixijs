@@ -18,6 +18,8 @@ use crate::texture::{BindingKey, TextureBindGroups};
 pub(crate) struct TargetFormat {
     pub colors: [Option<wgpu::TextureFormat>; 4],
     pub depth_stencil: Option<wgpu::TextureFormat>,
+    pub depth_read_only: bool,
+    pub stencil_read_only: bool,
     pub samples: u32,
     pub write_mask: wgpu::ColorWrites,
     pub stencil: StencilUse,
@@ -28,6 +30,8 @@ impl TargetFormat {
         Self {
             colors: target.color_formats,
             depth_stencil: target.depth_stencil,
+            depth_read_only: target.depth_read_only,
+            stencil_read_only: target.stencil_read_only,
             samples: target.sample_count,
             write_mask: target.write_mask,
             stencil: target.stencil,
@@ -81,7 +85,11 @@ impl TargetFormat {
                 front: face,
                 back: face,
                 read_mask: read_mask.into(),
-                write_mask: write_mask.into(),
+                write_mask: if self.stencil_read_only {
+                    0
+                } else {
+                    write_mask.into()
+                },
             },
             bias: Default::default(),
         })

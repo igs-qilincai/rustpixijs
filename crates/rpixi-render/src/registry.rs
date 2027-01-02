@@ -547,11 +547,16 @@ pub struct TargetInfo {
     /// group while its texture is drawn. Differs between textures that only hold a part, such as the inputs of
     /// filters.
     pub projection: Matrix,
+    /// The first color format, or the depth format when drawing without color.
     pub format: wgpu::TextureFormat,
     /// Active color attachments in fragment location order, starting at zero.
     /// The first is also available through `format`. An empty array of slots means depth only.
     pub color_formats: [Option<wgpu::TextureFormat>; 4],
     pub depth_stencil: Option<wgpu::TextureFormat>,
+    /// When set, depth tests can read the attachment but writes are disabled.
+    pub depth_read_only: bool,
+    /// When set, pipelines must preserve all stencil values.
+    pub stencil_read_only: bool,
     pub sample_count: u32,
     /// The stencil value that visible pixels have inside of the current masks.
     pub stencil_reference: u32,

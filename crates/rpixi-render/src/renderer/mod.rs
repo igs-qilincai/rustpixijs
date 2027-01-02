@@ -810,7 +810,15 @@ impl Renderer for WgpuRenderer {
                     set,
                     (mip_level, layer),
                 )?;
-                let color = set.colors[0];
+                let color = set
+                    .colors
+                    .first()
+                    .copied()
+                    .or_else(|| {
+                        set.depth_stencil
+                            .map(|depth| rpixi_core::interface::ColorAttachment::new(depth.id))
+                    })
+                    .ok_or_else(|| RenderError::Attachment("empty attachment set".into()))?;
                 let place = (color.id, mip_level, layer);
                 let size = source.level_size(mip_level);
                 attachments.set_viewport(

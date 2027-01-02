@@ -87,7 +87,8 @@ impl<'a> DrawPass<'a> {
             pass.set_scissor_rect(x, y, width, height);
         }
         self.pass = Some(pass.forget_lifetime());
-        let split = self.options.color_count < self.target.additional.len() + 1;
+        let split = !self.target.depth_only()
+            && self.options.color_count < self.target.additional.len() + 1;
         ctx.stats.passes += 1 + u32::from(split);
     }
 

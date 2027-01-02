@@ -555,7 +555,7 @@ impl Program {
             // hides what has depth.
             if key.depth_test {
                 state.depth_compare = Some(wgpu::CompareFunction::Less);
-                state.depth_write_enabled = Some(key.depth_write);
+                state.depth_write_enabled = Some(key.depth_write && !key.target.depth_read_only);
             }
             // Other topologies cannot have one.
             if topology.is_triangles() {

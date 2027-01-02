@@ -1,6 +1,8 @@
 //! Check the complete set before lending its first image to a pass.
 
-use rpixi_core::interface::{AttachmentSet, RenderError, TextureId, TextureLibrary};
+use rpixi_core::interface::{
+    AttachmentSet, RenderError, TextureAspect, TextureFormat, TextureId, TextureLibrary,
+};
 
 use super::{
     Attachments, Gpu, GpuResources, RenderStats, TextureStore, sample_count, view_dimension,
@@ -50,14 +52,96 @@ impl TextureStore {
             return false;
         }
         let other = self.copies.external.get(&id).or_else(|| self.texture(id));
-        other.is_some_and(|image| self.has_attachment(image))
+        other.is_some_and(|image| self.has_color_attachment(image))
     }
 
     pub(crate) fn has_attachment(&self, image: &wgpu::Texture) -> bool {
+        self.has_color_attachment(image)
+            || self
+                .active_depth
+                .is_some_and(|depth| self.texture(depth.id) == Some(image))
+    }
+
+    fn has_color_attachment(&self, image: &wgpu::Texture) -> bool {
         self.drawn_into
             .iter()
             .flatten()
             .any(|id| self.texture(*id) == Some(image))
+    }
+
+    pub(crate) fn check_depth_read(
+        &self,
+        gpu: &Gpu,
+        image: &wgpu::Texture,
+        aspect: TextureAspect,
+    ) -> Result<(), String> {
+        let Some(depth) = self
+            .active_depth
+            .filter(|d| self.texture(d.id) == Some(image))
+        else {
+            return Ok(());
+        };
+        let read_only = match aspect {
+            TextureAspect::DepthOnly => depth.depth_read_only,
+            TextureAspect::StencilOnly => depth.stencil_read_only,
+            TextureAspect::All => false,
+        };
+        if !read_only {
+            return Err(
+                "sampling an active depth or stencil aspect requires it to be read-only".into(),
+            );
+        }
+        if !gpu
+            .adapter()
+            .get_downlevel_capabilities()
+            .flags
+            .contains(wgpu::DownlevelFlags::READ_ONLY_DEPTH_STENCIL)
+        {
+            return Err(
+                "this device cannot sample an attached read-only depth or stencil aspect".into(),
+            );
+        }
+        Ok(())
+    }
+
+    /// Resolve only a single layer of a depth attachment. A set with colors
+    /// always uses depth layer zero, even when the colors are on a cube face.
+    pub(crate) fn depth_view(
+        &mut self,
+        gpu: &Gpu,
+        resources: &mut GpuResources,
+        library: &TextureLibrary,
+        stats: &mut RenderStats,
+        (id, level, layer): (TextureId, u32, u32),
+    ) -> Result<wgpu::TextureView, RenderError> {
+        let invalid =
+            || RenderError::Attachment(format!("invalid depth and stencil target {id:?}"));
+        let source = library.get(id).ok_or_else(invalid)?;
+        let descriptor = source.descriptor();
+        if descriptor.format != TextureFormat::Depth24PlusStencil8
+            || *source.content() != rpixi_core::interface::TextureContent::Gpu
+            || descriptor.mip_level_count <= level
+            || descriptor.shape.layers(level) <= layer
+        {
+            return Err(invalid());
+        }
+        self.synchronize(gpu, resources, source, stats, id)
+            .ok_or_else(invalid)?;
+        let image = self.texture(id).ok_or_else(invalid)?;
+        if image.format() != crate::target::DEPTH_STENCIL
+            || image.dimension() != wgpu::TextureDimension::D2
+            || image.width() != descriptor.width
+            || image.height() != descriptor.height
+            || image.depth_or_array_layers() != descriptor.shape.layers(0)
+            || image.mip_level_count() <= level
+            || image.sample_count() != if descriptor.antialias { 4 } else { 1 }
+            || !image
+                .usage()
+                .contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
+        {
+            return Err(invalid());
+        }
+        Ok(super::subresource(image, level, layer))
     }
 
     pub(crate) fn take_set(
@@ -70,11 +154,38 @@ impl TextureStore {
         (level, layer): (u32, u32),
     ) -> Result<Attachments, RenderError> {
         let error = RenderError::Attachment;
-        if set.colors.is_empty() || set.colors.len() > 4 || set.depth_stencil.is_some() {
-            return Err(error(
-                "expected one to four colors with automatic depth".into(),
-            ));
+        if set.colors.len() > 4 {
+            return Err(error("at most four color attachments are supported".into()));
         }
+        let explicit = if let Some(depth) = set.depth_stencil {
+            let descriptor = library
+                .get(depth.id)
+                .ok_or_else(|| error("missing depth attachment".into()))?
+                .descriptor();
+            let level = if descriptor.mip_level_count == 1 {
+                0
+            } else {
+                level
+            };
+            let layer = if set.colors.is_empty() { layer } else { 0 };
+            let view = self.depth_view(gpu, resources, library, stats, (depth.id, level, layer))?;
+            if set.colors.is_empty() {
+                let mut target = Attachments::new(
+                    view.clone(),
+                    descriptor.level_size(level),
+                    view.texture().sample_count(),
+                    false,
+                );
+                self.active_depth = Some(depth);
+                target.explicit = Some(Box::new((depth, view)));
+                return Ok(target);
+            }
+            Some(Box::new((depth, view)))
+        } else if set.colors.is_empty() {
+            return Err(error("the attachment set is empty".into()));
+        } else {
+            None
+        };
         let mut formats = [wgpu::TextureFormat::Rgba8Unorm; 4];
         let mut ids = [None; 4];
         for (index, color) in set.colors.iter().enumerate() {
@@ -138,6 +249,8 @@ impl TextureStore {
                 }
             }
         }
+        target.explicit = explicit;
+        self.active_depth = set.depth_stencil;
         self.drawn_into = ids;
         Ok(target)
     }

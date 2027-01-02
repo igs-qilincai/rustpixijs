@@ -14,6 +14,7 @@ mod caches;
 mod calls;
 mod clears;
 mod compressed;
+mod depth;
 mod filters;
 mod frames;
 mod gc;

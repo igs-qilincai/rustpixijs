@@ -462,6 +462,8 @@ mod tests {
             format: wgpu::TextureFormat::Rgba8Unorm,
             color_formats: [Some(wgpu::TextureFormat::Rgba8Unorm), None, None, None],
             depth_stencil: None,
+            depth_read_only: false,
+            stencil_read_only: false,
             sample_count: 1,
             stencil_reference: 0,
             stencil: StencilUse::TEST,

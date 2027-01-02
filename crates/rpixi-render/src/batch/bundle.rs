@@ -104,8 +104,8 @@ pub(super) fn encoder<'a>(gpu: &'a Gpu, target: &TargetFormat) -> wgpu::RenderBu
         .depth_stencil
         .map(|format| wgpu::RenderBundleDepthStencil {
             format,
-            depth_read_only: false,
-            stencil_read_only: false,
+            depth_read_only: target.depth_read_only,
+            stencil_read_only: target.stencil_read_only,
         });
     gpu.device()
         .create_render_bundle_encoder(&wgpu::RenderBundleEncoderDescriptor {

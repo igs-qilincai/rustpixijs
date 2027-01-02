@@ -161,6 +161,7 @@ pub struct TextureStore {
     last_key: u32,
     /// The target of the current call. It cannot be read at the same time.
     drawn_into: [Option<TextureId>; 4],
+    active_depth: Option<rpixi_core::interface::DepthStencilAttachment>,
 }
 
 impl TextureStore {
@@ -609,6 +610,11 @@ impl TextureStore {
     ) {
         attachments.end_draw();
         self.drawn_into = [None; 4];
+        self.active_depth = None;
+        if attachments.depth_only() {
+            // This temporary wrapper was built from the depth image alone.
+            return;
+        }
         for (other, extra) in attachments.additional.drain(..) {
             self.return_target(resources, (other, mip_level, layer), extra);
         }

@@ -109,6 +109,8 @@ impl<'a> FilterPass<'a> {
                 format: output.view.texture().format(),
                 color_formats: [Some(output.view.texture().format()), None, None, None],
                 depth_stencil: None,
+                depth_read_only: false,
+                stencil_read_only: false,
                 sample_count: 1,
                 stencil_reference: 0,
                 stencil: StencilUse::TEST,

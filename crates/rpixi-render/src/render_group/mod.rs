@@ -434,6 +434,7 @@ impl Plan {
             projection.d = -projection.d;
             projection.ty = -projection.ty;
         }
+        let depth = target.explicit_depth();
         let info = TargetInfo {
             origin: [left, top],
             width,
@@ -442,7 +443,9 @@ impl Plan {
             projection,
             format,
             color_formats: target.color_formats(format),
-            depth_stencil: ctx.depth.then_some(DEPTH_STENCIL),
+            depth_stencil: (ctx.depth || depth.is_some()).then_some(DEPTH_STENCIL),
+            depth_read_only: depth.is_some_and(|d| d.depth_read_only),
+            stencil_read_only: depth.is_some_and(|d| d.stencil_read_only),
             sample_count: samples,
             stencil_reference: 0,
             stencil: StencilUse::TEST,
