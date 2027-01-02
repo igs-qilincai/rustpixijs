@@ -1,12 +1,16 @@
 //! Pass counts, ordering and frames that need several submissions.
 
+use std::rc::Rc;
+
 use rpixi_core::graphics::Graphics;
 use rpixi_core::interface::{
     BlendMode, CacheOptions, Filter, FilterProgram, Mask, NodeId, Shader, TextureDescriptor,
     TextureId, TextureRegion, TextureShape,
 };
 use rpixi_core::scene::Sprite;
+use rpixi_render::RendererOptions;
 use rpixi_render::filter::{AlphaFilter, BlurFilter, ColorMatrixFilter, fragment_source};
+use rpixi_render::registry::ManualClock;
 use rpixi_render::wgpu::Backends;
 
 use crate::harness::*;
@@ -255,6 +259,63 @@ async fn filter_sizes_reach_a_steady_peak(backends: Backends) {
     }
 }
 
+/// Fifteen extra full-size inputs and two half-size ones use the entire
+/// budget. Another size has to composite immediately, until collection.
+async fn filter_batch_budget_follows_pool_collection(backends: Backends) {
+    let clock = ManualClock::default();
+    let mut world = World::with(RendererOptions {
+        clock: Rc::new(clock.clone()),
+        max_idle_ms: Some(1.0),
+        ..options(backends)
+    })
+    .await;
+    world.renderer.set_gc_enabled(false);
+    let root = world.root;
+    let white = texture(&mut world.scene.textures, 1, &[WHITE]);
+    let mut nodes = Vec::new();
+    for i in 0..17 {
+        let (tint, alpha) = match i {
+            15 => (GREEN, 0.5),
+            16 => (BLUE, 0.5),
+            _ => (RED, 1.0),
+        };
+        let node = tile(&mut world, root, white, tint, 0);
+        world.filter(node, [AlphaFilter::new(alpha).filter()]);
+        nodes.push(node);
+    }
+    let target = world.target(1024, 256);
+    let draw = |world: &mut World, width, height, composites: u32| {
+        for &node in &nodes {
+            world.scene.set_scale(node, [width, height]).unwrap();
+        }
+        world.render_to(target).unwrap();
+        let stats = world.renderer.stats();
+        assert_eq!((stats.passes, stats.draw_calls), (18 + composites, 34));
+        stats.live_textures
+    };
+    let a = draw(&mut world, 1024., 256., 2);
+    let b = draw(&mut world, 512., 256., 6);
+    assert_eq!(b, a + 3);
+    let full = draw(&mut world, 16., 16., 17);
+    assert_eq!(full, b + 1);
+    assert_near(
+        pixel(&world.read(target).await, 8, 8),
+        [64, 64, 128, 255],
+        1,
+    );
+    world.renderer.collect_garbage();
+    assert_eq!(draw(&mut world, 16., 16., 17), full);
+    clock.advance(1.);
+    draw(&mut world, 16., 16., 17);
+    world.renderer.collect_garbage();
+    assert_eq!(draw(&mut world, 16., 16., 2), a);
+    assert_near(
+        pixel(&world.read(target).await, 8, 8),
+        [64, 64, 128, 255],
+        1,
+    );
+}
+
 /// One pixel for each effect. Every other one reads what is behind it, which takes a copy between two passes.
 async fn frames_can_have_any_number_of_passes(backends: Backends) {
     let mut world = World::new(backends).await;
@@ -404,6 +465,7 @@ on_all_backends!(
     overlapping_filter_batches,
     failed_filter_batch_releases_inputs,
     filter_sizes_reach_a_steady_peak,
+    filter_batch_budget_follows_pool_collection,
     frames_can_have_any_number_of_passes,
     nodes_can_have_any_number_of_filters,
     a_single_blur_can_have_many_passes,

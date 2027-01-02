@@ -34,7 +34,7 @@ impl Key {
         let pixel = self.format.block_copy_size(None)?;
         let bytes =
             (u64::from(self.width) * u64::from(self.height)).checked_mul(u64::from(pixel))?;
-        let total = used.checked_add(bytes)?;
+        let total = used.checked_add(bytes.max(MIN_CHARGE))?;
         (total <= EXTRA_BYTES).then_some(total)
     }
 }
@@ -42,6 +42,54 @@ impl Key {
 /// A batch can keep 15 inputs alongside the last one, which was needed anyway.
 const EXTRA_INPUTS: usize = 15;
 const EXTRA_BYTES: u64 = 16 * 1024 * 1024;
+const MIN_CHARGE: u64 = 64 * 1024;
+
+/// A held input could require an extra allocation of its size. Keep that
+/// allowance while the pool keeps the copies, even across batches and frames.
+/// The limit covers these additional copies, excluding the ordinary working
+/// set and driver overhead. A minimum charge bounds the number of tiny copies.
+#[derive(Default)]
+struct Extra {
+    slots: IdMap<Key, usize>,
+    bytes: u64,
+}
+
+impl Extra {
+    fn reserve(&mut self, key: Key, held: &[(Key, ScratchTexture)]) -> bool {
+        let same = held.iter().filter(|(other, _)| *other == key).count();
+        self.allow(key, held.len(), same)
+    }
+
+    fn allow(&mut self, key: Key, held: usize, same: usize) -> bool {
+        if held >= EXTRA_INPUTS {
+            return false;
+        }
+        let reserved = self.slots.get(&key).copied().unwrap_or(0);
+        if reserved > same {
+            return true;
+        }
+        debug_assert_eq!(reserved, same);
+        let Some(total) = key.bytes_after_hold(held, self.bytes) else {
+            return false;
+        };
+        self.slots.insert(key, same + 1);
+        self.bytes = total;
+        true
+    }
+
+    /// One texture of a given size was necessary even without batching.
+    fn trim(&mut self, remaining: impl Fn(&Key) -> usize) {
+        self.slots.retain(|key, n| {
+            let keep = (*n).min(remaining(key).saturating_sub(1));
+            let cost = key
+                .bytes_after_hold(0, 0)
+                .expect("reserved a color texture");
+            self.bytes -= (*n - keep) as u64 * cost;
+            *n = keep;
+            keep > 0
+        });
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct ScratchPool {
@@ -50,8 +98,8 @@ pub(crate) struct ScratchPool {
     used: Vec<ScratchTexture>,
     /// Still sampled by a filter waiting for the main pass. A filter can
     /// recycle all its intermediates without making these available too soon.
-    held: Vec<ScratchTexture>,
-    held_bytes: u64,
+    held: Vec<(Key, ScratchTexture)>,
+    extra: Extra,
     /// Of the renderer.
     screen: ScreenSizes,
 }
@@ -62,7 +110,7 @@ impl ScratchPool {
         self.free.clear();
         self.used.clear();
         self.held.clear();
-        self.held_bytes = 0;
+        self.extra = Extra::default();
     }
 
     /// Lets textures be as large as the screen in pixels, instead of a power of two. Frees those with a size that was only
@@ -84,6 +132,7 @@ impl ScratchPool {
                 }
                 is_usual
             });
+            self.trim_extra();
         }
     }
 
@@ -193,22 +242,20 @@ impl ScratchPool {
     /// Refuse to delay the draw when the input is not ours or the batch is full.
     pub(crate) fn hold(&mut self, input: &wgpu::TextureView) -> bool {
         let key = Key::of(input.texture());
-        let Some(total) = key.bytes_after_hold(self.held.len(), self.held_bytes) else {
-            return false;
-        };
         let Some(i) = self.used.iter().rposition(|t| &t.view == input) else {
             return false;
         };
-        self.held.push(self.used.swap_remove(i));
-        self.held_bytes = total;
+        if !self.extra.reserve(key, &self.held) {
+            return false;
+        }
+        self.held.push((key, self.used.swap_remove(i)));
         true
     }
 
     pub(crate) fn release_held(&mut self) {
-        while let Some(texture) = self.held.pop() {
-            self.put_back(texture);
+        while let Some((key, texture)) = self.held.pop() {
+            self.free.entry(key).or_default().push(texture);
         }
-        self.held_bytes = 0;
     }
 
     /// Makes a texture available again before the end of the frame.
@@ -247,12 +294,20 @@ impl ScratchPool {
             });
         }
         self.free.retain(|_, textures| !textures.is_empty());
+        self.trim_extra();
+    }
+
+    fn trim_extra(&mut self) {
+        if self.used.is_empty() && self.held.is_empty() {
+            self.extra
+                .trim(|key| self.free.get(key).map_or(0, Vec::len));
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Key, ScratchPool};
+    use super::{Extra, Key, ScratchPool};
     use crate::target::DEPTH_STENCIL;
     #[cfg(target_arch = "wasm32")]
     use wasm_bindgen_test::wasm_bindgen_test as test;
@@ -302,6 +357,46 @@ mod tests {
             .bytes_after_hold(0, 0),
             None
         );
+    }
+
+    #[test]
+    fn sizes_share_the_limit_until_their_spares_are_collected() {
+        let big = Key {
+            width: 1024,
+            height: 256,
+            format: Rgba8Unorm,
+            samples: 1,
+        };
+        let tiny = Key {
+            width: 8,
+            height: 8,
+            ..big
+        };
+        let last = Key { width: 16, ..tiny };
+        let mut extras = Extra::default();
+        for _ in 0..3 {
+            for i in 0..15 {
+                assert!(extras.allow(big, i, i));
+            }
+            assert!(!extras.allow(big, 15, 15));
+            assert_eq!(extras.bytes, 15 * 1024 * 1024);
+        }
+        for i in 0..15 {
+            assert!(extras.allow(tiny, i, i));
+        }
+        assert!(extras.allow(last, 0, 0));
+        assert_eq!(extras.bytes, 16 * 1024 * 1024);
+        assert!(!extras.allow(last, 1, 1));
+        assert!(extras.allow(tiny, 0, 0));
+        assert!(!extras.allow(tiny, 15, 0));
+        extras.trim(|key| if *key == big { 3 } else { 1 });
+        assert_eq!(extras.slots.len(), 1);
+        assert_eq!(extras.bytes, 2 * 1024 * 1024);
+        assert!(extras.allow(last, 0, 0));
+        assert!(extras.allow(last, 1, 1));
+        extras.trim(|_| 0);
+        assert!(extras.slots.is_empty());
+        assert_eq!(extras.bytes, 0);
     }
 
     #[test]
