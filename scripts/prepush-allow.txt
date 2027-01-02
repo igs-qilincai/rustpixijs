@@ -196,3 +196,15 @@ b5320faa3061e8b19bd8ab314da359a558b13754 tests/visual/scenes/m4/baselines/m4-tex
 ac7e3fd87852dedde1d31ad03cc931c865d15b46 tests/visual/scenes/m6b/baselines/mesh-textures.png: drawn by rpixi on Metal using two circular ropes and text in our own Rpixi Test Sans
 0192069b8b6f7af607305bf65073b6f29cfad46b crates/rpixi/tests/fixtures/cards.mp4: three solid colors made by our video.py to test video seeking, explicit BT.709 conversion, 16x16, H.264, no audio
 140083ffd8d686aa984c43635b937698326d859d crates/rpixi/tests/fixtures/cards.webm: three solid colors made by our video.py to test video seeking, explicit BT.709 conversion, 16x16, VP9, no audio
+e39a32dcbb52b9d3174249c19a5351ebf538a13e tests/visual/scenes/m9/baselines/m9-html-b.png: drawn by rpixi on Metal for the b example in the fixed test fonts of rpixi-text
+0766595a063a48d7e537c1b72bf90285e1b08c9a tests/visual/scenes/m9/baselines/m9-html-br.png: drawn by rpixi on Metal for the br example in the fixed test fonts of rpixi-text
+3329552020c8be97ce05786734f84c01a78f9f6e tests/visual/scenes/m9/baselines/m9-html-em.png: drawn by rpixi on Metal for the em example in the fixed test fonts of rpixi-text
+edd98d45431c43d28ddd3fb42bde2625b981698a tests/visual/scenes/m9/baselines/m9-html-i.png: drawn by rpixi on Metal for the i example in the fixed test fonts of rpixi-text
+2259e6a791cb09a8af823520a5e37299047c50af tests/visual/scenes/m9/baselines/m9-html-p.png: drawn by rpixi on Metal for the p example in the fixed test fonts of rpixi-text
+2fb6efc1d794798686af10456f842d0c3143289b tests/visual/scenes/m9/baselines/m9-html-s.png: drawn by rpixi on Metal for the s example in the fixed test fonts of rpixi-text
+3870015f8b9149f07b5d98857fe86dec657a16f1 tests/visual/scenes/m9/baselines/m9-html-span-color.png: drawn by rpixi on Metal for the span color example in the fixed test fonts of rpixi-text
+d8fefe5f5b12f655426c6378812edaca64415111 tests/visual/scenes/m9/baselines/m9-html-span-font-family.png: drawn by rpixi on Metal for the span font-family example in the fixed test fonts of rpixi-text
+1e3a23f04e9a38c795bfc7af9e3188781a93dacf tests/visual/scenes/m9/baselines/m9-html-span-font-size.png: drawn by rpixi on Metal for the span font-size example in the fixed test fonts of rpixi-text
+835f02dbf4767d7ee8e854017544463003fb9eb4 tests/visual/scenes/m9/baselines/m9-html-span-font-weight.png: drawn by rpixi on Metal for the span font-weight example in the fixed test fonts of rpixi-text
+46dc3050174e5a8a5a683d4527cb701b7b3ab92c tests/visual/scenes/m9/baselines/m9-html-strong.png: drawn by rpixi on Metal for the strong example in the fixed test fonts of rpixi-text
+4057efe6e8e243577c5103d37880c4035710033f tests/visual/scenes/m9/baselines/m9-html-u.png: drawn by rpixi on Metal for the u example in the fixed test fonts of rpixi-text
