@@ -12,6 +12,40 @@ The demos of the PixiJS website, written with rpixi. `tests/demos` compares them
 | `src/web.rs`, `web` | The page that the harness opens |
 | `src/desktop.rs` | The program that writes the pictures of the desktop |
 
+## Local files for four demos
+
+In addition to the [reference assets](../../tests/demos/README.md#setup), these demos load files from
+`reference/rpixi-local/` at the repository root. Use material you have permission to use and keep it in this
+ignored directory. The crate builds without these files. A missing file prevents the corresponding demo from
+running on the platform shown below.
+
+| Demo | File under `reference/rpixi-local/` | Platform |
+|---|---|---|
+| `mesh_shader-toy` | `mesh_shader_toy.wgsl` | All |
+| `text_alignment` | `text_alignment.txt` | All |
+| `text_split-text-tags` | `text_split-text-tags.txt` | All |
+| `sprite_video_texture` | `video-picture-only.mp4` | Web |
+| `sprite_video_texture` | `video-gpu/0000.rgba` through `video-gpu/0900.rgba` | Desktop |
+
+For the shader, supply UTF-8 WGSL with a vertex entry point `vs_main` taking a `vec2f` position at location 0 and
+a fragment entry point `fs_main` returning a `vec4f` at location 0. The demo prepends the global and local mesh
+uniform declarations. Declare `shaderToyUniforms` at group 2, binding 0, with `iResolution` (`vec3f`) followed by
+`iTime` (`f32`, in seconds).
+
+For each text demo, save its paragraph as one UTF-8 line without a byte order mark, surrounding whitespace or a
+final newline. The comparison depends on the original wording and spacing. Let `text_alignment` wrap the plain
+paragraph at 480 px. In `text_split-text-tags`, mark the colored spans with `<mint>…</mint>`, `<rose>…</rose>`,
+`<gold>…</gold>` and `<blue>…</blue>`. The demo wraps the tagged paragraph at 896 px.
+
+For the video, copy just the H.264 video stream of the reference MP4 into a new MP4 without audio. Preserve the
+color information, dimensions and timestamps. The 901 frames are 416 × 240 pixels, with presentation times
+starting at zero and spaced 100/2997 seconds apart.
+
+To prepare the desktop frames, seek the paused video in Chrome to `(i + 0.5) * 100 / 2997` seconds for each
+zero-based frame `i`. Wait for `seeked`, then copy the video at its original size to an `rgba8unorm` WebGPU
+texture with `copyExternalImageToTexture`. Read it back and strip row padding. Each file contains 240 rows of
+416 opaque RGBA pixels, top to bottom, one byte per channel, with no header (399,360 bytes).
+
 ## Porting one
 
 1. Read "Porting a demo" in `tests/demos/README.md`, and what `tests/demos.toml` says about the demo.
