@@ -1,5 +1,6 @@
 //! The textures of the library on the GPU, and textures for intermediate results.
 
+mod attachments;
 mod bind_groups;
 mod blit;
 mod format;
@@ -159,7 +160,7 @@ pub struct TextureStore {
     staging: Vec<u8>,
     last_key: u32,
     /// The target of the current call. It cannot be read at the same time.
-    drawn_into: Option<TextureId>,
+    drawn_into: [Option<TextureId>; 4],
 }
 
 impl TextureStore {
@@ -358,7 +359,7 @@ impl TextureStore {
         id: TextureId,
     ) -> Option<TextureState> {
         let source = library.get(id)?;
-        if self.drawn_into == Some(id) {
+        if self.is_attached(id) {
             self.copies
                 .report(id, "it is drawn into and read at the same time");
             return None;
@@ -576,7 +577,7 @@ impl TextureStore {
         {
             return Err(error());
         }
-        self.drawn_into = Some(id);
+        self.drawn_into[0] = Some(id);
         if mip_level == 0 {
             entry.mipmaps_outdated = generates_mipmaps(descriptor);
         }
@@ -607,7 +608,10 @@ impl TextureStore {
         mut attachments: Attachments,
     ) {
         attachments.end_draw();
-        self.drawn_into = None;
+        self.drawn_into = [None; 4];
+        for (other, extra) in attachments.additional.drain(..) {
+            self.return_target(resources, (other, mip_level, layer), extra);
+        }
         match self.copies.entries.get_mut(&id) {
             Some(entry) => entry.targets.push(((mip_level, layer), attachments)),
             None => attachments.release(resources),

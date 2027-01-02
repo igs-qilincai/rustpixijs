@@ -26,6 +26,19 @@ pub(crate) struct PlanTarget {
 }
 
 impl PlanTarget {
+    pub(super) fn color_formats(
+        &self,
+        format: wgpu::TextureFormat,
+    ) -> [Option<wgpu::TextureFormat>; 4] {
+        let mut colors = [Some(format), None, None, None];
+        if let Some(target) = &self.attachments {
+            for (slot, (_, other)) in colors[1..].iter_mut().zip(&target.additional) {
+                *slot = Some(other.color().texture().format());
+            }
+        }
+        colors
+    }
+
     pub(super) fn flip_y(&self) -> bool {
         self.attachments.as_ref().is_some_and(Attachments::flip_y)
     }

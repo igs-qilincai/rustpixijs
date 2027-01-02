@@ -1,7 +1,8 @@
 //! Explicit attachment sets and their per-draw state.
 
 use rpixi_core::interface::{
-    AttachmentSet, ColorAttachment, Mask, RenderOptions, RenderTarget, Renderer,
+    AttachmentSet, AttachmentSetId, BlendMode, ColorAttachment, Mask, NodeId, RenderOptions,
+    RenderTarget, Renderer, ShaderSource, TextureDescriptor, TextureFormat, TextureId,
 };
 use rpixi_core::interface::{Filter, FilterProgram, Payload, PipeId, RenderError, Shader, State};
 use rpixi_core::objects::{Mesh, mesh_geometry};
@@ -123,7 +124,6 @@ async fn color_load_and_clear_apply_to_one_render_at_a_time(backend: Backends) {
 }
 
 async fn a_flipped_backdrop_retains_the_logical_row_order(backend: Backends) {
-    use rpixi_core::interface::BlendMode;
     use rpixi_render::filter::blend_filter;
     let mut world = World::new(backend).await;
     let color = world.target(1, 6);
@@ -212,7 +212,275 @@ async fn the_same_front_face_survives_rebinding_with_load(backend: Backends) {
     assert_eq!(pixel(&image, 3, 1), [0; 4]);
 }
 
+fn group(world: &mut World, ids: &[TextureId]) -> AttachmentSetId {
+    let colors = ids.iter().copied().map(ColorAttachment::new).collect();
+    world.scene.textures.create_attachment_set(AttachmentSet {
+        colors,
+        depth_stencil: None,
+    })
+}
+
+fn render(
+    world: &mut World,
+    id: AttachmentSetId,
+    clear: Option<[f32; 4]>,
+) -> Result<(), RenderError> {
+    let options = RenderOptions {
+        target: RenderTarget::attachments(id),
+        clear,
+        transform: None,
+    };
+    let (renderer, mut frame) = world.parts();
+    renderer.render(&mut frame, &options)
+}
+
+fn quad(world: &mut World, code: &str) -> NodeId {
+    let code = format!(
+        "
+        @vertex fn vs_main(@location(0) aPosition:vec2f) -> @builtin(position) vec4f {{
+            return vec4f(aPosition,0.0,1.0);
+        }}
+        {code}
+    "
+    );
+    let geometry = mesh_geometry(
+        &[[-1., -1.], [1., -1.], [1., 1.], [-1., 1.]],
+        &[[0.; 2]; 4],
+        Some(&[0, 1, 2, 0, 2, 3]),
+    );
+    let shader = Shader::new(ShaderSource::new("attachment test", code));
+    let mut mesh = Mesh::with_shader(geometry, shader);
+    mesh.state.blend = BlendMode::None;
+    let node = world.scene.create_view(mesh);
+    world.scene.add_child(world.root, node).unwrap();
+    node
+}
+
+async fn outputs_follow_reordered_attachments_and_keep_their_samples(backend: Backends) {
+    let mut world = World::new(backend).await;
+    for antialias in [false, true] {
+        let [a, b] = [(); 2].map(|_| {
+            world
+                .scene
+                .textures
+                .create_target(TextureDescriptor {
+                    antialias,
+                    ..TextureDescriptor::new(2, 2)
+                })
+                .unwrap()
+        });
+        let id = group(&mut world, &[a, b]);
+        let node = quad(
+            &mut world,
+            "
+            struct Colors { @location(1) green:vec4f, @location(0) red:vec4f }
+            @fragment fn fs_main() -> Colors {
+                return Colors(vec4f(0.,1.,0.,1.),vec4f(1.,0.,0.,1.));
+            }
+        ",
+        );
+        render(&mut world, id, Some([0.; 4])).unwrap();
+        assert_eq!(rows(&world.read(a).await), ["RR", "RR"]);
+        assert_eq!(rows(&world.read(b).await), ["GG", "GG"]);
+        world
+            .scene
+            .textures
+            .attachment_set_mut(id)
+            .unwrap()
+            .colors
+            .reverse();
+        render(&mut world, id, None).unwrap();
+        assert_eq!(rows(&world.read(a).await), ["GG", "GG"]);
+        assert_eq!(rows(&world.read(b).await), ["RR", "RR"]);
+        world.scene.destroy(node).unwrap();
+        let first = &mut world.scene.textures.attachment_set_mut(id).unwrap().colors[0];
+        first.load = true;
+        render(&mut world, id, Some([0., 0., 1., 1.])).unwrap();
+        assert_eq!(rows(&world.read(a).await), ["BB", "BB"]);
+        assert_eq!(rows(&world.read(b).await), ["RR", "RR"]);
+        world.render_to(a).unwrap();
+        render(&mut world, id, None).unwrap();
+        assert_eq!(rows(&world.read(a).await), ["..", ".."]);
+        assert_eq!(rows(&world.read(b).await), ["RR", "RR"]);
+    }
+    assert!(world.renderer.gpu().take_errors().is_empty());
+}
+
+async fn external_aliases_and_stale_attachments_fail_without_writing(backend: Backends) {
+    let mut world = World::new(backend).await;
+    let [a, b, c] = [(); 3].map(|_| world.target(1, 1));
+    let id = group(&mut world, &[a, b]);
+    render(&mut world, id, Some([1., 0., 0., 1.])).unwrap();
+    let image = world.renderer.texture(&world.scene.textures, a).unwrap();
+    world.renderer.bind_texture(&world.scene.textures, b, image);
+    assert!(matches!(
+        render(&mut world, id, Some([0., 1., 0., 1.])),
+        Err(RenderError::Attachment(_))
+    ));
+    assert_eq!(rows(&world.read(a).await), ["R"]);
+    world.renderer.unbind_texture(&world.scene.textures, b);
+    world.scene.textures.destroy(b);
+    assert!(matches!(
+        render(&mut world, id, Some([0., 1., 0., 1.])),
+        Err(RenderError::Attachment(_))
+    ));
+    assert_eq!(rows(&world.read(a).await), ["R"]);
+    world.scene.textures.attachment_set_mut(id).unwrap().colors[1].id = c;
+    render(&mut world, id, Some([0., 1., 0., 1.])).unwrap();
+    assert_eq!(rows(&world.read(c).await), ["G"]);
+    use crate::integer_textures::{draw, reader};
+    draw(&mut world, reader(c, "f32", "a.g > 0.5"));
+    let error = render(&mut world, id, None).unwrap_err().to_string();
+    assert!(error.contains("active render attachment"), "{error}");
+    world.render_to(a).unwrap();
+    assert_eq!(rows(&world.read(a).await), ["G"]);
+    assert!(world.renderer.gpu().take_errors().is_empty());
+}
+
+async fn attachment_formats_limit_the_bytes_per_sample(backend: Backends) {
+    let mut world = World::new(backend).await;
+    let ids = [(); 3].map(|_| {
+        world
+            .scene
+            .textures
+            .create_target(TextureDescriptor {
+                format: TextureFormat::Rgba32Uint,
+                ..TextureDescriptor::new(2, 2)
+            })
+            .unwrap()
+    });
+    let id = group(&mut world, &ids);
+    assert!(matches!(
+        render(&mut world, id, Some([0.; 4])),
+        Err(RenderError::Attachment(_))
+    ));
+    assert!(world.renderer.gpu().take_errors().is_empty());
+}
+
+async fn float_and_integer_attachments_keep_independent_contents_and_types(backend: Backends) {
+    use crate::integer_textures::{draw, reader};
+    let mut world = World::new(backend).await;
+    let color = world.target(1, 1);
+    let data = world
+        .scene
+        .textures
+        .create_target(TextureDescriptor {
+            format: TextureFormat::R32Uint,
+            ..TextureDescriptor::new(1, 1)
+        })
+        .unwrap();
+    let id = group(&mut world, &[color, data]);
+    let clear = &mut world.scene.textures.attachment_set_mut(id).unwrap().colors[1];
+    clear.clear_value = Some([f64::from(u32::MAX), 0., 0., 0.]);
+    render(&mut world, id, Some([1., 0., 0., 1.])).unwrap();
+    assert_eq!(rows(&world.read(color).await), ["R"]);
+    let node = draw(&mut world, reader(data, "u32", "a.r == 0xffffffffu"));
+    assert_eq!(rows(&world.capture(1, 1).await), ["G"]);
+    world.scene.destroy(node).unwrap();
+    let shader = |ty| {
+        format!(
+            "
+        struct Colors {{ @location(0) color:vec4f, @location(1) object:{ty} }}
+        @fragment fn fs_main() -> Colors {{
+            return Colors(vec4f(0.,0.,1.,1.), {ty}(1234567));
+        }}
+    "
+        )
+    };
+    let wrong = quad(&mut world, &shader("i32"));
+    let reason = render(&mut world, id, None).unwrap_err().to_string();
+    assert!(reason.contains("fragment output 1"), "{reason}");
+    world.scene.destroy(wrong).unwrap();
+    let node = quad(&mut world, &shader("u32"));
+    render(&mut world, id, None).unwrap();
+    assert_eq!(rows(&world.read(color).await), ["B"]);
+    world.scene.destroy(node).unwrap();
+    draw(&mut world, reader(data, "u32", "a.r == 1234567u"));
+    assert_eq!(rows(&world.capture(1, 1).await), ["G"]);
+    assert!(world.renderer.gpu().take_errors().is_empty());
+}
+
+async fn four_locations_support_component_aliases_and_reject_unknown_indices(backend: Backends) {
+    let mut world = World::new(backend).await;
+    let colors = [(); 4].map(|_| world.target(1, 1));
+    let id = group(&mut world, &colors);
+    let node = quad(
+        &mut world,
+        "
+        alias Component = f32;
+        struct Colors {
+            @location(0) a: vec4f,
+            @location(1) b: vec4<Component>,
+            @location(2,) c: vec4f,
+            @location(3) d: vec4f,
+        }
+        @fragment fn fs_main() -> Colors {
+            return Colors(vec4f(1.,0.,0.,1.), vec4f(0.,1.,0.,1.), vec4f(0.,0.,1.,1.), vec4f(1.));
+        }
+    ",
+    );
+    render(&mut world, id, Some([0.; 4])).unwrap();
+    for (color, expected) in colors.into_iter().zip(["R", "G", "B", "W"]) {
+        assert_eq!(rows(&world.read(color).await), [expected]);
+    }
+    world.scene.destroy(node).unwrap();
+    quad(
+        &mut world,
+        "
+        const CHANNEL = 0u;
+        @fragment fn fs_main() -> @location(CHANNEL) vec4f { return vec4f(1.); }
+    ",
+    );
+    let reason = render(&mut world, id, None).unwrap_err().to_string();
+    assert!(reason.contains("literal fragment locations"), "{reason}");
+    world.render_to(colors[0]).unwrap();
+    assert_eq!(rows(&world.read(colors[0]).await), ["W"]);
+    assert!(world.renderer.gpu().take_errors().is_empty());
+}
+
+async fn bundles_and_cached_groups_switch_between_single_and_multiple_colors(backend: Backends) {
+    let mut world = World::new(backend).await;
+    let [a, b] = [(); 2].map(|_| world.target(14, 1));
+    let id = group(&mut world, &[a, b]);
+    let set = world.scene.textures.attachment_set_mut(id).unwrap();
+    set.colors[1].clear_value = Some([0., 0., 1., 1.]);
+    // More than the eight batches needed to record and reuse a bundle.
+    for x in 0..12 {
+        let n = world.rect(world.root, [x as f32, 0., 1., 1.], 0xff0000);
+        if x % 2 != 0 {
+            world.scene.set_blend(n, BlendMode::Add).unwrap();
+        }
+    }
+    let cached = world.container(world.root, 12., 0.);
+    world.rect(cached, [0., 0., 1., 1.], 0x00ff00);
+    world
+        .scene
+        .set_cache(cached, Some(Default::default()))
+        .unwrap();
+    let filtered = world.rect(world.root, [13., 0., 1., 1.], 0xffffff);
+    world.filter(filtered, [AlphaFilter::new(1.).filter()]);
+    for multiple in [false, true, true, false, true, false] {
+        if multiple {
+            render(&mut world, id, Some([0.; 4])).unwrap();
+        } else {
+            world.render_to(a).unwrap();
+        }
+        assert!(world.renderer.stats().draw_calls >= 12);
+        assert_eq!(rows(&world.read(a).await), ["RRRRRRRRRRRRGW"]);
+        if multiple {
+            assert_eq!(rows(&world.read(b).await), ["BBBBBBBBBBBBBB"]);
+        }
+    }
+    assert!(world.renderer.gpu().take_errors().is_empty());
+}
+
 on_all_backends!(
+    four_locations_support_component_aliases_and_reject_unknown_indices,
+    bundles_and_cached_groups_switch_between_single_and_multiple_colors,
+    float_and_integer_attachments_keep_independent_contents_and_types,
+    outputs_follow_reordered_attachments_and_keep_their_samples,
+    external_aliases_and_stale_attachments_fail_without_writing,
+    attachment_formats_limit_the_bytes_per_sample,
     the_same_front_face_survives_rebinding_with_load,
     a_flipped_backdrop_retains_the_logical_row_order,
     flipping_a_framed_target_moves_scissors_and_filters,

@@ -802,20 +802,16 @@ impl Renderer for WgpuRenderer {
                 clear_stencil,
             } => {
                 let (set, source) = frame.textures.render_attachments(id, mip_level, layer)?;
-                if set.colors.len() != 1 || set.depth_stencil.is_some() {
-                    return Err(RenderError::Attachment(
-                        "expected one color target with automatic depth".into(),
-                    ));
-                }
-                let color = set.colors[0];
-                let place = (color.id, mip_level, layer);
-                let mut attachments = self.store.take_target(
+                let mut attachments = self.store.take_set(
                     &self.gpu,
                     &mut self.resources,
                     frame.textures,
                     &mut self.stats,
-                    place,
+                    set,
+                    (mip_level, layer),
                 )?;
+                let color = set.colors[0];
+                let place = (color.id, mip_level, layer);
                 let size = source.level_size(mip_level);
                 attachments.set_viewport(
                     part.map(|part| frame_pixels(&part, source.resolution, mip_level, size)),

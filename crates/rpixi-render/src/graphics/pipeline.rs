@@ -197,8 +197,7 @@ impl Pipelines {
             }));
             offset += u64::from(format.size());
         }
-        let blendable = wgpu::TextureFormatFeatureFlags::BLENDABLE;
-        let can_blend = gpu.format_features(target.format).flags.contains(blendable);
+        let colors = target.color_states(gpu, blend, 1);
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("graphics"),
             layout: Some(&layout),
@@ -225,11 +224,7 @@ impl Pipelines {
                 module,
                 entry_point: Some("fs_main"),
                 compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: target.format,
-                    blend: blend.state().filter(|_| can_blend),
-                    write_mask: target.write_mask,
-                })],
+                targets: &colors,
             }),
             multiview_mask: None,
             cache: None,

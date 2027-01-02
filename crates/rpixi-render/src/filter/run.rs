@@ -104,6 +104,11 @@ pub(crate) fn run(
     );
     let [width, height] = job.size;
     let no_parameters = Payload::new(());
+    // Filters composite onto the first color. Finish their queued draws in
+    // that single-color pass before a subsequent pass can bind all outputs.
+    let mut target = job.target;
+    let multiple = target.color_formats[1].is_some();
+    target.color_formats[1..].fill(None);
     let final_pass = FilterPass {
         filter: &filters[last],
         parameters: &no_parameters,
@@ -117,7 +122,7 @@ pub(crate) fn run(
         backdrop: backdrop.as_ref().map(|texture| &texture.view),
         output: output.output(),
         depth_slice: output.depth_slice(),
-        target: job.target,
+        target,
         depth_stencil: output.depth_stencil().filter(|_| depth_stencil),
         scissor: {
             let covered = pixels(&job.area.rect, &job.target);
@@ -156,6 +161,9 @@ pub(crate) fn run(
         };
         if position == last {
             result = apply(ctx, extensions, encoder, &pass, inputs);
+            if multiple && !recording.draws.borrow().is_empty() {
+                drop(pass.begin(encoder));
+            }
             break;
         }
         let next = match spare.take() {
@@ -452,6 +460,7 @@ mod tests {
             resolution: 2.0,
             projection: TargetInfo::projection_at(Point::new(5.0, 5.0), 20, 10, 2.0),
             format: wgpu::TextureFormat::Rgba8Unorm,
+            color_formats: [Some(wgpu::TextureFormat::Rgba8Unorm), None, None, None],
             depth_stencil: None,
             sample_count: 1,
             stencil_reference: 0,

@@ -16,7 +16,7 @@ use crate::texture::{BindingKey, TextureBindGroups};
 /// What a pipeline has to match besides the batch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct TargetFormat {
-    pub format: wgpu::TextureFormat,
+    pub colors: [Option<wgpu::TextureFormat>; 4],
     pub depth_stencil: Option<wgpu::TextureFormat>,
     pub samples: u32,
     pub write_mask: wgpu::ColorWrites,
@@ -26,12 +26,40 @@ pub(crate) struct TargetFormat {
 impl TargetFormat {
     pub const fn new(target: &TargetInfo) -> Self {
         Self {
-            format: target.format,
+            colors: target.color_formats,
             depth_stencil: target.depth_stencil,
             samples: target.sample_count,
             write_mask: target.write_mask,
             stencil: target.stencil,
         }
+    }
+
+    /// Missing fragment outputs preserve what the pass loaded at those locations.
+    pub(crate) fn color_states(
+        &self,
+        gpu: &Gpu,
+        blend: Blend,
+        outputs: u8,
+    ) -> Vec<Option<wgpu::ColorTargetState>> {
+        self.colors
+            .iter()
+            .flatten()
+            .enumerate()
+            .map(|(index, &format)| {
+                let flags = gpu.format_features(format).flags;
+                let can_blend = flags.contains(wgpu::TextureFormatFeatureFlags::BLENDABLE);
+                let writes = outputs & (1 << index) != 0;
+                Some(wgpu::ColorTargetState {
+                    format,
+                    blend: blend.state().filter(|_| can_blend),
+                    write_mask: if writes {
+                        self.write_mask
+                    } else {
+                        wgpu::ColorWrites::empty()
+                    },
+                })
+            })
+            .collect()
     }
 
     pub fn depth_stencil_state(&self) -> Option<wgpu::DepthStencilState> {
@@ -197,8 +225,7 @@ impl Pipelines {
         let material = materials.get_mut(batch.material)?;
         let module = material.module(gpu, batch.class, target.samples).clone();
         let topology = primitive_topology(batch.topology);
-        let blendable = wgpu::TextureFormatFeatureFlags::BLENDABLE;
-        let can_blend = gpu.format_features(target.format).flags.contains(blendable);
+        let colors = target.color_states(gpu, batch.blend, 1);
         let layout = &layouts.pipelines[usize::from(batch.class)];
         Some(
             gpu.device()
@@ -231,11 +258,7 @@ impl Pipelines {
                         module: &module,
                         entry_point: Some("fs_main"),
                         compilation_options: Default::default(),
-                        targets: &[Some(wgpu::ColorTargetState {
-                            format: target.format,
-                            blend: batch.blend.state().filter(|_| can_blend),
-                            write_mask: target.write_mask,
-                        })],
+                        targets: &colors,
                     }),
                     multiview_mask: None,
                     cache: None,

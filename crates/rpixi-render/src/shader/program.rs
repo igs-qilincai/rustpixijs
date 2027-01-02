@@ -8,7 +8,7 @@ use rpixi_core::interface::{ContentId, ShaderOverrides, ShaderSource, State, Top
 
 use super::Blend;
 use super::geometry::VertexSlots;
-use super::wgsl::{Member, UNIFORM_UNIT, Variable, fill_uniforms};
+use super::wgsl::{Declarations, Member, UNIFORM_UNIT, Variable, fill_uniforms};
 use crate::batch::{TargetFormat, primitive_topology};
 use crate::gpu::Gpu;
 use crate::hash::IdMap;
@@ -114,7 +114,7 @@ pub(super) struct Program {
     /// Sorted by group and binding.
     pub slots: Vec<Slot>,
     pub inputs: Vec<Member>,
-    outputs: [Option<Output>; 4],
+    outputs: Option<[Option<Output>; 4]>,
     pub layouts: Vec<Layout>,
     pipelines: IdMap<PipelineKey, Checked<wgpu::RenderPipeline>>,
     pub last_used_ms: f64,
@@ -128,15 +128,19 @@ enum Output {
 }
 
 impl Output {
-    fn of_type(ty: &str) -> Option<Self> {
+    fn of_type(declarations: &Declarations, ty: &str) -> Option<Self> {
         let scalar = ty
             .strip_prefix("vec")
             .and_then(|other| other.get(1..))
             .unwrap_or(ty);
+        let scalar = match scalar.strip_prefix('<').and_then(|s| s.strip_suffix('>')) {
+            Some(component) => declarations.resolve(component.trim_end_matches(',')),
+            None => scalar,
+        };
         Some(match scalar {
-            "f" | "h" | "f32" | "f16" | "<f32>" | "<f16>" => Self::Float,
-            "i" | "i32" | "<i32>" => Self::Sint,
-            "u" | "u32" | "<u32>" => Self::Uint,
+            "f" | "h" | "f32" | "f16" => Self::Float,
+            "i" | "i32" => Self::Sint,
+            "u" | "u32" => Self::Uint,
             _ => return None,
         })
     }
@@ -380,12 +384,17 @@ impl Program {
             }
         }
         let inputs = declarations.inputs(source.vertex_entry());
-        let mut outputs = [None; 4];
-        for (location, ty) in declarations.outputs(source.fragment_entry()) {
-            if let Some(output) = outputs.get_mut(location as usize) {
-                *output = Output::of_type(ty);
-            }
-        }
+        let outputs = declarations
+            .outputs(source.fragment_entry())
+            .and_then(|locations| {
+                let mut outputs = [None; 4];
+                for (location, ty) in locations {
+                    if let Some(output) = outputs.get_mut(location as usize) {
+                        *output = Some(Output::of_type(&declarations, ty)?);
+                    }
+                }
+                Some(outputs)
+            });
         let descriptor = wgpu::ShaderModuleDescriptor {
             label: Some(source.label()),
             source: wgpu::ShaderSource::Wgsl(wgsl),
@@ -484,13 +493,46 @@ impl Program {
             ..Default::default()
         };
         let module = self.module()?;
-        if let Some(kind) = self.outputs[0]
-            && kind != Output::of_format(key.target.format)
+        if self.outputs.is_none() && key.target.colors[1].is_some() {
+            return Err(
+                "multiple color attachments need literal fragment locations and known scalar types"
+                    .into(),
+            );
+        }
+        let mut output_mask = 0;
+        for (index, slot) in key.target.colors.iter().enumerate() {
+            if let Some(format) = *slot
+                && let Some(kind) = self.outputs.and_then(|outputs| outputs[index])
+            {
+                if kind != Output::of_format(format) {
+                    return Err(format!(
+                        "fragment output {index} ({kind:?}) is incompatible with {format:?}"
+                    ));
+                }
+                output_mask |= 1 << index;
+            }
+        }
+        // Preserve the original single-target path for shaders using a constant
+        // expression as a location, beyond this lightweight parser.
+        if key.target.colors[1].is_none() {
+            output_mask = 1;
+        }
+        let colors = key.target.color_states(gpu, key.blend, output_mask);
+        if colors.len() > 1
+            && !gpu
+                .adapter()
+                .get_downlevel_capabilities()
+                .flags
+                .contains(wgpu::DownlevelFlags::INDEPENDENT_BLEND)
+            && colors.iter().flatten().any(|other| {
+                colors[0].as_ref().is_some_and(|first| {
+                    first.write_mask != other.write_mask || first.blend != other.blend
+                })
+            })
         {
-            return Err(format!(
-                "fragment output 0 ({kind:?}) is incompatible with {:?}",
-                key.target.format
-            ));
+            return Err(
+                "the device cannot vary blending or write masks between color attachments".into(),
+            );
         }
         let layout = &self.layouts[layout].pipeline;
         let [vertex_entry, fragment_entry] = &self.entry_points;
@@ -539,15 +581,7 @@ impl Program {
                 module,
                 entry_point: Some(fragment_entry),
                 compilation_options,
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: key.target.format,
-                    blend: if crate::texture::integer_format(key.target.format) {
-                        None
-                    } else {
-                        key.blend.state()
-                    },
-                    write_mask: key.target.write_mask,
-                })],
+                targets: &colors,
             }),
             multiview_mask: None,
             cache: None,

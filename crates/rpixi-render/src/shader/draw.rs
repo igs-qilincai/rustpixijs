@@ -386,6 +386,11 @@ impl PipeContext<'_> {
                         bound_buffer(self.resources, entries, handle, offset, size)?
                     }
                     Some(ShaderInput::Texture(view)) => {
+                        if self.store.has_attachment(view.texture()) {
+                            return Err(format!(
+                                "the view `{name}` is an active render attachment"
+                            ));
+                        }
                         let features = sampling_features(self.gpu, view.texture().format());
                         slot.check_raw_texture(view.texture(), features)?;
                         entries.push(GIVEN);
@@ -423,6 +428,11 @@ impl PipeContext<'_> {
                                     .textures
                                     .get(*id)
                                     .ok_or_else(|| format!("the texture `{name}` was destroyed"))?;
+                                if self.store.is_attached(*id) {
+                                    return Err(format!(
+                                        "the texture `{name}` is an active render attachment"
+                                    ));
+                                }
                                 let state = self.store.prepare(
                                     self.gpu,
                                     self.resources,

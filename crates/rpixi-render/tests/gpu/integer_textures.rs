@@ -21,7 +21,7 @@ const VERTEX: &str = "
     }
 ";
 
-fn draw(world: &mut World, shader: Shader) -> NodeId {
+pub(super) fn draw(world: &mut World, shader: Shader) -> NodeId {
     let geometry = mesh_geometry(
         &[[-1., -1.], [1., -1.], [1., 1.], [-1., 1.]],
         &[[0.; 2]; 4],
@@ -32,7 +32,7 @@ fn draw(world: &mut World, shader: Shader) -> NodeId {
     mesh
 }
 
-fn reader(id: TextureId, scalar: &str, condition: &str) -> Shader {
+pub(super) fn reader(id: TextureId, scalar: &str, condition: &str) -> Shader {
     let code = format!(
         "
         {VERTEX}

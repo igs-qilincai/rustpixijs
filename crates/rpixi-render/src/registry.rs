@@ -548,6 +548,9 @@ pub struct TargetInfo {
     /// filters.
     pub projection: Matrix,
     pub format: wgpu::TextureFormat,
+    /// Active color attachments in fragment location order, starting at zero.
+    /// The first is also available through `format`. An empty array of slots means depth only.
+    pub color_formats: [Option<wgpu::TextureFormat>; 4],
     pub depth_stencil: Option<wgpu::TextureFormat>,
     pub sample_count: u32,
     /// The stencil value that visible pixels have inside of the current masks.

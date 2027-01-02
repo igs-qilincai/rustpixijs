@@ -2,7 +2,7 @@
 
 mod pass;
 
-use rpixi_core::interface::ColorAttachment;
+use rpixi_core::interface::{ColorAttachment, TextureId};
 use rpixi_core::shapes::Rectangle;
 
 pub use pass::{Clear, DrawPass};
@@ -45,6 +45,8 @@ pub(crate) struct PassOptions {
     pub clear_stencil: bool,
     /// Whether the pass needs depth and stencil.
     pub depth_stencil: bool,
+    /// Stock pipelines on devices without independent color masks.
+    pub primary_only: bool,
     /// Whether somebody reads the image after this pass.
     pub resolve: bool,
     /// Whether no other pass of the same call follows.
@@ -89,6 +91,7 @@ pub(crate) fn frame_pixels(
 #[derive(Debug)]
 pub(crate) struct Attachments {
     color: wgpu::TextureView,
+    pub(crate) additional: Vec<(TextureId, Attachments)>,
     /// Whether `color` is an image of a window.
     is_window: bool,
     /// The image of a window that cannot be read, and the texture that `color` is instead.
@@ -133,6 +136,7 @@ impl Attachments {
     ) -> Self {
         Self {
             color,
+            additional: Vec::new(),
             is_window: false,
             window: None,
             width,
@@ -414,30 +418,22 @@ impl Attachments {
         }
     }
 
-    /// Begins a pass that draws into the target.
-    pub fn begin<'e>(
+    fn prepare_color(
         &mut self,
         gpu: &Gpu,
-        resources: &mut GpuResources,
-        pool: &mut ScratchPool,
+        encoder: &mut wgpu::CommandEncoder,
         blitter: &mut Blitter,
-        encoder: &'e mut wgpu::CommandEncoder,
         options: &PassOptions,
-    ) -> wgpu::RenderPass<'e> {
-        self.complete(gpu, resources, pool, options.depth_stencil);
+    ) -> wgpu::LoadOp<wgpu::Color> {
         let transparent = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
         let first = self.first.take();
         let mut clear = options.clear.map(|channels| channels.map(f64::from));
-        let mut clear_depth = options.clear_depth;
-        let mut clear_stencil = options.clear_stencil;
         if let Some(first) = first {
             if first.color.load {
                 clear = None;
             } else if clear.is_some() && first.color.clear_value.is_some() {
                 clear = first.color.clear_value;
             }
-            clear_depth = first.clear_depth.unwrap_or(clear_depth);
-            clear_stencil = first.clear_stencil.unwrap_or(clear_stencil);
         }
         let load = match clear {
             Some(color) => wgpu::LoadOp::Clear(self.stored(color)),
@@ -452,6 +448,16 @@ impl Attachments {
                 wgpu::LoadOp::Load
             }
         };
+        self.samples_kept = self.multisampled.is_some() && !(self.once && options.last);
+        self.drawn = true;
+        load
+    }
+
+    fn color_attachment(
+        &self,
+        load: wgpu::LoadOp<wgpu::Color>,
+        options: &PassOptions,
+    ) -> wgpu::RenderPassColorAttachment<'_> {
         let keep = !(self.once && options.last);
         let store = |keep| {
             if keep {
@@ -460,7 +466,7 @@ impl Attachments {
                 wgpu::StoreOp::Discard
             }
         };
-        let color = match &self.multisampled {
+        match &self.multisampled {
             Some(samples) => wgpu::RenderPassColorAttachment {
                 view: &samples.view,
                 depth_slice: None,
@@ -479,6 +485,43 @@ impl Attachments {
                     store: wgpu::StoreOp::Store,
                 },
             },
+        }
+    }
+
+    /// Begins a pass that draws into the target.
+    pub fn begin<'e>(
+        &mut self,
+        gpu: &Gpu,
+        resources: &mut GpuResources,
+        pool: &mut ScratchPool,
+        blitter: &mut Blitter,
+        encoder: &'e mut wgpu::CommandEncoder,
+        options: &PassOptions,
+    ) -> wgpu::RenderPass<'e> {
+        self.complete(gpu, resources, pool, options.depth_stencil);
+        let clear_depth = self
+            .first
+            .as_ref()
+            .and_then(|f| f.clear_depth)
+            .unwrap_or(options.clear_depth);
+        let clear_stencil = self
+            .first
+            .as_ref()
+            .and_then(|f| f.clear_stencil)
+            .unwrap_or(options.clear_stencil);
+        let mut loads = [wgpu::LoadOp::Load; 4];
+        loads[0] = self.prepare_color(gpu, encoder, blitter, options);
+        for (index, (_, other)) in self.additional.iter_mut().enumerate() {
+            other.complete(gpu, resources, pool, false);
+            loads[index + 1] = other.prepare_color(gpu, encoder, blitter, options);
+        }
+        let keep = !(self.once && options.last);
+        let store = |keep| {
+            if keep {
+                wgpu::StoreOp::Store
+            } else {
+                wgpu::StoreOp::Discard
+            }
         };
         let depth_kept = self.depth_kept && !clear_depth;
         let stencil_kept = self.stencil_kept && !clear_stencil;
@@ -509,12 +552,28 @@ impl Attachments {
         let is_attached = depth_stencil.is_some();
         self.depth_kept = if is_attached { keep } else { depth_kept };
         self.stencil_kept = if is_attached { keep } else { stencil_kept };
-        self.samples_kept = self.multisampled.is_some() && keep;
-        self.drawn = true;
+        let mut colors = [const { None }; 4];
+        for (i, target) in std::iter::once(&*self)
+            .chain(self.additional.iter().map(|(_, a)| a))
+            .enumerate()
+        {
+            colors[i] = Some(target.color_attachment(loads[i], options));
+        }
+        let mut colors = &colors[..1 + self.additional.len()];
+        if options.primary_only && colors.len() > 1 {
+            // Secondary attachments only need their load, clear and resolve here.
+            // No geometry is replayed, so stencil and depth update exactly once.
+            drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("preserve secondary colors"),
+                color_attachments: &colors[1..],
+                ..Default::default()
+            }));
+            colors = &colors[..1];
+        }
         let times = gpu.time_next_pass();
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("rpixi"),
-            color_attachments: &[Some(color)],
+            color_attachments: colors,
             depth_stencil_attachment: depth_stencil,
             timestamp_writes: times.as_ref().map(PassTimes::writes),
             occlusion_query_set: None,

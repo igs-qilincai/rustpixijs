@@ -107,6 +107,7 @@ impl<'a> FilterPass<'a> {
                     self.resolution,
                 ),
                 format: output.view.texture().format(),
+                color_formats: [Some(output.view.texture().format()), None, None, None],
                 depth_stencil: None,
                 sample_count: 1,
                 stencil_reference: 0,

@@ -132,11 +132,18 @@ impl WgpuRenderer {
             pads_filters: self.pads_filters,
         };
         let integer = crate::texture::integer_format(target.color().texture().format());
+        let restricted = !target.additional.is_empty()
+            && !self
+                .gpu
+                .adapter()
+                .get_downlevel_capabilities()
+                .flags
+                .contains(wgpu::DownlevelFlags::INDEPENDENT_BLEND);
         let planned = plan.build(&mut ctx, frame, transform, target, clear);
         self.plan = plan;
         planned?;
-        if integer {
-            self.check_integer_target(frame)?;
+        if integer || restricted {
+            self.check_color_targets(frame, restricted)?;
         }
         self.make_target_readable(clear.is_some());
 
@@ -200,20 +207,44 @@ impl WgpuRenderer {
         result.and(finished)
     }
 
-    fn check_integer_target(&self, frame: &RenderFrame<'_>) -> Result<(), RenderError> {
-        // The built-in pipelines write floating-point colors. Reject a mismatch before
-        // creating a pipeline, where wgpu could invalidate the whole submission.
-        for job in &self.plan.jobs {
+    fn check_color_targets(
+        &mut self,
+        frame: &RenderFrame<'_>,
+        restricted: bool,
+    ) -> Result<(), RenderError> {
+        // Built-in pipelines only write a floating-point color at location zero.
+        // Limit their pass to that attachment where independent masks are missing.
+        for job in &mut self.plan.jobs {
             let incompatible = match job {
                 Job::Pass(pass) => {
-                    crate::texture::integer_format(pass.info.format)
-                        && pass.steps.iter().any(|step| match step {
-                            Step::Batches { .. } | Step::Quad { .. } => true,
-                            Step::Custom(custom) => item(frame, custom).is_some_and(|item| {
-                                item.custom.pipe == rpixi_core::graphics::GraphicsDrawing::PIPE
-                            }),
-                            _ => false,
-                        })
+                    let mut stock = false;
+                    let mut custom = false;
+                    for step in &pass.steps {
+                        match step {
+                            Step::Batches { .. } | Step::Quad { .. } => stock = true,
+                            Step::Custom(c) => {
+                                if let Some(item) = item(frame, c) {
+                                    if item.custom.pipe
+                                        == rpixi_core::graphics::GraphicsDrawing::PIPE
+                                    {
+                                        stock = true;
+                                    } else {
+                                        custom = true;
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    if stock && restricted && pass.info.color_formats[1].is_some() {
+                        if custom {
+                            return Err(RenderError::Attachment(
+                                "mixing batches and custom draws in a multi-color pass requires independent color masks".into()
+                            ));
+                        }
+                        pass.info.color_formats[1..].fill(None);
+                    }
+                    stock && crate::texture::integer_format(pass.info.format)
                 }
                 Job::Filter(job) => crate::texture::integer_format(job.target.format),
             };
@@ -342,6 +373,7 @@ impl WgpuRenderer {
                 frame.resolution,
             ),
             format,
+            color_formats: [Some(format), None, None, None],
             depth_stencil: self.settings.depth.then_some(DEPTH_STENCIL),
             sample_count: sample_count(&self.gpu, format, self.settings.antialias),
             stencil_reference: 0,
@@ -465,6 +497,7 @@ impl WgpuRenderer {
             clear_depth: clear.is_some(),
             clear_stencil: clear.is_some(),
             depth_stencil: job.info.depth_stencil.is_some(),
+            primary_only: job.info.color_formats[1].is_none(),
             resolve: job.resolve,
             last: job.last && !job.clears,
         };

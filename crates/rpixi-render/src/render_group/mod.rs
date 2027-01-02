@@ -441,6 +441,7 @@ impl Plan {
             resolution,
             projection,
             format,
+            color_formats: target.color_formats(format),
             depth_stencil: ctx.depth.then_some(DEPTH_STENCIL),
             sample_count: samples,
             stencil_reference: 0,

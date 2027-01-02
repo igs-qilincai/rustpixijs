@@ -110,7 +110,7 @@ pub(super) fn encoder<'a>(gpu: &'a Gpu, target: &TargetFormat) -> wgpu::RenderBu
     gpu.device()
         .create_render_bundle_encoder(&wgpu::RenderBundleEncoderDescriptor {
             label: Some("batches"),
-            color_formats: &[Some(target.format)],
+            color_formats: &target.colors[..target.colors.iter().flatten().count()],
             depth_stencil,
             sample_count: target.samples,
             multiview: None,
