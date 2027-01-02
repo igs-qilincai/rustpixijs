@@ -109,10 +109,12 @@ fn quad(world: &mut World, [left, right]: [f32; 2], z: f32, color: &str) -> Node
 }
 
 fn sample(world: &mut World, depth: TextureId, aspect: TextureAspect, check: &str) -> NodeId {
-    let ty = if aspect == TextureAspect::DepthOnly {
-        "texture_depth_2d"
+    let (ty, component) = if aspect == TextureAspect::StencilOnly {
+        ("texture_2d<u32>", "")
+    } else if world.renderer.gpu().adapter().get_info().backend == wgpu::Backend::Gl {
+        ("texture_2d<f32>", ".r")
     } else {
-        "texture_2d<u32>"
+        ("texture_depth_2d", "")
     };
     let code = format!(
         "
@@ -121,7 +123,7 @@ fn sample(world: &mut World, depth: TextureId, aspect: TextureAspect, check: &st
             return vec4f(aPosition,0.,1.);
         }}
         @fragment fn fs_main(@builtin(position) p:vec4f) -> @location(0) vec4f {{
-            let value=textureLoad(image,vec2i(p.xy),0);
+            let value=textureLoad(image,vec2i(p.xy),0){component};
             return select(vec4f(1.,0.,0.,1.),vec4f(0.,1.,0.,1.),{check});
         }}
     "

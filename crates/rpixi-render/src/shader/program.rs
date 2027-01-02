@@ -229,6 +229,19 @@ fn binding_type(
 }
 
 impl Slot {
+    /// Without a sampler all texture accesses are loads or queries. In that
+    /// case wgpu's inferred layout permits a depth view as a float texture.
+    /// This also lets WebGL2 load it without a comparison sampler.
+    fn loads_only(&mut self) {
+        if let Ok(wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable },
+            ..
+        }) = &mut self.binding
+        {
+            *filterable = false;
+        }
+    }
+
     fn new(variable: Variable, size: Option<u32>, is_too_small: bool) -> Self {
         let binding = binding_type(&variable, size, is_too_small);
         Self {
@@ -308,10 +321,15 @@ impl Slot {
             ));
         }
         let matches = |aspect| {
-            format
+            use wgpu::TextureSampleType::{Depth, Float};
+            let actual = format
                 .aspect_specific_format(aspect)
-                .and_then(|resolved| resolved.sample_type(Some(aspect), Some(features)))
-                == Some(sample_type)
+                .and_then(|resolved| resolved.sample_type(Some(aspect), Some(features)));
+            actual == Some(sample_type)
+                || matches!(
+                    (sample_type, actual),
+                    (Float { filterable: false }, Some(Float { .. } | Depth))
+                )
         };
         let compatible = if dimension.is_none() && format.is_combined_depth_stencil_format() {
             matches(wgpu::TextureAspect::DepthOnly) || matches(wgpu::TextureAspect::StencilOnly)
@@ -385,6 +403,14 @@ impl Program {
             })
             .collect();
         slots.sort_by_key(|slot| (slot.variable.group, slot.variable.binding));
+        if !slots
+            .iter()
+            .any(|slot| matches!(slot.binding, Ok(wgpu::BindingType::Sampler(_))))
+        {
+            for slot in &mut slots {
+                slot.loads_only();
+            }
+        }
         for slot in &slots {
             let Variable { name, ty, .. } = &slot.variable;
             if slot.variable.address_space == "uniform" && declarations.has_narrow_columns(ty) {
@@ -643,6 +669,26 @@ mod tests {
             None,
             false,
         )
+    }
+
+    #[test]
+    fn loading_without_a_sampler_accepts_depth_and_float_views() {
+        use wgpu::TextureFormat as F;
+        let mut image = slot("texture_2d<f32>");
+        image.loads_only();
+        let check = |format| {
+            image.check_texture(
+                format,
+                Some(wgpu::TextureViewDimension::D2),
+                wgpu::Features::empty(),
+            )
+        };
+        for format in [F::R32Float, F::Rgba8Unorm, F::Depth24Plus, F::Depth32Float] {
+            check(format).unwrap();
+        }
+        for format in [F::R32Uint, F::R32Sint, F::Stencil8, F::Depth24PlusStencil8] {
+            assert!(check(format).is_err());
+        }
     }
 
     #[test]

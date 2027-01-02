@@ -29,11 +29,16 @@ fn clip(src: i32, dst: i32, size: u32, available: u32, room: u32) -> Option<(u32
     })
 }
 
-fn shader(multisampled: bool) -> String {
-    let ty = if multisampled {
-        "texture_depth_multisampled_2d"
+fn shader(multisampled: bool, gl: bool) -> String {
+    let (ty, component) = if multisampled {
+        ("texture_depth_multisampled_2d", "")
+    } else if gl {
+        // Naga cannot translate textureLoad on sampler2DShadow. Loading
+        // without a sampler infers an unfilterable float binding, which wgpu
+        // permits for the depth-only view of a depth and stencil texture.
+        ("texture_2d<f32>", ".r")
     } else {
-        "texture_depth_2d"
+        ("texture_depth_2d", "")
     };
     format!(
         "
@@ -46,7 +51,7 @@ fn shader(multisampled: bool) -> String {
             return vec4f(2. * x - 1., 2. * y - 1., 0., 1.);
         }}
         @fragment fn fs_main(@builtin(position) p:vec4f) -> @builtin(frag_depth) f32 {{
-            return textureLoad(image, vec2i(p.xy) + offset.xy.xy, 0);
+            return textureLoad(image, vec2i(p.xy) + offset.xy.xy, 0){component};
         }}
     "
     )
@@ -56,7 +61,7 @@ fn pipeline(gpu: &Gpu, multisampled: bool) -> wgpu::RenderPipeline {
     let device = gpu.device();
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("copy depth"),
-        source: wgpu::ShaderSource::Wgsl(shader(multisampled).into()),
+        source: wgpu::ShaderSource::Wgsl(shader(multisampled, gpu.is_gl()).into()),
     });
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("copy depth"),
@@ -248,8 +253,26 @@ mod tests {
 
     #[test]
     fn shaders_read_a_depth_texel_or_the_first_sample() {
-        for multisampled in [false, true] {
-            let module = naga::front::wgsl::parse_str(&shader(multisampled)).unwrap();
+        for (multisampled, gl) in [(false, false), (true, false), (false, true)] {
+            let module = naga::front::wgsl::parse_str(&shader(multisampled, gl)).unwrap();
+            if gl {
+                let image = module
+                    .global_variables
+                    .iter()
+                    .find(|(_, v)| v.name.as_deref() == Some("image"))
+                    .unwrap()
+                    .1;
+                assert!(matches!(
+                    module.types[image.ty].inner,
+                    naga::TypeInner::Image {
+                        class: naga::ImageClass::Sampled {
+                            kind: naga::ScalarKind::Float,
+                            multi: false
+                        },
+                        ..
+                    }
+                ));
+            }
             naga::valid::Validator::new(
                 naga::valid::ValidationFlags::all(),
                 naga::valid::Capabilities::empty(),
