@@ -10,7 +10,7 @@ use rpixi_text::style::{TextAlign, TextStyle};
 use rpixi_text::text::Text;
 
 use super::graphics_svg_export::sono;
-use crate::common::{At, Ease, STANDARD_SETUP, Timeline, Timing, setup};
+use crate::common::{At, Ease, Repeat, STANDARD_SETUP, Timeline, Timing, setup};
 use crate::demo::{Demo, DemoApp, DemoResult};
 
 pub const DEMO: Demo = Demo::new("text_alignment", start).with_setup(STANDARD_SETUP);
@@ -340,6 +340,26 @@ fn bar(align: TextAlign, width: f32, last: bool) -> (f32, f32) {
     )
 }
 
+// Only the switches repeat. After the first reveal, hold the current
+// paragraph until the first switch of the next cycle.
+const INTRO: f64 = 0.95;
+const CYCLE: f64 = 7.73;
+
+fn switches() -> Timeline<usize> {
+    let mut timeline = Timeline::default();
+    timeline
+        .delay(INTRO)
+        .call(At::Seconds(0.), |active| *active = 0);
+    for (index, mode) in MODES.iter().enumerate().skip(1) {
+        timeline.call(At::Seconds(mode.start - INTRO), move |active| {
+            *active = index
+        });
+    }
+    let hold = CYCLE - timeline.duration();
+    timeline.repeat(Repeat::Forever, false, hold);
+    timeline
+}
+
 fn start(cx: &mut Context<'_>, demo: &DemoApp) -> DemoResult {
     // The paragraph stays in the local reference directory.
     let sample = UnresolvedAsset::new(DemoApp::reference("rpixi-local/text_alignment.txt"))
@@ -347,10 +367,12 @@ fn start(cx: &mut Context<'_>, demo: &DemoApp) -> DemoResult {
     setup(cx, demo, [sample], |cx, app, loaded| {
         let paragraph = loaded.get::<String>("paragraph")?;
         let preview = Preview::new(cx.scene, app.stage(), &paragraph)?;
-        let mut timeline = Timeline::default();
-        for (index, mode) in MODES.iter().enumerate().skip(1) {
-            timeline.call(At::Seconds(mode.start), move |active| *active = index);
-        }
+        let mut timeline = switches();
+        let cycle = Timing {
+            repeat: Repeat::Forever,
+            delay: INTRO,
+            ..Timing::new(CYCLE)
+        };
         let mut index = 0;
         let mut elapsed = 0.;
         app.on_tick_with(cx, UpdatePriority::HIGH, move |cx, tick| {
@@ -358,15 +380,20 @@ fn start(cx: &mut Context<'_>, demo: &DemoApp) -> DemoResult {
             let dt = tick.delta_ms / 1000.;
             timeline.advance(&mut index, dt);
             elapsed += dt;
-            let age = elapsed - MODES[index].start;
+            if elapsed - dt < INTRO {
+                preview.enter(cx.scene, elapsed)?;
+            }
             if old != index {
                 preview.select(cx.scene, index)?;
-            }
-            if age - dt < 1. {
                 if index == 0 {
-                    preview.enter(cx.scene, age)?
-                } else {
-                    preview.switch(cx.scene, index, age)?
+                    cx.scene.set_scale(preview.heading, Point::splat(0.96))?;
+                    cx.scene.set_scale(preview.dot, Point::splat(1.22))?;
+                }
+            }
+            if index != 0 {
+                let age = cycle.at(elapsed).unwrap().time + INTRO - MODES[index].start;
+                if age - dt < 1. {
+                    preview.switch(cx.scene, index, age)?;
                 }
             }
             Ok(())
@@ -378,6 +405,36 @@ fn start(cx: &mut Context<'_>, demo: &DemoApp) -> DemoResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn switching_repeats_without_replaying_the_entrance() {
+        let mut timeline = switches();
+        let mut index = 0;
+        let mut changes = Vec::new();
+        for frame in 1..=1080 {
+            let previous = index;
+            timeline.advance(&mut index, 1. / 60.);
+            if index != previous {
+                changes.push((frame, index));
+            }
+        }
+        assert_eq!(
+            changes,
+            [
+                (123, 1),
+                (218, 2),
+                (312, 3),
+                (439, 4),
+                (521, 0),
+                (587, 1),
+                (681, 2),
+                (776, 3),
+                (903, 4),
+                (985, 0),
+                (1051, 1)
+            ]
+        );
+    }
+
     #[test]
     fn the_last_line_dims_last_and_recovers_first() {
         assert_eq!(pulse(0., 0, 8), 1.);
