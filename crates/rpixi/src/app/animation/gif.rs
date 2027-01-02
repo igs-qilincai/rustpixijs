@@ -120,8 +120,10 @@ impl GifSprite {
     pub fn play(&mut self) {
         if !self.playing() && self.source.frames().is_some() {
             // Pixi restarts a non-looping GIF from zero on the next update.
-            self.rewind = !self.options.looping && self.current_frame() + 1 == self.total_frames();
-            self.completed = false;
+            if !self.options.looping && self.current_frame() + 1 == self.total_frames() {
+                self.rewind = true;
+                self.completed = false;
+            }
             self.sprite.play();
         }
     }
@@ -172,7 +174,19 @@ impl GifSprite {
         self.sprite.animation_speed = self.options.animation_speed;
         self.sprite.looping = self.options.looping;
         self.sprite.update_anchor = self.options.update_anchor;
-        if self.rewind {
+        // AnimatedSprite stops at the start of the last frame. A completed
+        // GIF is at the end of that frame. Enabling looping at this point
+        // must report the pending wrap on the next update.
+        let at_end = self.completed;
+        if at_end && !self.options.looping && step >= 0. {
+            self.stop();
+            if let Some(callback) = &self.callbacks.complete {
+                callback();
+            }
+            return;
+        }
+        if self.rewind || at_end {
+            self.completed = false;
             self.rewind = false;
             let _ = self.sprite.set_current_frame(scene, 0);
         }
@@ -186,9 +200,10 @@ impl GifSprite {
             }
         } else if let Some(callback) = &self.callbacks.repeat {
             let after = self.sprite.current_time_ms().unwrap_or_default();
-            if step.abs() * 1000. >= self.duration_ms() * 60.
+            if (at_end && step >= 0.)
+                || step.abs() * 1000. >= self.duration_ms() * 60.
                 || (step > 0. && after < before)
-                || (step < 0. && after > before)
+                || (!at_end && step < 0. && after > before)
             {
                 callback();
             }

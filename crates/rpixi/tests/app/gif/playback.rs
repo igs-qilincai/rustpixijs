@@ -246,3 +246,26 @@ fn unloading_drops_even_paused_registrations_on_the_next_tick() {
         assert!(cx.scene.view::<Sprite>(node).unwrap().texture().is_none());
     });
 }
+
+#[test]
+fn enabling_looping_after_completion_wraps_from_the_end_of_the_final_frame() {
+    let mut scene = Scene::new();
+    let source = source(&mut scene);
+    let mut gif = GifSprite::new(&mut scene, source).unwrap();
+    let events = Log::default();
+    let sink = events.clone();
+    gif.on_frame_change(move |frame| sink.add(("change", frame)));
+    let sink = events.clone();
+    gif.on_loop(move || sink.add(("loop", 0)));
+    gif.options.looping = false;
+    gif.update(&mut scene, 12.);
+    assert_eq!(events.take(), [("change", 4)]);
+    assert!(!gif.playing());
+    gif.options.looping = true;
+    gif.play();
+    assert_eq!(gif.progress(), 1.);
+    gif.update(&mut scene, 0.3);
+    assert_eq!(events.take(), [("change", 0), ("loop", 0)]);
+    shown(&scene, &gif, 0);
+    assert_eq!(gif.progress(), 0.025);
+}
