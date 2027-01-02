@@ -947,11 +947,16 @@ are in between. 100,000 such characters take up to 26 seconds. Most other lines 
 
 - **Upstream:** `Text` is drawn into a canvas of the measured size and `padding`. What reaches out of it is cut off, such
   as large shadows, or the lower half of a text with `textBaseline: 'top'`.
-- **rpixi:** draws the glyphs one by one and cuts nothing off. `trim` counts everything that is drawn.
+- **rpixi** keeps the entire drawing by default. Call `Text::set_clip_to_canvas(true)` to limit the visible
+  glyphs or the finished picture to the canvas that PixiJS measures. Each side includes the padding and rounds
+  up to whole logical units, then to whole pixels at the drawing resolution. Clipping affects the final quads
+  and their texture coordinates. The layout and hit area stay the same, and `trim` still uses the entire ink
+  for the size and placement of the text.
 - **Example:** "Hg" with `textBaseline: 'top'` only shows its upper part upstream.
 - **Filters in the style** get a picture that ends where the canvas does, as upstream, because some look at the edges. It is
-  larger where letters or shadows reach out of the canvas.
-- **Ported test:** none covers this.
+  larger where letters or shadows reach out of the canvas. Optional clipping happens after the filter.
+- **Tests** in `crates/rpixi-text/tests/text_view.rs` cover clipping at different resolutions, with and without
+  trimming and with explicit anchors.
 
 ## Trimmed texts
 

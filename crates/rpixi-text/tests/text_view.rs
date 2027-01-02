@@ -14,7 +14,7 @@ use rpixi_core::interface::{
 use rpixi_core::math::Point;
 use rpixi_text::atlas::GlyphAtlas;
 use rpixi_text::layout::layout_text;
-use rpixi_text::style::{DropShadow, FillStyle, StrokeStyle, TagStyle, TextStyle};
+use rpixi_text::style::{DropShadow, FillStyle, StrokeStyle, TagStyle, TextBaseline, TextStyle};
 use rpixi_text::text::Text;
 
 fn stroked(width: f32, color: [f32; 3]) -> Option<StrokeStyle> {
@@ -430,6 +430,76 @@ fn anchors_are_parts_of_whole_pixels() {
             let expected = -anchor * (canvas - 2.0 * padding);
             let found = moved[axis] - start[axis];
             assert!((found - expected).abs() < 1e-3, "{found}, {expected}");
+        }
+    }
+}
+
+#[test]
+fn clipping_changes_only_the_quads_and_keeps_their_texture_coordinates_in_step() {
+    for (size, padding, resolution) in [(16.0, 0.0, 1.0), (24.25, 2.25, 1.3), (32.0, 1.0, 2.0)] {
+        for picture in [false, true] {
+            for trim in [false, true] {
+                for anchor in [Point::ZERO, Point::new(0.25, 0.5), Point::splat(1.0)] {
+                    let mut stage = Stage::new();
+                    let mut text = Text::new(
+                        "g",
+                        TextStyle {
+                            trim,
+                            padding,
+                            text_baseline: TextBaseline::Top,
+                            ..style(size)
+                        },
+                    )
+                    .with_anchor(anchor)
+                    .with_resolution(resolution);
+                    if picture {
+                        text.set_texture_style(SamplerStyle::new(
+                            WrapMode::default(),
+                            ScaleMode::Nearest,
+                        ));
+                    }
+                    assert!(!text.clip_to_canvas());
+                    let node = stage.add(text);
+                    stage.frame();
+                    let bounds = stage.bounds(node);
+                    let before = &stage.elements()[0];
+                    let texture_count = stage.scene.textures.len();
+                    stage.change(node, |text: &mut Text| text.set_clip_to_canvas(true));
+                    assert_eq!(stage.frame().counters.glyph_rasterizations, 0);
+                    assert_eq!(stage.bounds(node), bounds);
+                    assert_eq!(stage.scene.children(stage.root), [node]);
+                    assert_eq!(stage.scene.textures.len(), texture_count);
+                    let after = &stage.elements()[0];
+                    assert_eq!(before.texture, after.texture);
+                    assert!(
+                        after.positions[2][1] < before.positions[2][1],
+                        "size={size}, trim={trim}, picture={picture}"
+                    );
+                    if !trim {
+                        let layout = stage.view::<Text>(node).layout();
+                        let height = ((layout.height + padding * 2.0).ceil() * resolution).ceil()
+                            / resolution;
+                        let bottom = (height - padding) - anchor.y * (height - 2.0 * padding);
+                        assert!((after.positions[2][1] - bottom).abs() < 0.002);
+                    }
+                    for axis in 0..2 {
+                        let first = before.positions[0][axis];
+                        let span = before.positions[2][axis] - first;
+                        let uv = before.uvs[0][axis];
+                        let range = before.uvs[2][axis] - uv;
+                        for i in 0..4 {
+                            let fraction = (after.positions[i][axis] - first) / span;
+                            let expected = uv + fraction * range;
+                            assert!((expected - after.uvs[i][axis]).abs() < 1e-6);
+                        }
+                    }
+                    stage.change(node, |text: &mut Text| text.set_clip_to_canvas(false));
+                    assert_eq!(stage.frame().counters.glyph_rasterizations, 0);
+                    let restored = &stage.elements()[0];
+                    assert_eq!(before.positions, restored.positions);
+                    assert_eq!(before.uvs, restored.uvs);
+                }
+            }
         }
     }
 }

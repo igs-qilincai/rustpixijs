@@ -43,6 +43,7 @@ pub struct Text {
     style: TextStyle,
     anchor: Point,
     resolution: Option<f32>,
+    clip_to_canvas: bool,
     /// For the picture, which it always has if this is not the default.
     picture_style: PictureStyle,
     layout: TextLayout,
@@ -79,6 +80,7 @@ struct Look {
     atlas: u64,
     resolution: f32,
     anchor: Point,
+    clip_to_canvas: bool,
     /// `None` if there is no picture.
     picture: Option<PictureStyle>,
 }
@@ -147,6 +149,18 @@ impl Text {
         self.resolution = resolution;
     }
 
+    /// Whether the visible part is limited to the canvas of PixiJS. Off by default.
+    pub const fn clip_to_canvas(&self) -> bool {
+        self.clip_to_canvas
+    }
+
+    /// Clip the drawn quads to the measured text canvas, including its padding.
+    /// The layout, hit area and anchor stay the same. With `trim`, the full ink
+    /// still determines placement. Clipping also applies to a finished picture.
+    pub const fn set_clip_to_canvas(&mut self, clip: bool) {
+        self.clip_to_canvas = clip;
+    }
+
     pub const fn auto_generate_mipmaps(&self) -> bool {
         self.picture_style.has_mipmaps
     }
@@ -194,28 +208,38 @@ impl Text {
         Ok(())
     }
 
-    /// Where the upper left corner of the layout is, in the coordinates of the node.
-    fn origin(&self, resolution: f32, ink: Option<Rectangle>) -> Point {
+    /// Upper left corner of the layout and optional canvas, relative to the node.
+    fn placement(&self, resolution: f32, ink: Option<Rectangle>) -> (Point, Option<Rectangle>) {
         // Nothing can go apart in a text that always is a picture, and some are drawn without smoothing.
         let is_picture = self.compositing == Compositing::Always
             || self.picture_style != PictureStyle::default();
         let nudge = if is_picture { 0.0 } else { NUDGE };
-        if let Some(ink) = ink {
-            return Point::new(
+        // CanvasTextGenerator rounds up first in logical units and then in pixels.
+        let padding = self.padding;
+        let size = |length: f32| {
+            let units = (length.max(1.0) + 2.0 * padding).ceil();
+            (units * resolution).ceil() / resolution
+        };
+        let origin = if let Some(ink) = ink {
+            Point::new(
                 nudge - self.anchor.x * ink.width - ink.x,
                 nudge - self.anchor.y * ink.height - ink.y,
-            );
-        }
-        // That of a canvas, which consists of whole pixels.
-        let padding = self.padding * 2.0;
-        let size = |length: f32| {
-            let units = (length.max(1.0) + padding).ceil();
-            (units * resolution).ceil() / resolution - padding
+            )
+        } else {
+            Point::new(
+                nudge - self.anchor.x * (size(self.layout.width) - 2.0 * padding),
+                nudge - self.anchor.y * (size(self.layout.height) - 2.0 * padding),
+            )
         };
-        Point::new(
-            nudge - self.anchor.x * size(self.layout.width),
-            nudge - self.anchor.y * size(self.layout.height),
-        )
+        let clip = self.clip_to_canvas.then(|| {
+            Rectangle::new(
+                origin.x - padding,
+                origin.y - padding,
+                size(self.layout.width),
+                size(self.layout.height),
+            )
+        });
+        (origin, clip)
     }
 
     fn draw(&mut self, ctx: &mut ValidateContext<'_>) -> Result<Structure, Box<dyn Error>> {
@@ -249,6 +273,7 @@ impl Text {
             atlas: rpixi_core::interface::SharedResource::version(&*atlas),
             resolution,
             anchor: self.anchor,
+            clip_to_canvas: self.clip_to_canvas,
             picture: has_picture.then_some(self.picture_style),
         };
         if self.drawn == Some(look) {
@@ -338,7 +363,7 @@ impl Text {
             .style
             .trim
             .then(|| brush.drawn_bounds(&self.layout, resolution));
-        let origin = self.origin(resolution, ink.flatten());
+        let (origin, clip) = self.placement(resolution, ink.flatten());
         let images = &mut self.images;
         let mut layer = 0;
         let mut last: Option<GlyphDraw<'_>> = None;
@@ -363,7 +388,7 @@ impl Text {
                 _ => color,
             };
             let place = |pixels: i32| pixels as f32 / resolution;
-            Some(Glyph {
+            let glyph = Glyph {
                 layer,
                 texture,
                 rect: Rectangle::new(
@@ -374,7 +399,8 @@ impl Text {
                 ),
                 uvs,
                 color: [red, green, blue, alpha.clamp(0.0, 1.0)],
-            })
+            };
+            clipped(glyph, clip)
         });
         self.mesh.set(None, glyphs)
     }
@@ -495,7 +521,7 @@ impl Text {
         let Painted {
             resolution, ink, ..
         } = painted;
-        let origin = self.origin(resolution, self.style.trim.then_some(ink));
+        let (origin, clip) = self.placement(resolution, self.style.trim.then_some(ink));
         let (image, texture, uvs) = atlas.get(id);
         let glyph = Glyph {
             layer: 0,
@@ -509,8 +535,30 @@ impl Text {
             uvs,
             color: [1.0; 4],
         };
-        self.mesh.set(None, [glyph])
+        self.mesh.set(None, clipped(glyph, clip))
     }
+}
+
+/// The atlas always supplies axis-aligned texture coordinates. Keep their
+/// density when a glyph or a whole picture crosses the edge of the canvas.
+fn clipped(mut glyph: Glyph, clip: Option<Rectangle>) -> Option<Glyph> {
+    let Some(clip) = clip else { return Some(glyph) };
+    let original = glyph.rect;
+    if clip.contains_rect(&original) {
+        return Some(glyph);
+    }
+    let rect = glyph.rect.fit(&clip);
+    if rect.is_empty() {
+        return None;
+    }
+    let [u, v] = glyph.uvs[0];
+    let [end_u, end_v] = glyph.uvs[2];
+    let along = |x| u + (end_u - u) * ((x - original.x) / original.width);
+    let down = |y| v + (end_v - v) * ((y - original.y) / original.height);
+    let (left, right) = (along(rect.left()), along(rect.right()));
+    let (top, bottom) = (down(rect.top()), down(rect.bottom()));
+    glyph.uvs = [[left, top], [right, top], [right, bottom], [left, bottom]];
+    Some(glyph)
 }
 
 /// What it takes to draw.
@@ -615,5 +663,40 @@ impl View for Text {
 
     fn default_label(&self) -> Option<&'static str> {
         Some("Text")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clipping_uses_the_intersection_and_can_discard_the_entire_quad() {
+        let glyph = Glyph {
+            layer: 0,
+            texture: Default::default(),
+            rect: Rectangle::new(-4.0, 3.0, 16.0, 8.0),
+            uvs: [[0.0, 0.5], [0.5, 0.5], [0.5, 1.0], [0.0, 1.0]],
+            color: [1.0; 4],
+        };
+        let canvas = Rectangle::new(0.0, 5.0, 8.0, 4.0);
+        let cut = clipped(glyph, Some(canvas)).unwrap();
+        assert_eq!(cut.rect, canvas);
+        assert_eq!(
+            cut.uvs,
+            [
+                [0.125, 0.625],
+                [0.375, 0.625],
+                [0.375, 0.875],
+                [0.125, 0.875]
+            ]
+        );
+        assert_eq!(clipped(cut, Some(canvas)), Some(cut));
+        for outside in [
+            Rectangle::new(-8.0, 0.0, 4.0, 20.0),
+            Rectangle::new(0.0, 12.0, 1.0, 1.0),
+        ] {
+            assert_eq!(clipped(glyph, Some(outside)), None);
+        }
     }
 }
