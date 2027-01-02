@@ -237,6 +237,8 @@ impl App {
         let work = Arc::clone(tasks.work());
         assets.wake_app(move || work.notify());
         assets.set_texture_compressions(&renderer.info().texture_compressions);
+        #[cfg(all(target_arch = "wasm32", feature = "video"))]
+        assets.set_direct_video(renderer.info().backend == rpixi_core::interface::Backend::WebGpu);
         let mut app = Self {
             scene,
             services: Services {

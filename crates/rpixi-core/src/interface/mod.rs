@@ -61,6 +61,8 @@ pub use style::{
     ColorStop, FillStyle, Gradient, GradientKind, GradientOptions, LineCap, LineJoin, Paint,
     Pattern, Repetition, StrokeStyle, TextureSpace,
 };
+#[cfg(target_arch = "wasm32")]
+pub use texture::ExternalImage;
 pub use texture::TextureMatrix;
 pub use texture::{
     AlphaMode, AstcBlock, AttachmentSet, AttachmentSetId, BlockSize, ColorAttachment,

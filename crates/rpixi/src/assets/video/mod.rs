@@ -12,6 +12,9 @@ use std::cell::Cell;
 
 use rpixi_core::interface::{ContentId, Texture, TextureDescriptor, TextureLibrary};
 
+#[cfg(target_arch = "wasm32")]
+use rpixi_core::interface::Payload;
+
 use super::{AssetError, AssetLimits, FormatDetection, LocalFuture, Platform};
 
 /// A sequence of video frames sharing one texture. On the desktop the caller
@@ -24,7 +27,9 @@ pub struct VideoSource {
     limits: AssetLimits,
     destroyed: Cell<bool>,
     #[cfg(target_arch = "wasm32")]
-    media: Option<web::Media>,
+    media: Option<std::rc::Rc<web::Media>>,
+    #[cfg(target_arch = "wasm32")]
+    external: Option<Payload>,
 }
 
 impl VideoSource {
@@ -53,16 +58,34 @@ impl VideoSource {
         limits.check_image(width, height)?;
         let resolution = descriptor.resolution;
         let texture = textures.create(descriptor, pixels)?.into();
-        Ok(Self {
+        Ok(Self::new(
+            textures,
+            texture,
+            resolution,
+            (width, height),
+            limits,
+        ))
+    }
+
+    fn new(
+        textures: &TextureLibrary,
+        texture: Texture,
+        resolution: f32,
+        dimensions: (u32, u32),
+        limits: AssetLimits,
+    ) -> Self {
+        Self {
             library: textures.id(),
             texture,
             resolution,
-            dimensions: Cell::new((width, height)),
+            dimensions: Cell::new(dimensions),
             limits,
             destroyed: Cell::new(false),
             #[cfg(target_arch = "wasm32")]
             media: None,
-        })
+            #[cfg(target_arch = "wasm32")]
+            external: None,
+        }
     }
 
     /// All sprites using this texture see subsequent frames.
@@ -84,6 +107,16 @@ impl VideoSource {
         self.dimensions.get().0 != 0
     }
 
+    fn check_library(&self, textures: &TextureLibrary) -> Result<(), AssetError> {
+        if self.destroyed.get() || textures.id() != self.library {
+            return Err(AssetError::invalid(
+                "video",
+                "no source in this texture library",
+            ));
+        }
+        Ok(())
+    }
+
     /// Replaces the current frame on the same texture, even when playback changes size.
     /// A bad frame leaves the previous image intact.
     pub fn upload(
@@ -93,12 +126,7 @@ impl VideoSource {
         height: u32,
         pixels: Vec<u8>,
     ) -> Result<(), AssetError> {
-        if self.destroyed.get() || textures.id() != self.library {
-            return Err(AssetError::invalid(
-                "video",
-                "no source in this texture library",
-            ));
-        }
+        self.check_library(textures)?;
         self.limits.check_image(width, height)?;
         textures.replace(self.texture.source(), width, height, pixels)?;
         self.dimensions.set((width, height));

@@ -234,3 +234,51 @@ async fn destroying_after_canplay_or_seeked_before_the_next_poll_wins() {
     assert!(matches!(seek.await, Err(AssetError::Cancelled)));
     assert!(textures.is_empty());
 }
+
+#[test]
+fn external_frames_keep_their_id_and_reject_bad_sizes_and_targets() {
+    use rpixi_core::interface::{Payload, TextureDescriptor, TextureError, TextureFormat};
+    let mut textures = TextureLibrary::default();
+    let image = Payload::new(1);
+    let mut descriptor = TextureDescriptor::new(4, 2);
+    descriptor.format = TextureFormat::R8Unorm;
+    assert_eq!(
+        textures.create_external_image(descriptor, image.clone()),
+        Err(TextureError::ExternalImage)
+    );
+    let descriptor = TextureDescriptor::new(4, 2);
+    let id = textures
+        .create_external_image(descriptor.clone(), image.clone())
+        .unwrap();
+    let before = textures.get(id).unwrap().revision();
+    assert!(
+        textures
+            .set_external_image(id, 0, 2, image.clone())
+            .is_err()
+    );
+    assert!(textures.resize_target(id, 3, 1).is_err());
+    assert_eq!(before, textures.get(id).unwrap().revision());
+    textures
+        .set_external_image(id, 4, 2, image.clone())
+        .unwrap();
+    assert_ne!(before, textures.get(id).unwrap().revision());
+    textures.replace(id, 1, 1, vec![1; 4]).unwrap();
+    assert!(matches!(
+        textures.get(id).unwrap().content(),
+        TextureContent::Pixels(_)
+    ));
+    textures
+        .set_external_image(id, 4, 2, image.clone())
+        .unwrap();
+    assert_eq!(textures.get(id).unwrap().descriptor(), &descriptor);
+    assert!(matches!(
+        textures.get(id).unwrap().content(),
+        TextureContent::External(_)
+    ));
+    let target = textures.create_target(descriptor).unwrap();
+    assert!(textures.set_external_image(target, 4, 2, image).is_err());
+    assert_eq!(
+        textures.get(target).unwrap().content(),
+        &TextureContent::Gpu
+    );
+}

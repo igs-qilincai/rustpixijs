@@ -98,6 +98,8 @@ pub(super) struct Shared {
     /// The URLs of the textures in the library.
     pub origins: RefCell<HashMap<TextureId, Rc<str>>>,
     #[cfg(all(target_arch = "wasm32", feature = "video"))]
+    pub direct_video: Cell<bool>,
+    #[cfg(all(target_arch = "wasm32", feature = "video"))]
     pub videos: RefCell<Vec<std::rc::Weak<super::VideoSource>>>,
     /// Destroyed textures that a task may still hold, and bring back when it is done.
     pub lost: RefCell<HashSet<TextureId>>,
@@ -131,6 +133,8 @@ impl Shared {
             background: Background::default(),
             files: RefCell::default(),
             origins: RefCell::default(),
+            #[cfg(all(target_arch = "wasm32", feature = "video"))]
+            direct_video: Cell::new(false),
             #[cfg(all(target_arch = "wasm32", feature = "video"))]
             videos: RefCell::default(),
             lost: RefCell::default(),

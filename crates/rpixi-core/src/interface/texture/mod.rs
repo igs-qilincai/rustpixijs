@@ -13,6 +13,8 @@ pub use format::{
     TextureFormat, TextureShape, WrapMode,
 };
 pub use frame::{Texture, TextureBorders, TextureFrame, TextureLayout};
+#[cfg(target_arch = "wasm32")]
+pub use library::ExternalImage;
 pub use library::{
     TextureContent, TextureDescriptor, TextureError, TextureLibrary, TextureRegion, TextureSource,
 };

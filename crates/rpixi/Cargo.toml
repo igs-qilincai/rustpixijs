@@ -11,7 +11,7 @@ workspace = true
 [features]
 default = ["webgpu", "webgl", "text", "bitmap-text", "woff", "png", "jpeg", "webp", "svg", "gif", "video"]
 # Upload video frames on both targets, with browser playback on the web.
-video = ["web-sys/HtmlMediaElement", "web-sys/HtmlVideoElement", "web-sys/MediaError", "web-sys/Url"]
+video = ["rpixi-render/video", "web-sys/HtmlMediaElement", "web-sys/HtmlVideoElement", "web-sys/MediaError", "web-sys/Url"]
 # Decode animated GIFs on both targets.
 gif = ["dep:gif"]
 # Transcode Basis Universal textures at load time on both targets.

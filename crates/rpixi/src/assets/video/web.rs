@@ -5,7 +5,8 @@ use std::cell::{Cell, OnceCell};
 use std::rc::Rc;
 
 use js_sys::{Array, Reflect, Uint8Array};
-use rpixi_core::interface::TextureLibrary;
+use rpixi_core::interface::{Payload, TextureDescriptor, TextureLibrary};
+use rpixi_render::texture::WebVideo;
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{
     Blob, BlobPropertyBag, HtmlMediaElement, HtmlVideoElement, OffscreenCanvas,
@@ -156,12 +157,17 @@ impl Media {
         Ok(())
     }
 
-    fn pixels(&self, limits: AssetLimits) -> Result<(u32, u32, Vec<u8>), AssetError> {
+    fn dimensions(&self, limits: AssetLimits) -> Result<(u32, u32), AssetError> {
         if !self.ready() || self.element.seeking() {
             return Err(AssetError::invalid("video", "a frame is not available"));
         }
         let (width, height) = (self.element.video_width(), self.element.video_height());
         limits.check_image(width, height)?;
+        Ok((width, height))
+    }
+
+    fn pixels(&self, limits: AssetLimits) -> Result<Vec<u8>, AssetError> {
+        let (width, height) = self.dimensions(limits)?;
         if self.canvas.get().is_none() {
             let canvas = OffscreenCanvas::new(width, height).map_err(js_error)?;
             let context = canvas
@@ -186,8 +192,7 @@ impl Media {
             .map_err(js_error)?
             .data()
             .0;
-        self.last.set(self.element.current_time());
-        Ok((width, height, pixels))
+        Ok(pixels)
     }
 }
 
@@ -214,13 +219,43 @@ impl VideoSource {
         {
             media.element.load();
         }
-        video.media = Some(media);
+        video.media = Some(Rc::new(media));
         Ok(video)
+    }
+
+    fn from_media(
+        textures: &mut TextureLibrary,
+        descriptor: TextureDescriptor,
+        media: Media,
+        limits: AssetLimits,
+        direct: bool,
+    ) -> Result<Self, AssetError> {
+        let media = Rc::new(media);
+        let mut source = if direct {
+            // The renderer can fall back to the current pixels if another
+            // renderer on WebGL2 draws this texture. Holding an image in the
+            // library must never keep the video owner or its URL alive.
+            let weak = Rc::downgrade(&media);
+            let image = Payload::new(WebVideo::new(media.element.clone(), move || {
+                weak.upgrade()?.pixels(limits).ok()
+            }));
+            let size = (descriptor.width, descriptor.height);
+            let resolution = descriptor.resolution;
+            let texture = textures.create_external_image(descriptor, image.clone())?;
+            let mut video = Self::new(textures, texture.into(), resolution, size, limits);
+            video.external = Some(image);
+            video
+        } else {
+            Self::create(textures, descriptor, media.pixels(limits)?, limits)?
+        };
+        media.last.set(media.element.current_time());
+        source.media = Some(media);
+        Ok(source)
     }
 
     fn media(&self) -> Result<&Media, AssetError> {
         self.media
-            .as_ref()
+            .as_deref()
             .filter(|_| !self.destroyed.get())
             .ok_or_else(|| AssetError::invalid("video", "no media element"))
     }
@@ -288,10 +323,22 @@ impl VideoSource {
         seek
     }
 
-    /// Copies the current video frame to the shared texture.
+    /// Updates the shared texture. A video loaded by a WebGPU application
+    /// is copied straight from the element on the next draw. Leave the
+    /// element at the requested time through that draw.
     pub fn refresh(&self, textures: &mut TextureLibrary) -> Result<(), AssetError> {
-        let (width, height, pixels) = self.media()?.pixels(self.limits)?;
-        self.upload(textures, width, height, pixels)
+        self.check_library(textures)?;
+        let media = self.media()?;
+        let (width, height) = media.dimensions(self.limits)?;
+        if let Some(image) = &self.external {
+            textures.set_external_image(self.texture.source(), width, height, image.clone())?;
+        } else {
+            let pixels = media.pixels(self.limits)?;
+            textures.replace(self.texture.source(), width, height, pixels)?;
+        }
+        self.dimensions.set((width, height));
+        media.last.set(media.element.current_time());
+        Ok(())
     }
 
     pub async fn seek_and_refresh(
@@ -352,6 +399,10 @@ impl VideoSource {
 }
 
 impl Assets {
+    pub(crate) fn set_direct_video(&self, direct: bool) {
+        self.shared().direct_video.set(direct);
+    }
+
     pub(crate) fn advance_videos(&self, textures: &mut TextureLibrary, delta_ms: f64) {
         self.shared().videos.borrow_mut().retain(|weak| {
             let Some(video) = weak.upgrade() else {
@@ -413,13 +464,18 @@ impl LoaderParser for LoadVideo {
             let media = Media::from_bytes(&bytes.await?, mime, &data)?;
             media.load().await?;
             let limits = ctx.limits();
-            let (w, h, pixels) = media.pixels(limits)?;
-            let mut descriptor = TextureOptions::from_data(&data).descriptor(w, h, &url);
-            descriptor.label = shorten(&url).into_owned();
             let shared = ctx.shared.clone();
             ctx.commit(move |stores| {
-                let mut source = VideoSource::create(stores.textures, descriptor, pixels, limits)?;
-                source.media = Some(media);
+                let (w, h) = media.dimensions(limits)?;
+                let mut descriptor = TextureOptions::from_data(&data).descriptor(w, h, &url);
+                descriptor.label = shorten(&url).into_owned();
+                let source = VideoSource::from_media(
+                    stores.textures,
+                    descriptor,
+                    media,
+                    limits,
+                    shared.direct_video.get(),
+                )?;
                 let video = Rc::new(source);
                 shared
                     .origins

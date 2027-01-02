@@ -205,6 +205,10 @@ impl Context<'_> {
                 self.app
                     .assets
                     .set_texture_compressions(&info.texture_compressions);
+                #[cfg(all(target_arch = "wasm32", feature = "video"))]
+                self.app
+                    .assets
+                    .set_direct_video(info.backend == rpixi_core::interface::Backend::WebGpu);
                 self.app.device.state = State::Works;
                 self.app.device.is_redraw_due = self.app.drawn.is_some();
                 // It can be lost already.

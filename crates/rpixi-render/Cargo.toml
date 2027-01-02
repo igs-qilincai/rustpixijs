@@ -13,6 +13,8 @@ default = ["webgpu", "webgl"]
 # Browser backends; they have no effect on desktop targets.
 webgpu = ["wgpu/webgpu"]
 webgl = ["wgpu/webgl"]
+# The browser's video-to-texture copy path.
+video = ["web-sys/HtmlVideoElement", "web-sys/MediaError"]
 
 [dependencies]
 bytemuck.workspace = true

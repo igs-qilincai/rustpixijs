@@ -577,11 +577,18 @@ present             once, if anything was drawn into the screen
   The application updates playing videos at HIGH priority. In `AssetData`, `autoPlay`, `autoUpdate`,
   `muted` and `playsinline` default to true. `loop` and `preload` default to false. Preloading waits
   for `canplaythrough`. `updateFPS` limits uploads, with zero allowing one per tick. For manual steps
-  set `autoPlay` and `autoUpdate` to false, await `source.seek(seconds)`, then call
-  `source.refresh(&mut scene.textures)`. A seek waits for `seeked` if the time changed. The two
-  operations can also be combined with `seek_and_refresh`. A standalone `VideoSource::from_element`
-  leaves ownership of the element and URL with the caller. Await `load()` and refresh the texture
-  manually. Loading and seeking default to a 30 second timeout, configurable with `preloadTimeoutMs`.
+  set `autoPlay` and `autoUpdate` to false. Await `source.seek(seconds)` before the frame.
+  A seek waits for `seeked` if the time changed. During the frame, for example in a ticker callback,
+  call `source.refresh(&mut scene.textures)` before drawing. To combine these two operations use
+  `seek_and_refresh`.
+  A WebGPU application's loader gives the renderer the video element. Refresh marks a new frame
+  for the next draw, which copies it directly to the texture. Keep the video at the desired time
+  until the draw. A second renderer can copy the same frame, including after garbage collection.
+  On WebGL2 the browser converts the frame to RGBA via a 2D canvas. This conversion can give
+  slightly different colors. Standalone assets and `VideoSource::from_element` also use that
+  conversion. The caller owns an element passed to `from_element` and its URL. Await `load()` and
+  refresh the texture manually. Loading and seeking default to a 30 second timeout, configurable
+  with `preloadTimeoutMs`.
 - **DOM overlays** are available on the web. Pass `DomContainer::from_element(element)` to
   `scene.create_view`, optionally with `.with_anchor(Point::splat(0.5))` to center the element.
   Screen draws through `App::frame`, `Context::render_stage` and `Context::render` place it above

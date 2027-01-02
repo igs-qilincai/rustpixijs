@@ -9,6 +9,8 @@ mod pool;
 mod sampler;
 mod scratch;
 mod screens;
+#[cfg(all(target_arch = "wasm32", feature = "video"))]
+mod video;
 mod views;
 
 use std::collections::HashSet;
@@ -28,6 +30,8 @@ pub use rpixi_core::interface::texel_range_regions;
 use sampler::Samplers;
 pub(crate) use scratch::ScratchPool;
 pub use screens::ScreenSizes;
+#[cfg(all(target_arch = "wasm32", feature = "video"))]
+pub use video::WebVideo;
 use views::Views;
 
 use crate::gpu::Gpu;
@@ -80,7 +84,7 @@ struct Entry {
     state: TextureState,
     style: SamplerStyle,
     seen: Revision,
-    /// Whether the library has the pixels, so that the copy can be made again at any time.
+    /// Whether the library can supply the image again after a collection.
     replaceable: bool,
     /// Whether the first level changed after the others were computed.
     mipmaps_outdated: bool,
@@ -535,7 +539,7 @@ impl TextureStore {
                 texture,
                 allocation,
                 style: descriptor.style,
-                replaceable: matches!(source.content(), TextureContent::Pixels(_)),
+                replaceable: *source.content() != TextureContent::Gpu,
                 seen: source.revision(),
                 mipmaps_outdated: false,
                 targets: Vec::new(),
@@ -543,6 +547,25 @@ impl TextureStore {
             self.copies.entries.insert(id, entry);
         }
         let entry = self.copies.entries.get_mut(&id)?;
+        #[cfg(target_arch = "wasm32")]
+        if let TextureContent::External(image) = source.content() {
+            #[cfg(feature = "video")]
+            let copy = video::upload(gpu, &entry.texture, source, image, stats);
+            #[cfg(not(feature = "video"))]
+            let copy = {
+                _ = image;
+                Err::<(), _>("external images need the video feature")
+            };
+            if let Err(reason) = copy {
+                // Retry when the next draw finds a usable frame. Never mark a failed upload as seen.
+                if let Some(entry) = self.copies.entries.remove(&id) {
+                    entry.release(resources);
+                }
+                self.copies.report(id, reason);
+                return None;
+            }
+            entry.mipmaps_outdated = generates_mipmaps(descriptor);
+        }
         entry.seen = source.revision();
         entry.state.straight = is_straight(descriptor);
         if let TextureContent::Pixels(levels) = source.content() {
@@ -818,7 +841,8 @@ fn allocation(
     if !format.is_depth_stencil_format() {
         usage |= wgpu::TextureUsages::COPY_SRC & allowed;
     }
-    let drawn = *content == TextureContent::Gpu;
+    // WebGPU also requires RENDER_ATTACHMENT for copyExternalImageToTexture.
+    let drawn = !matches!(content, TextureContent::Pixels(_));
     if !format.is_depth_stencil_format() && (drawn || generates_mipmaps(descriptor)) {
         usage |= MIPMAP_USAGES & allowed;
     }

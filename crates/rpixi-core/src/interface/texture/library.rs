@@ -8,6 +8,8 @@ use super::{
     AlphaMode, AttachmentSet, AttachmentSetId, SamplerStyle, Texture, TextureFormat, TextureLayout,
     TextureShape,
 };
+#[cfg(target_arch = "wasm32")]
+use crate::interface::Payload;
 use crate::interface::group::Identity;
 use crate::interface::revision::ChangeLog;
 use crate::interface::{ContentId, Pending, Revision, TextureId};
@@ -50,7 +52,14 @@ pub enum TextureError {
         mip_level: u32,
         format: TextureFormat,
     },
-    #[error("the library holds no pixels of {0:?}, only the GPU does")]
+    #[cfg(target_arch = "wasm32")]
+    #[error("an external image needs a single RGBA8 layer with any mipmaps generated on upload")]
+    ExternalImage,
+    #[cfg_attr(target_arch = "wasm32", error("the library holds no pixels of {0:?}"))]
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        error("the library holds no pixels of {0:?}, only the GPU does")
+    )]
     NoPixels(TextureId),
 }
 
@@ -159,6 +168,18 @@ impl TextureDescriptor {
             .checked_mul(self.shape.layers(mip_level) as usize)
     }
 
+    #[cfg(target_arch = "wasm32")]
+    fn check_external_image(&self) -> Result<(), TextureError> {
+        self.check()?;
+        if self.format != TextureFormat::Rgba8Unorm
+            || self.shape != TextureShape::D2
+            || self.mip_level_count > 1 && !self.generate_mipmaps
+        {
+            return Err(TextureError::ExternalImage);
+        }
+        Ok(())
+    }
+
     fn check(&self) -> Result<(), TextureError> {
         let Self {
             width,
@@ -253,6 +274,29 @@ pub struct TextureRegion {
     pub height: u32,
 }
 
+/// A browser image known to the renderer. Identity is independent of its
+/// changing frames. Each refresh advances the texture revision.
+#[cfg(target_arch = "wasm32")]
+#[derive(Clone, Debug)]
+pub struct ExternalImage(Payload);
+
+#[cfg(target_arch = "wasm32")]
+impl ExternalImage {
+    pub fn get<T: 'static>(&self) -> Option<&T> {
+        self.0.get()
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl PartialEq for ExternalImage {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.same_as(&other.0)
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Eq for ExternalImage {}
+
 /// Where the pixels of a texture are.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -260,6 +304,9 @@ pub enum TextureContent {
     /// One tightly packed buffer per mipmap level, layer after layer. Renderers upload them when they
     /// first need the texture, and again after the device was lost.
     Pixels(Vec<Vec<u8>>),
+    /// An image to copy on demand, such as an HTML video frame.
+    #[cfg(target_arch = "wasm32")]
+    External(ExternalImage),
     /// Only on the GPU: a render target, or a texture the application hands to the renderer. The
     /// content is gone when the device is lost.
     Gpu,
@@ -307,7 +354,7 @@ impl TextureSource {
             .flatten()
             .filter_map(move |range| match &self.content {
                 TextureContent::Pixels(levels) => levels.get(region.mip_level as usize)?.get(range),
-                TextureContent::Gpu => None,
+                _ => None,
             })
     }
 
@@ -430,6 +477,47 @@ impl TextureLibrary {
         descriptor.check()?;
         descriptor.check_pixels(&levels)?;
         Ok(self.add(descriptor, TextureContent::Pixels(levels)))
+    }
+
+    /// Adds a browser image that the renderer can upload directly.
+    /// The renderer defines which payloads it accepts.
+    #[cfg(target_arch = "wasm32")]
+    pub fn create_external_image(
+        &mut self,
+        descriptor: TextureDescriptor,
+        image: Payload,
+    ) -> Result<TextureId, TextureError> {
+        descriptor.check_external_image()?;
+        Ok(self.add(descriptor, TextureContent::External(ExternalImage(image))))
+    }
+
+    /// Marks a new frame for upload when a renderer next uses this texture.
+    #[cfg(target_arch = "wasm32")]
+    pub fn set_external_image(
+        &mut self,
+        id: TextureId,
+        width: u32,
+        height: u32,
+        image: Payload,
+    ) -> Result<(), TextureError> {
+        let source = self.source(id)?;
+        if source.content == TextureContent::Gpu {
+            return Err(TextureError::NoPixels(id));
+        }
+        if (source.descriptor.width, source.descriptor.height) == (width, height)
+            && let TextureContent::External(current) = &source.content
+            && current.0.same_as(&image)
+        {
+            self.source_mut(id)?.log.everything_changed();
+            return Ok(());
+        }
+        let descriptor = source.descriptor.resized(width, height);
+        descriptor.check_external_image()?;
+        self.apply(
+            id,
+            descriptor,
+            Some(TextureContent::External(ExternalImage(image))),
+        )
     }
 
     /// Adds a texture whose content only exists on the GPU, for example to render into.
@@ -581,7 +669,7 @@ impl TextureLibrary {
         let source = self.source(id)?;
         let descriptor = source.descriptor.resized(width, height);
         descriptor.check()?;
-        if let TextureContent::Pixels(_) = source.content {
+        if source.content != TextureContent::Gpu {
             return Err(TextureError::DataLength {
                 expected: descriptor.level_length(0).unwrap_or(usize::MAX),
                 actual: 0,
