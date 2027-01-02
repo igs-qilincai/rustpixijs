@@ -239,6 +239,33 @@ async fn mesh_shaders_share_geometry_and_follow_their_group(backend: Backends) {
     assert!(world.renderer.stats().live_buffers + 2 <= live);
 }
 
+async fn a_surviving_batch_releases_destroyed_mesh_geometry(backend: Backends) {
+    let mut world = World::new(backend).await;
+    let image = texture(&mut world.scene.textures, 1, &[WHITE]);
+    let retained = add(&mut world, Mesh::new(quad(), image));
+    world.scene.set_position(retained, [2., 0.]).unwrap();
+    world.scene.set_tint(retained, [0, 255, 0]).unwrap();
+    assert_eq!(rows(&world.capture(4, 2).await), ["..GG"; 2]);
+    let live = world.renderer.stats().live_buffers;
+    for _ in 0..3 {
+        let mut mesh = Mesh::new(quad(), image);
+        mesh.batch_mode = MeshBatchMode::Batch;
+        let positions = mesh.geometry.attributes[0].buffer.downgrade();
+        let indices = mesh.geometry.indices.as_ref().unwrap().downgrade();
+        let node = add(&mut world, mesh);
+        assert_eq!(rows(&world.capture(4, 2).await), ["WWGG"; 2]);
+        assert_eq!(world.renderer.stats().draw_calls, 1);
+        assert!(positions.is_alive() && indices.is_alive());
+        world.scene.destroy(node).unwrap();
+        assert_eq!(rows(&world.capture(4, 2).await), ["..GG"; 2]);
+        assert!(!positions.is_alive() && !indices.is_alive());
+        // The shared batch stays allocated, no buffer belongs to the removed mesh.
+        assert_eq!(world.renderer.stats().live_buffers, live);
+        assert!(world.scene.textures.contains(image));
+    }
+    assert!(world.renderer.gpu().take_errors().is_empty());
+}
+
 async fn a_fresh_renderer_draws_an_unbatched_mesh_after_the_first_is_destroyed(backend: Backends) {
     let mut world = World::new(backend).await;
     let white = texture(&mut world.scene.textures, 1, &[WHITE]);
@@ -374,6 +401,7 @@ async fn a_mesh_pipeline_distinguishes_each_draw_setting(backend: Backends) {
 }
 
 on_all_backends!(
+    a_surviving_batch_releases_destroyed_mesh_geometry,
     a_mesh_pipeline_distinguishes_each_draw_setting,
     mesh_corners_round_for_the_node_or_the_entire_renderer,
     hits_follow_the_drawn_triangles,
