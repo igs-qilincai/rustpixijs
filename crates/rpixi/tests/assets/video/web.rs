@@ -198,3 +198,39 @@ async fn invalid_media_and_oversized_frames_leave_no_assets_or_textures() {
     assert!(matches!(error.cause(), AssetError::TooLarge { .. }));
     assert!(world.textures.is_empty());
 }
+
+#[test]
+async fn destroying_after_canplay_or_seeked_before_the_next_poll_wins() {
+    let mut textures = TextureLibrary::default();
+    let element = element();
+    element.set_src(&format!("data:video/webm;base64,{}", base64(WEBM)));
+    let video = VideoSource::from_element(
+        &mut textures,
+        element.clone(),
+        &paused().with("autoLoad", false),
+    )
+    .unwrap();
+    let mut cx = Context::from_waker(Waker::noop());
+    let mut load = std::pin::pin!(video.load());
+    assert!(load.as_mut().poll(&mut cx).is_pending());
+    // Playback starts after canplay. The load future is deliberately not
+    // polled during that interval. The caller keeps the element alive.
+    JsFuture::from(element.play().unwrap()).await.unwrap();
+    element.pause().unwrap();
+    assert!(video.is_ready());
+    video.destroy(&mut textures);
+    assert!(matches!(load.await, Err(AssetError::Cancelled)));
+    assert!(!video.is_valid());
+    assert_eq!((video.width(), video.height()), (0., 0.));
+
+    let video = VideoSource::from_element(&mut textures, element.clone(), &paused()).unwrap();
+    video.load().await.unwrap();
+    let mut seek = std::pin::pin!(video.seek(0.75));
+    assert!(seek.as_mut().poll(&mut cx).is_pending());
+    element
+        .dispatch_event(&Event::new("seeked").unwrap())
+        .unwrap();
+    video.destroy(&mut textures);
+    assert!(matches!(seek.await, Err(AssetError::Cancelled)));
+    assert!(textures.is_empty());
+}

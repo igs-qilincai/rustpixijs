@@ -250,7 +250,13 @@ impl VideoSource {
     /// Waits for decoded media. Repeated loads of ready media finish immediately.
     pub async fn load(&self) -> Result<(), AssetError> {
         let media = self.media()?;
-        media.load().await?;
+        let loaded = media.load().await;
+        // A browser event can resolve the wait before the caller polls this
+        // future again. Destruction in that interval must still win.
+        if self.destroyed.get() {
+            return Err(AssetError::Cancelled);
+        }
+        loaded?;
         let (w, h) = (media.element.video_width(), media.element.video_height());
         self.limits.check_image(w, h)?;
         self.dimensions.set((w, h));
@@ -270,12 +276,16 @@ impl VideoSource {
         if !media.element.seeking() && seconds == media.element.current_time() {
             return Ok(());
         }
-        media
+        let seek = media
             .until("seeked", |element| {
                 Reflect::set(element, &"currentTime".into(), &seconds.into()).map_err(js_error)?;
                 Ok(())
             })
-            .await
+            .await;
+        if self.destroyed.get() {
+            return Err(AssetError::Cancelled);
+        }
+        seek
     }
 
     /// Copies the current video frame to the shared texture.
