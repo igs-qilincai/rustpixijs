@@ -15,7 +15,7 @@ webgl = ["rpixi/webgl", "rpixi-render/webgl"]
 
 [dependencies]
 log.workspace = true
-rpixi = { workspace = true, features = ["bitmap-text", "gif", "jpeg", "png", "svg", "text", "webp", "woff"] }
+rpixi = { workspace = true, features = ["bitmap-text", "gif", "jpeg", "png", "svg", "text", "video", "webp", "woff"] }
 rpixi-core.workspace = true
 rpixi-render.workspace = true
 rpixi-text = { workspace = true, features = ["bitmap-text", "text"] }
