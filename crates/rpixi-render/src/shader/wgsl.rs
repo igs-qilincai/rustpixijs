@@ -49,13 +49,14 @@ pub struct Member {
     pub name: String,
     pub ty: String,
     pub location: Option<u32>,
+    location_expression: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Function {
     name: String,
     parameters: Vec<Member>,
-    result: Option<(Option<u32>, String)>,
+    result: Option<(Option<Argument>, String)>,
 }
 
 /// What a WGSL source declares. Mistakes in the source are left to the compiler; here they only lead to something missing.
@@ -129,7 +130,7 @@ struct Parser<'a> {
 struct Attributes {
     group: Option<u32>,
     binding: Option<u32>,
-    location: Option<u32>,
+    location: Option<Argument>,
     align: Option<Argument>,
     size: Option<Argument>,
 }
@@ -212,9 +213,9 @@ impl<'a> Parser<'a> {
                     place,
                 };
                 match name {
-                    "group" => attributes.group = number(&argument),
-                    "binding" => attributes.binding = number(&argument),
-                    "location" => attributes.location = number(&argument),
+                    "group" => attributes.group = layout.value,
+                    "binding" => attributes.binding = layout.value,
+                    "location" => attributes.location = Some(layout),
                     "align" => attributes.align = Some(layout),
                     "size" => attributes.size = Some(layout),
                     _ => {}
@@ -236,7 +237,11 @@ impl<'a> Parser<'a> {
                 members.push(Member {
                     name: name.to_owned(),
                     ty: self.until(&[",", end]),
-                    location: attributes.location,
+                    location_expression: attributes
+                        .location
+                        .as_ref()
+                        .is_some_and(|a| a.value.is_none()),
+                    location: attributes.location.and_then(|a| a.value),
                 });
                 layouts.push(MemberAttributes {
                     start,
@@ -291,7 +296,7 @@ impl Declarations {
     }
 
     /// What a name stands for.
-    fn resolve<'a>(&'a self, ty: &'a str) -> &'a str {
+    pub(super) fn resolve<'a>(&'a self, ty: &'a str) -> &'a str {
         let mut ty = ty;
         for _ in 0..MAX_DEPTH {
             match self.aliases.iter().find(|(name, _)| name == ty) {
@@ -461,24 +466,29 @@ impl Declarations {
 
     /// Locations written by this entry point, excluding builtins such as fragment depth.
     /// Resolve aliases of both the result struct and its members.
-    pub fn outputs(&self, entry_point: &str) -> Vec<(u32, &str)> {
-        let result = self
-            .functions
-            .iter()
-            .find(|f| f.name == entry_point)
-            .and_then(|f| f.result.as_ref());
-        let Some((location, ty)) = result else {
-            return Vec::new();
+    /// A location expressed as a constant requires WGSL evaluation. Report that
+    /// separately so that a pipeline never disables writes to it by mistake.
+    pub fn outputs(&self, entry_point: &str) -> Option<Vec<(u32, &str)>> {
+        let function = self.functions.iter().find(|f| f.name == entry_point)?;
+        let Some((location, ty)) = &function.result else {
+            return Some(Vec::new());
         };
         let ty = self.resolve(ty);
         if let Some(location) = location {
-            return vec![(*location, ty)];
+            return Some(vec![(location.value?, ty)]);
         }
-        self.find(ty)
-            .into_iter()
-            .flat_map(|s| &s.members)
-            .filter_map(|member| Some((member.location?, self.resolve(&member.ty))))
-            .collect()
+        let mut outputs = Vec::new();
+        if let Some(result) = self.find(ty) {
+            for member in &result.members {
+                if member.location_expression {
+                    return None;
+                }
+                if let Some(index) = member.location {
+                    outputs.push((index, self.resolve(&member.ty)));
+                }
+            }
+        }
+        Some(outputs)
     }
 
     /// The vertex attributes that an entry point reads, whether they are parameters or in a struct.
@@ -576,6 +586,7 @@ mod tests {
             name: name.to_owned(),
             ty: ty.to_owned(),
             location,
+            location_expression: false,
         }
     }
 
@@ -631,7 +642,7 @@ mod tests {
         let source = "
             alias Color = vec4<f32>;
             struct Data {
-                @location(2) tag: vec4u,
+                @location(2,) tag: vec4u,
                 @builtin(frag_depth) depth: f32,
                 @location(0) color: Color,
                 @location(3) delta: i32,
@@ -644,10 +655,10 @@ mod tests {
         ";
         let declarations = Declarations::parse(source);
         assert_eq!(
-            declarations.outputs("many"),
+            declarations.outputs("many").unwrap(),
             [(2, "vec4u"), (0, "vec4<f32>"), (3, "i32")]
         );
-        assert_eq!(declarations.outputs("direct"), [(1, "vec4<f32>")]);
+        assert_eq!(declarations.outputs("direct").unwrap(), [(1, "vec4<f32>")]);
         let module = naga::front::wgsl::parse_str(source).unwrap();
         for entry in module.entry_points.iter() {
             let mut locations = vec![];
@@ -666,10 +677,26 @@ mod tests {
             }
             let actual = declarations
                 .outputs(&entry.name)
+                .unwrap()
                 .into_iter()
                 .map(|(location, _)| location)
                 .collect::<Vec<_>>();
             assert_eq!(actual, locations);
+        }
+    }
+
+    #[test]
+    fn location_expressions_are_distinct_from_missing_outputs() {
+        let source = "
+            const CHANNEL = 1u;
+            struct Data { @location(CHANNEL) tag: u32, }
+            @fragment fn one() -> @location((1u + 1u)) u32 { return 2u; }
+            @fragment fn two() -> Data { return Data(3u); }
+        ";
+        let module = naga::front::wgsl::parse_str(source).unwrap();
+        let declarations = Declarations::parse(source);
+        for entry in &module.entry_points {
+            assert!(declarations.outputs(&entry.name).is_none());
         }
     }
 
