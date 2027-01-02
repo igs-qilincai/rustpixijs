@@ -46,7 +46,7 @@ const KNOWN_DRAWS = {
 };
 /** WebGPU passes on the last frame, once the target has any stencil buffer it needs. */
 const KNOWN_PASSES = {
-    'blending/advanced': [21, 30],
+    'blending/advanced': [21, 21],
     'filters/stacked': [11, 11],
     'masks/rectangle': [1, 1],
     'masks/circle': [1, 1],
