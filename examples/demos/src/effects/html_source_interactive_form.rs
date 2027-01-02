@@ -30,7 +30,7 @@ fn form(name: &str, blur: u8) -> String {
           border-radius:12px;font-family:system-ui,sans-serif;font-size:16px;
           display:flex;flex-direction:column;gap:12px;width:260px">
         <label style="display:flex;flex-direction:column;gap:4px;color:#333">Name
-            <input type="text" value="{name}" style="padding:6px;border:1px solid #ccc;border-radius:6px;font-size:14px" />
+            <input type="text" value="{name}" style="padding:6px;border:1px solid #ccc;border-radius:6px;font:14px Arial" />
         </label>
         <label style="display:flex;flex-direction:column;gap:4px;color:#333">Blur
             <input type="range" min="0" max="100" value="{blur}" />
@@ -59,9 +59,11 @@ mod browser {
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
     use wasm_bindgen::{JsCast, closure::Closure};
+    use wasm_bindgen_futures::JsFuture;
     use web_sys::{Document, HtmlElement, PointerEvent};
 
     const DISTANCE: f64 = 300.;
+    const ARIAL: &str = "fonts/arimo/Arimo[wght].ttf";
 
     // The scripted pointer is delivered to the stage. A real pointer also
     // moves over the HTML controls, so listen on the page while it is open.
@@ -111,10 +113,12 @@ mod browser {
     fn picture(
         cx: &Context<'_>,
         [w, h]: [i32; 2],
+        font: &str,
         contents: &str,
     ) -> LocalFuture<'static, Result<ImageData, AssetError>> {
         let source = format!(
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}">
+            <style>@font-face {{font-family:Arial;src:url(data:font/ttf;base64,{font});font-weight:400 700}}</style>
             <foreignObject width="{w}" height="{h}">{contents}</foreignObject></svg>"#
         );
         let files = cx.app.assets.context();
@@ -151,14 +155,34 @@ mod browser {
             .ok_or("missing document body")?
             .append_child(&controls.element)
             .map_err(fail)?;
-        let bounds = [
-            controls.element.offset_width(),
-            controls.element.offset_height(),
-        ];
-        let image = picture(cx, bounds, &contents);
+        // Wait for the same web font as the reference page before measuring the
+        // live input. An SVG used as an image cannot load the page's stylesheet,
+        // so give it its own copy of that face from the local reference folder.
+        let ready = controls.document.fonts().load("14px Arial");
+        let bytes = cx.app.assets.context().fetch(&DemoApp::reference(ARIAL));
+        let load = async move {
+            JsFuture::from(ready)
+                .await
+                .map_err(|_| "could not load the form font")?;
+            let bytes = bytes.await?.into_vec();
+            let binary = bytes.into_iter().map(char::from).collect::<String>();
+            web_sys::window()
+                .ok_or("missing window")?
+                .btoa(&binary)
+                .map_err(|_| Box::<dyn std::error::Error>::from("could not encode the form font"))
+        };
         let app = demo.clone();
-        demo.wait_for(cx, image, move |cx, image| {
-            mount(cx, &app, controls, bounds, image)
+        demo.wait_for(cx, load, move |cx, font| {
+            let bounds = [
+                controls.element.offset_width(),
+                controls.element.offset_height(),
+            ];
+            let image = picture(cx, bounds, &font, &contents);
+            let copy = app.clone();
+            app.wait_for(cx, image, move |cx, image| {
+                mount(cx, &copy, controls, bounds, font, image)
+            });
+            Ok(())
         });
         Ok(())
     }
@@ -168,6 +192,7 @@ mod browser {
         app: &DemoApp,
         controls: Controls,
         bounds: [i32; 2],
+        font: String,
         image: ImageData,
     ) -> DemoResult {
         let texture = cx.scene.textures.create(
@@ -183,7 +208,7 @@ mod browser {
         cx.scene.set_position(mesh, center)?;
         cx.scene.set_pivot(mesh, [size.x / 2., size.y / 2.])?;
         cx.scene.add_child(app.stage(), mesh)?;
-        listen(app, mesh, texture, bounds);
+        listen(app, mesh, texture, bounds, font.into());
         let scripted = Rc::clone(&controls.angles);
         cx.scene.set_event_mode(app.stage(), EventMode::Static)?;
         cx.scene
@@ -220,12 +245,13 @@ mod browser {
         Ok(())
     }
 
-    fn listen(app: &DemoApp, mesh: NodeId, texture: TextureId, bounds: [i32; 2]) {
+    fn listen(app: &DemoApp, mesh: NodeId, texture: TextureId, bounds: [i32; 2], font: Rc<str>) {
         let values = Rc::new(RefCell::new((String::from("Pixi"), 0u8)));
         let filter = BlurFilter::new(0.);
         for (target, is_range) in [("input[type=text]", false), ("input[type=range]", true)] {
             let values = Rc::clone(&values);
             let filter = filter.clone();
+            let font = Rc::clone(&font);
             app.on_control(target, move |cx, value| {
                 let (name, blur) = &mut *values.borrow_mut();
                 if is_range {
@@ -242,7 +268,7 @@ mod browser {
                 } else {
                     value.clone_into(name);
                 }
-                let image = picture(cx, bounds, &form(name, *blur));
+                let image = picture(cx, bounds, &font, &form(name, *blur));
                 cx.spawn(image, move |cx, result| {
                     let status: DemoResult = match result {
                         Ok(image) => cx
