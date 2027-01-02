@@ -119,6 +119,11 @@ impl RpixiStage {
         self.check_nodes()
     }
 
+    /// The root texture of the last [`RpixiStage::render`], for scenes that copy from the canvas.
+    pub(crate) const fn rendered_target(&self) -> Option<TextureId> {
+        self.target
+    }
+
     /// Fails the capture if it takes another number of draw calls.
     pub const fn expect_draw_calls(&mut self, count: u32) {
         self.draw_calls = Some(count);

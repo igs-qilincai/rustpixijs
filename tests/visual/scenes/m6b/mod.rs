@@ -6,6 +6,7 @@ use crate::engine::SceneError;
 use crate::scene::{Scene, SceneContext};
 
 mod cube;
+mod depth;
 mod faces;
 mod groups;
 mod layers;
@@ -37,8 +38,14 @@ pub const SCENES: &[Scene] = &[
     surfaces::SHEET,
     shaders::TRIANGLE,
     mrt::READ,
-    cube::CUBE,
+    depth::CANVAS_MSAA,
+    depth::CANVAS,
+    depth::TEXTURE_MSAA,
+    depth::REGION,
+    depth::FULL,
     layers::PACKED,
+    cube::CUBE,
+    depth::READ_ONLY,
     mrt::MIP,
     mrt::COLORS,
     volume::SLICES,
