@@ -46,7 +46,16 @@ fn add_words(cx: &mut Context<'_>, demo: &DemoApp) -> DemoResult {
     for word in ["PixiJS", "&", "GSAP", "💚"] {
         let group = cx.scene.create(NodeKind::Container);
         let text = cx.scene.create_view(Text::new(word, style(36.0)));
-        let size = cx.scene.size(text)?;
+        let mut size = cx.scene.size(text)?;
+        // The pinned Noto Color Emoji face covers this range (tests/demos.toml).
+        // Chrome includes the outer pixel of a bitmap glyph in its ink bounds.
+        // Round the panel out to cover it, leaving the text at its natural size.
+        if word
+            .chars()
+            .all(|c| ('\u{1f000}'..='\u{1faff}').contains(&c))
+        {
+            size.x = size.x.ceil();
+        }
         let shape = Graphics::new();
         shape
             .round_rect(-10.0, -10.0, size.x + 20.0, size.y + 20.0, 8.0)
