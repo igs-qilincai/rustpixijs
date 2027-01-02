@@ -1,6 +1,7 @@
 // Ported from PixiJS v8.24.0 src/prepare/{PrepareSystem,PrepareBase,PrepareQueue}.ts
 // (MIT, see THIRD_PARTY_NOTICES.md).
 
+use std::any::Any;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::{poll_fn, ready};
@@ -11,7 +12,9 @@ use std::task::{Poll, Waker};
 use rpixi_core::graphics::GraphicsContext;
 use rpixi_core::interface::{LocalFuture, NodeId, NodeKind, Texture, TextureId};
 use rpixi_core::objects::animated_sprite::AnimatedSprite;
-use rpixi_core::objects::{NineSliceSprite, TilingSprite};
+use rpixi_core::objects::{
+    Mesh, MeshPlane, MeshRope, NineSliceSprite, PerspectiveMesh, TilingSprite,
+};
 use rpixi_core::scene::Scene;
 use rpixi_render::prepare::{PrepareError, PrepareItem};
 
@@ -194,6 +197,20 @@ impl Context<'_> {
     }
 }
 
+// A custom shader supplies its own resources, even when the mesh also has a texture.
+fn mesh_texture(view: &dyn Any) -> Option<&Texture> {
+    let mesh = view
+        .downcast_ref::<Mesh>()
+        .or_else(|| view.downcast_ref::<MeshPlane>().map(|plane| &plane.mesh))
+        .or_else(|| view.downcast_ref::<MeshRope>().map(|rope| &rope.mesh))
+        .or_else(|| {
+            view.downcast_ref::<PerspectiveMesh>()
+                .map(|plane| &plane.mesh)
+        })
+        .filter(|mesh| mesh.shader.is_none())?;
+    mesh.texture.as_ref()
+}
+
 impl Prepare<'_> {
     /// Adds a source without uploading anything. A sprite registered with
     /// [`Animations`] includes every frame, even when it is paused.
@@ -243,11 +260,14 @@ impl Prepare<'_> {
                 self.push(PrepareItem::Graphics(graphics.context().downgrade()));
                 return;
             }
-            Some(NodeKind::Custom(_)) => {
-                if let Some(tiles) = self.scene.view::<TilingSprite>(node) {
+            Some(NodeKind::Custom(view)) => {
+                let view: &dyn Any = view.as_ref();
+                if let Some(tiles) = view.downcast_ref::<TilingSprite>() {
                     tiles.texture()
-                } else if let Some(slice) = self.scene.view::<NineSliceSprite>(node) {
+                } else if let Some(slice) = view.downcast_ref::<NineSliceSprite>() {
                     Some(&slice.texture)
+                } else if let Some(texture) = mesh_texture(view) {
+                    Some(texture)
                 } else {
                     self.push(PrepareItem::View(node));
                     return;

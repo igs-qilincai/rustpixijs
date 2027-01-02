@@ -6,6 +6,7 @@ use std::task::{Context as TaskContext, Poll, Waker};
 use rpixi::app::{AnimationFrames, Context, PrepareError, PrepareItem};
 use rpixi_core::graphics::{Graphics, GraphicsContext};
 use rpixi_core::interface::{LocalFuture, NodeId, NodeKind, Texture, TextureDescriptor, TextureId};
+use rpixi_core::objects::{Mesh, plane_geometry};
 use rpixi_core::scene::{Scene, Sprite};
 
 fn source(scene: &mut Scene, red: u8) -> TextureId {
@@ -39,8 +40,11 @@ mod logic {
 
     use rpixi::app::DestroyOptions;
     use rpixi::app::testing::Opening;
-    use rpixi_core::interface::RenderError;
-    use rpixi_core::objects::{NineSliceSprite, TilingSprite};
+    use rpixi_core::interface::{RenderError, Shader, ShaderSource};
+    use rpixi_core::math::Point;
+    use rpixi_core::objects::{
+        MeshPlane, MeshRope, NineSliceSprite, PerspectiveMesh, TilingSprite,
+    };
     #[cfg(target_arch = "wasm32")]
     use wasm_bindgen_test::wasm_bindgen_test as test;
 
@@ -103,6 +107,39 @@ mod logic {
                 .current_frame(),
             0
         );
+    }
+
+    #[test]
+    fn textured_meshes_share_a_source_but_custom_shaders_keep_their_view() {
+        let mut stand = Stand::new();
+        let mut cx = stand.app.context();
+        let a = source(cx.scene, 1);
+        let sprite = cx.scene.create(Sprite::new(a));
+        let geometry = plane_geometry([1., 1.], [2, 2]).unwrap();
+        let mesh = cx.scene.create_view(Mesh::new(geometry.clone(), a));
+        let plane = MeshPlane::new(a, &cx.scene.textures).unwrap();
+        let plane = cx.scene.create_view(plane);
+        let points = vec![Point::ZERO, Point::new(1., 0.)];
+        let rope = MeshRope::new(a, &cx.scene.textures, points).unwrap();
+        let rope = cx.scene.create_view(rope);
+        let perspective = cx.scene.create_view(PerspectiveMesh::new(a));
+        let mut custom = PerspectiveMesh::new(a);
+        custom.mesh.shader = Some(Shader::new(ShaderSource::new("custom", "")));
+        let custom = cx.scene.create_view(custom);
+        let mut empty = Mesh::new(geometry, a);
+        empty.texture = None;
+        let empty = cx.scene.create_view(empty);
+        let mut prepare = cx.prepare();
+        for node in [mesh, plane, rope, perspective, sprite, custom, empty] {
+            prepare.add(node);
+        }
+        assert_eq!(prepare.queue().len(), 7);
+        prepare.dedupe();
+        let items = prepare.queue();
+        assert_eq!(items.len(), 3);
+        assert!(matches!(items[0], PrepareItem::Texture(id) if id == a));
+        assert!(matches!(items[1], PrepareItem::View(id) if id == custom));
+        assert!(matches!(items[2], PrepareItem::View(id) if id == empty));
     }
 
     #[test]
@@ -370,6 +407,42 @@ mod gpu {
         }
     }
 
+    // Safe to describe on the CPU. The renderer must reject the allocation
+    // before issuing an invalid command on this device.
+    fn oversized_target(cx: &mut Context<'_>) -> TextureId {
+        let width = cx.app.wgpu().unwrap().gpu().max_texture_size() + 1;
+        cx.scene
+            .textures
+            .create_target(TextureDescriptor::new(width, 1))
+            .unwrap()
+    }
+
+    async fn an_unbatched_mesh_reports_a_failed_upload_and_can_retry(backends: Backends) {
+        use rpixi_core::objects::MeshBatchMode;
+
+        let (mut app, clock) = open(backends).await;
+        let mut cx = app.context();
+        let oversized = oversized_target(&mut cx);
+        let mut mesh = Mesh::new(plane_geometry([1., 1.], [2, 2]).unwrap(), oversized);
+        mesh.batch_mode = MeshBatchMode::NoBatch;
+        let node = cx.scene.create_view(mesh);
+        let mut done = cx.prepare().add(node).upload();
+        tick(&mut app, &clock);
+        assert!(
+            matches!(poll(&mut done), Poll::Ready(Err(PrepareError::Texture(id))) if id == oversized)
+        );
+
+        let mut cx = app.context();
+        let valid = source(cx.scene, 137);
+        cx.scene.view_mut::<Mesh>(node).unwrap().texture = Some(valid.into());
+        let mut retry = cx.prepare().add(node).upload();
+        assert_eq!(tick(&mut app, &clock).texture_uploads, 1);
+        assert!(matches!(poll(&mut retry), Poll::Ready(Ok(()))));
+        let data = app.context().capture(node, 2., &image(2, 2)).await.unwrap();
+        assert_eq!(data.pixels, [137, 0, 0, 255].repeat(4));
+        assert_eq!(stats(&mut app).texture_uploads, 0);
+    }
+
     async fn source_uploads_do_not_require_sprite_sampling(backends: Backends) {
         use rpixi_core::graphics::BatchMode;
         use rpixi_core::interface::{RenderError, TextureFormat, TextureShape};
@@ -400,15 +473,8 @@ mod gpu {
         assert!(matches!(poll(&mut done), Poll::Ready(Ok(()))));
         assert_eq!(stats.texture_uploads, 0, "{stats:?}");
 
-        // Safe to describe on the CPU but the renderer must reject the
-        // allocation before it can issue an invalid command on this device.
         let mut cx = app.context();
-        let width = cx.app.wgpu().unwrap().gpu().max_texture_size() + 1;
-        let oversized = cx
-            .scene
-            .textures
-            .create_target(TextureDescriptor::new(width, 1))
-            .unwrap();
+        let oversized = oversized_target(&mut cx);
         let mut done = cx.prepare().add(oversized).upload();
         tick(&mut app, &clock);
         assert!(
@@ -448,6 +514,7 @@ mod gpu {
 
     on_all_backends!(
         all_frames_are_uploaded_in_three_ticks,
+        an_unbatched_mesh_reports_a_failed_upload_and_can_retry,
         source_uploads_do_not_require_sprite_sampling
     );
 

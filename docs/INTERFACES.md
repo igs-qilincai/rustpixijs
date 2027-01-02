@@ -93,6 +93,8 @@ Renderer::render    reads InstructionSet::pending, uploads what is new, divides 
   the future completes. `App::settled` pauses the ticker and cannot advance uploads.
   Each tick processes up to four distinct queue items by default. A drawing or text counts as one even when
   several textures belong to it. `queue()` shows the pending items and `dedupe()` keeps each first occurrence.
+  Sprites and meshes using the built-in texture material share one item per source, even for separate draws.
+  A mesh with a custom shader keeps its own view in the queue.
   Calling `upload()` deduplicates automatically. New additions join the current batch and all waiters finish
   together. A failed upload stops that batch. Cancelling it or destroying the application wakes the waiters.
   Sprites registered with `Services::animations` contribute every frame, including frames that have never been
