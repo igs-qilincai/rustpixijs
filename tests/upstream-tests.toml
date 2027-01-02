@@ -1240,7 +1240,7 @@ milestone = "M6b"
 handling = "partial"
 platform = "both"
 cases = 14
-note = "See gpu/attachments.rs and gpu/clears.rs. The original color results and validation checks run on both platforms. With wgpu 31, Metal and WebGPU supported INDEPENDENT_BLEND and verified the blended pixel plus the integer ID of 42. WebGL2 lacked it and verified an explicit error for that combination, followed by a successful integer clear. The other draws can change the number of outputs between passes, preserving order and masks. See docs/DEVIATIONS.md."
+note = "See gpu/attachments.rs, gpu/clears.rs and gpu/depth.rs. The original color results and validation checks run on both platforms. With wgpu 31, Metal and WebGPU supported INDEPENDENT_BLEND and verified the blended pixel plus the integer ID of 42. WebGL2 lacked it and verified an explicit error for that combination, followed by a successful integer clear. The other draws can change the number of outputs between passes, preserving order and masks. See docs/DEVIATIONS.md."
 
 [[test.drop]]
 cases = ["GlRenderTargetAdaptor with several color attachments > only reads a program's outputs once it draws into a target with several attachments"]

@@ -180,8 +180,8 @@ The two multisampled copies and the read-only scene ran on Metal and WebGPU.
 ## Shader locations and vertex formats
 
 PixiJS infers some vertex formats from its shader declarations. Rust requires a `VertexFormat` for
-each attribute. When the stride is zero the renderer uses the format's byte width. A missing input
-reports its name.
+each attribute. When the stride is zero the renderer rounds the format's byte width up to a multiple
+of four. A missing input reports its name.
 The WGSL parser reads both direct parameters and fields of input structs, including aliases up to
 16 levels. Use literal locations for vertex inputs and multiple color outputs. Constant expressions
 for those locations return a diagnostic. The shader tests compare the parser with Naga.

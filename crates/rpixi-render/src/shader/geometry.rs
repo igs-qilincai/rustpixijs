@@ -216,6 +216,22 @@ mod tests {
     }
 
     #[test]
+    fn a_zero_stride_aligns_small_vertex_formats_to_four_bytes() {
+        use VertexFormat::{Sint8x2, Snorm8x2, Uint8x2, Unorm8x2};
+        for format in [Uint8x2, Sint8x2, Unorm8x2, Snorm8x2] {
+            let mut attribute = Attribute {
+                format,
+                stride: 0,
+                ..points("a", &SQUARE)
+            };
+            assert_eq!(format.size(), 2);
+            assert_eq!(attribute_stride(&attribute), 4);
+            attribute.stride = 12;
+            assert_eq!(attribute_stride(&attribute), 12);
+        }
+    }
+
+    #[test]
     fn computed_vertex_locations_do_not_drop_an_input() {
         let source = "
             const CHANNEL = 1;
