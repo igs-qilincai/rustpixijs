@@ -669,14 +669,22 @@ impl GroupGeometry {
         let new = self.use_texture(ctx, element.texture);
         self.placed[index as usize].texture = new;
 
-        let state = self.textures[new as usize].state;
+        let texture = &self.textures[new as usize];
         let (Some(batch), Some((_, straight))) =
-            (self.batches.get_mut(placed.batch as usize), state)
+            (self.batches.get_mut(placed.batch as usize), texture.state)
         else {
             return true;
         };
         if Blend::new(placed.blend, straight) != batch.blend {
             return true;
+        }
+        // The texture often stays in its last batch. Its slot may have been
+        // reused after its last element changed textures, so check both.
+        if texture.batch == placed.batch
+            && batch.textures.get(usize::from(texture.slot)) == Some(&new)
+        {
+            self.placed[index as usize].slot = texture.slot;
+            return false;
         }
         let known = batch.textures.iter().position(|texture| *texture == new);
         // Without the second search, an animation would fill a slot with every image and need larger and larger shaders.
@@ -698,7 +706,10 @@ impl GroupGeometry {
             }
             None => return true,
         };
-        self.placed[index as usize].slot = slot as u8;
+        let texture = &mut self.textures[new as usize];
+        texture.batch = placed.batch;
+        texture.slot = slot as u8;
+        self.placed[index as usize].slot = texture.slot;
         false
     }
 

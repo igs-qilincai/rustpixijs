@@ -150,6 +150,35 @@ async fn textures_can_be_swapped(backend: Backends) {
     }
 }
 
+/// Blue takes the last red element's slot. Red returns in another slot,
+/// then in another batch, while the blue element is still drawn.
+async fn texture_slots_survive_repeated_swaps(backend: Backends) {
+    let mut stage = Stage::new(backend).await;
+    let [red, green, blue] =
+        [RED, GREEN, BLUE].map(|color| texture(&mut stage.builder.textures, 1, &[color]));
+    let node = stage.builder.node();
+    let mut elements = stripes(&[red, green, green, green]);
+    elements[3].blend = BlendMode::Add;
+    stage.write(|writer| draw(writer, node, &elements));
+    assert_eq!(rows(&stage.capture(4, 1).await), ["RGGG"]);
+    for (index, texture, expected) in [
+        (0, blue, "BGGG"),
+        (1, red, "BRGG"),
+        (2, red, "BRRG"),
+        (3, red, "BRRR"),
+        (2, blue, "BRBR"),
+        (2, red, "BRRR"),
+    ] {
+        let set = &mut stage.root().instructions;
+        set.begin_frame();
+        let slot = set.element(0).unwrap().slot;
+        elements[index].texture = Some(texture);
+        set.update_element(slot, &elements[index]).unwrap();
+        assert_eq!(rows(&stage.capture(4, 1).await), [expected]);
+        assert_eq!(stage.renderer.stats().draw_calls, 2);
+    }
+}
+
 /// A texture that is gone takes its elements with it, but nothing else.
 async fn destroyed_textures_are_left_out(backend: Backends) {
     let mut stage = Stage::new(backend).await;
@@ -501,6 +530,7 @@ on_all_backends!(
     elements_show_textures_and_colors,
     static_frames_upload_nothing,
     textures_can_be_swapped,
+    texture_slots_survive_repeated_swaps,
     destroyed_textures_are_left_out,
     diagonals_look_the_same_in_every_batch,
     blend_modes_use_their_equations,
