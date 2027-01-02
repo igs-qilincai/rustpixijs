@@ -1,7 +1,9 @@
-//! More passes than Metal takes in a single submission.
+//! Pass counts, ordering and frames that need several submissions.
 
+use rpixi_core::graphics::Graphics;
 use rpixi_core::interface::{
-    BlendMode, CacheOptions, TextureDescriptor, TextureId, TextureRegion, TextureShape,
+    BlendMode, CacheOptions, Mask, NodeId, TextureDescriptor, TextureId, TextureRegion,
+    TextureShape,
 };
 use rpixi_core::scene::Sprite;
 use rpixi_render::filter::{AlphaFilter, BlurFilter, ColorMatrixFilter};
@@ -21,6 +23,120 @@ const fn color(index: u32) -> [u8; 4] {
         (index / 256 * 16) as u8,
         255,
     ]
+}
+
+fn tile(world: &mut World, parent: NodeId, white: TextureId, tint: [u8; 4], x: u32) -> NodeId {
+    let sprite = world.add(parent, Sprite::new(white));
+    let [r, g, b, _] = tint;
+    world.scene.set_tint(sprite, [r, g, b]).unwrap();
+    world.scene.set_scale(sprite, [16.0, 16.0]).unwrap();
+    world.scene.set_position(sprite, [x as f32, 0.0]).unwrap();
+    sprite
+}
+
+/// The solid red sprite after each blend supplies the backdrop for the next one.
+async fn normal_draws_after_advanced_blends(backends: Backends) {
+    let mut world = World::new(backends).await;
+    let root = world.root;
+    let white = texture(&mut world.scene.textures, 1, &[WHITE]);
+    let count = 10;
+    tile(&mut world, root, white, RED, 0);
+    for i in 0..count {
+        let sprite = tile(&mut world, root, white, WHITE, i * 16);
+        world
+            .scene
+            .set_blend(sprite, BlendMode::Difference)
+            .unwrap();
+        tile(&mut world, root, white, RED, (i + 1) * 16);
+    }
+    for antialias in [false, true] {
+        let mut options = image((count + 1) * 16, 16);
+        options.antialias = antialias;
+        let picture = world.capture_with(&options).await;
+        let stats = world.renderer.stats();
+        assert_eq!((stats.passes, stats.draw_calls), (3 * count, 3 * count + 1));
+        for i in 0..count {
+            assert_eq!(pixel(&picture, i * 16 + 8, 8), [0, 255, 255, 255]);
+        }
+        assert_eq!(pixel(&picture, count * 16 + 8, 8), RED);
+    }
+}
+
+/// Every result is drawn through a stencil. Restoring the stencil and drawing the
+/// next circle must use the right reference even when the last filter was blurred.
+async fn stencil_draws_after_stacked_filters(backends: Backends) {
+    let mut world = World::new(backends).await;
+    let white = texture(&mut world.scene.textures, 1, &[WHITE]);
+    let count = 10;
+    let blur = BlurFilter::new(1.0);
+    blur.set_repeat_edge_pixels(true);
+    for i in 0..count {
+        let group = world.container(world.root, (i * 16) as f32, 0.0);
+        tile(&mut world, group, white, color(i + 1), 0);
+        world.filter(group, [ColorMatrixFilter::new().filter(), blur.filter()]);
+        let shape = Graphics::new();
+        shape.circle(8.0, 8.0, 6.0).fill(0xffffff);
+        let circle = world.add(group, shape);
+        world
+            .scene
+            .set_mask(group, Some(Mask::new(circle)))
+            .unwrap();
+    }
+    for antialias in [false, true] {
+        let mut options = image(count * 16, 16);
+        options.antialias = antialias;
+        let picture = world.capture_with(&options).await;
+        let stats = world.renderer.stats();
+        assert_eq!((stats.passes, stats.draw_calls), (11 * count, 12 * count));
+        for i in 0..count {
+            assert_near(pixel(&picture, i * 16 + 8, 8), color(i + 1), 2);
+            assert_eq!(pixel(&picture, i * 16 + 1, 1), [0; 4]);
+        }
+    }
+}
+
+/// The colors distinguish all sources. Reusing any texture while its result
+/// still needs it would replace a tile with the wrong color.
+async fn adjacent_filters(backends: Backends, blurred: bool) {
+    let mut world = World::new(backends).await;
+    let root = world.root;
+    let count = 33;
+    let white = texture(&mut world.scene.textures, 1, &[WHITE]);
+    let blur = BlurFilter::new(1.0);
+    blur.set_repeat_edge_pixels(true);
+    for i in 0..count {
+        let node = tile(&mut world, root, white, color(i + 1), 16 * i);
+        let filter = if blurred {
+            blur.filter()
+        } else {
+            ColorMatrixFilter::new().filter()
+        };
+        world.filter(node, [filter]);
+    }
+    let target = world.target(16 * count, 16);
+    let draws = count * if blurred { 9 } else { 2 };
+    let mut live = None;
+    for _ in 0..2 {
+        world.render_to(target).unwrap();
+        let stats = world.renderer.stats();
+        assert_eq!((stats.passes, stats.draw_calls), (draws + 1, draws));
+        assert_eq!(
+            stats.live_textures,
+            *live.get_or_insert(stats.live_textures)
+        );
+        let picture = world.read(target).await;
+        for i in 0..count {
+            assert_near(pixel(&picture, i * 16 + 8, 8), color(i + 1), 2);
+        }
+    }
+}
+
+async fn adjacent_color_filters(backends: Backends) {
+    adjacent_filters(backends, false).await;
+}
+
+async fn adjacent_blur_filters(backends: Backends) {
+    adjacent_filters(backends, true).await;
 }
 
 /// One pixel for each effect. Every other one reads what is behind it, which takes a copy between two passes.
@@ -165,6 +281,10 @@ async fn any_number_of_layers_can_get_mipmaps(backends: Backends) {
 }
 
 on_all_backends!(
+    normal_draws_after_advanced_blends,
+    stencil_draws_after_stacked_filters,
+    adjacent_color_filters,
+    adjacent_blur_filters,
     frames_can_have_any_number_of_passes,
     nodes_can_have_any_number_of_filters,
     a_single_blur_can_have_many_passes,
