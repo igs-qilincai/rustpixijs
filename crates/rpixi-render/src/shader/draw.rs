@@ -323,24 +323,31 @@ impl PipeContext<'_> {
         let mut nearest = 0;
         for (index, slot) in program.slots.iter().enumerate() {
             let name = slot.variable.name.as_str();
+            let supplied = input(name);
             if self.gpu.is_gl()
-                && input(name).is_none()
-                && (slot.variable.ty == "texture_2d<f32>" || slot.variable.ty == "sampler")
+                && slot.variable.ty == "texture_2d<f32>"
+                && supplied.is_none()
+                && let Some(ShaderResource::TextureView { view, .. }) = call.shader.get(name)
+                && view.aspect == TextureAspect::DepthOnly
             {
-                let source = call
-                    .shader
-                    .get(name)
-                    .or_else(|| call.shader.get(name.strip_suffix("Sampler")?));
-                if let Some(ShaderResource::TextureView { view, .. }) = source
-                    && view.aspect == TextureAspect::DepthOnly
-                {
-                    if index >= 32 {
-                        return Err("too many variables".to_owned());
-                    }
-                    nearest |= 1 << index;
+                let Some(sampler) = slot.depth_sampler(call.shader.source.wgsl(), &program.slots)
+                else {
+                    return Err(format!(
+                        "texture view `{name}` cannot use textureLoad for WebGL2 depth. Use textureSampleLevel({name}, {name}Sampler, uv, 0.)"
+                    ));
+                };
+                let sampler_name = &program.slots[sampler].variable.name;
+                if input(sampler_name).is_some() || call.shader.get(sampler_name).is_some() {
+                    return Err(format!(
+                        "texture view `{name}` needs the automatic nearest WebGL2 depth sampler `{sampler_name}`"
+                    ));
                 }
+                if index >= 32 || sampler >= 32 {
+                    return Err("too many variables".to_owned());
+                }
+                nearest |= (1 << index) | (1 << sampler);
             }
-            let is_dynamic = matches!(input(&slot.variable.name), Some(ShaderInput::Uniforms(_)));
+            let is_dynamic = matches!(supplied, Some(ShaderInput::Uniforms(_)));
             if is_dynamic {
                 if index >= 32 {
                     return Err("too many variables".to_owned());

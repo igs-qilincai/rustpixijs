@@ -813,6 +813,88 @@ async fn automatic_depth_copies_clip_both_origins_and_expire_with_the_target(bac
 }
 
 #[cfg(target_arch = "wasm32")]
+#[wasm_bindgen_test::wasm_bindgen_test]
+async fn webgl2_depth_requires_a_nearest_sampler_and_switches_layouts() {
+    let mut world = World::new(Backends::GL).await;
+    let [_, depth] = images(&mut world, [2, 1], false);
+    let target = target(&mut world, &[], depth);
+    settings(&mut world, target).depth_clear_value = 0.75;
+    draw(&mut world, target, false, true, true).unwrap();
+    let view = ShaderResource::TextureView {
+        id: depth,
+        view: TextureViewDescriptor {
+            aspect: TextureAspect::DepthOnly,
+            ..Default::default()
+        },
+    };
+    let shader = |sampler: &str, read: &str| {
+        let wgsl = format!(
+            "
+            @group(0) @binding(0) var image:texture_2d<f32>;
+            {sampler}
+            @vertex fn vs_main(@location(0) aPosition:vec2f)->@builtin(position) vec4f {{
+                return vec4f(aPosition,0.,1.);
+            }}
+            @fragment fn fs_main()->@location(0) vec4f {{
+                let r={read}.r;
+                return vec4f(r,0.,0.,1.);
+            }}
+        "
+        );
+        Shader::new(ShaderSource::new("read color or depth", wgsl)).with("image", view.clone())
+    };
+    let declaration = "@group(1) @binding(0) var imageSampler:sampler;";
+    let dest = world.target(1, 1);
+    for sampler in ["", declaration] {
+        let wrong = shader(sampler, "textureLoad(image,vec2i(0),0)");
+        let node = crate::integer_textures::draw(&mut world, wrong);
+        let error = world.render_to(dest).unwrap_err().to_string();
+        assert!(
+            error.contains("textureSampleLevel") && error.contains("textureLoad"),
+            "{error}"
+        );
+        world.scene.destroy(node).unwrap();
+    }
+    let reader = shader(
+        declaration,
+        "textureSampleLevel(image,imageSampler,vec2f(0.5),0.)",
+    );
+    let wrong = reader
+        .clone()
+        .with("imageSampler", ShaderResource::Sampler(Default::default()));
+    let invalid = crate::integer_textures::draw(&mut world, wrong);
+    let reason = world.render_to(dest).unwrap_err().to_string();
+    assert!(reason.contains("automatic nearest"), "{reason}");
+    world.scene.destroy(invalid).unwrap();
+    let node = crate::integer_textures::draw(&mut world, reader);
+    let color = world
+        .scene
+        .textures
+        .create(
+            TextureDescriptor::new(2, 1),
+            [RED, BLUE].as_flattened().to_vec(),
+        )
+        .unwrap();
+    for use_depth in [false, true, false, true] {
+        let texture = if use_depth {
+            view.clone()
+        } else {
+            ShaderResource::Texture(color)
+        };
+        let mesh = world.scene.view_mut::<Mesh>(node).unwrap();
+        mesh.shader.as_mut().unwrap().set("image", texture);
+        let image = world.capture(1, 1).await;
+        // The color samples the midpoint linearly. Depth is unfilterable.
+        assert_near(
+            pixel(&image, 0, 0),
+            [if use_depth { 191 } else { 128 }, 0, 0, 255],
+            1,
+        );
+    }
+    assert!(world.renderer.gpu().take_errors().is_empty());
+}
+
+#[cfg(target_arch = "wasm32")]
 async fn pending_screen_depth(backend: Backends) {
     use rpixi_render::{RendererOptions, gpu::Screen};
     for antialias in [false, true] {

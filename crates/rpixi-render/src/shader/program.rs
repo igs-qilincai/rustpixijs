@@ -1,6 +1,6 @@
 //! Compiled shaders and their pipelines.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::pin::{Pin, pin};
 use std::task::{Context, Poll, Waker};
 
@@ -61,6 +61,8 @@ impl<T> Checked<T> {
 #[derive(Clone, Debug)]
 pub(super) struct Slot {
     pub variable: Variable,
+    /// Matching sampler index for a WebGL2 depth read through a float view.
+    depth_sampler: OnceCell<Option<usize>>,
     /// Bytes that a uniform has in the source, if it could be computed. What is bound has a multiple of
     /// [`UNIFORM_UNIT`].
     pub size: Option<u32>,
@@ -231,9 +233,20 @@ fn binding_type(
 }
 
 impl Slot {
+    /// Only the first WebGL2 depth binding has to check the shader body.
+    pub fn depth_sampler(&self, source: &str, slots: &[Self]) -> Option<usize> {
+        *self.depth_sampler.get_or_init(|| {
+            let name = self.variable.name.as_str();
+            let index = slots.iter().position(|s| {
+                s.variable.ty == "sampler" && s.variable.name.strip_suffix("Sampler") == Some(name)
+            })?;
+            super::wgsl::samples_depth(source, name).then_some(index)
+        })
+    }
+
     /// Without a sampler all texture accesses are loads or queries. In that
     /// case wgpu's inferred layout permits a depth view as a float texture.
-    /// This also lets WebGL2 load it without a comparison sampler.
+    /// WebGL2 needs an explicit nearest sampler for depth, even on texel fetches.
     fn loads_only(&mut self) {
         if let Ok(wgpu::BindingType::Texture {
             sample_type: wgpu::TextureSampleType::Float { filterable },
@@ -248,6 +261,7 @@ impl Slot {
         let binding = binding_type(&variable, size, is_too_small);
         Self {
             variable,
+            depth_sampler: OnceCell::new(),
             size,
             binding,
         }
@@ -429,9 +443,10 @@ impl Program {
             })
             .collect();
         slots.sort_by_key(|slot| (slot.variable.group, slot.variable.binding));
-        if !slots
-            .iter()
-            .any(|slot| matches!(slot.binding, Ok(wgpu::BindingType::Sampler(_))))
+        if !gpu.is_gl()
+            && !slots
+                .iter()
+                .any(|slot| matches!(slot.binding, Ok(wgpu::BindingType::Sampler(_))))
         {
             for slot in &mut slots {
                 slot.loads_only();

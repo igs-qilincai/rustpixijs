@@ -96,6 +96,34 @@ fn tokens(source: &str) -> Vec<&str> {
     tokens
 }
 
+/// WebGL2 needs a real nearest sampler even for a single depth texel. A
+/// declaration alone is insufficient because the linker omits unused samplers.
+/// Only rely on direct calls using the image's own sampler.
+pub(super) fn samples_depth(source: &str, image: &str) -> bool {
+    let tokens = tokens(source);
+    let mut sampled = false;
+    for (index, &token) in tokens.iter().enumerate() {
+        if token != image {
+            continue;
+        }
+        let left = &tokens[..index];
+        let right = &tokens[index + 1..];
+        match (left, right) {
+            ([.., "var"], [":", ..]) | ([.., "."], _) => {}
+            ([.., "textureDimensions" | "textureNumLevels", "("], _) => {}
+            ([.., "textureSample" | "textureSampleLevel", "("], [",", sampler, ",", ..])
+                if sampler.strip_suffix("Sampler") == Some(image) =>
+            {
+                sampled = true;
+            }
+            // Includes textureLoad and passing the texture to a helper that
+            // could load it without ever using the sampler.
+            _ => return false,
+        }
+    }
+    sampled
+}
+
 /// Block comments can contain others.
 fn comment_length(source: &str) -> usize {
     let mut depth = 0;
@@ -743,6 +771,28 @@ mod tests {
         source.push_str("@fragment fn f() -> Data17 { return Data17(); }");
         naga::front::wgsl::parse_str(&source).unwrap();
         assert!(Declarations::parse(&source).outputs("f").is_none());
+    }
+
+    #[test]
+    fn depth_reads_need_a_sampler_in_an_actual_call() {
+        let source = "
+            /* textureSampleLevel(a, aSampler, xy, 0.) */
+            textureSampleLevel(b, wrong, xy, 0.);
+            textureSampleLevel(c, cSampler, xy, 0.);
+            textureLoad((c), xy, 0);
+            var d: texture_2d<f32>;
+            textureSampleLevel(d, dSampler, xy, 0.);
+            textureDimensions(d);
+            textureSampleLevel(g, gSampler, xy, 0.);
+            helper(g);
+            textureSample(e, eSampler, xy);
+            textureSampleLevel(f, fSamplerExtra, xy, 0.);
+        ";
+        for image in ["a", "b", "c", "f", "g"] {
+            assert!(!samples_depth(source, image));
+        }
+        assert!(samples_depth(source, "d"));
+        assert!(samples_depth(source, "e"));
     }
 
     #[test]

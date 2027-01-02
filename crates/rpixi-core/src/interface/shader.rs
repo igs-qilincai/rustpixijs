@@ -187,6 +187,13 @@ pub enum TextureAspect {
 /// A view into a texture, for use with [`ShaderResource::TextureView`]. Defaults to the whole
 /// texture with its original shape and format. A view follows the source when it is recreated.
 /// WebGL2 can sample only one mip range of each texture per draw, and cannot sample stencil.
+///
+/// For WebGL2 depth, use [`TextureAspect::DepthOnly`], a `texture_2d<f32>` named
+/// e.g. `image`, and its automatically bound `imageSampler: sampler`. Read the
+/// red channel with `textureSampleLevel(image, imageSampler, uv, 0.).r` at a
+/// pixel center. Use the image directly in the sampling call. WebGL2 cannot
+/// reliably read these depth values with `textureLoad`. On Metal and WebGPU
+/// use `textureLoad` with `texture_depth_2d`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct TextureViewDescriptor {
     /// Use a compatible linear or sRGB variant on devices supporting alternate view formats.
