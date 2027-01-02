@@ -13,7 +13,7 @@ use rpixi_text::text::Text;
 
 use super::graphics_fill_pattern_space::divider;
 use super::graphics_svg_export::{caption, sono};
-use crate::common::{At, STANDARD_SETUP, Timeline, setup};
+use crate::common::{At, Repeat, STANDARD_SETUP, Timeline, setup};
 use crate::demo::{Demo, DemoApp, DemoResult};
 
 pub const DEMO: Demo = Demo::new("particle-container_blend-mode", start).with_setup(STANDARD_SETUP);
@@ -114,6 +114,15 @@ impl Cloud {
 const DEFAULT: &str = "parent.blendMode = 'normal'";
 const ADD: &str = "parent.blendMode = 'add'";
 
+fn blending() -> Timeline<bool> {
+    let mut switches = Timeline::default();
+    switches
+        .call(At::Seconds(1.5), |add| *add = true)
+        .call(At::Seconds(4.5), |add| *add = false)
+        .repeat(Repeat::Forever, false, 6.4);
+    switches
+}
+
 fn start(cx: &mut Context<'_>, demo: &DemoApp) -> DemoResult {
     setup(cx, demo, [], |cx, app, _| {
         let stage = app.stage();
@@ -131,10 +140,7 @@ fn start(cx: &mut Context<'_>, demo: &DemoApp) -> DemoResult {
             sono(15., 600, 0x9fb6cf),
         )?;
 
-        let mut switches = Timeline::default();
-        switches
-            .call(At::Seconds(1.5), |add| *add = true)
-            .call(At::Seconds(4.5), |add| *add = false);
+        let mut switches = blending();
         let mut add = false;
         let mut elapsed = 0.;
         app.on_tick_with(cx, UpdatePriority::HIGH, move |cx, tick| {
@@ -168,6 +174,16 @@ fn start(cx: &mut Context<'_>, demo: &DemoApp) -> DemoResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_parent_repeats_while_the_orbits_keep_moving() {
+        let mut switches = blending();
+        let mut add = false;
+        for frame in 1..=1080 {
+            switches.advance(&mut add, 1. / 60.);
+            assert_eq!(add, matches!(frame, 90..270 | 744..924));
+        }
+    }
+
     #[test]
     fn seeded_orbits_cover_three_arms_and_keep_speed_at_their_rest_radius() {
         let random = crate::player::random::Random::default();

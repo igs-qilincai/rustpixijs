@@ -8,7 +8,7 @@ use rpixi_core::math::Matrix;
 use std::rc::Rc;
 
 use super::graphics_svg_export::{caption, sono};
-use crate::common::{Repeat, STANDARD_SETUP, Timing, get_asset_url, setup};
+use crate::common::{Ease, Repeat, STANDARD_SETUP, Timing, get_asset_url, setup};
 use crate::demo::{Demo, DemoApp, DemoResult};
 
 pub const DEMO: Demo = Demo::new("graphics_fill-pattern-space", start).with_setup(STANDARD_SETUP);
@@ -123,9 +123,11 @@ fn subdivisions(seconds: f64) -> f32 {
         ..Timing::new(5.7)
     };
     let t = cycle.at(seconds).unwrap().time;
-    // The local tile smoothly divides into three along each axis and returns.
-    let p = (2. * (t - 1.5).min(4.5 - t)).clamp(0., 1.);
-    (1. + 2. * p * p * (3. - 2. * p)) as f32
+    // Both transitions ease back slightly past the one- and three-tile grids.
+    // The return starts at 3.7 s after holding three tiles for 1.4 s.
+    let leg = t.min(6. - t) - 1.2;
+    let progress = Timing::new(1.1).at(leg.max(0.)).unwrap().progress;
+    Ease::BackInOut(1.2).value(1., 3., progress) as f32
 }
 
 #[cfg(test)]
@@ -134,7 +136,13 @@ mod tests {
     #[test]
     fn local_grid_has_one_tile_then_three_on_each_axis() {
         assert_eq!(subdivisions(0.5), 1.);
+        assert!(subdivisions(1.4) < 1.);
+        assert_eq!(subdivisions(1.6), 1.21157);
         assert_eq!(subdivisions(1.75), 2.);
+        assert!(subdivisions(2.2) > 3.);
+        assert_eq!(subdivisions(2.3), 3.);
+        assert_eq!(subdivisions(4.4), subdivisions(1.6));
+        assert_eq!(subdivisions(4.8), 1.);
         assert_eq!(subdivisions(2.), 3.);
         assert_eq!(subdivisions(4.), 3.);
         assert_eq!(subdivisions(4.5), 1.);
