@@ -552,14 +552,26 @@ async fn blending_preserves_integer_ids_and_reports_missing_device_support(backe
     );
     let result = render(&mut world, id, Some([0., 0., 1., 1.]));
     world.scene.destroy(node).unwrap();
-    if world
-        .renderer
-        .gpu()
-        .adapter()
+    let gpu = world.renderer.gpu();
+    let adapter = gpu.adapter();
+    let independent = adapter
         .get_downlevel_capabilities()
         .flags
-        .contains(wgpu::DownlevelFlags::INDEPENDENT_BLEND)
+        .contains(wgpu::DownlevelFlags::INDEPENDENT_BLEND);
+    let backend = adapter.get_info().backend;
+    let support = format!("{backend:?} INDEPENDENT_BLEND={independent}");
+    #[cfg(not(target_arch = "wasm32"))]
+    println!("{support}");
+    // The browser runner only streams the test page. Its console is captured
+    // when a test fails, so include this diagnostic on successful runs too.
+    #[cfg(target_arch = "wasm32")]
+    if let Some(output) = web_sys::window()
+        .and_then(|window| window.document())
+        .and_then(|document| document.get_element_by_id("output"))
     {
+        output.append_with_str_1(&format!("\n{support}\n")).unwrap();
+    }
+    if independent {
         result.unwrap();
         assert_near(pixel(&world.read(color).await, 0, 0), [128, 0, 128, 255], 1);
         let node = draw(&mut world, reader(data, "u32", "a.r == 42u"));
