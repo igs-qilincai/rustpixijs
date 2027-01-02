@@ -115,7 +115,9 @@ fn passes_of_several_submissions_are_timed() {
         assert!(gpu.time_passes());
         world.render_to(id).unwrap();
         let stats = world.renderer.stats();
-        assert_eq!((stats.passes, stats.draw_calls), (2 * count + 1, 2 * count));
+        // Initial clear, one pass per input, then one composite per batch of up to 16.
+        let passes = 1 + count + u32::div_ceil(count, 16);
+        assert_eq!((stats.passes, stats.draw_calls), (passes, 2 * count));
         assert_eq!(gpu.timed_passes() as u32, stats.passes);
         let times = gpu.take_pass_times().unwrap();
         assert_eq!(times.len() as u32, stats.passes);
