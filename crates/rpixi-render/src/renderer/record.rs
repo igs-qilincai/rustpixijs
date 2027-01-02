@@ -169,18 +169,12 @@ impl WgpuRenderer {
         let mut encoder = self.parts.start(gpu);
         let mut result = prepared;
         let jobs = std::mem::take(&mut self.plan.jobs);
-        let mut waiting = jobs.iter().peekable();
+        let mut waiting = jobs.iter();
         while let Some(job) = waiting.next() {
             self.parts.divide(&self.gpu, &mut encoder);
             let done = match job {
                 Job::Pass(pass) => self.record_pass(frame, &mut encoder, pass, pass.clear, None),
-                Job::Filter(job) => {
-                    let next = waiting.next_if(|next| {
-                        matches!(next, Job::Pass(pass) if pass.target == job.output
-                            && pass.info.depth_stencil == job.target.depth_stencil)
-                    });
-                    self.record_filters(frame, &mut encoder, job, next)
-                }
+                Job::Filter(job) => self.record_filters(frame, &mut encoder, job, &mut waiting),
             };
             result = result.and(done);
         }
@@ -486,31 +480,68 @@ impl WgpuRenderer {
         result
     }
 
-    /// Runs filters. `next` is the pass that goes on with their output, if it is the next thing to do.
-    fn record_filters(
+    /// Runs the intermediate passes of adjacent filters in order. The last
+    /// draw of each waits until we can composite them in one pass, in order.
+    fn record_filters<'j>(
         &mut self,
         frame: &RenderFrame<'_>,
         encoder: &mut wgpu::CommandEncoder,
-        job: &FilterJob,
-        next: Option<&Job>,
+        mut job: &'j FilterJob,
+        waiting: &mut std::slice::Iter<'j, Job>,
     ) -> Result<(), RenderError> {
         let mut recording = std::mem::take(&mut self.plan.recording);
-        let (is_empty, result) = filter::run(
-            &mut pipe_context!(self, frame),
-            &mut self.extensions,
-            encoder,
-            frame,
-            job,
-            &mut self.plan.targets,
-            &recording,
-        );
-        let clear = is_empty.then_some([0.0; 4]);
+        let mut clear = None;
+        let mut result = Ok(());
+        loop {
+            let following = match waiting.as_slice() {
+                [Job::Pass(input), Job::Filter(next), ..]
+                    if self.extensions.stock_draws
+                        && self.plan.can_delay(frame, job, input, next) =>
+                {
+                    Some((input, next))
+                }
+                _ => None,
+            };
+            recording.delay = following.is_some();
+            let (is_empty, applied) = filter::run(
+                &mut pipe_context!(self, frame),
+                &mut self.extensions,
+                encoder,
+                frame,
+                job,
+                &mut self.plan.targets,
+                &recording,
+            );
+            if is_empty {
+                clear = Some([0.0; 4]);
+            }
+            result = result.and(applied);
+            let Some((input, next)) = following else {
+                break;
+            };
+            if !recording.held.get() || result.is_err() {
+                break;
+            }
+            // The pool now holds the texture actually sampled, which can be
+            // the result of a blur rather than the original input.
+            self.release_input(job);
+            self.parts.divide(&self.gpu, encoder);
+            result = self.record_pass(frame, encoder, input, input.clear, None);
+            waiting.next();
+            waiting.next();
+            job = next;
+        }
+        let next = waiting.as_slice().first().filter(|next| {
+            matches!(next, Job::Pass(pass) if pass.target == job.output
+                && pass.info.depth_stencil == job.target.depth_stencil)
+        });
         let draws = recording.draws.get_mut();
         let masks = (job.target.stencil_reference, job.scissor);
         let done = if let Some(Job::Pass(pass)) = next {
+            waiting.next();
             let filter = FilterDraws { draws, masks };
             self.record_pass(frame, encoder, pass, pass.clear.or(clear), Some(filter))
-        } else if !draws.is_empty() || is_empty || job.resolve {
+        } else if !draws.is_empty() || clear.is_some() || job.resolve {
             let pass = Pass {
                 target: job.output,
                 info: job.target,
@@ -528,6 +559,12 @@ impl WgpuRenderer {
         };
         draws.clear();
         self.plan.recording = recording;
+        self.store.scratch.release_held();
+        self.release_input(job);
+        result.and(done)
+    }
+
+    fn release_input(&mut self, job: &FilterJob) {
         let mask = match job.source {
             FilterSource::Mask(AlphaMask {
                 image: MaskImage::Target(mask),
@@ -540,7 +577,6 @@ impl WgpuRenderer {
                 input.release(&mut self.store.scratch);
             }
         }
-        result.and(done)
     }
 
     /// Records a pass that can begin with the draw calls of a filter.

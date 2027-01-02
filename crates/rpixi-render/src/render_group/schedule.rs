@@ -61,6 +61,30 @@ impl FilterJob {
 }
 
 impl Plan {
+    /// Earlier results can wait for this input only when the draws share the
+    /// same attachments and masks. Neither filter may read the previous color.
+    pub(crate) fn can_delay(
+        &self,
+        frame: &RenderFrame<'_>,
+        previous: &FilterJob,
+        input: &Pass,
+        next: &FilterJob,
+    ) -> bool {
+        !previous.resolve
+            && !previous.area.backdrop
+            && !next.area.backdrop
+            && previous.output == next.output
+            && previous.target.color_formats[1].is_none()
+            && previous.target.depth_stencil == next.target.depth_stencil
+            && previous.target.stencil_reference == next.target.stencil_reference
+            && previous.scissor == next.scissor
+            && self.targets[previous.output].explicit_depth().is_none()
+            && next.owns(input)
+            && input.independent(frame)
+            && previous.standard(frame)
+            && next.standard(frame)
+    }
+
     /// Closing a filter finishes its input first, then the preceding content of
     /// its parent. Draw that content together with the previous filter instead.
     /// Copies of the backdrop still take place immediately before each blend.

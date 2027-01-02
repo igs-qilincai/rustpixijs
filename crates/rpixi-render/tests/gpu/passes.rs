@@ -2,11 +2,11 @@
 
 use rpixi_core::graphics::Graphics;
 use rpixi_core::interface::{
-    BlendMode, CacheOptions, Mask, NodeId, TextureDescriptor, TextureId, TextureRegion,
-    TextureShape,
+    BlendMode, CacheOptions, Filter, FilterProgram, Mask, NodeId, Shader, TextureDescriptor,
+    TextureId, TextureRegion, TextureShape,
 };
 use rpixi_core::scene::Sprite;
-use rpixi_render::filter::{AlphaFilter, BlurFilter, ColorMatrixFilter};
+use rpixi_render::filter::{AlphaFilter, BlurFilter, ColorMatrixFilter, fragment_source};
 use rpixi_render::wgpu::Backends;
 
 use crate::harness::*;
@@ -125,7 +125,8 @@ async fn adjacent_filters(backends: Backends, blurred: bool) {
     for _ in 0..2 {
         world.render_to(target).unwrap();
         let stats = world.renderer.stats();
-        assert_eq!((stats.passes, stats.draw_calls), (draws + 1, draws));
+        let passes = 1 + draws - count + count.div_ceil(16);
+        assert_eq!((stats.passes, stats.draw_calls), (passes, draws));
         assert_eq!(
             stats.live_textures,
             *live.get_or_insert(stats.live_textures)
@@ -143,6 +144,115 @@ async fn adjacent_color_filters(backends: Backends) {
 
 async fn adjacent_blur_filters(backends: Backends) {
     adjacent_filters(backends, true).await;
+}
+
+/// Translucent colors must stay on top of the earlier draws in their batch
+/// and under the next batch, including when the last pass has to resolve.
+async fn overlapping_filter_batches(backends: Backends) {
+    let mut world = World::new(backends).await;
+    let root = world.root;
+    let white = texture(&mut world.scene.textures, 1, &[WHITE]);
+    for i in 0..17 {
+        let (tint, alpha) = match i {
+            15 => (GREEN, 0.5),
+            16 => (BLUE, 0.5),
+            _ => (RED, 1.0),
+        };
+        let node = tile(&mut world, root, white, tint, 0);
+        world.filter(node, [AlphaFilter::new(alpha).filter()]);
+    }
+    for antialias in [false, true] {
+        let mut options = image(16, 16);
+        options.antialias = antialias;
+        let picture = world.capture_with(&options).await;
+        let stats = world.renderer.stats();
+        assert_eq!((stats.passes, stats.draw_calls), (20, 34));
+        assert_near(pixel(&picture, 8, 8), [64, 64, 128, 255], 1);
+    }
+}
+
+/// Fail halfway through a batch with three different allocation sizes. Retrying
+/// the bad filter and repairing it must both give the pool its inputs back.
+async fn failed_filter_batch_releases_inputs(backends: Backends) {
+    let mut world = World::new(backends).await;
+    let root = world.root;
+    let white = texture(&mut world.scene.textures, 1, &[WHITE]);
+    let mut nodes = Vec::new();
+    let valid = || AlphaFilter::new(1.0).filter();
+    for i in 0..17 {
+        let node = tile(&mut world, root, white, color(i + 1), i * 32);
+        world
+            .scene
+            .set_scale(node, [(8 << (i % 3)) as f32, 16.])
+            .unwrap();
+        world.filter(node, [valid()]);
+        nodes.push(node);
+    }
+    let bad = Shader::new(fragment_source(
+        "missing uniform",
+        "
+        struct Look { color: vec4f }
+        @group(1) @binding(0) var<uniform> look: Look;
+        @fragment fn mainFragment(@location(0) uv: vec2f) -> @location(0) vec4f {
+            return textureSample(uTexture, uSampler, uv) * look.color;
+        }
+    ",
+    ));
+    let target = world.target(17 * 32, 16);
+    let mut live = None;
+    for _ in 0..3 {
+        world.filter(nodes[8], [Filter::new(FilterProgram::Shader(bad.clone()))]);
+        let error = world.render_to(target).unwrap_err().to_string();
+        assert!(error.contains("nothing was given for `look`"), "{error}");
+        world.filter(nodes[8], [valid()]);
+        world.render_to(target).unwrap();
+        let stats = world.renderer.stats();
+        assert_eq!((stats.passes, stats.draw_calls), (20, 34));
+        assert_eq!(
+            stats.live_textures,
+            *live.get_or_insert(stats.live_textures)
+        );
+        let picture = world.read(target).await;
+        for i in 0..17 {
+            assert_near(pixel(&picture, i * 32 + 4, 8), color(i + 1), 1);
+        }
+    }
+}
+
+/// Replaying sizes already in the pool should not allocate more copies.
+async fn filter_sizes_reach_a_steady_peak(backends: Backends) {
+    let mut world = World::new(backends).await;
+    let root = world.root;
+    let white = texture(&mut world.scene.textures, 1, &[WHITE]);
+    let mut nodes = Vec::new();
+    for i in 0..17 {
+        let node = tile(&mut world, root, white, color(i + 1), 0);
+        world.filter(node, [AlphaFilter::new(1.0).filter()]);
+        nodes.push(node);
+    }
+    let target = world.target(64, 16);
+    let mut peak = None;
+    for _ in 0..3 {
+        let mut live = Vec::new();
+        for width in [8, 16, 32, 64] {
+            for &node in &nodes {
+                world.scene.set_scale(node, [width as f32, 16.]).unwrap();
+            }
+            world.render_to(target).unwrap();
+            live.push(world.renderer.stats().live_textures);
+            let picture = world.read(target).await;
+            assert_near(pixel(&picture, width - 1, 8), color(17), 1);
+            if width < 64 {
+                assert_eq!(pixel(&picture, width, 8), [0; 4]);
+            }
+        }
+        println!("Live textures after drawing widths 8, 16, 32, 64: {live:?}");
+        let last = live[3];
+        if let Some(expected) = peak {
+            assert_eq!(live, [expected; 4]);
+        }
+        peak = Some(last);
+    }
 }
 
 /// One pixel for each effect. Every other one reads what is behind it, which takes a copy between two passes.
@@ -291,6 +401,9 @@ on_all_backends!(
     stencil_draws_after_stacked_filters,
     adjacent_color_filters,
     adjacent_blur_filters,
+    overlapping_filter_batches,
+    failed_filter_batch_releases_inputs,
+    filter_sizes_reach_a_steady_peak,
     frames_can_have_any_number_of_passes,
     nodes_can_have_any_number_of_filters,
     a_single_blur_can_have_many_passes,

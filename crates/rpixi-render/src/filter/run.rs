@@ -32,7 +32,8 @@ pub(crate) fn run(
     recording: &Recording,
 ) -> (bool, Result<(), RenderError>) {
     let nothing = (false, Ok(()));
-    recording.draws.borrow_mut().clear();
+    // Earlier draws of a batch wait here until the last input is ready.
+    recording.held.set(false);
     recording.begun.set(false);
     let image_of = |target: usize| targets.get(target).and_then(PlanTarget::color).cloned();
     let input = image_of(job.input);

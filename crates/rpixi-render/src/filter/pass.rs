@@ -19,6 +19,10 @@ pub(crate) struct Recording {
     pub draws: RefCell<Vec<PreparedShader>>,
     /// Whether a pass into the output began already.
     pub begun: Cell<bool>,
+    /// Whether to keep the input for another draw on this output.
+    pub delay: bool,
+    /// Only set after that particular texture was taken out of circulation.
+    pub held: Cell<bool>,
 }
 
 /// What filters need in every pass.
@@ -181,6 +185,9 @@ impl PipeContext<'_> {
         let prepared = self.prepare_shader(&call, &pass.target);
         if let Some(recording) = pass.recording {
             if let Some(prepared) = prepared? {
+                if recording.delay {
+                    recording.held.set(self.store.scratch.hold(pass.input));
+                }
                 recording.draws.borrow_mut().push(prepared);
                 self.stats.draw_calls += 1;
             }

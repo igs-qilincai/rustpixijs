@@ -25,13 +25,33 @@ impl Key {
             samples: texture.sample_count(),
         }
     }
+
+    /// Count the whole allocation, including padding to the size used by the pool.
+    fn bytes_after_hold(self, held: usize, used: u64) -> Option<u64> {
+        if held >= EXTRA_INPUTS || self.samples != 1 || self.format.block_dimensions() != (1, 1) {
+            return None;
+        }
+        let pixel = self.format.block_copy_size(None)?;
+        let bytes =
+            (u64::from(self.width) * u64::from(self.height)).checked_mul(u64::from(pixel))?;
+        let total = used.checked_add(bytes)?;
+        (total <= EXTRA_BYTES).then_some(total)
+    }
 }
+
+/// A batch can keep 15 inputs alongside the last one, which was needed anyway.
+const EXTRA_INPUTS: usize = 15;
+const EXTRA_BYTES: u64 = 16 * 1024 * 1024;
 
 #[derive(Default)]
 pub(crate) struct ScratchPool {
     free: IdMap<Key, Vec<ScratchTexture>>,
     /// Handed out in this frame.
     used: Vec<ScratchTexture>,
+    /// Still sampled by a filter waiting for the main pass. A filter can
+    /// recycle all its intermediates without making these available too soon.
+    held: Vec<ScratchTexture>,
+    held_bytes: u64,
     /// Of the renderer.
     screen: ScreenSizes,
 }
@@ -41,6 +61,8 @@ impl ScratchPool {
     pub fn clear(&mut self) {
         self.free.clear();
         self.used.clear();
+        self.held.clear();
+        self.held_bytes = 0;
     }
 
     /// Lets textures be as large as the screen in pixels, instead of a power of two. Frees those with a size that was only
@@ -167,6 +189,28 @@ impl ScratchPool {
         }
     }
 
+    /// Keeps the sampled texture alive until the next pass on the filter's output.
+    /// Refuse to delay the draw when the input is not ours or the batch is full.
+    pub(crate) fn hold(&mut self, input: &wgpu::TextureView) -> bool {
+        let key = Key::of(input.texture());
+        let Some(total) = key.bytes_after_hold(self.held.len(), self.held_bytes) else {
+            return false;
+        };
+        let Some(i) = self.used.iter().rposition(|t| &t.view == input) else {
+            return false;
+        };
+        self.held.push(self.used.swap_remove(i));
+        self.held_bytes = total;
+        true
+    }
+
+    pub(crate) fn release_held(&mut self) {
+        while let Some(texture) = self.held.pop() {
+            self.put_back(texture);
+        }
+        self.held_bytes = 0;
+    }
+
     /// Makes a texture available again before the end of the frame.
     pub fn recycle(&mut self, texture: &ScratchTexture) {
         let position = self
@@ -185,6 +229,7 @@ impl ScratchPool {
     }
 
     pub fn end_frame(&mut self) {
+        self.release_held();
         while let Some(texture) = self.used.pop() {
             self.put_back(texture);
         }
@@ -206,11 +251,58 @@ impl ScratchPool {
 }
 
 #[cfg(test)]
-mod depth_tests {
-    use super::ScratchPool;
+mod tests {
+    use super::{Key, ScratchPool};
     use crate::target::DEPTH_STENCIL;
     #[cfg(target_arch = "wasm32")]
     use wasm_bindgen_test::wasm_bindgen_test as test;
+    use wgpu::TextureFormat::*;
+
+    #[test]
+    fn delayed_inputs_fit_both_limits() {
+        let k = Key {
+            width: 1024,
+            height: 1024,
+            format: Rgba8Unorm,
+            samples: 1,
+        };
+        let mib = 1024 * 1024;
+        assert_eq!(k.bytes_after_hold(14, 12 * mib), Some(16 * mib));
+        assert_eq!(k.bytes_after_hold(15, 0), None);
+        assert_eq!(k.bytes_after_hold(1, 12 * mib + 1), None);
+        let wide = Key {
+            width: 2048,
+            format: Rgba16Float,
+            ..k
+        };
+        assert_eq!(wide.bytes_after_hold(0, 0), Some(16 * mib));
+        assert_eq!(
+            Key {
+                height: 1025,
+                ..wide
+            }
+            .bytes_after_hold(0, 0),
+            None
+        );
+        assert_eq!(Key { samples: 4, ..k }.bytes_after_hold(0, 0), None);
+        assert_eq!(
+            Key {
+                format: Bc1RgbaUnorm,
+                ..k
+            }
+            .bytes_after_hold(0, 0),
+            None
+        );
+        assert_eq!(
+            Key {
+                width: u32::MAX,
+                height: u32::MAX,
+                ..k
+            }
+            .bytes_after_hold(0, 0),
+            None
+        );
+    }
 
     #[test]
     fn retained_and_temporary_depth_can_be_copied_unless_multisampled_on_gl() {
