@@ -84,7 +84,7 @@ milestone = "M5"
 handling = "port"
 platform = "both"
 cases = 2
-note = "Calls the private _detectFormats; test it as the ordered format preference list built from injected detection results, because the formats really supported differ between desktop and browser. The video formats (mp4, m4v, webm, ogv) are left out of the lists: their detections come with the video loader in M9."
+note = "Calls the private _detectFormats; test it as the ordered format preference list built from injected detection results, because the formats really supported differ between desktop and browser. With the video feature the injected platform supports mp4, m4v, webm and ogv, including a user preference for ogv."
 
 [[test]]
 path = "src/assets/__tests__/loadSVG.test.ts"

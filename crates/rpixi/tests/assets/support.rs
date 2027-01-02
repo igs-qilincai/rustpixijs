@@ -159,6 +159,11 @@ impl Platform for SitePlatform {
         Box::pin(std::future::ready(true))
     }
 
+    #[cfg(feature = "video")]
+    fn supports_video(&self, mime: &str) -> bool {
+        matches!(mime, "video/mp4" | "video/webm" | "video/ogg")
+    }
+
     fn sleep(&self, duration: Duration) -> LocalFuture<()> {
         self.site.0.naps.borrow_mut().push(duration);
         Box::pin(std::future::ready(()))

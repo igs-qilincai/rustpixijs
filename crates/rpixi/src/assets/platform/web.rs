@@ -129,6 +129,15 @@ impl Platform for WebPlatform {
         Box::pin(async move { image.await.is_ok() })
     }
 
+    #[cfg(feature = "video")]
+    fn supports_video(&self, mime: &str) -> bool {
+        web_sys::window()
+            .and_then(|window| window.document())
+            .and_then(|document| document.create_element("video").ok())
+            .and_then(|element| element.dyn_into::<web_sys::HtmlVideoElement>().ok())
+            .is_some_and(|video| !video.can_play_type(mime).is_empty())
+    }
+
     fn sleep(&self, duration: Duration) -> LocalFuture<()> {
         let milliseconds = i32::try_from(duration.as_millis()).unwrap_or(i32::MAX);
         let timer = Promise::new(&mut |resolve, _| {

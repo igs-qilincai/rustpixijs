@@ -565,6 +565,12 @@ present             once, if anything was drawn into the screen
   On wrapping, GIFs report a frame change first and a single loop even if a tick spans several cycles.
   Remove a registered GIF with `Animations::remove_gif`, then call `GifSprite::destroy` to delete its node.
   Releasing the source invalidates all clones and the ticker drops their registrations on its next update.
+- **Video frames** use the default `video` feature. `VideoSource::from_rgba` creates a texture from the
+  first frame. Give `VideoSource::upload` the same texture library, the next width and height, and tightly
+  packed straight-alpha RGBA8 bytes. Sprites holding `VideoSource::texture()` see each successful update,
+  including changes in size. `VideoSource::destroy` releases the texture. Desktop programs supply their
+  own decoded frames. Format preference for video files comes from `Platform::supports_video`, which
+  defaults to false. On the web the browser's `canPlayType` selects MP4, M4V, WebM and Ogg video.
 - **Clearing:** `Services::clear_before_render` is `clearBeforeRender`, and says what `Services::screen_options` does.
   Without it, a frame starts out transparent and keeps what callbacks drew into the screen before the stage.
 - **Another ticker** can replace `Services::ticker`. It advances animations and draws the stage. User callbacks

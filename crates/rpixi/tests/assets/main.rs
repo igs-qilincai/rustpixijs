@@ -30,3 +30,5 @@ mod speed;
 mod spritesheets;
 mod support;
 mod svg;
+#[cfg(feature = "video")]
+mod video;

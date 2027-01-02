@@ -53,6 +53,8 @@ mod svg;
 mod task;
 mod types;
 mod url;
+#[cfg(feature = "video")]
+mod video;
 mod woff;
 
 pub use asset::{Asset, Custom, FromAsset, Json, LoadedAssets};
@@ -86,6 +88,8 @@ pub use types::{
 pub use url::{
     copy_search_params, has_extension, is_data_url_of, resolution_of_url, string_variations,
 };
+#[cfg(feature = "video")]
+pub use video::VideoSource;
 
 use compressed::ContainerKind;
 use detections::{DetectCompressed, DetectImage};
@@ -279,6 +283,10 @@ impl Assets {
                 names,
                 priority,
             });
+        }
+        #[cfg(feature = "video")]
+        for format in video::FORMATS {
+            assets.add_detection(format);
         }
         #[cfg(feature = "gif")]
         assets.add_detection(gif::LoadGif);

@@ -606,6 +606,48 @@ async fn should_find_the_preferred_formats() {
     }
 }
 
+#[cfg(feature = "video")]
+#[async_test]
+async fn video_formats_follow_images_and_user_preferences_come_first() {
+    let shuffled = [
+        "jpeg", "bar", "ogv", "baz", "png", "m4v", "webm", "mp4", "foo", "webp", "jpg", "avif",
+    ];
+    for (preferred, expected) in [
+        (
+            vec![],
+            [
+                "avif", "webp", "png", "jpg", "jpeg", "mp4", "m4v", "webm", "ogv", "foo", "baz",
+                "bar",
+            ],
+        ),
+        (
+            vec!["foo", "bar", "baz", "ogv"],
+            [
+                "foo", "baz", "ogv", "avif", "webp", "png", "jpg", "jpeg", "mp4", "m4v", "webm",
+                "bar",
+            ],
+        ),
+    ] {
+        let mut world = World::new();
+        for detection in [
+            Detection("foo", true),
+            Detection("bar", false),
+            Detection("baz", true),
+        ] {
+            world.assets.add_detection(detection);
+        }
+        let options = AssetsOptions {
+            texture_preference: TexturePreference {
+                format: preferred.into_iter().map(str::to_owned).collect(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        world.init(options).await.unwrap();
+        assert_eq!(order_of_formats(&world.assets, &shuffled), expected);
+    }
+}
+
 #[async_test]
 async fn initializing_twice_is_a_warning() {
     let mut world = World::ready().await;

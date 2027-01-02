@@ -26,3 +26,5 @@ mod tasks;
 #[cfg(feature = "text")]
 mod texts;
 mod ticker;
+#[cfg(feature = "video")]
+mod video;

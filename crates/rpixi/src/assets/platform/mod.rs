@@ -169,6 +169,12 @@ pub trait Platform {
     /// Whether images of a format can be decoded.
     fn supports(&self, format: ImageFormat) -> LocalFuture<bool>;
 
+    /// Whether the platform has a video decoder for this MIME type.
+    #[cfg(feature = "video")]
+    fn supports_video(&self, _mime: &str) -> bool {
+        false
+    }
+
     fn sleep(&self, duration: Duration) -> LocalFuture<()>;
 
     /// What relative URLs refer to if there is no base path.
