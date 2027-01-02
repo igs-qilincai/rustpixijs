@@ -28,7 +28,7 @@ pub struct GifSprite {
 }
 
 impl GifSprite {
-    /// Starts playing immediately. An unloaded source returns [`AnimationError::Empty`].
+    /// Starts playing immediately. An unloaded source or one from another scene returns [`AnimationError::Empty`].
     pub fn new(scene: &mut Scene, source: Rc<GifSource>) -> Result<Self, AnimationError> {
         Self::with_options(
             scene,
@@ -46,6 +46,9 @@ impl GifSprite {
         source: Rc<GifSource>,
         options: AnimatedSpriteOptions,
     ) -> Result<Self, AnimationError> {
+        if !source.belongs_to(&scene.textures) {
+            return Err(AnimationError::Empty);
+        }
         let frames = source.frames().ok_or(AnimationError::Empty)?;
         Ok(Self {
             sprite: AnimatedSprite::with_options(scene, frames.clone(), options),
@@ -215,6 +218,9 @@ impl GifSprite {
     }
 
     pub(super) fn attached(&mut self, scene: &mut Scene) -> bool {
+        if !self.source.belongs_to(&scene.textures) {
+            return false;
+        }
         if self.source.frames().is_none() {
             self.stop();
             if let Some(sprite) = scene.view_mut::<Sprite>(self.node())
@@ -234,6 +240,9 @@ impl GifSprite {
 
     /// Removes the sprite. Destroying the source releases the frames for every clone.
     pub fn destroy(self, scene: &mut Scene, destroy_source: bool) -> Result<(), SceneError> {
+        if !self.source.belongs_to(&scene.textures) {
+            return Err(SceneError::UnknownNode(self.node()));
+        }
         if destroy_source {
             self.source.destroy(&mut scene.textures);
         }

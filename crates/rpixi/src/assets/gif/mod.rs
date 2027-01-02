@@ -5,7 +5,7 @@ mod decode;
 use std::cell::Cell;
 use std::rc::Rc;
 
-use rpixi_core::interface::{Texture, TextureLibrary};
+use rpixi_core::interface::{ContentId, Texture, TextureLibrary};
 use rpixi_core::objects::animated_sprite::{AnimationFrames, FrameObject};
 
 use super::url::{has_extension, is_data_url_of, shorten};
@@ -18,6 +18,7 @@ use super::{
 /// Load a file with `assets.load::<Rc<GifSource>>("example.gif")`.
 #[derive(Debug)]
 pub struct GifSource {
+    library: ContentId,
     frames: AnimationFrames,
     width: f32,
     height: f32,
@@ -78,6 +79,7 @@ impl GifSource {
             let frames = AnimationFrames::timed(sequence)
                 .map_err(|error| AssetError::invalid("GIF", error))?;
             Ok(Self {
+                library: textures.id(),
                 frames,
                 width: width as f32 / descriptor.resolution,
                 height: height as f32 / descriptor.resolution,
@@ -146,10 +148,14 @@ impl GifSource {
         (!self.destroyed.get()).then_some(&self.frames)
     }
 
+    pub(crate) fn belongs_to(&self, textures: &TextureLibrary) -> bool {
+        self.library == textures.id()
+    }
+
     /// Releases every frame from the library that loaded it, including
     /// when other sprites still hold a reference to the source.
     pub fn destroy(&self, textures: &mut TextureLibrary) {
-        if !self.destroyed.replace(true) {
+        if self.belongs_to(textures) && !self.destroyed.replace(true) {
             for texture in self.all_textures() {
                 textures.destroy(texture.source());
             }

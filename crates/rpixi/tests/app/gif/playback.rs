@@ -269,3 +269,32 @@ fn enabling_looping_after_completion_wraps_from_the_end_of_the_final_frame() {
     shown(&scene, &gif, 0);
     assert_eq!(gif.progress(), 0.025);
 }
+
+#[test]
+fn texture_ids_from_another_scene_cannot_be_used_or_released() {
+    let mut scene = Scene::new();
+    let mut other = Scene::new();
+    let own = source(&mut scene);
+    let foreign = source(&mut other);
+    let mut gif = GifSprite::new(&mut scene, own.clone()).unwrap();
+    let sentinel = GifSprite::new(&mut other, foreign.clone()).unwrap();
+    own.destroy(&mut other.textures);
+    assert_eq!(own.total_frames(), 5);
+    assert!(matches!(
+        gif.clone_in(&mut other),
+        Err(AnimationError::Empty)
+    ));
+    assert_eq!(
+        gif.set_current_frame(&mut other, 1),
+        Err(AnimationError::Empty)
+    );
+    gif.update(&mut other, 3.);
+    assert!(gif.destroy(&mut other, true).is_err());
+    shown(&other, &sentinel, 0);
+    for texture in foreign.textures() {
+        assert!(other.textures.contains(texture.source()));
+    }
+    own.destroy(&mut scene.textures);
+    assert_eq!(own.total_frames(), 0);
+    assert_eq!(foreign.total_frames(), 5);
+}
