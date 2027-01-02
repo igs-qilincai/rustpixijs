@@ -325,7 +325,10 @@ impl Attachments {
         let texture = if self.once {
             pool.exact(gpu, resources, width, height, format, 1)
         } else {
-            resources.create_scratch(gpu, &ScratchPool::descriptor(width, height, format, 1))
+            resources.create_scratch(
+                gpu,
+                &ScratchPool::descriptor(width, height, format, 1, gpu.is_gl()),
+            )
         };
         let window = std::mem::replace(&mut self.color, texture.view.clone());
         self.window = Some((window, texture));
@@ -382,8 +385,7 @@ impl Attachments {
             }
             let descriptor = wgpu::TextureDescriptor {
                 label: Some("attachment"),
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                ..ScratchPool::descriptor(width, height, format, self.samples)
+                ..ScratchPool::descriptor(width, height, format, self.samples, gpu.is_gl())
             };
             resources.create_scratch(gpu, &descriptor)
         };

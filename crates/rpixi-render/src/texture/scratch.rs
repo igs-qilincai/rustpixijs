@@ -126,26 +126,26 @@ impl ScratchPool {
                 return texture;
             }
         }
-        let mut descriptor = Self::descriptor(width, height, format, samples);
-        // Depth is kept for copy_depth_texture. A WebGL2 multisampled depth
-        // attachment can only be a renderbuffer, which cannot be sampled.
-        if format.has_depth_aspect() && (samples == 1 || !gpu.is_gl()) {
-            descriptor.usage |= wgpu::TextureUsages::TEXTURE_BINDING;
-        }
+        let descriptor = Self::descriptor(width, height, format, samples, gpu.is_gl());
         let texture = resources.create_scratch(gpu, &descriptor);
         self.used.push(texture.clone());
         texture
     }
 
-    /// Of a texture to draw into, which can also be read if it has one sample and no depth.
+    /// Shared by pooled and retained attachments, including pending canvas depth.
     pub(crate) fn descriptor(
         width: u32,
         height: u32,
         format: wgpu::TextureFormat,
         samples: u32,
+        is_gl: bool,
     ) -> wgpu::TextureDescriptor<'static> {
         let mut usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
-        if samples == 1 && !format.has_depth_aspect() {
+        // The depth-copy shader needs to read texels. WebGL2 can only use
+        // an unsampleable renderbuffer for multisampled depth.
+        if format.has_depth_aspect() && (samples == 1 || !is_gl) {
+            usage |= wgpu::TextureUsages::TEXTURE_BINDING;
+        } else if samples == 1 && !format.has_depth_aspect() {
             usage |= wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::COPY_SRC
                 | wgpu::TextureUsages::COPY_DST;
@@ -202,5 +202,27 @@ impl ScratchPool {
             });
         }
         self.free.retain(|_, textures| !textures.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod depth_tests {
+    use super::ScratchPool;
+    use crate::target::DEPTH_STENCIL;
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
+
+    #[test]
+    fn retained_and_temporary_depth_can_be_copied_unless_multisampled_on_gl() {
+        for gl in [true, false] {
+            for samples in [1, 4] {
+                let usage = ScratchPool::descriptor(4, 3, DEPTH_STENCIL, samples, gl).usage;
+                assert!(usage.contains(wgpu::TextureUsages::RENDER_ATTACHMENT));
+                assert_eq!(
+                    usage.contains(wgpu::TextureUsages::TEXTURE_BINDING),
+                    samples == 1 || !gl
+                );
+            }
+        }
     }
 }
