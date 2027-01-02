@@ -80,8 +80,8 @@ async function run({ metric, engine, backend, first, last, paces, skip = 0 }, dr
     await demo.ready;
     const scheduledGc = suspendGc(engine, demo, globalThis.demoShell);
     const input = JSON.parse(new URLSearchParams(location.search).get('input') ?? '[]');
-    // The page of PixiJS knows which canvas it is. That of rpixi only has one.
-    const canvas = globalThis.demoShell?.view.canvas ?? document.querySelector('canvas');
+    // After a transfer the DOM element is only a placeholder. Fence the drawing context.
+    const canvas = globalThis.demoShell?.view.canvas ?? demo.canvas;
     const gpu = new Gpu(canvas, backend);
     const display = metric === 'time' ? [await watchDisplay()] : undefined;
 

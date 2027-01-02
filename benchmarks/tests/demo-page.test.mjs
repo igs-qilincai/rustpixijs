@@ -120,11 +120,17 @@ function openDemo() {
         getError: () => 0,
     };
     globalThis.location = { search: `?input=${encodeURIComponent('[{"step":5}]')}` };
-    globalThis.document = { querySelector: () => ({ getContext: () => gl }), visibilityState: 'visible' };
+    globalThis.document = {
+        querySelector: () => {
+            throw new Error('the placeholder has no drawing context');
+        },
+        visibilityState: 'visible',
+    };
     const errors = [];
     globalThis.demoWitness = { finish: async () => ({ errors, backends: ['webgl2'] }) };
     const calls = [];
     globalThis.demo = {
+        canvas: { getContext: () => gl },
         suspendGc: () => false,
         ready: Promise.resolve(),
         prepare(step) {

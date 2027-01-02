@@ -134,7 +134,7 @@ impl Player {
         let demo = options.demo;
         let setup = &demo.setup;
         let start = demo.start.ok_or(PlayerError::NotPorted(demo.id))?;
-        let [width, height] = setup.size.unwrap_or(options.size);
+        let [width, height] = demo.canvas_size(options.size);
         let mut background = Color::new(setup.background)?;
         background.set_alpha(setup.background_alpha);
         let offscreen = options.screen.is_none().then_some(options.offscreen);
@@ -310,6 +310,16 @@ impl Player {
     ///
     /// Videos seek here, once rpixi has them.
     pub async fn prepare(&mut self, step: u32) -> Result<(), PlayerError> {
+        self.prepare_with_controls(step, &[]).await
+    }
+
+    /// Run any control events that occurred on the page since the previous step,
+    /// then the input script. A manual event has already changed its HTML control.
+    pub async fn prepare_with_controls(
+        &mut self,
+        step: u32,
+        controls: &[(String, String)],
+    ) -> Result<(), PlayerError> {
         if step != self.last_step + 1 {
             let last = self.last_step;
             return Err(PlayerError::Step { step, last });
@@ -318,6 +328,12 @@ impl Player {
         self.clock.0.set(f64::from(step) * STEP);
         self.drawing.is_done.set(false);
         self.drawing.picture.take();
+        for (target, value) in controls {
+            let shared = &self.shared;
+            self.app
+                .with(|cx| report(input::use_control(target, value, cx, shared)));
+            self.app.settled().await;
+        }
         for event in self.input.iter().filter(|event| event.is_due(step)) {
             // So that it hits the first copy.
             let scale = 1.0 / f64::from(self.columns);

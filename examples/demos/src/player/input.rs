@@ -67,7 +67,12 @@ pub(super) fn apply(
     shared: &Shared,
 ) -> DemoResult {
     if matches!(event.kind, InputKind::Set | InputKind::Click) {
-        return use_control(event, cx, shared);
+        let target = event.target.as_deref().unwrap_or_default();
+        let value = event.value.as_deref().unwrap_or_default();
+        #[cfg(target_arch = "wasm32")]
+        dispatch_control(target, value, event.kind == InputKind::Click)
+            .map_err(|error| format!("cannot use control {target}: {error:?}"))?;
+        return use_control(target, value, cx, shared);
     }
     match event.place(step) {
         Some(place) => move_to(place.map(|length| length * scale), cx, shared)?,
@@ -83,12 +88,27 @@ pub(super) fn apply(
     Ok(())
 }
 
-fn use_control(event: &InputEvent, cx: &mut Context<'_>, shared: &Shared) -> DemoResult {
-    let target = event.target.as_deref().unwrap_or_default();
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(catch, js_namespace = demo, js_name = dispatchControl)]
+    fn dispatch_control(
+        target: &str,
+        value: &str,
+        click: bool,
+    ) -> Result<(), wasm_bindgen::JsValue>;
+}
+
+pub(super) fn use_control(
+    target: &str,
+    value: &str,
+    cx: &mut Context<'_>,
+    shared: &Shared,
+) -> DemoResult {
     let mut controls = shared.controls.take();
     let mut listeners = controls.iter_mut().filter(|(name, _)| name == target);
     let result = match listeners.next() {
-        Some((_, listener)) => listener(cx, event.value.as_deref().unwrap_or_default()),
+        Some((_, listener)) => listener(cx, value),
         None => Err(format!("the demo has no control {target}").into()),
     };
     put_back(&shared.controls, controls);

@@ -46,6 +46,14 @@ pub struct Demo {
     pub id: &'static str,
     pub(crate) setup: Setup,
     pub(crate) start: Option<Start>,
+    canvas: Canvas,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Canvas {
+    Regular,
+    Split,
+    Offscreen,
 }
 
 impl Demo {
@@ -54,6 +62,7 @@ impl Demo {
             id,
             setup: Setup::DEFAULT,
             start: Some(start),
+            canvas: Canvas::Regular,
         }
     }
 
@@ -62,11 +71,37 @@ impl Demo {
         self
     }
 
+    /// Draw in the left pane, with a two-pixel divider before the preview.
+    pub const fn with_split_view(mut self) -> Self {
+        self.canvas = Canvas::Split;
+        self
+    }
+
+    /// Transfer the page's canvas to an OffscreenCanvas on the main thread.
+    pub const fn with_offscreen_canvas(mut self) -> Self {
+        self.canvas = Canvas::Offscreen;
+        self
+    }
+
+    pub const fn uses_offscreen_canvas(&self) -> bool {
+        matches!(self.canvas, Canvas::Offscreen)
+    }
+
+    /// The size of the actual drawing area, including when the harness enlarges the page.
+    pub fn canvas_size(&self, page: [f32; 2]) -> [f32; 2] {
+        if self.canvas == Canvas::Split {
+            [((page[0] - 2.) / 2.).round().max(1.), page[1]]
+        } else {
+            self.setup.size.unwrap_or(page)
+        }
+    }
+
     pub const fn unported(id: &'static str) -> Self {
         Self {
             id,
             setup: Setup::DEFAULT,
             start: None,
+            canvas: Canvas::Regular,
         }
     }
 
@@ -124,6 +159,35 @@ pub struct DemoApp {
 }
 
 impl DemoApp {
+    /// An address below the local reference directory, as in `tests/demos.toml`.
+    pub fn reference(file: &str) -> String {
+        let base = if cfg!(target_arch = "wasm32") {
+            "/reference/"
+        } else {
+            "https://reference.invalid/"
+        };
+        format!("{base}{file}")
+    }
+
+    /// The page that holds this demo and its HTML controls.
+    #[cfg(target_arch = "wasm32")]
+    pub fn document(&self) -> Result<web_sys::Document, Box<dyn Error>> {
+        web_sys::window()
+            .and_then(|window| window.document())
+            .ok_or_else(|| "the demo has no document".into())
+    }
+
+    /// The element that positions the drawing, including when drawing offscreen.
+    #[cfg(target_arch = "wasm32")]
+    pub fn canvas(&self) -> Result<web_sys::HtmlCanvasElement, Box<dyn Error>> {
+        use wasm_bindgen::JsCast;
+
+        self.document()?
+            .get_element_by_id("demo-canvas")
+            .and_then(|element| element.dyn_into().ok())
+            .ok_or_else(|| "the demo has no canvas".into())
+    }
+
     /// `app.stage`.
     pub const fn stage(&self) -> NodeId {
         self.stage
@@ -244,8 +308,9 @@ impl DemoApp {
         }));
     }
 
-    /// What an HTML control does when the input script clicks it or sets its value. `target` is the one in
-    /// `tests/demos.toml`, and a click has an empty value.
+    /// What an HTML control does on a click or a change. `target` is the selector in
+    /// `tests/demos.toml`, and a click has an empty value. Both manual and scripted input
+    /// run here at the start of a step, once per event.
     pub fn on_control(
         &self,
         target: &str,

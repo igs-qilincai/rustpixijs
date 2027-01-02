@@ -8,6 +8,37 @@ use super::*;
 use crate::demo::DemoResult;
 use input::InputKind;
 
+#[test]
+fn the_canvas_can_fill_the_page_use_a_fixed_size_or_share_it_with_a_preview() {
+    let demo = Demo::new("test", |_, _| Ok(()));
+    let page = [1280., 720.];
+    let larger = [2560., 1440.];
+    assert!(!demo.uses_offscreen_canvas());
+    assert_eq!(demo.canvas_size(page), page);
+    let offscreen = demo.with_offscreen_canvas();
+    assert!(offscreen.uses_offscreen_canvas());
+    assert_eq!(offscreen.canvas_size(larger), larger);
+    let split = demo.with_split_view();
+    assert_eq!(split.canvas_size(page), [639., 720.]);
+    assert_eq!(split.canvas_size(larger), [1279., 1440.]);
+    for size in [[630., 410.], [800., 600.]] {
+        let fixed = demo.with_setup(crate::demo::Setup {
+            size: Some(size),
+            ..crate::demo::Setup::DEFAULT
+        });
+        assert_eq!(fixed.canvas_size(larger), size);
+    }
+}
+
+#[test]
+fn references_use_the_local_mount() {
+    let path = "pixijs/examples/assets/bunny.png";
+    assert_eq!(
+        DemoApp::reference(path),
+        "https://reference.invalid/pixijs/examples/assets/bunny.png"
+    );
+}
+
 type Log = Rc<RefCell<Vec<String>>>;
 
 thread_local! {
@@ -389,4 +420,46 @@ fn controls_get_the_values_of_the_script() {
         result.unwrap_err().to_string(),
         "the demo has no control #other"
     );
+}
+
+#[test]
+fn manual_and_scripted_controls_each_run_once_and_settle_before_the_next() {
+    fn start(_: &mut Context<'_>, demo: &DemoApp) -> DemoResult {
+        let copy = demo.clone();
+        demo.on_control("#size", move |cx, value| {
+            assert_eq!(cx.app.stage(), copy.stage());
+            note(value);
+            let ready = std::future::ready(Ok::<_, std::io::Error>(()));
+            copy.wait_for(cx, ready, |_, ()| {
+                note("settled");
+                Ok(())
+            });
+            Ok(())
+        });
+        demo.on_control("#reset", |_, value| {
+            assert!(value.is_empty());
+            note("reset");
+            Ok(())
+        });
+        Ok(())
+    }
+    let set = InputEvent {
+        target: Some("#size".into()),
+        value: Some("30".into()),
+        ..event(1, InputKind::Set, None)
+    };
+    let reset = InputEvent {
+        target: Some("#reset".into()),
+        ..event(1, InputKind::Click, None)
+    };
+    let mut player = open(start, 1, vec![set, reset]);
+    let manual = [("#size".into(), "10".into()), ("#size".into(), "20".into())];
+    pollster::block_on(player.prepare_with_controls(1, &manual)).unwrap();
+    assert_eq!(
+        take_notes(),
+        ["10", "settled", "20", "settled", "30", "settled", "reset"]
+    );
+    player.frame().unwrap();
+    step(&mut player, 2);
+    assert!(take_notes().is_empty());
 }
