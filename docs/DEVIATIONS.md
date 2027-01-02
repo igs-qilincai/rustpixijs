@@ -150,6 +150,10 @@ supports both outputs together. On all devices, a multi-color shader needs liter
 renderer can tell which colors to preserve. The tests in `crates/rpixi-render/tests/gpu/attachments.rs`
 check these cases against `GlRenderTargetColorAttachments.test.ts`, including the capability-dependent error.
 
+In the development runs with wgpu 31, Metal and WebGPU reported `INDEPENDENT_BLEND`. The test verified
+both the blended pixel and the exact ID of 42. WebGL2 lacked the flag. The same test verified that the
+draw was rejected with a specific error and that clearing the integer attachment still worked.
+
 ## Empty texture trim
 
 PixiJS `TextureMatrix.update` in `src/rendering/renderers/shared/texture/TextureMatrix.ts` divides by the trim
