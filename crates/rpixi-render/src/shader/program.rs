@@ -514,7 +514,7 @@ impl Program {
         }
         // Preserve the original single-target path for shaders using a constant
         // expression as a location, beyond this lightweight parser.
-        if key.target.colors[1].is_none() {
+        if self.outputs.is_none() && key.target.colors[0].is_some() {
             output_mask = 1;
         }
         let colors = key.target.color_states(gpu, key.blend, output_mask);

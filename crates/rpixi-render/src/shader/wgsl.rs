@@ -137,7 +137,10 @@ struct Attributes {
 
 fn number(token: &str) -> Option<u32> {
     let digits = token.trim_end_matches(['u', 'i']);
-    match digits.strip_prefix("0x") {
+    match digits
+        .strip_prefix("0x")
+        .or_else(|| digits.strip_prefix("0X"))
+    {
         Some(digits) => u32::from_str_radix(digits, 16).ok(),
         None => digits.parse().ok(),
     }
@@ -199,13 +202,31 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// Attribute arguments can include shifts and comparisons. Their angle
+    /// brackets do not delimit a type, and must not absorb following members.
+    fn argument(&mut self) -> String {
+        let mut text = String::new();
+        let mut nested = 0_u32;
+        while let Some(token) = self.peek() {
+            match token {
+                "(" => nested += 1,
+                ")" if nested == 0 => break,
+                ")" => nested -= 1,
+                _ => {}
+            }
+            text.push_str(token);
+            self.position += 1;
+        }
+        text
+    }
+
     fn attributes(&mut self) -> Attributes {
         let mut attributes = Attributes::default();
         while self.accept("@") {
             let name = self.next().unwrap_or_default();
             if self.accept("(") {
                 let start = self.place();
-                let argument = self.until(&[")"]);
+                let argument = self.argument();
                 let place = start..self.place();
                 self.accept(")");
                 let layout = Argument {
@@ -477,6 +498,10 @@ impl Declarations {
         if let Some(location) = location {
             return Some(vec![(location.value?, ty)]);
         }
+        if self.aliases.iter().any(|(name, _)| name == ty) {
+            // The alias chain exceeded the traversal bound.
+            return None;
+        }
         let mut outputs = Vec::new();
         if let Some(result) = self.find(ty) {
             for member in &result.members {
@@ -649,7 +674,7 @@ mod tests {
             }
             alias Output = Data;
             @fragment fn many() -> Output { return Output(); }
-            @fragment fn direct() -> @location(1) Color { return Color(); }
+            @fragment fn direct() -> @location(0X1u) Color { return Color(); }
             @fragment fn depth() -> @builtin(frag_depth) f32 { return 0.5; }
             @fragment fn empty() {}
         ";
@@ -692,12 +717,25 @@ mod tests {
             struct Data { @location(CHANNEL) tag: u32, }
             @fragment fn one() -> @location((1u + 1u)) u32 { return 2u; }
             @fragment fn two() -> Data { return Data(3u); }
+            struct Shift { @location(1u << 1u) member: vec4f, }
+            @fragment fn three() -> Shift { return Shift(); }
         ";
         let module = naga::front::wgsl::parse_str(source).unwrap();
         let declarations = Declarations::parse(source);
         for entry in &module.entry_points {
             assert!(declarations.outputs(&entry.name).is_none());
         }
+    }
+
+    #[test]
+    fn a_long_chain_cannot_hide_outputs() {
+        let mut source = String::from("struct Data0 { @location(1) tag: vec4u, }");
+        for i in 1..=17 {
+            source.push_str(&format!("alias Data{i} = Data{};", i - 1));
+        }
+        source.push_str("@fragment fn f() -> Data17 { return Data17(); }");
+        naga::front::wgsl::parse_str(&source).unwrap();
+        assert!(Declarations::parse(&source).outputs("f").is_none());
     }
 
     #[test]

@@ -424,6 +424,16 @@ async fn four_locations_support_component_aliases_and_reject_unknown_indices(bac
         assert_eq!(rows(&world.read(color).await), [expected]);
     }
     world.scene.destroy(node).unwrap();
+    let other = quad(
+        &mut world,
+        "
+        @fragment fn fs_main() -> @location(1) vec4f { return vec4f(1.); }
+    ",
+    );
+    let single = group(&mut world, &[colors[0]]);
+    render(&mut world, single, None).unwrap();
+    assert_eq!(rows(&world.read(colors[0]).await), ["R"]);
+    world.scene.destroy(other).unwrap();
     quad(
         &mut world,
         "
