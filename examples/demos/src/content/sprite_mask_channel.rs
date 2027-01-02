@@ -24,7 +24,13 @@ fn texture(cx: &mut Context<'_>) -> Result<TextureId, Box<dyn std::error::Error>
         .fill(0xdd2200);
     let node = cx.scene.create(g);
     let region = cx.scene.local_bounds(node)?.rectangle();
-    let image = cx.generate_texture(node, &GenerateTextureOptions::new(region))?;
+    let image = cx.generate_texture(
+        node,
+        &GenerateTextureOptions {
+            resolution: Some(2.),
+            ..GenerateTextureOptions::new(region)
+        },
+    )?;
     cx.scene.destroy(node)?;
     Ok(image)
 }

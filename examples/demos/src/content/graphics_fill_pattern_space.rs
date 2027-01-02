@@ -17,7 +17,7 @@ pub(super) fn divider(cx: &mut Context<'_>, app: &DemoApp, bottom: f32) -> DemoR
     let g = Graphics::new();
     g.move_to(640., 190.)
         .line_to(640., bottom)
-        .stroke(StrokeStyle::new(2., FillStyle::new(0x8ee6ff, 0.12)));
+        .stroke(StrokeStyle::new(2., FillStyle::new(0x304050, 0.5)));
     let line = cx.scene.create(g);
     cx.scene.add_child(app.stage(), line)?;
     Ok(())
@@ -34,7 +34,7 @@ fn start(cx: &mut Context<'_>, demo: &DemoApp) -> DemoResult {
             let node = cx.scene.create(Graphics::from(panel.clone()));
             cx.scene.add_child(stage, node)?;
         }
-        for (x, which, color, note) in [
+        let columns = [
             (
                 355.,
                 "global",
@@ -47,7 +47,8 @@ fn start(cx: &mut Context<'_>, demo: &DemoApp) -> DemoResult {
                 0x9dffe0,
                 "one tile per shape — setTransform() subdivides it",
             ),
-        ] {
+        ];
+        for (x, which, color, _) in columns {
             caption(
                 cx,
                 stage,
@@ -55,6 +56,8 @@ fn start(cx: &mut Context<'_>, demo: &DemoApp) -> DemoResult {
                 &format!("textureSpace: '{which}'"),
                 sono(20., 700, color),
             )?;
+        }
+        for (x, _, _, note) in columns {
             caption(cx, stage, [x, 552.], note, sono(14., 600, 0x9fb6cf))?;
         }
         let mut elapsed = 0.;
@@ -112,7 +115,7 @@ fn draw(g: &GraphicsContext, tile: Texture, space: TextureSpace, time: f64) {
         ry - 56. * size,
         188. * size,
         112. * size,
-        22. * size,
+        22.,
     )
     .fill(fill)
     .stroke(stroke);
